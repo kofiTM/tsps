@@ -1,4 +1,4 @@
-import { WORLD_GAMEFRAMES } from "./WorldDefinition";
+import { DEFAULT_NPC_VIEW_DISTANCE, MAX_NPC_VIEW_DISTANCE, WORLD_GAMEFRAMES } from "./WorldDefinition";
 
 export type ConfigOptionType = "boolean" | "number" | "string" | "enum" | "date" | "json";
 
@@ -176,6 +176,11 @@ export const WORLD_SETTING_DECLARATIONS: Record<string, ConfigOptionDeclaration>
         type: "number", label: "Experience rate", default: 1, min: 0, exclusiveMin: true,
         help: "Global experience rate for all skills. 1 is the normal rate; 5 gives five times the experience.",
     },
+    npcViewDistance: {
+        type: "number", label: "NPC view distance", default: DEFAULT_NPC_VIEW_DISTANCE,
+        min: 1, max: MAX_NPC_VIEW_DISTANCE, integer: true,
+        help: "How many tiles away players see NPCs and their projectiles. 15 is the OSRS distance. Content that sets its own distance for a fight still does, and goes back to this one after.",
+    },
     spawn: {
         type: "json", label: "Spawn point", defaultText: "Required: set in world.json",
         help: "Where new and stranded players appear, as { \"x\": 3222, \"y\": 3218, \"z\": 0 }.",
@@ -189,6 +194,10 @@ export const WORLD_SETTING_DECLARATIONS: Record<string, ConfigOptionDeclaration>
 
 /** Options the server core reads from pluginConfig, owned by "core". */
 export const CORE_CONFIG_DECLARATIONS: Record<string, ConfigOptionDeclaration> = {
+    "commands:disableAll": {
+        type: "boolean", label: "Disable player-level commands", default: false,
+        help: "When on, the player-level custom ::commands (for example ::home, ::ge, ::store) are refused as unknown. Staff commands, ::bank and any commands:permissions rank are unchanged.",
+    },
     "commands:permissions": {
         type: "json", label: "Command permissions", default: {},
         help: "Lowest rank that may run each command, e.g. { \"items\": \"NONE\", \"teleports\": \"OWNER\" }. Ranks: NONE, MODERATOR, ADMINISTRATOR, OWNER, DEVELOPER.",

@@ -283,7 +283,8 @@ function pullLever({ player }) {
 }
 
 /** The lever offers balloons or a knight dance; opening or cancelling costs nothing. */
-function leverMenu({ player }) {
+function leverMenu({ player, location }) {
+  if (location.x < ROOM.minX || location.x > ROOM.maxX || location.y < ROOM.minY || location.y > ROOM.maxY || location.z !== 0) return false;
   api.sendMultiChatboxPrompt(player, "Select an option",
     "Balloon Bonanza (1,000 coins)", () => pullLever({ player }),
     "Nightly Dance (500 coins)", () => Knights.start(player),
@@ -315,6 +316,17 @@ function burst({ player, location }) {
   core.ItemOnGroundManager.register(drop);
   screen.refreshViewers(Store.chest());
   return true;
+}
+
+/**
+ * "party-room:fill-chest" { objectId, items, handled, result }: items straight into the chest when
+ * `objectId` is the party chest (the Rotten potato's colour hats). `result` is Store.add's answer.
+ */
+function fillChest(request) {
+  if (request?.objectId !== CLOSED_CHEST && request?.objectId !== OPEN_CHEST) return;
+  request.handled = true;
+  request.result = Store.add(request.items ?? []);
+  if (request.result.ok) screen.refreshViewers(Store.chest());
 }
 
 function reset() {
@@ -351,6 +363,7 @@ function attach(pluginApi) {
   api.onObjectSecondClick([OPEN_CHEST], openChest);
   api.onObjectThirdClick([OPEN_CHEST], shutChest);
   api.onObjectFirstClick(LEVERS, leverMenu);
+  api.onCustomEvent("party-room:fill-chest", fillChest);
   api.onObjectFirstClick(Array.from({ length: BALLOON_COLOURS }, (_, index) => FIRST_BALLOON + index), burst);
   api.onCustomEvent("player:bootstrap-complete", ({ player }) => screen.restoreOffer(player));
   api.onPlayerLogout(({ player }) => screen.playerGone(player));

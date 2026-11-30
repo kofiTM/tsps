@@ -11,12 +11,16 @@ const { queueRouteAndFlagAppearance, clearMovementRequest, peekMovementRequest }
 const { applyGeneratedPvpLoadout } = require("../../policies/PvpLoadoutPolicy.PlayerBots");
 const { getEnabledWildernessHotspots, createHotspotAnchorLocation } = require("../../pvp/WildernessHotspotRegistry.PlayerBots");
 const { isFoodItem } = require("../../../../items/Food.plugin");
+const PvpBankTrip = require("../../../brain/pvp/PvpBankTrip.PlayerBots");
 
+const RETREAT_TELEPORT_CHANCE_CONFIG = "PlayerBots:retreatTeleportChance";
+const DEFAULT_RETREAT_TELEPORT_CHANCE = 25;
 const RETREAT_STEP_TILES = 12;
 const RETREAT_TELEPORT_LEVEL = 20;
 // A retreating bot runs before it teleports. The grace window is what gives the player
 // who has nearly killed it a chance to land the kill instead of it vanishing mid-fight.
-const RETREAT_RUN_GRACE_MS = 5000;
+// Server custom (kofi, 2026-11-09): retreating bots teleport straight away, no run first.
+const RETREAT_RUN_GRACE_MS = 0;
 
 class PvpDefensiveActionNode {
   constructor(options = {}) {
@@ -40,8 +44,25 @@ class PvpDefensiveActionNode {
     const request = { player, state, nowMs, target, result: null };
     this.api?.emitCustomEvent?.("player-bots:pvp-defensive-action", request);
     if (request.result) return request.result;
+    // Server custom (kofi, 2026-11-12): out of the Wilderness there's nothing to flee. A bot that
+    // banks (PvpBankTrip) and has no food - respawned empty-handed, or just teleported out - goes to
+    // the bank instead; without this it "retreated" with the Edgeville teleport over and over.
+    if (PvpBankTrip.usesBankTrips(player, state) && !Wilderness.isIn(player)) {
+      if (pvp.retreat && !player.isTeleportingReturn()) {
+        player.setAutoRetaliate(pvp.retreat.autoRetaliate);
+        pvp.retreat = null;
+        pvp.loadoutPending = true;
+        clearMovementRequest(player);
+        this.stopPvp(player, state, nowMs, "retreated");
+      }
+      if (!pvp.retreat) return { handled: false, status: "running" };
+    }
     if (!pvp.retreat && this.shouldRetreat(player)) {
+      const configuredChance = this.api?.getPluginConfig?.(RETREAT_TELEPORT_CHANCE_CONFIG);
+      const chance = Number.isInteger(configuredChance) && configuredChance >= 0 && configuredChance <= 100
+        ? configuredChance : DEFAULT_RETREAT_TELEPORT_CHANCE;
       pvp.retreat = {
+        tryTeleport: Math.random() * 100 < chance,
         autoRetaliate: player.autoRetaliateReturn(),
         teleportStarted: false,
         runUntilMs: Number(nowMs ?? 0) + RETREAT_RUN_GRACE_MS,
@@ -97,8 +118,13 @@ class PvpDefensiveActionNode {
       combat.setUnderAttack(null);
       combat.clearDamageMap();
       clearMovementRequest(player);
-      if (!applyGeneratedPvpLoadout(player, state, { api: this.api })) return running;
-      state.virtualFoodChargesRemaining = null;
+      // Server custom (kofi, 2026-11-12): a bot with a bank restocks there (PvpBankTrip picks it up).
+      if (PvpBankTrip.usesBankTrips(player, state)) {
+        state.pvp.loadoutPending = true;
+      } else {
+        if (!applyGeneratedPvpLoadout(player, state, { api: this.api })) return running;
+        state.virtualFoodChargesRemaining = null;
+      }
       player.setAutoRetaliate(retreat.autoRetaliate);
       pvp.retreat = null;
       this.stopPvp(player, state, nowMs, "retreated");
@@ -110,7 +136,11 @@ class PvpDefensiveActionNode {
       ? Wilderness.levelAt(location.getX(), location.getY()) : 0;
     const teleblocked = !combat.getTeleblockTimer().finished();
     const runGraceElapsed = Number(nowMs ?? 0) >= Number(retreat.runUntilMs ?? 0);
-    if (level < RETREAT_TELEPORT_LEVEL && !teleblocked && runGraceElapsed) {
+    if (retreat.tryTeleport && level < RETREAT_TELEPORT_LEVEL && !teleblocked && runGraceElapsed) {
+      if (!retreat.destination) {
+        // Server custom (kofi, 2026-11-12): a bot with a bank teleports to it.
+        retreat.destination = PvpBankTrip.retreatTileFor(player, state);
+      }
       if (!retreat.destination) {
         const hotspots = getEnabledWildernessHotspots().filter((hotspot) =>
           location.getDistance(createHotspotAnchorLocation(hotspot)) > RETREAT_STEP_TILES
@@ -149,7 +179,7 @@ class PvpDefensiveActionNode {
       });
       return running;
     }
-    // Run below the teleport limit; while blocked at lower levels, flee the pursuer.
+    // Run below the teleport limit in deep Wilderness. At lower levels, flee the pursuer.
     const attackerLocation = (combat.getAttacker() ?? target)?.getLocation();
     const dx = attackerLocation ? Math.sign(location.getX() - attackerLocation.getX()) : 1;
     const dy = attackerLocation ? Math.sign(location.getY() - attackerLocation.getY()) : 0;
@@ -178,4 +208,6 @@ class PvpDefensiveActionNode {
 
 module.exports = {
   PvpDefensiveActionNode,
+  RETREAT_TELEPORT_CHANCE_CONFIG,
+  DEFAULT_RETREAT_TELEPORT_CHANCE,
 };

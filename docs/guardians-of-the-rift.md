@@ -478,13 +478,29 @@ Tele Block and the level 20 Wilderness limit apply. No rsprox recording touches 
 landing tile (the lobby tile, as for the Minigame Teleport) and the teleport graphic of the dyed
 amulets are not confirmed by a capture.
 
+### The tarnished locket's Inspect
+
+Wiki ([Transcript:Tarnished locket](https://oldschool.runescape.wiki/w/Transcript:Tarnished_locket))
+and the second rev 241 recording (rsprox captures, 20261020T153228, ticks 4968-4970 and 5040-5044)
+agree: Inspect shows the locket in an item box (objectbox 193, zoom 400) with "The locket opens,
+revealing a note inside.", then "Would you like to read it?" with Read it. / Leave it alone.
+Read it. sets `gotr_locket_opened` (13811) and opens `note` (291) with the letter on line1-line12
+(lines 3, 5-8 and 10 carry text). That varbit is what the Lumbridge Guide checks before taking the
+locket for the amulet, so only Read it. counts as inspecting it. Leave it alone. isn't in the
+recording (the first menu there was closed by opening the bank); the Wiki ends the dialogue.
+
 ### Rewards
 
 - **End of game:** see the Power-up section above for the captured lines. The points and the XP
   both need 300 energy in the game (Wiki). Below that, live says only "The Great Guardian
   successfully closed the rift!" and "You did not contribute enough to attune any elemental or
-  catalytic energy.", and doesn't count the rift (capture). Each counted rift counts in the
-  collection log's Guardians of the Rift category.
+  catalytic energy.", and doesn't count the rift (capture). The collection log's Guardians of
+  the Rift category shows these records (issue 5995): cache script 2735 prints "Rifts closed"
+  from varp 2048 and "Rifts searches" from varp 2941, and `Records.collectionLogCount` answers
+  `collection-log:category-count` with the rifts closed and the Rewards Guardian searches. As
+  captured (rsprox rec 566, rev 227, tick 287): opening the category sent varp 2941 = 168 and
+  varp 2048 = 7, and the next rift closed in that recording said "Amount of rifts you have
+  closed: 8".
 - **Atlax's diary:** Read plays `human_readbook` and opens `indexed_book` (680), the 24 pages
   captured from live in `server/plugins/minigames/data/atlax-diary.js`. The first page lists the
   entries (Bennath 15th-23rd) in the index components, and a click opens that entry's spread; the
@@ -501,6 +517,8 @@ amulets are not confirmed by a capture.
     the rift 2 times. You have searched the rift 4,003 times."
   - Search: `picking_low_shorter` a tick after the click. Then a reward every 3 ticks (the
     animation again): "You found some loot: 125 x Chaos rune" (spam), sound 2581.
+    The line goes before the inventory update: RuneLite's loot tracker snapshots the inventory
+    on it and records what the update adds.
   - When the searches run out: mesbox "There doesn't seem to be anything else in the rift for
     you." With none at all: "There doesn't seem to be anything in the rift for you."
   - Big-search: the animation, and three ticks later up to five rewards at once.

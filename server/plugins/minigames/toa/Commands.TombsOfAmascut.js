@@ -57,6 +57,36 @@ function skipBoss({ player }) {
   return true;
 }
 
+/**
+ * ::toaboss <path> (kofi, 2026-11-07, for testing): straight to a path's boss, its puzzle skipped - the puzzle room
+ * built and completed (so the path counts as it would), then the party's leader into the boss room; the bots follow.
+ */
+function skipToBoss({ player, parts }) {
+  const raid = Raid.raidOf(player);
+  if (!raid || !Shared.inTombs(player.getLocation())) {
+    player.sendMessage("Enter a Tombs of Amascut raid before using ::toaboss.");
+    return true;
+  }
+  const wanted = String(parts?.[1] ?? "").toUpperCase();
+  const path = Shared.PATHS.find((entry) => entry.key === wanted || entry.name.toUpperCase() === wanted);
+  if (!path) {
+    player.sendMessage("Usage: ::toaboss <crondis|het|scabaras|apmeken>");
+    return true;
+  }
+  const puzzleKey = path.first;
+  const bossKey = `${path.key}_BOSS`;
+  let puzzle = raid.rooms.get(puzzleKey);
+  if (!puzzle || puzzle.destroyed) puzzle = raid.buildRoom(puzzleKey);
+  if (puzzle && !puzzle.isCompleted()) {
+    if (!puzzle.isStarted()) puzzle.start();
+    puzzle.complete();
+    for (const npc of [...puzzle.npcs]) puzzle.despawn(npc);
+  }
+  raid.enterRoom(player, bossKey, { leaderOnly: false });
+  raid.broadcast(`${Shared.displayName(player)} skipped to ${path.name}'s boss for testing.`);
+  return true;
+}
+
 /** Marks every path complete and rebuilds the Nexus, so the Wardens' entrance opens. */
 function skipToWardens({ player }) {
   const raid = Raid.raidOf(player);
@@ -135,7 +165,8 @@ function skipToReward({ player, parts }) {
     player.sendMessage(`Points 0-${maxPoints}, raid level 0-${MAX_RAID_LEVEL}.`);
     return true;
   }
-  raid.forcedLoot = forced ?? null;
+  // Always a purple (kofi 09:21): what was asked for, else the one already forced (a bot team's), else the player's.
+  raid.forcedLoot = forced ?? raid.forcedLoot ?? { player, unique: true };
   for (const path of Shared.PATHS) raid.completePath(path.key);
   if (raid.startCycle === 0) raid.startCycle = Shared.cycle();
   raid.setCompletion();
@@ -166,6 +197,7 @@ module.exports = function registerTombsCommands(api) {
   api.registerCommand("toa", toLobby, api.core.PlayerRights.DEVELOPER, "Teleport to the Tombs of Amascut lobby");
   api.registerCommand("toaskippuzzle", skipPuzzle, api.core.PlayerRights.DEVELOPER, "Complete the current ToA puzzle for the party");
   api.registerCommand("toaskipboss", skipBoss, api.core.PlayerRights.DEVELOPER, "Complete the current ToA boss encounter for the party");
+  api.registerCommand("toaboss", skipToBoss, api.core.PlayerRights.DEVELOPER, "Skip a path's puzzle, straight to its boss: ::toaboss <crondis|het|scabaras|apmeken>");
   api.registerCommand("toaskiptowarden", skipToWardens, api.core.PlayerRights.DEVELOPER, "Mark every ToA path complete (in the Nexus) to open the Wardens");
   api.registerCommand("toaskiptoreward", skipToReward, api.core.PlayerRights.DEVELOPER, "End the ToA raid and go to the chest");
 };

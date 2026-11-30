@@ -6,20 +6,41 @@
  * - The entry is staged as recorded (rsprox, data/tzhaar-ket-rak.json): the screen fades as the
  *   challenge is picked, the player lands in the arena 3 ticks later, the screen clears at 6 and
  *   the Jads come at 18, each challenge's on its own tiles.
- * - The Jads fight as the Inferno's (Monsters.Inferno.js), their first attacks a few ticks apart.
+ * - The Jads fight as the Inferno's (Monsters.Inferno.js), each first attacking on its own recorded
+ *   tick: clockwise round the arena from the northernmost, spread over the 8-tick attack cycle.
  *   Each brings five Yt-HurKot at half health: they walk to it and heal it until drawn off, do
  *   not come again, and go when it dies.
  * - The last Jad down completes it: the completion lines at once, the player back by
  *   TzHaar-Ket-Rak a few ticks later for the reward (Rewards.TzHaarKetRak.js). Dying, the cave
  *   exit or logging out first fails it, with TokKul for any Jads killed. It is a safe activity:
  *   nothing is lost on death.
+ * - The Infinite Challenge (7; data `infinite`, rsprox 227/00227 and others) opens once the Sixth
+ *   is completed: the Sixth's six Jads, each one killed replaced on its own tile 11 ticks after
+ *   it falls, until the player dies (or leaves), which ends it as a failure does.
  */
 const Common = require("./Common.TzHaarKetRak");
 
 const CHALLENGE_ATTRIBUTE = "tzhaar-ket-rak:challenge";
+const DEFEATED_MESSAGE = "You have been defeated!";
 
 let ChallengeArea = null;
 let hooks = { lastJadDown() {}, completed() {}, failed() {}, refused() {} };
+
+/**
+ * The tile beside the Jad's footprint nearest `from`: on its west or east side when `from` is
+ * further out that way, else south or north. A tile already beside it is its own answer.
+ */
+function besideJad(from, jad) {
+  const at = jad.getLocation();
+  const size = jad.getSize?.() ?? 5;
+  const clamp = (value, low) => Math.max(low, Math.min(low + size - 1, value));
+  const x = clamp(from.getX(), at.getX());
+  const y = clamp(from.getY(), at.getY());
+  const dx = from.getX() - x;
+  const dy = from.getY() - y;
+  if (Math.abs(dx) >= Math.abs(dy)) return [dx < 0 ? at.getX() - 1 : at.getX() + size, y];
+  return [x, dy < 0 ? at.getY() - 1 : at.getY() + size];
+}
 
 class Challenge {
   constructor(player, number) {
@@ -39,34 +60,60 @@ class Challenge {
     this.styles = new Map();
     this.nonMelee = false;
     this.emptyInventory = true;
+    this.infinite = number === Common.INFINITE;
+    /** The Infinite Challenge's Jads to come: { at: cycle, index: tile in the layout }. */
+    this.respawns = [];
+  }
+
+  /** The challenge's tiles: the Infinite Challenge uses the Sixth's. */
+  layout() {
+    return Common.data.arena.layouts[Math.min(this.number, Common.SIX) - 1];
   }
 
   spawnJads() {
-    const { api, data, ids } = Common;
     this.startTick = Common.cycle();
-    const layout = data.arena.layouts[this.number - 1];
-    for (let index = 0; index < layout.length; index++) {
-      const [x, y, face] = layout[index];
-      const npc = api.spawnNpc({ id: ids.npcs.jad, x, y, z: 0, owner: this.player, wanderRadius: 0, face });
-      if (!npc) continue;
-      npc.__skipDefaultRespawn = true;
-      npc.__tkrChallenge = this;
-      this.spawned.push(npc);
-      this.area.add(npc);
-      npc.getCombat().setAttackDelay(data.jadFirstAttackTicks + index * data.jadStaggerTicks);
-      npc.getCombat().attack(this.player);
-      this.jads.push({ npc, healers: [], called: false });
+    const layout = this.layout();
+    for (let index = 0; index < layout.length; index++) this.spawnJad(index, layout[index][3]);
+  }
+
+  spawnJad(index, attackDelay) {
+    const { api, ids } = Common;
+    const [x, y, face] = this.layout()[index];
+    const npc = api.spawnNpc({ id: ids.npcs.jad, x, y, z: 0, owner: this.player, wanderRadius: 0, face });
+    if (!npc) return;
+    npc.__skipDefaultRespawn = true;
+    npc.__tkrChallenge = this;
+    this.spawned.push(npc);
+    this.area.add(npc);
+    npc.getCombat().setAttackDelay(attackDelay);
+    npc.getCombat().attack(this.player);
+    this.jads.push({ npc, index, healers: [], called: false });
+  }
+
+  /** Open tiles round the Jad, `spawnDistance` tiles out from its footprint. */
+  healerTiles(jad) {
+    const { core, data } = Common;
+    const at = jad.getLocation();
+    const size = jad.getSize?.() ?? 5;
+    const [near, far] = data.healers.spawnDistance;
+    const tiles = [];
+    for (let dx = -far; dx < size + far; dx++) {
+      for (let dy = -far; dy < size + far; dy++) {
+        const out = Math.max(-dx, dx - size + 1, -dy, dy - size + 1);
+        if (out < near || out > far) continue;
+        const tile = at.transform(dx, dy);
+        if (!core.RegionManager.blocked(tile, this.area)) tiles.push(tile);
+      }
     }
+    return tiles;
   }
 
   spawnHealers(entry) {
     const { api, data, ids } = Common;
-    const at = entry.npc.getLocation();
-    const size = entry.npc.getSize?.() ?? 5;
-    const ring = [[-1, -1], [size, -1], [-1, size], [size, size], [Math.floor(size / 2), -1]];
-    for (let index = 0; index < data.healers.perJad; index++) {
-      const [dx, dy] = ring[index % ring.length];
-      const healer = api.spawnNpc({ id: ids.npcs.healer, x: at.getX() + dx, y: at.getY() + dy, z: 0, owner: this.player, wanderRadius: 0 });
+    const tiles = this.healerTiles(entry.npc);
+    for (let index = 0; index < data.healers.perJad && tiles.length > 0; index++) {
+      const [tile] = tiles.splice(Common.randomInt(0, tiles.length - 1), 1);
+      const healer = api.spawnNpc({ id: ids.npcs.healer, x: tile.getX(), y: tile.getY(), z: 0, owner: this.player, wanderRadius: 0 });
       if (!healer) continue;
       healer.__skipDefaultRespawn = true;
       healer.__tkrChallenge = this;
@@ -76,7 +123,12 @@ class Challenge {
     }
   }
 
-  /** Yt-HurKot: at half health, once; they heal in melee reach (or a few tiles while fighting). */
+  /**
+   * Yt-HurKot: at half health, once. Each walks to the nearest tile beside the Jad (a side, not a
+   * corner) and heals as it gets there, then every 4 ticks on its own count - full or not, as
+   * recorded. Once the player's hit on it lands it goes for the player, stays on them however its
+   * own combat lapses, and never heals again.
+   */
   tendHealers(entry) {
     const { core, data } = Common;
     const { npc: jad } = entry;
@@ -88,18 +140,25 @@ class Challenge {
     }
     const now = Common.cycle();
     for (const healer of entry.healers) {
-      const fighting = healer.getCombat().getTarget() != null;
-      const distance = healer.calculateDistance(jad);
-      if (distance <= data.healers.reach || (fighting && distance <= data.healers.fightReach)) {
-        if (now % data.healers.healTicks === 0 && jad.getHitpoints() < max) {
-          healer.setMobileInteraction(jad);
-          healer.performAnimation(new core.Animation(data.healers.healAnim));
-          jad.performGraphic(new core.Graphic(data.healers.healGraphic));
-          jad.heal(Math.min(max - jad.getHitpoints(), Common.randomInt(data.healers.healMin, data.healers.healMax)));
-        }
-      } else if (!fighting) {
-        core.PathFinder.calculateWalkRoute(healer, jad.getLocation().getX(), jad.getLocation().getY());
+      if (healer.getCombat().getTarget() != null || now >= (healer.__tkrDrawnAt ?? Infinity)) healer.__tkrDrawn = true;
+      if (healer.__tkrDrawn) {
+        // Drawn off for good: back onto the player whenever its own combat lets go.
+        if (healer.getCombat().getTarget() !== this.player) healer.getCombat().attack(this.player);
+        continue;
       }
+      const [x, y] = besideJad(healer.getLocation(), jad);
+      if (healer.getLocation().getX() !== x || healer.getLocation().getY() !== y) {
+        core.PathFinder.calculateWalkRoute(healer, x, y);
+        continue;
+      }
+      if (healer.__tkrNextHeal === undefined) healer.getMovementQueue?.().reset();
+      if (now < (healer.__tkrNextHeal ?? now)) continue;
+      healer.__tkrNextHeal = now + data.healers.healTicks;
+      healer.setMobileInteraction(jad);
+      healer.performAnimation(new core.Animation(data.healers.healAnim));
+      jad.performGraphic(core.Graphic.atHeight(data.healers.healGraphic, data.healers.healGraphicHeight));
+      const missing = max - jad.getHitpoints();
+      if (missing > 0) jad.heal(Math.min(missing, Common.randomInt(data.healers.healMin, data.healers.healMax)));
     }
   }
 
@@ -112,10 +171,21 @@ class Challenge {
         entry.healers.forEach((healer) => removeNpc(healer));
         this.jads = this.jads.filter((other) => other !== entry);
         this.kills++;
+        if (this.infinite) this.respawns.push({ at: Common.cycle() + Common.data.infinite.respawnTicks, index: entry.index });
         continue;
       }
       if (entry.npc.getCombat().getTarget() !== player) entry.npc.getCombat().attack(player);
+      // The engine refills an NPC not hit for 20 seconds by a tenth a tick, fighting or not: a Jad
+      // left alone while the others (or its healers) were fought was back to full in a few ticks.
+      entry.npc.getCombat().getLastAttack().reset();
       this.tendHealers(entry);
+    }
+    if (this.infinite) {
+      const now = Common.cycle();
+      const due = this.respawns.filter((respawn) => now >= respawn.at);
+      this.respawns = this.respawns.filter((respawn) => now < respawn.at);
+      for (const respawn of due) this.spawnJad(respawn.index, Common.data.infinite.respawnAttackTicks);
+      return;
     }
     if (this.jads.length === 0 && this.endAt === -1) {
       this.endAt = Common.cycle() + Common.data.endTicks;
@@ -132,8 +202,16 @@ class Challenge {
     return (this.endAt === -1 ? Common.cycle() : this.endAt - Common.data.endTicks) - this.startTick;
   }
 
-  dealt(target, style) {
+  dealt(target, style, delay = 0) {
     if (style !== "MELEE") this.nonMelee = true;
+    // A healer the player hits (or splashes) is drawn off once the hit lands (rsprox: it heals
+    // until then), whatever its own combat makes of it.
+    if (target?.__tkrChallenge === this && target.getId?.() === Common.ids.npcs.healer) {
+      // As CombatFactory.addPendingHit: NPCs process before players, so a hit on an NPC lands
+      // one tick after its delay (hitProcessingDelay).
+      const lands = Common.cycle() + delay + 1;
+      target.__tkrDrawnAt = Math.min(target.__tkrDrawnAt ?? lands, lands);
+    }
     if (!target?.__tkrChallenge || target.getId?.() !== Common.ids.npcs.jad) return;
     if (!this.styles.has(target)) this.styles.set(target, new Set());
     this.styles.get(target).add(style);
@@ -257,7 +335,7 @@ function fail(player, { logout = false, died = false } = {}) {
   else hooks.failed(player, challenge, { logout, died });
 }
 
-/** Why the player can't take on challenge n, or null. */
+/** Why the player can't take on challenge n (the Infinite Challenge, 7, needs the Sixth), or null. */
 function refusal(player, number) {
   if (number > 1 && Common.completions(player, number - 1) === 0) return "needPrevious";
   if (number >= Common.data.infernoChallenge && !Common.defeatedZuk(player)) return "needZuk";
@@ -275,7 +353,7 @@ function start(player, number) {
   const { data } = Common;
   const challenge = new Challenge(player, number);
   player.setAttribute(CHALLENGE_ATTRIBUTE, challenge);
-  player.sendMessage(Common.message("enter", { ordinal: data.ordinals[number - 1] }));
+  player.sendMessage(Common.message("enter", { ordinal: Common.ordinal(number) }));
   Common.fade(player, true);
   // Held still through the fade, as the Catacombs' fades hold the player.
   player.getMovementQueue?.()?.setBlockMovement(true).reset();
@@ -320,6 +398,14 @@ function land(player, challenge) {
 // --- Hooks ---------------------------------------------------------------------------------------
 
 /**
+ * A death in here prints "You have been defeated!" instead of "Oh dear, you are dead!", with the
+ * usual jingle (rsprox_transcripts/227/00091.txt, 227/04308.txt, 237/01141.txt).
+ */
+function defeatedLine(event) {
+  if (challengeOf(event.player)) event.message = DEFEATED_MESSAGE;
+}
+
+/**
  * Death: nothing lost, back outside with the failure line - unless every Jad was already down,
  * which still counts as the win (as the Inferno counts falling after TzKal-Zuk).
  */
@@ -354,12 +440,13 @@ function leaveWorld({ player }) {
 function dealt({ player, target, hit }) {
   const challenge = challengeOf(player);
   // CombatType is a numeric enum: its reverse mapping gives the name.
-  if (challenge) challenge.dealt(target, String(Common.core.CombatType[hit?.getCombatType?.()] ?? ""));
+  if (challenge) challenge.dealt(target, String(Common.core.CombatType[hit?.getCombatType?.()] ?? ""), hit?.getDelay?.() ?? 0);
 }
 
 function attach(api, handlers) {
   hooks = { ...hooks, ...handlers };
   defineArea();
+  api.onPlayerBeforeDeath(defeatedLine);
   api.onPlayerDeath(onDeath);
   api.onShouldDropItemsOnDeath(keepItems);
   api.onCanTeleport(noTeleport);
@@ -372,6 +459,6 @@ function attach(api, handlers) {
 
 module.exports = {
   attach, start, refusal, challengeOf, complete, fail, end, Challenge, inventoryEmpty, CHALLENGE_ATTRIBUTE,
-  onDeath, keepItems, noTeleport, exitCave, leaveWorld, dealt,
+  defeatedLine, onDeath, keepItems, noTeleport, exitCave, leaveWorld, dealt,
   _defineArea: defineArea,
 };

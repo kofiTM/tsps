@@ -19,6 +19,8 @@ const collectionObtains = [];
 
 /** Whether the test player has done Sins of the Father (the Sepulchre's quest). */
 let questDone = true;
+/** world.json pluginConfig values the plugin reads; empty means the shipped defaults. */
+const pluginConfig = {};
 
 before(async () => {
   await CachePipeline.initialize();
@@ -27,12 +29,19 @@ before(async () => {
   const key = (ids, click) => (Array.isArray(ids) ? ids : [ids]).map((id) => `${id}:${click}`);
   const api = {
     core: PluginManager.getCoreApi(),
+    getTaskManager: () => TaskManager,
+    getPluginConfig: (key, fallback) => (key in pluginConfig ? pluginConfig[key] : fallback),
     persistAttribute() {},
     onObjectClick: (ids, click, handler) => { for (const k of key(ids, click)) hooks.objects.set(k, handler); },
     onNpcClick: (ids, click, handler) => { for (const k of key(ids, click)) hooks.npcs.set(k, handler); },
     onItemAction: (name, actions) => { hooks.items[name] = actions; },
     onPlayerLogin: (handler) => hooks.login.push(handler),
     onPlayerLogout: (handler) => (hooks.logout ??= []).push(handler),
+    onNpcsInteraction() {},
+    onInterfaceActionClick() {},
+    onInterfaceActionButton() {},
+    onCustomEvent() {},
+    onPlayerDeathDrops() {},
     onObjectRoute: (handler) => { hooks.route = handler; },
     sendMultiChatboxPrompt: (player, title, ...args) => hooks.prompts.push({ player, title, args }),
     emitCustomEvent: (name, request) => {
@@ -82,8 +91,9 @@ function container() {
   };
 }
 
-function fakePlayer({ agility = 99, thieving = 99, ring = null } = {}) {
-  const attributes = new Map();
+function fakePlayer({ agility = 99, thieving = 99, ring = null, amulet = null } = {}) {
+  // A fake can't be snapshotted; a real reward's save request (e.g. a new Collection Log item) skips it, as for bots.
+  const attributes = new Map([['bot-skip-persistence', true]]);
   const p = {
     location: new Location(2387, 5982, 0), area: null, messages: [], spam: [], boxes: [], anims: [], graphics: [],
     varbits: new Map(), scripts: [], subs: [], xp: {}, songs: [], forced: [], registered: true,
@@ -99,6 +109,7 @@ function fakePlayer({ agility = 99, thieving = 99, ring = null } = {}) {
     getEquipment: () => {
       const items = [];
       if (ring) items[Common.core.Equipment.RING_SLOT] = { getId: () => ring };
+      if (amulet) items[Common.core.Equipment.AMULET_SLOT] = { getId: () => amulet };
       return { getItems: () => items };
     },
     sendMessage: (m) => p.messages.push(m),
@@ -107,8 +118,21 @@ function fakePlayer({ agility = 99, thieving = 99, ring = null } = {}) {
     energy: 30, energySent: [],
     setRunEnergy(value) { p.energy = value; },
     hits: [], decrements: [], blocked: false,
-    getMovementQueue: () => ({ reset() {}, setBlockMovement(v) { p.blocked = v; } }),
-    getCombat: () => ({ reset() {} }),
+    dying: false,
+    isDyingReturn: () => p.dying,
+    blockGeneration: 0,
+    getMovementQueue: () => ({
+      reset() {},
+      setBlockMovement(v) { p.blocked = v; p.blockGeneration++; },
+      getBlockMovementGeneration: () => p.blockGeneration,
+      handleRegionChange() {},
+    }),
+    getCombat: () => ({ reset() {}, holdFullStall() {}, releaseFullStall() {} }),
+    getHitpoints: () => 99,
+    getSkillAnimation: () => -1,
+    setWalkingDirection() {}, setRunningDirection() {},
+    movementTypes: [],
+    setTemporaryMovementType(type) { p.movementTypes.push(type); },
     decrementHealth: (hit) => { p.decrements.push(hit.getDamage()); return hit; },
     addTickHit: (hit) => p.hits.push(hit.getDamage()),
     setForceMovement: (f) => { if (f) p.forced.push(f); },
@@ -121,13 +145,30 @@ function fakePlayer({ agility = 99, thieving = 99, ring = null } = {}) {
     getPacketSender() {
       const sender = {
         sendVarbit: (id, value) => { p.varbits.set(id, value); return sender; },
+        sendConfig: (id, value) => { (p.varps ??= new Map()).set(id, value | 0); return sender; },
+        getVarp: (id) => p.varps?.get(id) ?? 0,
         sendClientScript: (id, ...args) => { p.scripts.push([id, ...args]); return sender; },
-        sendSubInterface: (uid, id) => { p.subs.push(id); return sender; },
-        closeSubInterface: (uid) => { p.subs.push(-uid); return sender; },
+        // Mounts tracked by target as PacketSender does, so a stale owner can't close a replacement.
+        mountSubInterface: (uid, id, type = 1) => {
+          const mount = Object.freeze({ targetUid: uid, groupId: id, type });
+          (p.mounts ??= new Map()).set(uid, mount);
+          p.subs.push(id);
+          return mount;
+        },
+        sendSubInterface: (uid, id, type) => { sender.mountSubInterface(uid, id, type); return sender; },
+        getSubInterfaceAt: (uid) => p.mounts?.get(uid),
+        closeSubInterface: (uid) => { p.mounts?.delete(uid); p.subs.push(-uid); return sender; },
+        closeSubInterfaceMount: (mount) => {
+          if (p.mounts?.get(mount.targetUid) !== mount) return false;
+          sender.closeSubInterface(mount.targetUid);
+          return true;
+        },
         sendTypedMessage: (type, text) => { p.spam.push(text); return sender; },
         sendSong: (id) => { p.songs.push(id); return sender; },
         sendJingle: () => sender,
         sendSound: () => sender,
+        sendSoundEffect: () => sender,
+        sendInterfaceScript: () => sender,
         sendObjectAnimation: (object, anim) => { (p.locAnims ??= []).push([object.getId(), anim.getId()]); return sender; },
         sendGraphic: (graphic, location) => { (p.tileGraphics ??= []).push([graphic.id, location]); return sender; },
         sendInterfaceRemoval: () => sender,
@@ -196,6 +237,147 @@ test('the stairs: the Stranger first, then the recorded warning box and its menu
   Run.runOf(p).finish();
 });
 
+/** Per tick from now: [tick, what changed] for the fade subs and the player's tile. */
+function timeline(p, count) {
+  const events = [];
+  let subs = p.subs.length;
+  let at = p.location;
+  for (let t = 1; t <= count; t++) {
+    ticks(1);
+    for (const sub of p.subs.slice(subs)) events.push([t, sub < 0 ? 'close' : 'fade']);
+    subs = p.subs.length;
+    if (p.location !== at) events.push([t, `${p.location.getX()},${p.location.getY()},${p.location.getZ()}`]);
+    at = p.location;
+  }
+  return events;
+}
+
+test('the Mausoleum Door in Darkmeyer: +2 fade, +4 into the lobby, +5 fade in, +7 closed (rsprox.net 3050)', () => {
+  const p = fakePlayer();
+  p.location = new Location(3654, 3385, 0);
+  assert.equal(click(p, Common.data.mausoleum.door, 1), true);
+  assert.equal(p.blocked, true, 'held in place while it plays');
+  assert.equal(click(p, Common.data.mausoleum.door, 1), true, 'a second click is swallowed');
+  const events = timeline(p, 8);
+  const fade = Common.data.interfaces.fade;
+  assert.equal(p.subs.filter((id) => id === fade).length, 2, 'one fade out and one in, not one per click');
+  assert.deepEqual(events, [[2, 'fade'], [4, '2400,5969,0'], [5, 'fade'], [7, 'close']]);
+  assert.equal(p.blocked, false);
+  assert.equal(Run.runOf(p), null, 'the door only reaches the lobby; the stairs down start a run');
+});
+
+test("the lobby's stairs up: +2 fade, +4 out by the Mausoleum Door, +6 fade in, +8 closed (rsprox.net 3050)", () => {
+  const p = fakePlayer();
+  p.location = new Location(2400, 5970, 0);
+  assert.equal(click(p, Common.data.mausoleum.stairs, 1), true);
+  assert.deepEqual(timeline(p, 9), [[2, 'fade'], [4, '3654,3384,0'], [6, 'fade'], [8, 'close']]);
+});
+
+test('teleporting away before the Mausoleum Door moves you leaves you there, the fade cleared', () => {
+  const p = fakePlayer();
+  p.location = new Location(3654, 3385, 0);
+  click(p, Common.data.mausoleum.door, 1);
+  ticks(3);
+  // As TeleportHandler: it holds movement itself and gives it back as it lands.
+  p.getMovementQueue().setBlockMovement(true);
+  p.location = new Location(3222, 3218, 0);
+  p.getMovementQueue().setBlockMovement(false);
+  const events = timeline(p, 6);
+  assert.equal(p.location.getX(), 3222, 'not pulled into the lobby');
+  assert.deepEqual(events, [[1, 'close']]);
+  assert.equal(p.blocked, false);
+});
+
+test('a player who dies while the Mausoleum Door fades is not moved, and the death keeps its hold', () => {
+  const p = fakePlayer();
+  p.location = new Location(3654, 3385, 0);
+  click(p, Common.data.mausoleum.door, 1);
+  ticks(3);
+  p.dying = true;
+  p.getMovementQueue().setBlockMovement(true); // as PlayerDeath
+  const events = timeline(p, 6);
+  assert.equal(p.location.getX(), 3654, 'the death is processed where they fell');
+  assert.deepEqual(events, [[1, 'close']]);
+  assert.equal(p.blocked, true, 'PlayerDeath releases its own hold');
+});
+
+test('moved away by something that leaves the hold alone (a ::tele) gives the hold back', () => {
+  const p = fakePlayer();
+  p.location = new Location(3654, 3385, 0);
+  click(p, Common.data.mausoleum.door, 1);
+  ticks(2);
+  p.location = new Location(3650, 3380, 0);
+  ticks(6);
+  assert.equal(p.blocked, false, 'free to walk where they landed');
+  assert.equal(p.location.getX(), 3650);
+});
+
+test("a newer movement hold after a teleport away isn't released by the abandoned passage", () => {
+  const p = fakePlayer();
+  p.location = new Location(3654, 3385, 0);
+  click(p, Common.data.mausoleum.door, 1);
+  ticks(2);
+  p.location = new Location(3222, 3218, 0);
+  p.getMovementQueue().setBlockMovement(true); // a cutscene's controls(player, true) where they landed
+  ticks(6);
+  assert.equal(p.blocked, true);
+  assert.equal(p.location.getX(), 3222);
+});
+
+test('walking off as the stairs land still plays the fade in and its close', () => {
+  const p = fakePlayer();
+  p.location = new Location(2400, 5970, 0);
+  click(p, Common.data.mausoleum.stairs, 1);
+  ticks(4);
+  p.location = new Location(3656, 3382, 0); // a run step from the landing
+  assert.deepEqual(timeline(p, 5), [[2, 'fade'], [4, 'close']]);
+});
+
+test('teleported away after landing: the fade out closes and nothing follows', () => {
+  const p = fakePlayer();
+  p.location = new Location(2400, 5970, 0);
+  click(p, Common.data.mausoleum.stairs, 1);
+  ticks(4);
+  p.location = new Location(3222, 3218, 0);
+  assert.deepEqual(timeline(p, 5), [[1, 'close']]);
+});
+
+test("a fade or overlay opened over the passage's after landing is neither overwritten nor closed", () => {
+  const fade = Common.data.interfaces.fade;
+  for (const at of [Common.data.mausoleum.moveAt, Common.data.mausoleum.doorFadeInAt]) {
+    const p = fakePlayer();
+    p.location = new Location(3654, 3385, 0);
+    click(p, Common.data.mausoleum.door, 1);
+    ticks(at);
+    const other = p.getPacketSender().mountSubInterface((161 << 16) | 1, fade, 1);
+    const subs = p.subs.length;
+    ticks(6);
+    assert.deepEqual(p.subs.slice(subs), [], `nothing sent over the replacement (opened at +${at})`);
+    assert.equal(p.mounts.get((161 << 16) | 1), other);
+  }
+});
+
+test('logging out mid-passage cancels it with the player\'s tasks', () => {
+  const p = fakePlayer();
+  p.location = new Location(3654, 3385, 0);
+  click(p, Common.data.mausoleum.door, 1);
+  ticks(1);
+  TaskManager.cancelTasks(p);
+  ticks(8);
+  assert.equal(p.location.getX(), 3654, 'not moved after the cancel');
+  assert.equal(p.blocked, false);
+  assert.equal(click(p, Common.data.mausoleum.door, 1), true, 'the door works again');
+  ticks(8);
+  assert.equal(p.location.getX(), 2400);
+});
+
+test("the lobby's stairs up are not this plugin's while a run is on", () => {
+  const p = startRun(fakePlayer());
+  const player = p.player;
+  assert.equal(click(player, Common.data.mausoleum.stairs, 1), false);
+  p.finish();
+});
+
 test('without Sins of the Father neither the stairs nor a shard lets you in', () => {
   const p = fakePlayer();
   p.setAttribute(Common.data.attributes.tutorial, true);
@@ -220,6 +402,32 @@ test('below 52 Agility the stairs refuse', () => {
   click(p, Common.data.lobby.stairs);
   assert.equal(Run.runOf(p), null);
   assert.match(p.messages.at(-1), /Agility level of 52/);
+});
+
+test("the floor stairs need the next floor's Agility level", () => {
+  const level = Common.data.floors[1].agility;
+  const p = fakePlayer({ agility: level - 1 });
+  const run = startRun(p, 0);
+  run.pause();
+  click(p, 39622, 1, locOf(run, 39622, [2274, 5983, 1]));
+  ticks(10);
+  assert.equal(run.floorNumber, 1);
+  assert.equal(p.messages.at(-1), `You need an Agility level of ${level} to go down to the next floor.`);
+  run.finish();
+});
+
+test('HallowedSepulchre:agilityRequirements false lets any Agility level in and down', (t) => {
+  pluginConfig['HallowedSepulchre:agilityRequirements'] = false;
+  t.after(() => { delete pluginConfig['HallowedSepulchre:agilityRequirements']; });
+  const p = fakePlayer({ agility: 1 });
+  const run = startRun(p, 0);
+  assert.equal(run.floorNumber, 1, 'in with 1 Agility');
+  run.pause();
+  click(p, 39622, 1, locOf(run, 39622, [2274, 5983, 1]));
+  ticks(10);
+  assert.equal(run.floorNumber, 2, 'and down to floor 2');
+  assert.ok(!p.messages.some((m) => /Agility level of/.test(m)));
+  run.finish();
 });
 
 test('floor 1: an instance of its source, the start tile, the layout varbits, 202 ticks', () => {
@@ -269,6 +477,50 @@ test('a drop: the jump-down, the landing a plane lower the next tick, 25 Agility
   ticks(1);
   assert.equal(p.xp.Agility ?? p.xp.AGILITY, 25);
   run.finish();
+});
+
+test('run energy does not recover while a Sepulchre Agility obstacle plays, and does again after (Wiki: Energy)', () => {
+  const ObstacleRunner = require('../plugins/skills/agility/ObstacleRunner.Agility');
+  const { World } = Common.core;
+  const cycle = World.processCycle;
+  try {
+    const p = fakePlayer();
+    const run = startRun(p, 0);
+    const crossing = () => ObstacleRunner.isCrossingAgilityObstacle(p, World.getProcessCycle());
+    assert.equal(crossing(), false);
+    // The drop takes 3 ticks (the jump, the landing, the XP).
+    click(p, 38462, 1, locOf(run, 38462, [2281, 5988, 2]));
+    for (let i = 0; i < 3; i++) {
+      assert.equal(crossing(), true, `tick ${i} of the drop`);
+      World.processCycle++;
+      ticks(1);
+    }
+    assert.equal(crossing(), false, 'over once the drop has played');
+    run.finish();
+  } finally {
+    World.processCycle = cycle;
+  }
+});
+
+test('a run that ends mid-drop (a teleport) stops holding run energy at once', () => {
+  const ObstacleRunner = require('../plugins/skills/agility/ObstacleRunner.Agility');
+  const { World } = Common.core;
+  const cycle = World.processCycle;
+  try {
+    const p = fakePlayer();
+    const run = startRun(p, 0);
+    const crossing = () => ObstacleRunner.isCrossingAgilityObstacle(p, World.getProcessCycle());
+    click(p, 38462, 1, locOf(run, 38462, [2281, 5988, 2]));
+    assert.equal(crossing(), true, 'the drop is being crossed');
+    run.finish();
+    for (let i = 0; i < 4; i++) {
+      assert.equal(crossing(), false, `cycle ${i} after the run ended`);
+      World.processCycle++;
+      ticks(1);
+    }
+  } finally {
+    World.processCycle = cycle;
+  }
 });
 
 test('a platform: two hops two ticks apart, the line and the timer stopped; back is refused', () => {
@@ -379,6 +631,38 @@ test('the loot tables: marks by floor and one tier roll from the Wiki tables', (
   }
 });
 
+test('the lockpick and the ring ask minigame:chance; 1 (or no answer) keeps the Wiki rates, 2 makes them twice as likely', (t) => {
+  const Coffins = require('../plugins/minigames/hallowedsepulchre/Coffins.HallowedSepulchre');
+  const { loot } = Common.data;
+  const has = (drops, id) => drops.some(([drop]) => drop === id);
+  try {
+    Math.random = () => 1.5 / loot.lockpick['2'];
+    assert.equal(has(Coffins.coffinLoot(2), Common.data.items.strangeLockpick), false);
+    assert.equal(has(Coffins.coffinLoot(2, 1), Common.data.items.strangeLockpick), false);
+    assert.equal(has(Coffins.coffinLoot(2, 2), Common.data.items.strangeLockpick), true);
+    Math.random = () => 1.5 / loot.grand.ringChance;
+    assert.equal(has(Coffins.grandLoot(), loot.grand.ring), false);
+    assert.equal(has(Coffins.grandLoot(2), loot.grand.ring), true);
+  } finally {
+    Math.random = random;
+  }
+  const asked = [];
+  const emit = Common.api.emitCustomEvent;
+  t.mock.method(Common.api, 'emitCustomEvent', function (name, request) {
+    if (name === 'minigame:chance') asked.push({ ...request });
+    return emit.call(this, name, request);
+  });
+  const p = fakePlayer();
+  const run = startRun(p, 2);
+  const coffin = locOf(run, 39544, [2272, 5972, 1]);
+  Math.random = () => 0;
+  click(p, 39544, 1, coffin);
+  ticks(8);
+  Math.random = random;
+  assert.deepEqual(asked, [{ player: p, minigame: 'hallowed-sepulchre', kind: 'strange-lockpick', multiplier: 1 }]);
+  run.finish();
+});
+
 test('a crystal shard ends the run in the lobby; a token adds a minute, not outside', () => {
   const p = fakePlayer();
   p.inventory.adds(24719, 2);
@@ -456,6 +740,76 @@ test('the bridge reproduces the recorded F1 crossing: 5981 -> 5975 at x 2262, af
   run.finish();
 });
 
+// Floor 5's own loc ids (local 1000598, rev 227): its two extra coffins and its bridge over the pool.
+test('floor 5: the coffins past the grapple pillars and the portal open as recorded, each with its own looted varbit', () => {
+  const p = fakePlayer();
+  const run = startRun(p);
+  onFloor(run, p, 5, 0, [2282, 5835, 1]);
+  const counted = p.getAttribute(Common.data.attributes.chests) ?? 0;
+  for (const [id, tile, name] of [
+    [39536, [2280, 5835, 1], 'hallowed_floor5_grapple_looted'],
+    [39537, [2263, 5835, 1], 'hallowed_floor5_portal_looted'],
+  ]) {
+    const coffin = locOf(run, id, tile);
+    const anims = p.anims.length, spam = p.spam.length;
+    Math.random = () => 0;
+    assert.equal(click(p, id, 1, coffin), true, `${id} is handled`);
+    ticks(2);
+    assert.equal(p.anims.at(-1), Common.seq('picklock'));
+    ticks(3);
+    assert.deepEqual(p.spam.slice(spam), ['You successfully disarm the trap on the coffin!']);
+    assert.equal(p.anims.at(-1), Common.seq('pushLid'));
+    ticks(1);
+    assert.equal(p.spam.at(-1), 'You push the coffin lid aside.');
+    assert.equal(varbit(p, name), 0, 'not looted before +8');
+    ticks(2);
+    Math.random = random;
+    assert.ok(p.anims.length > anims);
+    assert.equal(varbit(p, name), 1, `${name} set by the loot`);
+    click(p, id, 1, coffin);
+    assert.equal(p.messages.at(-1), 'You have already looted this coffin.');
+  }
+  assert.equal(varbit(p, 'hallowed_current_floor_looted'), 0, 'the floor coffins stay unlooted');
+  assert.equal(varbit(p, 'hallowed_normal_chest_count'), counted + 2);
+  const [min, max] = Common.data.loot.marks['5'];
+  const marks = p.inventory.getAmount(24711);
+  assert.ok(marks >= 2 * min && marks <= 2 * max, 'floor 5 marks from each');
+  run.finish();
+  assert.equal(varbit(p, 'hallowed_floor5_grapple_looted'), 0, 'cleared when the run ends (recorded)');
+  assert.equal(varbit(p, 'hallowed_floor5_portal_looted'), 0, 'cleared when the run ends (recorded)');
+});
+
+test('floor 5: the bridge over the pool (39528) is repaired and crossed like the others, and refuses once sealed', () => {
+  const p = fakePlayer();
+  const run = startRun(p);
+  onFloor(run, p, 5, 0, [2244, 5864, 0]);
+  const end = locOf(run, 39528, [2244, 5863, 0]);
+  click(p, 39528, 1, end);
+  assert.match(p.messages.at(-1), /two planks, five nails/);
+  p.inventory.adds(960, 2);
+  p.inventory.adds(1539, 5);
+  p.inventory.adds(8794, 1);
+  p.inventory.adds(2347, 1);
+  click(p, 39528, 1, end);
+  ticks(2);
+  assert.ok(p.spam.includes('You repair the broken bridge.'));
+  assert.equal(varbit(p, 'hallowed_construction_state'), 2);
+  const route = { player: p, objectId: 39528, object: end };
+  hooks.route(route);
+  assert.deepEqual(run.area.templateOf(new Location(route.destination.x, route.destination.y, route.destination.z)), [2244, 5864, 0]);
+  const before = p.forced.length;
+  click(p, 39528, 1, end);
+  assert.deepEqual(moves(p, run, before), [[2244, 5864, 2244, 5858]]);
+  ticks(4);
+  assert.ok(p.spam.includes('You rapidly make your way across the bridge.'));
+  assert.equal(varbit(p, 'hallowed_construction_xp_earned'), 1);
+  run.states.hallowed_construction_state = 1;
+  run.expired = true;
+  click(p, 39528, 1, end);
+  assert.equal(p.messages.at(-1), 'The magic of the Hallowed Sepulchre prevents you from building this bridge.');
+  run.finish();
+});
+
 test('the portal reproduces the recorded F3 pass: x 2386, 5839 -> 5843, once powered', () => {
   const p = fakePlayer();
   const run = startRun(p);
@@ -467,6 +821,136 @@ test('the portal reproduces the recorded F3 pass: x 2386, 5839 -> 5843, once pow
   ticks(1);
   assert.deepEqual(moves(p, run, before), [[2386, 5839, 2386, 5843]]);
   assert.ok(p.spam.includes('You pass through the portal and end up on the other side.'));
+  run.finish();
+});
+
+// The Saradomin Brazier and its Holy barrier (local 1000598, rev 227; XP recorded / 16).
+test("either half of the Saradomin Brazier takes the offering, as recorded: the varbits, the line, the sacrifice", () => {
+  const p = fakePlayer();
+  const run = startRun(p);
+  onFloor(run, p, 2, 0, [2519, 5958, 2]);
+  const mirror = locOf(run, 39526, [2520, 5958, 2]);
+  click(p, 39526, 1, mirror);
+  assert.equal(boxText(p.boxes.at(-1)), 'You need to bring a suitable offering to use this brazier.');
+  p.inventory.adds(3325, 2);
+  click(p, 39526, 1, mirror);
+  assert.equal(p.inventory.getAmount(3325), 0);
+  assert.equal(varbit(p, 'hallowed_prayer_ashes_offered'), 1);
+  assert.equal(varbit(p, 'hallowed_prayer_state'), 2);
+  assert.ok(p.spam.includes('You see the flame change as your offerings are accepted.'));
+  assert.equal(p.anims.at(-1), Common.seq('sacrifice'));
+  assert.equal(p.xp.PRAYER ?? p.xp.Prayer, 200);
+  run.finish();
+});
+
+test('the brazier takes 1 dust with the Hallowed symbol worn (Wiki), 2 with it only in the pack', () => {
+  for (const [worn, left] of [[false, 1], [true, 2]]) {
+    const p = fakePlayer({ amulet: worn ? Common.data.items.symbol : null });
+    if (!worn) p.inventory.adds(Common.data.items.symbol, 1);
+    const run = startRun(p);
+    onFloor(run, p, 2, 0, [2519, 5958, 2]);
+    p.inventory.adds(3325, 3);
+    click(p, 39526, 1, locOf(run, 39526, [2520, 5958, 2]));
+    assert.equal(varbit(p, 'hallowed_prayer_state'), 2);
+    assert.equal(p.inventory.getAmount(3325), left, worn ? 'worn: 1 dust' : 'carried: 2 dust');
+    run.finish();
+  }
+});
+
+test('the Holy barrier reproduces the recorded F2 passes: 2519 -> 2521 and back at y 5960, XP for the first two only', () => {
+  const p = fakePlayer();
+  const run = startRun(p);
+  onFloor(run, p, 2, 0, [2519, 5960, 2]);
+  const barrier = locOf(run, 39534, [2520, 5960, 2]);
+  assert.equal(click(p, 39534, 1, barrier), false, 'no Pass-through before the brazier is lit');
+  run.states.hallowed_prayer_state = 2;
+  const route = { player: p, objectId: 39534, object: barrier };
+  hooks.route(route);
+  assert.deepEqual(run.area.templateOf(new Location(route.destination.x, route.destination.y, route.destination.z)), [2519, 5960, 2]);
+  const agility = () => p.xp.AGILITY ?? p.xp.Agility ?? 0;
+  click(p, 39534, 1, barrier);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2519, 5960, 2], 'nothing on the tick the click is handled');
+  ticks(1);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2521, 5960, 2]);
+  assert.deepEqual(p.movementTypes, [1], 'a two-tile walk');
+  assert.equal(p.varbits.get(12393), 1);
+  assert.equal(agility(), 50);
+  assert.equal(varbit(p, 'hallowed_prayer_xp_earned'), 1);
+  ticks(2);
+  assert.equal(p.varbits.get(12393), 0);
+  click(p, 39534, 1, barrier);
+  ticks(1);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2519, 5960, 2]);
+  assert.equal(agility(), 100);
+  assert.equal(varbit(p, 'hallowed_prayer_xp_earned'), 2);
+  ticks(2);
+  click(p, 39534, 1, barrier);
+  ticks(3);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2521, 5960, 2]);
+  assert.equal(agility(), 100, 'no XP after the first crossing and the return');
+  run.finish();
+});
+
+test('the F3 Holy barrier gives 75 Agility XP (2413 -> 2415 at y 5828), and the next floor clears its varbits', () => {
+  const p = fakePlayer();
+  const run = startRun(p);
+  onFloor(run, p, 3, 0, [2413, 5828, 2]);
+  run.states.hallowed_prayer_state = 2;
+  Common.varbit(p, 'hallowed_prayer_ashes_offered', 1);
+  click(p, 39534, 1, locOf(run, 39534, [2414, 5828, 2]));
+  ticks(1);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2415, 5828, 2]);
+  assert.equal(p.xp.AGILITY ?? p.xp.Agility, 75);
+  assert.equal(varbit(p, 'hallowed_prayer_xp_earned'), 1);
+  ticks(2);
+  run.floorSpent = 80;
+  run.pause();
+  run.completeFloor();
+  ticks(6);
+  assert.equal(run.floorNumber, 4);
+  assert.equal(varbit(p, 'hallowed_prayer_xp_earned'), 0);
+  assert.equal(varbit(p, 'hallowed_prayer_ashes_offered'), 0);
+  run.finish();
+});
+
+test('a worn Hallowed symbol makes the Holy barrier 4 ticks instead of 5 (Wiki): the busy hold is a tick shorter', () => {
+  for (const [amulet, busy] of [[null, 2], [Common.data.items.symbol, 1]]) {
+    const p = fakePlayer({ amulet });
+    const run = startRun(p);
+    onFloor(run, p, 2, 0, [2519, 5960, 2]);
+    run.states.hallowed_prayer_state = 2;
+    const barrier = locOf(run, 39534, [2520, 5960, 2]);
+    click(p, 39534, 1, barrier);
+    ticks(1);
+    assert.deepEqual(run.area.templateOf(p.getLocation()), [2521, 5960, 2], 'the pass starts on the recorded tick');
+    ticks(busy - 1);
+    assert.equal(p.varbits.get(12393), 1, `busy until tick ${busy}`);
+    ticks(1);
+    assert.equal(p.varbits.get(12393), 0);
+    click(p, 39534, 1, barrier);
+    ticks(1);
+    assert.deepEqual(run.area.templateOf(p.getLocation()), [2519, 5960, 2], 'the next pass is taken as soon as busy clears');
+    run.finish();
+  }
+});
+
+test('the Holy barrier is given up if the player walks off its start tile before the pass', () => {
+  const p = fakePlayer();
+  const run = startRun(p);
+  onFloor(run, p, 2, 0, [2519, 5960, 2]);
+  run.states.hallowed_prayer_state = 2;
+  click(p, 39534, 1, locOf(run, 39534, [2520, 5960, 2]));
+  p.moveTo(run.area.at([2517, 5962, 2]));
+  ticks(1);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2517, 5962, 2]);
+  assert.equal(p.xp.AGILITY ?? p.xp.Agility ?? 0, 0);
+  assert.equal(varbit(p, 'hallowed_prayer_xp_earned'), 0);
+  // The given-up pass holds nothing back: back on the start tile, the next click crosses.
+  p.moveTo(run.area.at([2519, 5960, 2]));
+  click(p, 39534, 1, locOf(run, 39534, [2520, 5960, 2]));
+  ticks(3);
+  assert.deepEqual(run.area.templateOf(p.getLocation()), [2521, 5960, 2]);
+  assert.equal(p.xp.AGILITY ?? p.xp.Agility, 50);
   run.finish();
 });
 
@@ -712,6 +1196,42 @@ test('pads: a forward pad pushes the player on the way they were going, a backwa
   assert.fail('no direction let the pad push');
 });
 
+// Wiki (Strange Tile): "temporarily immune to attacks for a few seconds after being teleported" (5 ticks assumed).
+test('pads: after a push the player is immune to trap hits for 5 ticks', () => {
+  const { p, run } = trapFloor(2, 0, [2532, 5984, 2]);
+  const pad = run.traps.pads.find((x) => x.forward);
+  run.traps.lastMove = [0, 0];
+  const random = Math.random;
+  Math.random = () => 0.99;
+  try {
+    let pushed = false;
+    for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+      run.traps.prev = [pad.tile[0] - dx, pad.tile[1] - dy, pad.tile[2]];
+      p.moveTo(run.area.at(pad.tile));
+      run.traps.pendingPad = null;
+      pad.last = run.traps.tick + 1;
+      Traps.tick(run);
+      Traps.tick(run);
+      if (run.area.templateOf(p.getLocation()).join() !== pad.tile.join()) { pushed = true; break; }
+    }
+    assert.ok(pushed, 'a pad pushed the player');
+    const here = run.area.templateOf(p.getLocation());
+    const hitsBefore = p.hits.length;
+    for (let tick = 1; tick <= 5; tick++) {
+      run.traps.pendingHit = [1, here];
+      Traps.tick(run);
+      assert.equal(p.hits.length, hitsBefore, `no hit on immune tick ${tick}`);
+      assert.equal(run.traps.pendingHit, null, 'the hit on its way is dropped');
+    }
+    run.traps.pendingHit = [1, here];
+    Traps.tick(run);
+    assert.ok(p.hits.length > hitsBefore, 'hits land again once it ends');
+  } finally {
+    Math.random = random;
+    run.finish();
+  }
+});
+
 test('a hit picks the nearest recorded zone, and floor 3 layout B uses the west landing', () => {
   const { run } = trapFloor(3, 1, [2396, 5856, 2]);
   assert.deepEqual(Traps.checkpoint(run, [2400, 5840, 1]), [2398, 5828, 1]);
@@ -924,7 +1444,7 @@ test('native environmental recovery is faster with the equipped Hallowed ring', 
   const quest = require('../plugins/quests/QuestRuntime').getRegisteredQuests().find((q) => q.key === Common.data.quest);
   assert.ok(quest);
   function coffinTrial(name, agilityBase, agilityCurrent, thievingBase, thievingCurrent, accepted, state) {
-    const id = state === 'normal' ? Number(Object.keys(Common.data.coffins)[0]) : Common.data.finalChest;
+    const id = state === 'normal' ? 39544 : Common.data.finalChest; // a floor 1 coffin
     const player = new Player(new PlayerSession(channel())); actors.push(player);
     player.setUsername(name); player.setLongUsername(core.Misc.stringToLongBigInt(name));
     player.setAttribute('bot-skip-persistence', true);
@@ -988,7 +1508,14 @@ test('native environmental recovery is faster with the equipped Hallowed ring', 
     const prior = run.busyUntil, taskCount = tasks.size;
     assert.equal(skills.getCurrentLevel(Skill.AGILITY), agilityCurrent);
     assert.equal(skills.getCurrentLevel(Skill.THIEVING), thievingCurrent);
-    assert.equal(PluginManager.emitObjectInteraction({ player, object, definition, objectId: id, clickType: 1, option }), true);
+    // Shaped as ObjectActionPacketListener sends it: the loc tile and the tile the player clicked from.
+    const at = object.getLocation(), from = player.getLocation();
+    assert.equal(PluginManager.emitObjectInteraction({
+      player, object, definition, objectId: id, clickType: 1, option,
+      location: { x: at.getX(), y: at.getY(), z: at.getZ() },
+      sourceLocation: { x: from.getX(), y: from.getY(), z: from.getZ() },
+      handled: false,
+    }), true);
     assert.equal(run.busyUntil, accepted ? run.ticks + 8 : prior, name);
     if (!accepted) assert.equal(tasks.size, taskCount, 'refusal schedules no action');
     if (state === 'held') run.traps = null;
@@ -1023,5 +1550,32 @@ test('native environmental recovery is faster with the equipped Hallowed ring', 
     });
   }
 
+});
+
+
+test('coffin runes go to the rune pouch first, still announced and logged (Wiki: Rune pouch)', () => {
+  const Coffins = require('../plugins/minigames/hallowedsepulchre/Coffins.HallowedSepulchre');
+  const p = fakePlayer();
+  const api = Common.api;
+  const previous = api.emitCustomEvent;
+  const logged = [];
+  let pouchTakes = true;
+  api.emitCustomEvent = function (name, request) {
+    if (name === 'rune-pouch:gather' && pouchTakes && request.itemId === 565) request.stored = request.amount;
+    if (name === 'collection-log:obtain') logged.push(request);
+    return previous.call(this, name, request);
+  };
+  try {
+    Coffins.give(p, [[565, 20], [24711, 3]]);
+    assert.equal(p.inventory.getAmount(565), 0, 'the blood runes went into the pouch');
+    assert.equal(p.inventory.getAmount(24711), 3, 'the marks to the inventory');
+    assert.ok(p.messages.includes('<col=005f00>Tester received a drop: 20 x Blood rune</col>'));
+    assert.ok(logged.some((event) => event.itemId === 565 && event.amount === 20));
+    pouchTakes = false;
+    Coffins.give(p, [[565, 20]]);
+    assert.equal(p.inventory.getAmount(565), 20, 'no pouch room: the inventory');
+  } finally {
+    api.emitCustomEvent = previous;
+  }
 });
 

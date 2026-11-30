@@ -1,0 +1,1 @@
+Vorago (::rago) removed 10 Nov 2026 07:21 at the user's request. Backup: plugins/Vorago.plugin.js, models/vorago, definitions/custom-models.with-vorago.json (+ custom-spotanims.json had the two bomb spot anims 60001/60002).

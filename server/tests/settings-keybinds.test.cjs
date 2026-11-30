@@ -36,7 +36,7 @@ test('search results number rows across every category, so the keybinds come aft
   const before = [0, 1, 2].reduce((rows, index) => {
     const category = CacheDefinitions.getStructParams(Number(CacheDefinitions.getEnumValues(422).get(index)));
     return rows + CacheDefinitions.getEnumValues(Number(category.get(745))).size;
-  }, 0);
+  }, 1); // the independently verified native4452 row restored after the cache Chat entries
   assert.ok(before + 27 > 63, 'past the old 0..63 transmit range');
   assert.equal(Settings.keybindVarbitForRow(viewing(-1), before + 27), COMBAT_KEY);
   assert.equal(Settings.keybindVarbitForRow(viewing(-1), before + 36), INVENTORY_KEY);
@@ -84,6 +84,7 @@ function recordingPlayer() {
     },
     getVarp: (id) => vars.get(`varp ${id}`) ?? 0,
     sendClientScript: (id) => { sent.push(`script ${id}`); return sender; },
+    sendContentData: () => sender,
     sendInterfaceFlagsRange: () => sender,
     sendEnterAmountPrompt: (title) => { sent.push(`amount prompt ${title}`); return sender; },
   };
@@ -204,9 +205,9 @@ test('a desktop layout change reopens the orbs on the new root after the root, a
     assert.equal(dropdown({ player, slot }), true);
     return player.sent.filter(entry => entry.startsWith('root ') || entry.startsWith('open '));
   };
-  assert.deepEqual(layoutChange(3), ['root 161', `open ${orbsUid}:160:1`], 'resizable modern');
+  assert.deepEqual(layoutChange(3), ['root 164', `open ${orbsUid}:160:1`], 'resizable modern');
   assert.deepEqual(layoutChange(1), ['root 548', `open ${orbsUid}:160:1`], 'fixed: the orbs are placed again');
-  assert.deepEqual(layoutChange(2), ['root 164', `open ${orbsUid}:160:1`], 'resizable classic');
+  assert.deepEqual(layoutChange(2), ['root 161', `open ${orbsUid}:160:1`], 'resizable classic');
 });
 
 test('as captured: the search bar takes the keyboard, and closing All Settings by any route gives it back', () => {
@@ -261,6 +262,7 @@ test('both close routes announce interface:closed with the interface that closed
     for (const route of ['sendInterfaceRemoval', 'closeInterruptibleInterfaces']) {
       PacketSender.prototype[route].call({
         player: {},
+        sendInterfaceRemoval: PacketSender.prototype.sendInterfaceRemoval,
         resetInterfaceState: () => 134,
         closeTrackedInterfaces: () => true,
         endBankSearch: () => {},
@@ -280,6 +282,16 @@ const DROPDOWN_CLOSE = (134 << 16) | 26;
 const CATEGORIES = (134 << 16) | 24;
 const SEARCH = (134 << 16) | 11;
 
+/** Search indices follow the effective native category entries. */
+function searchRowOf(settingId) {
+  const ids = [];
+  for (const [, categoryId] of CacheDefinitions.getEnumValues(422)) {
+    const category = CacheDefinitions.getStructParams(Number(categoryId));
+    for (const [, structId] of Settings.settingsEnumEntries(Number(category.get(745)))) ids.push(CacheDefinitions.getStructParams(Number(structId)).get(1077));
+  }
+  return ids.indexOf(settingId);
+}
+
 /** The All Settings handlers and a player looking at them, starting on `category`. */
 function allSettings(category) {
   const { buttons, logins } = registered();
@@ -292,11 +304,12 @@ function allSettings(category) {
 
 test('as captured: "Level-up pop-up notifications" from search results, each option', () => {
   const { player, click, varbit } = allSettings('search');
-  // Search result 301 is setting 315; its category (Interfaces, 6) is shown behind the results.
-  assert.deepEqual(click(CLICKZONE, 301), ['varbit 9657=315', 'varbit 9656=6']);
+  // Restoring a Chat row shifts search indices; the native setting identity is stable.
+  const row = searchRowOf(315);
+  assert.deepEqual(click(CLICKZONE, row), ['varbit 9657=315', 'varbit 9656=6']);
   const options = { 2: [1, 0], 5: [0, 0], 8: [0, 1] };
   for (const [button, [disabled, list]] of Object.entries(options)) {
-    click(CLICKZONE, 301);
+    click(CLICKZONE, row);
     const sent = click(DROPDOWN, Number(button));
     assert.equal(varbit(20157), disabled, `option ${button / 3 | 0}: option_level_up_message_disabled`);
     assert.equal(varbit(4371), list, `option ${button / 3 | 0}: option_level_up_popup_list`);
@@ -307,10 +320,10 @@ test('as captured: "Level-up pop-up notifications" from search results, each opt
 
 test('as captured: the level-up chatbox and guide lists are toggles beside it', () => {
   const { click, varbit } = allSettings('search');
-  assert.deepEqual(click(CLICKZONE, 302), ['varbit 9657=493', 'varbit 9656=6', 'varbit 20158=1']);
-  click(CLICKZONE, 302);
+  assert.deepEqual(click(CLICKZONE, searchRowOf(493)), ['varbit 9657=493', 'varbit 9656=6', 'varbit 20158=1']);
+  click(CLICKZONE, searchRowOf(493));
   assert.equal(varbit(20158), 0);
-  assert.deepEqual(click(CLICKZONE, 303), ['varbit 9657=494', 'varbit 9656=6', 'varbit 20159=1']);
+  assert.deepEqual(click(CLICKZONE, searchRowOf(494)), ['varbit 9657=494', 'varbit 9656=6', 'varbit 20159=1']);
 });
 
 test('as captured: a category click ends the search', () => {
@@ -347,7 +360,7 @@ test('the native master clue warning toggles both ways and survives actual playe
   const ids = [];
   for (const [, categoryId] of [...CacheDefinitions.getEnumValues(422)].sort(([a], [b]) => a - b)) {
     const category = CacheDefinitions.getStructParams(Number(categoryId));
-    for (const [, structId] of [...CacheDefinitions.getEnumValues(Number(category.get(745)))].sort(([a], [b]) => a - b))
+    for (const [, structId] of Settings.settingsEnumEntries(Number(category.get(745))))
       ids.push(CacheDefinitions.getStructParams(Number(structId)).get(1077));
   }
   const row = ids.indexOf(settingId); assert.ok(row >= 0, 'the setting is present in native search results');
@@ -393,17 +406,23 @@ test('login sends back every setting the player changed', () => {
   assert.ok(player.sent.includes('varp 287=0'));
 });
 
-test('quest-list Settings opens native Interfaces category with controls transmitted', () => {
+test('quest-list Settings opens the search view and still transmits the controls', () => {
   const { buttons } = registered();
   const player = recordingPlayer();
   player.setInterfaceId = id => player.sent.push(`interface ${id}`);
   const sender = player.getPacketSender();
+  const flags = [];
+  const scripts = [];
   sender.sendSubInterface = () => sender;
-  sender.sendInterfaceFlagsRange = () => sender;
+  sender.sendInterfaceFlagsRange = (...args) => { flags.push(args); return sender; };
+  sender.sendClientScript = (...args) => { scripts.push(args); return sender; };
+  const category = sender.getVarbit(9656);
   assert.equal(typeof buttons.get((399 << 16) | 11), 'function');
   assert.equal(buttons.get((399 << 16) | 11)({ player }), true);
-  assert.equal(player.getAttribute('settings-view'), 6);
-  assert.equal(sender.getVarbit(9656), 6);
+  assert.equal(player.getAttribute('settings-view'), -1);
+  assert.equal(sender.getVarbit(9656), category, 'category untouched');
+  assert.deepEqual(scripts.find(args => args[0] === 5968), [5968, 'Quest List']);
+  assert.ok(flags.length > 0, 'row and control flags are transmitted');
 });
 
 test('quest colour picker saves RGB+1, accepts black, rejects invalid amounts and resets defaults', () => {
@@ -548,7 +567,7 @@ const CHAT_TIMESTAMPS_SCRIPT = 4586;
 /** A setting's row in a settings category's list (enum 422 -> struct param 745 -> struct param 1077). */
 function rowOf(categoryId, settingId, label) {
   const category = CacheDefinitions.getStructParams(Number(CacheDefinitions.getEnumValues(422).get(categoryId)));
-  const rows = [...CacheDefinitions.getEnumValues(Number(category.get(745)))].sort(([a], [b]) => a - b)
+  const rows = Settings.settingsEnumEntries(Number(category.get(745)))
     .map(([, struct]) => CacheDefinitions.getStructParams(Number(struct)).get(1077));
   const row = rows.indexOf(settingId);
   assert.ok(row >= 0, `setting ${settingId} is in the ${label} category`);
@@ -616,6 +635,7 @@ function varpPlayer({ native = false } = {}) {
       return sender;
     },
     sendInterfaceFlagsRange: (uid, from, to, value) => { flags.push([uid, from, to, value]); return sender; },
+    sendContentData: () => sender,
     sendSubInterface: () => sender,
   };
   return { varps, flags, getPacketSender: () => sender, setAttribute: (k, v) => attributes.set(k, v), getAttribute: (k) => attributes.get(k) };
@@ -641,6 +661,42 @@ test('XP drops setup: a dropdown row sets its varbit to the row - 1 (script 1036
   next.setAttribute('settings:xpdrops-setup', player.getAttribute('settings:xpdrops-setup'));
   logins.forEach((login) => login({ player: next }));
   assert.equal(next.varps.get(XPDROPS_VARP), varp);
+});
+
+test('native XP setup enables the Most recent row on both skill dropdowns', () => {
+  const { buttons } = registered();
+  const player = varpPlayer({ native: true });
+  buttons.get((160 << 16) | 6)({ player, opId: 2 });
+  // Cache CS2 1032 creates Most recent at dynamic child 31 + 1, not 31.
+  for (const child of [54, 55]) {
+    assert.ok(player.flags.some(([uid, from, to, flags]) =>
+      uid === ((XPDROPS_SETUP << 16) | child) && from <= 32 && to >= 32 && (flags & 2) !== 0
+    ), 'the native client must transmit op1 on row 32 of dropdown ' + child);
+  }
+});
+
+test('native XP counter and progress Most recent choices survive a serialized save and relog', () => {
+  const { buttons, logins } = registered();
+  const player = varpPlayer({ native: true });
+  // Preserve the existing position while the counter/progress fields change.
+  player.getPacketSender().sendVarbit(4692, 2);
+  for (const [child, varbit] of [[54, 4697], [55, 4698]]) {
+    const buttonId = (XPDROPS_SETUP << 16) | child;
+    const choose = buttons.get(buttonId);
+    assert.equal(choose({ player, buttonId, slot: 32 }), true, 'Most recent row is accepted');
+    const def = CacheDefinitions.getVarbit(varbit);
+    assert.equal((player.varps.get(def.baseVar) >>> def.startBit) & 31, 31);
+    assert.equal(choose({ player, buttonId, slot: 33 }), false, 'past the five-bit value range');
+  }
+  const saved = JSON.parse(JSON.stringify(player.getAttribute('settings:xpdrops-setup')));
+  const next = varpPlayer({ native: true });
+  next.setAttribute('settings:xpdrops-setup', saved);
+  logins.forEach((login) => login({ player: next }));
+  assert.equal(next.varps.get(XPDROPS_VARP), player.varps.get(XPDROPS_VARP),
+    'the signed packed varp, including the progress field high bit, survives');
+  assert.equal(next.varps.get(XPDROPS_VARP) & 3, 2, 'position stays unchanged');
+  assert.equal((next.varps.get(XPDROPS_VARP) >>> 22) & 31, 31, 'counter follows most recent skill');
+  assert.equal((next.varps.get(XPDROPS_VARP) >>> 27) & 31, 31, 'progress follows most recent skill');
 });
 
 test('XP drops setup: the browser transmits the whole varp, which is kept and echoed', () => {
@@ -697,7 +753,7 @@ test('the mute buttons save the volume and restore it, as live does', () => {
     getAudioSettings: () => audio,
     setAudioSetting: (varp, value) => { audio[varp] = value; return true; },
     applyAudioSettingFromClient: (varp, value) => { audio[varp] = value; return true; },
-    getPacketSender: () => ({ sendConfig: (varp, value) => sent.push([varp, value]) }),
+    getPacketSender: () => ({ getVarp: () => 0, sendConfig: (varp, value) => sent.push([varp, value]) }),
   };
   const click = (component) => {
     const buttonId = (116 << 16) | component;
@@ -717,6 +773,77 @@ test('the mute buttons save the volume and restore it, as live does', () => {
   // Master saves into 3797.
   click(96);
   assert.deepEqual(sent.splice(0), [[3797, 100], [3796, 0]]);
+});
+
+test('the saved-levels varp keeps its high bits: a live negative 3109 survives the client, a mute and a save', () => {
+  const {Player} = require('../dist/game/entity/impl/player/Player');
+  const {PlayerSave} = require('../dist/game/entity/impl/player/persistence/PlayerSave');
+  const { buttons } = registered();
+  // Recorded 3109 values with bits 30 and 31 set (rsprox_transcripts/238/01201.txt, 235/03313.txt).
+  const LIVE = -2146989505;
+  const player = new Player(null);
+  const sent = [];
+  // The server sent the same high bits (bit 31 is the Make-X row, set at login).
+  player.getPacketSender = () => ({ getVarp: (varp) => (varp === 3109 ? LIVE : 0), sendConfig: (varp, value) => sent.push([varp, value]) });
+  assert.equal(player.applyAudioSettingFromClient(3109, LIVE), true);
+  assert.equal(player.getAudioSettings()[3109], LIVE, 'the client value is kept, not clamped to 0');
+  player.applyAudioSettingFromClient(3109, -2147483643);
+  assert.equal(player.getAudioSettings()[3109], -2147483643);
+  player.applyAudioSettingFromClient(3109, LIVE);
+  // Muting music (116:110) at volume 50 rewrites only bits 0-7.
+  player.applyAudioSettingFromClient(168, 50);
+  const mute = (116 << 16) | 110;
+  assert.equal(buttons.get(mute)({ player, buttonId: mute }), true);
+  const muted = (LIVE & ~0xff) | 50;
+  assert.ok(muted < 0);
+  assert.deepEqual(sent.splice(0), [[3109, muted], [168, 0]]);
+  assert.equal(player.getAudioSettings()[3109], muted);
+  const loaded = new Player(null);
+  PlayerSave.fromPlayer(player).applyToPlayer(loaded);
+  assert.equal(loaded.getAudioSettings()[3109], muted, 'the save keeps the high bits');
+  // Unmuting restores the saved level.
+  loaded.getPacketSender = () => ({ sendConfig: (varp, value) => sent.push([varp, value]) });
+  loaded.applyAudioSettingFromClient(168, 0);
+  assert.equal(buttons.get(mute)({ player: loaded, buttonId: mute }), true);
+  assert.equal(loaded.getAudioSettings()[168], 50);
+});
+
+test('a mute keeps the All Settings rows on its varp: "Make-X for darts and bolts" is 3109 bit 31 (issue 6797)', () => {
+  const { buttons, logins } = registered();
+  const MAKE_X = CacheDefinitions.getVarbitId('option_fletch_dart_or_bolt_makex');
+  assert.deepEqual([CacheDefinitions.getVarbit(MAKE_X).baseVar, CacheDefinitions.getVarbit(MAKE_X).startBit], [3109, 31]);
+  const player = varpPlayer();
+  const audio = { 168: 40, 169: 65, 872: 100, 3796: 100, 3109: 0, 3797: 0 };
+  Object.assign(player, {
+    getAudioSettings: () => audio,
+    setAudioSetting: (varp, value) => { audio[varp] = value | 0; return true; },
+    applyAudioSettingFromClient: (varp, value) => { audio[varp] = value | 0; return true; },
+  });
+  const makeX = () => player.getPacketSender().getVarbit(MAKE_X);
+  player.getPacketSender().getVarbit = (id) => {
+    const { baseVar, startBit } = CacheDefinitions.getVarbit(id);
+    return (player.getPacketSender().getVarp(baseVar) >>> startBit) & 1;
+  };
+  // Login: the audio copy goes out first (Player.onLogin), then the row's default (on).
+  player.getPacketSender().sendConfig(3109, audio[3109]);
+  for (const login of logins) { try { login({ player }); } catch {} }
+  assert.equal(makeX(), 1, 'Make-X is on by default');
+  const mute = (component) => {
+    const buttonId = (116 << 16) | component;
+    assert.equal(buttons.get(buttonId)({ player, buttonId }), true);
+  };
+  mute(110); // music
+  assert.equal(makeX(), 1, 'muting music keeps Make-X on');
+  assert.equal(player.getPacketSender().getVarp(3109) & 0xff, 40, 'and saves the music level');
+  mute(124); // sound effects
+  assert.equal(makeX(), 1);
+  assert.equal((player.getPacketSender().getVarp(3109) >>> 8) & 0x7f, 65);
+  // Turned off in All Settings, a mute leaves it off.
+  player.getPacketSender().sendVarbit(MAKE_X, 0);
+  mute(110); // unmute music
+  mute(138); // mute area sounds
+  assert.equal(makeX(), 0, 'muting keeps Make-X off');
+  assert.equal((player.getPacketSender().getVarp(3109) >>> 15) & 0x7f, 100);
 });
 
 test('the volume sliders get the transmit-trigger event at login, so the client sends their triggers', async () => {
@@ -739,7 +866,7 @@ test('"Shift click to drop items" (setting 51) starts on and is a plain toggle',
   const ids = [];
   for (const [, categoryId] of [...CacheDefinitions.getEnumValues(422)].sort(([a], [b]) => a - b)) {
     const category = CacheDefinitions.getStructParams(Number(categoryId));
-    for (const [, structId] of [...CacheDefinitions.getEnumValues(Number(category.get(745)))].sort(([a], [b]) => a - b))
+    for (const [, structId] of Settings.settingsEnumEntries(Number(category.get(745))))
       ids.push(CacheDefinitions.getStructParams(Number(structId)).get(1077));
   }
   const row = ids.indexOf(51);

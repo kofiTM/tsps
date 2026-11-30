@@ -14,6 +14,8 @@ const { Location } = require("../dist/game/model/Location");
 const { Skill } = require("../dist/game/model/Skill");
 const { Sounds } = require("../dist/game/Sounds");
 const { PluginManager } = require("../dist/plugins/PluginManager");
+const { Player } = require("../dist/game/entity/impl/player/Player");
+const { Item } = require("../dist/game/model/Item");
 const { ItemIdentifiers: Ids } = require("../dist/util/ItemIdentifiers");
 const Sos = require("../plugins/areas/strongholdofsecurity/StrongholdOfSecurity.plugin");
 const Data = require("../plugins/areas/strongholdofsecurity/Data.StrongholdOfSecurity");
@@ -21,6 +23,8 @@ const Doors = require("../plugins/areas/strongholdofsecurity/Doors.StrongholdOfS
 const Rewards = require("../plugins/areas/strongholdofsecurity/Rewards.StrongholdOfSecurity");
 const Travel = require("../plugins/areas/strongholdofsecurity/Travel.StrongholdOfSecurity");
 const Sceptre = require("../plugins/areas/strongholdofsecurity/Sceptre.StrongholdOfSecurity");
+// The ladder warning is the WarningScreens plugin's (cws_warning_4).
+const WarningScreens = require("../plugins/world/warningscreens/Screens.WarningScreens");
 
 const tasks = [];
 const prompts = [];
@@ -35,6 +39,7 @@ const registerSos = () => Sos.register(new Proxy({
   sendMultiChatboxPrompt: (player, title, ...pairs) => prompts.push({ title, pairs }),
   emitCustomEvent: (name, event) => {
     if (name === "diary:is-complete") event.complete = event.diary === "varrock" && diaryDone.has(event.tier);
+    else if (name === "warning-screen:show") WarningScreens.show(event);
     else events.push({ name, ...event });
   },
 }, { get: (target, key) => target[key] ?? (() => {}) }));
@@ -59,6 +64,7 @@ function createPlayer({ x = 2040, y = 5244, combat = 3, free = 28 } = {}) {
     sendVarbit: (id, value) => { log.push(`varbit ${id}=${value}`); return sender; },
     sendInterface: (id) => { log.push(`open ${id}`); return sender; },
     sendInterfaceScript: () => sender,
+    sendInterfaceDisplayState: () => sender,
     sendInterfaceRemoval: () => { log.push("close"); return sender; },
     sendJingle: (id) => { log.push(`jingle ${id}`); return sender; },
     sendCreationMenu: (menu) => { log.push(`menu ${menu.getTitle?.() ?? menu.title}`); player.menu = menu; return sender; },
@@ -130,7 +136,8 @@ test("as captured: a door speaks with its floor's door NPC as the head, door_cha
   const calls = [];
   const sender = new Proxy({}, { get: (_t, method) => (...args) => { calls.push([method, ...args]); return sender; } });
   new DoorChatDialogue(0, 2495, "Rickety Door", "Correct!").send({ getPacketSender: () => sender });
-  assert.deepEqual(calls.slice(0, 4), [
+  assert.deepEqual(calls.slice(0, 5), [
+    ["sendTypedMessage", 114, "Rickety Door|Correct!"],
     ["sendChatboxInterface", 231],
     ["sendNpcHeadOnInterface", 2495, (231 << 16) | 2],
     ["sendInterfaceAnimation", (231 << 16) | 2, 4281],
@@ -231,6 +238,24 @@ test("as captured: the Cradle of Life speaks, shows the boots, offers all three;
   assert.deepEqual(player.inventory, [[28672, 1], [9005, 1]]);
 });
 
+test("as captured: the boots menu's amount is the free inventory space, starting at 1", () => {
+  const player = new Player(null);
+  player.getSession = () => ({ sendClientPacket: () => true, write: () => true });
+  for (let slot = 0; slot < 17; slot++) player.getInventory().setItem(slot, new Item(Ids.BRONZE_DAGGER, 1));
+  const scripts = [];
+  const sender = player.getPacketSender();
+  const sendInterfaceScript = sender.sendInterfaceScript.bind(sender);
+  sender.sendInterfaceScript = (id, args) => { scripts.push([id, args]); return sendInterfaceScript(id, args); };
+  Rewards.searchCradle(player, Data.FLOORS[3]);
+  for (let i = 0; i < 4; i++) player.getDialogueManager().advance();
+  const menu = scripts.find(([id]) => id === 2046)?.[1];
+  assert.ok(menu, "the boots menu opened");
+  // rsprox_transcripts/234/03275.txt: 17 items held, values [23, ..., 11, boots..., 1].
+  assert.equal(menu[0], 23);
+  assert.equal(menu[2], 11, "maxAmount: 11 free slots");
+  assert.equal(menu.at(-1), 1, "lastAmount");
+});
+
 test("as captured: the ladder down warns, then climbs; floor 2 completes the Varrock diary task", () => {
   const player = createPlayer();
   tasks.length = 0;
@@ -238,14 +263,15 @@ test("as captured: the ladder down warns, then climbs; floor 2 completes the Var
   Travel.climbDown({ player, object: { getId: () => 20785 } });
   assert.deepEqual(player.log, ["varbit 3854=1", "open 579"]);
   player.log.length = 0;
-  Travel.warningClick({ player, buttonId: (579 << 16) | 17 });
+  WarningScreens.click({ player, buttonId: (579 << 16) | 17 });
   assert.deepEqual(player.log, ["close", "anim 828"]);
   player.log.length = 0;
   runTicks();
   assert.deepEqual(player.log, ["You climb down the ladder to the next level.", "move 2042,5245,0"]);
   assert.deepEqual(events.map((e) => [e.name, e.diary, e.task]), [["diary:task", "varrock", "enter-the-second-level-of-the-stronghold-of-secu"]]);
-  // "Don't ask me this again".
-  Travel.warningClick({ player, buttonId: (579 << 16) | 20 });
+  // "Don't ask me this again", offered once it has been shown six times.
+  player.setAttribute("warning-screens:warning-4", 6);
+  WarningScreens.click({ player, buttonId: (579 << 16) | 20 });
   player.log.length = 0;
   Travel.climbDown({ player, object: { getId: () => 19004 } });
   assert.deepEqual(player.log, ["anim 828"]);
@@ -378,6 +404,17 @@ test("Wiki: only an imbued sceptre takes pieces and fragments, up to its maximum
   assert.equal(player.inv.getAmount(Ids.BONE_FRAGMENTS), 22);
   assert.equal(player.inv.contains(Ids.RUNED_SCEPTRE), false);
   assert.equal(Sceptre.chisel(use(player, Ids.CHISEL, Ids.SKULL_SCEPTRE_I_)), false, "the imbued sceptre is not chiselled");
+});
+
+// Wiki (Skull sceptre): Solztun imbues it with the boots "(equipped or in your inventory)".
+test("Solztun offers the imbue with the boots worn, not only carried", () => {
+  const player = sceptrePlayer([[Ids.SKULL_SCEPTRE]]);
+  player.worn.slots.push({ id: Ids.FIGHTING_BOOTS, amount: 1 });
+  const definition = { getName: () => "Solztun" };
+  const ask = (stepId) => Sceptre.solztunCondition({ player, definition, stepId });
+  assert.equal(ask("KfXhQ0"), true, "the imbue option shows with worn boots");
+  assert.equal(ask("VxmOO-"), true);
+  assert.equal(ask("DM2B8U"), true);
 });
 
 test("transcript: Solztun's imbue needs the sceptre and boots, and imbues every sceptre the player has", () => {

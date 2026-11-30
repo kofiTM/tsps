@@ -1,3 +1,6 @@
+import { SampledAnimationRegistry } from "../../../custom/animations/SampledAnimationRegistry";
+import { CustomAnimationRegistry } from "../../../custom/animations/CustomAnimationRegistry";
+import { resetProtocolCompatibility, startWelcomeTimer, receiveProtocolGreeting, isProtocolRejected } from "../protocolCompatibility";
 import { replaceCustomDefinitions } from "../../../custom/definitions/CustomDefinitionStore";
 import { PlayerSyncContext } from "../../../game/sync/PlayerSyncContext";
 import { PlayerUpdateDecoder } from "../../../game/sync/PlayerUpdateDecoder";
@@ -50,6 +53,8 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
     try {
         CustomItemRegistry.clear();
         CustomModelRegistry.clear();
+        CustomAnimationRegistry.clear();
+        SampledAnimationRegistry.clear();
         replaceDefinitionArchives([]);
         replaceCustomDefinitions([]);
         clearWorldOverlays();
@@ -60,7 +65,7 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
         client?.locTypeLoader?.clearCache();
         client?.renderer?.invalidateDefinitionCaches();
         void client?.workerPool?.runAll((worker: any) => worker.setCustomContent({
-            gamemodeId: "connection-reset", datasets: [{ key: "customItems", rows: [] }, { key: "customModels", rows: [] }, { key: "definitionArchives", rows: [] }, { key: "customDefinitions", rows: [] }],
+            gamemodeId: "connection-reset", datasets: [{ key: "customItems", rows: [] }, { key: "customModels", rows: [] }, {key:"customSampledAnimations",rows:[]}, {key:"customAnimations",rows:[{kind:"reset"}]}, { key: "definitionArchives", rows: [] }, { key: "customDefinitions", rows: [] }],
         })).catch((error: unknown) => console.error("Archived worker reset failed", error));
         state.playerSyncContext = new PlayerSyncContext();
         state.playerUpdateDecoder = new PlayerUpdateDecoder();
@@ -69,6 +74,7 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
             : new WebSocket(url);
         const ws = state.socket;
         state.lastWelcome = undefined;
+        resetProtocolCompatibility();
         state.loginExtension?.resetConnection();
         state.loginOnWelcome = null;
         try {
@@ -93,6 +99,7 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
                 const g: any = (typeof window !== "undefined" ? window : globalThis) as any;
                 g[WS_SUPPRESS_RECONNECT_KEY] = false;
             } catch {}
+            startWelcomeTimer(ws);
             // Wire up the packet writer for binary protocol
             setPacketSocket(ws);
             send({
@@ -154,6 +161,11 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
                     const { decodeBatchedServerPackets } = require("../../packet/ServerBinaryDecoder");
                     const { messages: decoded, stalled } = decodeBatchedServerPackets(raw);
                     if (stalled) {
+                        // A later invalid packet must not hide a known incompatible prefix.
+                        for (const msg of decoded) {
+                            if (!receiveProtocolGreeting(msg)) return;
+                            if (msg.type === "welcome") break;
+                        }
                         // Stream desynced (client/server packet tables out of lockstep,
                         // or a corrupted frame). Keeping the socket open leaves every
                         // later batch corrupt, so force a reconnect: the close handler
@@ -180,6 +192,7 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
 
                 // Process all messages (may be multiple from batching)
                 for (const msg of messages) {
+                    if (isProtocolRejected()) return;
                     processServerMessage(msg);
                 }
             } catch (e) {
@@ -198,10 +211,16 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
             console.warn("[ws] error", e);
         });
 
-        // Close gracefully before page reload/navigation
+        // Close gracefully once the page is really going away. This must not run in
+        // `beforeunload`: that fires before the browser's Stay/Leave prompt, and choosing Stay
+        // cancels the navigation without reloading the page, so tearing the socket down there
+        // would strand a live session with reconnect suppressed. `pagehide` only fires for a
+        // navigation that was committed (or a close), after any prompt has been answered.
         try {
             if (typeof window !== "undefined") {
-                const onBeforeUnload = () => {
+                const onPageHide = (event: PageTransitionEvent) => {
+                    // The back/forward cache keeps this very document alive: its session survives.
+                    if (event?.persisted) return;
                     try {
                         const g: any = window as any;
                         g[WS_SUPPRESS_RECONNECT_KEY] = true;
@@ -210,9 +229,9 @@ export function initServerConnection(url: string = DEFAULT_URL): void {
                 };
                 // Attach once per page lifetime using a global guard
                 const g: any = window as any;
-                if (!g.__OSRS_CLIENT_WS_UNLOAD_BOUND__) {
-                    window.addEventListener("beforeunload", onBeforeUnload);
-                    g.__OSRS_CLIENT_WS_UNLOAD_BOUND__ = true;
+                if (!g.__OSRS_CLIENT_WS_PAGEHIDE_BOUND__) {
+                    window.addEventListener("pagehide", onPageHide);
+                    g.__OSRS_CLIENT_WS_PAGEHIDE_BOUND__ = true;
                 }
             }
         } catch {}

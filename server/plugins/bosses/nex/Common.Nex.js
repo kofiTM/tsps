@@ -9,7 +9,6 @@ const GodWars = require("../godwars/Common.GodWars");
 
 /** The Frozen Door unsealed for good with the frozen key. */
 const UNLOCKED_ATTRIBUTE = "nex:frozen-door-unlocked";
-const ALTAR_ATTRIBUTE = "nex:altar-used-at";
 const KILLS_ATTRIBUTE = "nex:kills";
 /** The fastest kill, in ticks. */
 const BEST_ATTRIBUTE = "nex:best-ticks";
@@ -192,6 +191,19 @@ function healNpc(npc, amount, max) {
   return healed;
 }
 
+/**
+ * A player healed (a blood reaver's hit, Wiki: half the damage), shown with the same heal hitsplat as
+ * her heals (kofi): only what it really healed, nothing at full hitpoints.
+ */
+function healPlayer(player, amount) {
+  if (!player || amount <= 0) return 0;
+  const before = player.getHitpoints();
+  player.heal(Math.floor(amount));
+  const healed = player.getHitpoints() - before;
+  if (healed > 0) player.showHitsplat(healed, HEAL_SPLAT);
+  return healed;
+}
+
 /** Her shout: overhead, and in each player's chatbox as "Nex: ..." (captured as npc_say). */
 function say(npc, players, text) {
   if (!npc) return;
@@ -238,18 +250,15 @@ function setEssence(player, value) {
   GodWars.setEssence(player, ancient(), value);
 }
 
-/** Wiki ("God Wars Dungeon/God items"): what counts as Zarosian, by the cache's item name. */
-function isZarosian(name) {
-  const lower = String(name ?? "").toLowerCase();
-  if (lower === "ancient hilt") return false;
-  return data.prison.itemKeywords.some((keyword) =>
-    keyword.endsWith(" ") ? lower.startsWith(keyword) : keyword.startsWith(" ") ? lower.endsWith(keyword) : lower === keyword);
+/** Wiki ("God Wars Dungeon/God items"): Zaros's protection items, the same table the God Wars Dungeon uses. */
+function isZarosian(name, id = -1) {
+  return GodWars.isGodItem(ancient(), id, String(name ?? ""));
 }
 
 function wearsZarosian(player) {
   const { ItemDefinition } = core;
   return player.getEquipment().getItems().some((item) =>
-    item && item.getId() > 0 && isZarosian(ItemDefinition.forId(item.getId())?.getName?.()));
+    item && item.getId() > 0 && isZarosian(ItemDefinition.forId(item.getId())?.getName?.(), item.getId()));
 }
 
 /** m:ss, as the kill message prints a fight's length. */
@@ -266,9 +275,9 @@ function isIronman(player) {
 
 module.exports = {
   init, later, toLocation, randomInt, pick, count, inBox, graphic, animation, sounds, areaSound, tileGraphic,
-  projectile, landsIn, styleMethod, protectedStyle, strike, damage, healNpc, say, statement, distanceToBody,
+  projectile, landsIn, styleMethod, protectedStyle, strike, damage, healNpc, healPlayer, say, statement, distanceToBody,
   fadeMove, getEssence, setEssence, isZarosian, wearsZarosian, formatTicks, isIronman,
-  UNLOCKED_ATTRIBUTE, ALTAR_ATTRIBUTE, KILLS_ATTRIBUTE, BEST_ATTRIBUTE, DEATHS_ATTRIBUTE, RECLAIM_ATTRIBUTE,
+  UNLOCKED_ATTRIBUTE, KILLS_ATTRIBUTE, BEST_ATTRIBUTE, DEATHS_ATTRIBUTE, RECLAIM_ATTRIBUTE,
   SKIP_WARNING_ATTRIBUTE, INSTANCE_ATTRIBUTE,
   get api() { return api; },
   get core() { return core; },

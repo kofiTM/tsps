@@ -1,0 +1,50 @@
+{
+  "name": "vorago-arena",
+  "about": [
+    "Vorago's phase 1 arena, the Borehole (RS3 map square 12208), as game map square 8772, for ::rago.",
+    "RS3 builds it on two planes. Everything you see is on plane 0: a flat ground of brown rock kinds with pools of water",
+    "(floor kinds 6, 9, 163 and the water overlay 111), nine flat rock slabs that are the arena floor (84870, 84872, 84874:",
+    "their texture carries the cracks), four 21 x 21 tile meshes that are the cave's rocky ground (84878, 84879, 84881, 84903)",
+    "and fifteen wall pieces up to 2,800 units high, four of them with waterfalls. Players walk on plane 0 too: its 24 x 24",
+    "arena tiles (20 to 43) are open inside a ring of blocked ones. Plane 1 is not a floor: its tiles carry two invisible",
+    "floor kinds (160 over the arena, 194 round it) with tile setting 8 (drawn with the plane below), which only colour the",
+    "minimap, and their heights are all over the place (400 to 600). Reading plane 1 as the walking plane was a mistake",
+    "the first dry run showed (its report said the walking height was 600).",
+    "The slabs and the ground are painted flat from above; the cave's ground meshes and walls are scenery.",
+    "tint is the cave's light, measured from the owner's recording of the real fight: the floor shows (85, 40, 0) and its own",
+    "colour is (110, 64, 23). The light is dim and very orange. Water keeps more of its blue: the falls show a dark teal",
+    "(37, 51, 39) in the recording, so the water materials have their own tint."
+  ],
+  "rs3Region": 12208,
+  "region": 8772,
+  "walkPlane": 0,
+  "firstLoc": 64300,
+  "models": "vorago-arena",
+  "bundle": "vorago-arena",
+  "tint": [0.77, 0.62, 0.12],
+  "floor": { "planes": [0], "px": 16, "block": 8, "box": [10, 8, 58, 54], "max": 24, "only": [84870, 84872, 84874],
+    "colours": 6, "mergeWithin": 16, "lineColours": 3, "baseCell": 8, "smooth": 2, "ambient": 52,
+    "cracks": { "below": 0.78, "radius": 20, "box": [19, 19, 45, 45] },
+    "tintFor": { "2157": [0.45, 0.5, 0.33], "1846": [0.6, 0.36, 0.05] },
+    "why": [
+      "only: the nine slabs. The cave's rock is scenery, so the paint is the slabs, the flat ground and the pools.",
+      "cracks: the slabs' texture carries thin dark cracks (42, 15, 0 in the recording, on a floor of 85, 40, 0). They are kept as lines;",
+      "the plain floor is one coarse colour per half tile, as RS3's looks from where a player stands.",
+      "tintFor 2157: the pools' water. In the orange light it shows a dark grey-green, not blue.",
+      "tintFor 1846: the pale sand kind (6) round the arena. With the cave's light alone it came out a bright gold that the recording",
+      "does not have anywhere; it is set a little lighter than the floor. Not measured: the recording never shows bare sand.",
+      "px 16 so the cracks are thin lines, as in RS3. mergeWithin 16: the slab texture's two near-browns came out as a lattice of",
+      "darker dashes across the floor; merged, the plain floor is one brown, as it looks in RS3 from where a player stands."
+    ] },
+  "walk": { "box": [20, 20, 43, 43] },
+  "scenery": { "planes": [0], "tris": 1800, "trisFor": { "84881": 2600, "84903": 2600, "84879": 2600, "84878": 2600 }, "ambient": 55, "contrast": 60,
+    "tone": { "gain": 0.85 }, "names": false,
+    "skip": [84870, 84872, 84874],
+    "toneFor": { "3555": { "tint": [1.2, 0.9, 0.42] }, "3558": { "tint": [1.2, 0.9, 0.42] }, "2037": { "tint": [1.2, 0.9, 0.42] }, "3554": { "tint": [1.2, 0.9, 0.42] }, "3556": { "tint": [1.2, 0.9, 0.42] }, "3557": { "tint": [1.2, 0.9, 0.42] } },
+    "why": [
+      "gain 0.85: in the recording the cave walls are darker than the floor (about 60, 27, 0 overall, 41, 17, 0 in shadow).",
+      "toneFor: the six waterfall materials. Their own colour is a dark blue; in the cave's light the falls show a dark teal (37, 51, 39).",
+      "A wall piece is cut down only as far as half-tile blocks, so the big ones keep about 2,600 triangles."
+    ] },
+  "skip": [83, 84, 59565, 63569, 4134, 84930, 84931, 72469, 66595, 84969, 78750, 84958, 84826, 84827]
+}

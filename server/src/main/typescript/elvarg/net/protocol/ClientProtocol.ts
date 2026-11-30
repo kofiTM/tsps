@@ -55,6 +55,7 @@ export const enum ServerPacket {
 
 export type PlayerAppearance = {
   gender: number;
+  hidden?: boolean;
   pronouns?: number;
   colors: number[];
   kits: number[];
@@ -103,6 +104,8 @@ export type PlayerView = Tile & ActorUpdateView & {
   index: number;
   appearance: Buffer;
   movementType?: 1 | 2;
+  /** One-update traversal override; independent of movement geometry and cached speed. */
+  temporaryMovementType?: 1 | 2;
   resetPath?: boolean;
   appearanceDirty?: boolean;
   faceDirection?: number;
@@ -194,25 +197,48 @@ export type PlayerSyncState = {
   updateBlocks: Buffer[];
 };
 
+/** NpcView.typeCustomisation: what one NPC shows in place of its type's own values. */
+export type NpcTypeCustomisationView = {
+  models?: number[];
+  recolours?: { from: number; to: number }[];
+  name?: string;
+  combatLevel?: number;
+};
+
 export type NpcView = Tile & ActorUpdateView & {
   index: number;
   typeId: number;
+  /**
+   * The type it was spawned as, which a transformation leaves alone: another value at the same
+   * index is a different NPC (a reused index), removed and added again.
+   */
+  spawnTypeId?: number;
   /** The overhead prayer icon (an index in headicons_prayer: 0 melee, 1 ranged, 2 magic), -1 none. */
   headIcon?: number;
   /** A glide from the tile it left to where it stands (OSRS npc exact_move), relative to its tile. */
   exactMove?: ForcedMovementView;
   /** A tile to turn to once (OSRS npc face coord). */
   faceTile?: { x: number; y: number };
+  /** A held facing (OSRS npc face angle): instant snaps to it, else it turns at its turn speed. */
+  faceAngle?: { angle: number; instant: boolean };
   /** Body-model slot overrides (OSRS npc model customisation); an empty list resets them. */
   modelCustomisation?: { slot: number; modelId: number }[];
   /** Stand / walk / turn sequence overrides (0 idle, 1 walk, 2 turn left, 3 turn right); an empty list resets them. */
   baseAnimations?: { slot: number; seqId: number }[];
+  /**
+   * One NPC's type, changed for every viewer (OSRS npc body customisation, name change and level
+   * change): its whole model list, its recolours (an empty list clears the type's), a name and a
+   * combat level. Each field is optional; an object with none resets them all.
+   */
+  typeCustomisation?: NpcTypeCustomisationView;
   /** A fade of its model (OSRS npc transparency): `from` (-1 its current look) to `to`, 0 opaque to 255 invisible. */
   transparency?: { startCycles: number; endCycles: number; from: number; to: number };
   /** OSRS tinting, as for players: an HSL tint over client cycles. */
   tint?: { startCycle: number; endCycle: number; hue: number; saturation: number; lightness: number; weight: number };
   /** Its walk step is sent as a crawl (half walking speed on the client). */
   crawl?: boolean;
+  /** false: a move this tick is re-added without the jump flag, so clients walk it (NPC.teleportInView). */
+  jump?: boolean;
   /** The boat/static ship this NPC stands on (its deck) rather than the main world. */
   worldView?: number;
   rotation: number;
@@ -224,6 +250,7 @@ export type NpcSyncState = {
   indices: number[];
   lastTiles: Map<number, Tile>;
   typeIds: Map<number, number>;
+  spawnTypeIds: Map<number, number>;
   headIcons: Map<number, number>;
   interactionIndices: Map<number, number>;
   worldViews: Map<number, number>;
@@ -307,7 +334,7 @@ export type ClientMessage =
   | { type: "move"; worldX: number; worldY: number; modifierFlags: number; run?: boolean }
   /** On the interaction clicks below, modifierFlags is the packet's Ctrl byte (1 while Ctrl is held), left out when 0. */
   | { type: "npc_option"; index: number; clickType: number; modifierFlags?: number }
-  | { type: "object_option"; id: number; x: number; y: number; clickType?: number; action?: string; modifierFlags?: number }
+  | { type: "object_option"; id: number; x: number; y: number; clickType?: number; action?: string; subOpId?: number; modifierFlags?: number }
   | { type: "world_entity_option"; index: number; clickType: number }
   | { type: "chat"; text: string; messageType: "public" | "game" | "friends_chat"; autoChat?: boolean; style?: ChatStyle }
   | { type: "clan_chat"; clanType: number; text: string }
@@ -367,6 +394,14 @@ export type ClientMessage =
 /** An interaction click's message, with its Ctrl byte when it is set. */
 function withCtrl<T extends ClientMessage>(message: T, modifierFlags: number): T {
   return modifierFlags ? { ...message, modifierFlags } : message;
+}
+
+/**
+ * An item id the client writes as two unsigned bytes, with 65535 (its -1) for "no item": ids 32768-65534 are real
+ * items, so the field must not be read as signed.
+ */
+function unsignedItemId(raw: number): number {
+  return raw === 0xffff ? -1 : raw;
 }
 
 class Reader {
@@ -522,7 +557,7 @@ export function decodeClientPacket(frame: Buffer): ClientMessage {
         type: "widget_target",
         targetWidgetId: reader.intIME(), targetSlot: reader.shortAddLE(),
         sourceWidgetId: reader.intLE(), sourceSlot: reader.shortLE(),
-        sourceItemId: reader.signedShort(), targetItemId: reader.shortAddLE(),
+        sourceItemId: unsignedItemId(reader.short()), targetItemId: reader.shortAddLE(),
       };
     case NativeClientPacket.IF_TRIGGEROPLOCAL: {
       const blockLength = reader.short();
@@ -536,7 +571,7 @@ export function decodeClientPacket(frame: Buffer): ClientMessage {
       return {
         type: "local_trigger", opcodeParam,
         childIndex: childRaw > 0x7fff ? childRaw - 0x10000 : childRaw,
-        widgetId, itemId: itemRaw > 0x7fff ? itemRaw - 0x10000 : itemRaw,
+        widgetId, itemId: unsignedItemId(itemRaw),
         argsData: reader.bytes(blockLength - 12),
       };
     }
@@ -835,7 +870,8 @@ export function decodeClientPacket(frame: Buffer): ClientMessage {
       reader.byte();
       const action = reader.string() || undefined;
       const clickType = reader.byte() || undefined;
-      return { type: "object_option", id, x, y, clickType, action };
+      const subOpId = reader.byte() || undefined;
+      return { type: "object_option", id, x, y, clickType, action, subOpId };
     }
     case ClientPacket.CHAT: {
       // Kind 3 is public chat the client's autochat timer repeats (chat_sendpublic type 1).
@@ -950,7 +986,7 @@ export function decodeClientPacket(frame: Buffer): ClientMessage {
       reader.short();
       reader.short();
       reader.byte();
-      const slot = reader.signedShort(), itemId = reader.signedShort();
+      const slot = reader.signedShort(), itemId = unsignedItemId(reader.short());
       return { type: "widget_action", widgetId, groupId, childId, opId, buttonNum, option, target, slot: slot >= 0 ? slot : undefined, itemId: itemId >= 0 ? itemId : undefined };
     }
     case HighClientPacket.IF_BUTTOND:
@@ -964,7 +1000,7 @@ export function decodeClientPacket(frame: Buffer): ClientMessage {
     case HighClientPacket.TRADE_ACTION: {
       const action = (["offer", "remove", "accept", "decline", "confirm_accept", "confirm_decline"] as const)[reader.byte()];
       if (!action) return { type: "raw", opcode, payload: frame.subarray(frame.length) };
-      const slot = reader.short(), quantity = reader.int(), itemId = reader.signedShort();
+      const slot = reader.short(), quantity = reader.int(), itemId = unsignedItemId(reader.short());
       return { type: "trade_action", action, slot, quantity, itemId: itemId >= 0 ? itemId : undefined };
     }
     case HighClientPacket.ITEM_SPAWNER_SEARCH:
@@ -1101,24 +1137,44 @@ export const ChatType = {
   FRIENDS_CHAT_NOTIFICATION: 11,
   /** Filtered out with "Filter: on" (the Game tab's filter). */
   SPAM: 105,
+  /** A trade/duel status line ("Sending trade offer...", "Accepted trade."; rsprox `type=trade`, RuneLite TRADE). */
+  TRADE: 102,
   /** An NPC's overhead line, shown as "Name: text"; the NPC's name goes in `from`. */
   NPC_SAY: 116,
+  /** Spoken dialogue history, with "Name|text" in the message (rsprox `type=dialogue`). */
+  DIALOGUE: 114,
   /** A message box's text, logged in the chatbox as live does when one opens (rsprox `type=mesbox`). */
   MESBOX: 115,
   /** The login greeting, "Welcome to Old School RuneScape." (rsprox `type=108`). */
   WELCOME: 108,
+  /** An NPC's examine (rsprox `type=npc_examine`; RuneLite NPC_EXAMINE). */
+  NPC_EXAMINE: 28,
+  /** An object's examine (rsprox `type=loc_examine`; RuneLite OBJECT_EXAMINE). */
+  LOC_EXAMINE: 29,
 } as const;
 
 /**
  * Live's highlight tags (`@mes_hl_gre@...</col>`): the official client colours them by the
  * chatbox's transparency (varbit chatbox_transparency 4608), this client does not, so content
  * resolves them before sending. gre and red are from captures (GotR); ora (Hardcore Worlds' death
- * broadcasts) is UNVERIFIED: the classic orange, for both backgrounds.
+ * broadcasts) is UNVERIFIED: the classic orange, for both backgrounds. pur is Death Charge's
+ * (rsprox_transcripts/237/04102.txt: a53fff with chatbox_transparency 1, 6800bf after it went to 0).
  */
 export const CHAT_HIGHLIGHTS: Record<string, { opaque: string; transparent: string }> = {
   gre: { opaque: "06600c", transparent: "229628" },
   red: { opaque: "ef1020", transparent: "ef1020" },
   ora: { opaque: "ff9040", transparent: "ff9040" },
+  pur: { opaque: "6800bf", transparent: "a53fff" },
+  // Thralls' lines: ef0083 opaque (227/1000586.txt), ff289d with chatbox_transparency 1 (232/03153.txt, 227/01756.txt).
+  pnk: { opaque: "ef0083", transparent: "ff289d" },
+  // The quest links of the start and completion messages ("You've started a new quest: <col=..>Name</col>"): 0ab0ff on a
+  // transparent chatbox, 081190 on an opaque one. The transcripts print the packet: rsprox_transcripts/227/01718.txt:192
+  // `[varbit] id=chatbox_transparency (4608), old=0, new=1` at login, and that recording's Cook's Assistant links are 0ab0ff
+  // (:148452, :148980); likewise 227/01723.txt:224 with :227782 (Demon Slayer start), 227/01843.txt:954 with :184949
+  // (completion). 226/01694.txt, 226/01698.txt and 226/01703.txt never set 4608 and carry 081190. Over the 84 transcripts
+  // holding a quest link: 133 links 081190 with 4608 unset, 85 links 0ab0ff with 4608 = 1, and 4 links 0ab0ff in a file
+  // with no 4608 packet (235/03333.txt, no login varbit, so its state is unknown).
+  blu: { opaque: "081190", transparent: "0ab0ff" },
 };
 
 /** `text` with each known `@mes_hl_<colour>@` tag as a `<col=...>` for that chatbox background. */
@@ -2079,14 +2135,17 @@ function encodeShopSlotPayload(slot: ShopSlotView): Buffer {
   return payload;
 }
 
-export function encodeShopOpen(id: string, name: string, currencyItemId: number, general: boolean, buyMode: number, sellMode: number, stock: ShopSlotView[]): Buffer {
+/** `inventoryId` trails the stock (2 bytes): the inventory the cache's shop scripts read the stock from (516 by default). */
+export function encodeShopOpen(id: string, name: string, currencyItemId: number, general: boolean, buyMode: number, sellMode: number, stock: ShopSlotView[], inventoryId = 516): Buffer {
   const header = Buffer.alloc(7);
   header.writeUInt16BE(currencyItemId & 0xffff);
   header[2] = general ? 1 : 0;
   header[3] = buyMode;
   header[4] = sellMode;
   header.writeUInt16BE(stock.length, 5);
-  return encodeServerPacket(ServerPacketId.SHOP_OPEN, Buffer.concat([string(id), string(name), header, ...stock.map(encodeShopSlotPayload)]));
+  const inventory = Buffer.alloc(2);
+  inventory.writeUInt16BE(inventoryId & 0xffff);
+  return encodeServerPacket(ServerPacketId.SHOP_OPEN, Buffer.concat([string(id), string(name), header, ...stock.map(encodeShopSlotPayload), inventory]));
 }
 
 export function encodeShopClose(): Buffer {
@@ -2192,6 +2251,11 @@ export function encodeSystemUpdate(remainingCentis: number): Buffer {
   const payload = Buffer.alloc(4);
   payload.writeUInt32BE(Math.max(0, Math.floor(remainingCentis)) >>> 0);
   return encodeServerPacket(ServerPacketId.SYSTEM_UPDATE, payload);
+}
+
+/** OSRS url_open: the client opens [url] in the player's web browser. */
+export function encodeUrlOpen(url: string): Buffer {
+  return encodeServerPacket(ServerPacketId.URL_OPEN, string(url));
 }
 
 export function encodeDestination(x: number, y: number): Buffer {
@@ -2311,6 +2375,15 @@ export function encodeWidgetSetText(uid: number, text: string, serverOwned?: boo
   return encodeServerPacket(ServerPacketId.WIDGET_SET_TEXT, Buffer.concat([
     id, string(text), serverOwned === undefined ? Buffer.alloc(0) : Buffer.from([serverOwned ? 1 : 0]),
   ]));
+}
+
+/** Replace all native operation labels. Empty entries retain their operation index. */
+export function encodeWidgetSetActions(uid: number, actions: ReadonlyArray<string | null | undefined>): Buffer {
+  const labels = (actions ?? []).slice(0, 32).map(action => String(action ?? "").replace(/\0/g, "").slice(0, 1024));
+  const header = Buffer.alloc(5);
+  header.writeInt32BE(uid | 0);
+  header[4] = labels.length;
+  return encodeServerPacket(ServerPacketId.WIDGET_SET_ACTIONS, Buffer.concat([header, ...labels.map(string)]));
 }
 
 export function encodeWidgetSetHidden(uid: number, hidden: boolean): Buffer {
@@ -2478,16 +2551,37 @@ export function encodeWidgetRunScript(
   );
 }
 
-export function encodeRunClientScript(scriptId: number, args: (number | string)[] = []): Buffer {
+export function encodeRunClientScript(scriptId: number, args: ScriptArg[] = []): Buffer {
   const id = Buffer.alloc(2);
   id.writeUInt16BE(scriptId & 0xffff);
   return encodeServerPacket(ServerPacketId.RUN_CLIENT_SCRIPT, Buffer.concat([id, scriptArgs(args)]));
 }
 
-function scriptArgs(args: (number | string | bigint)[]): Buffer {
+/**
+ * A clientscript argument. An array is one of the cache's array arguments (stringarray,
+ * intarray): it goes as type 3 (ints) or 4 (strings), a u16 length and the values. An empty
+ * array goes as an int array.
+ */
+export type ScriptArg = number | string | bigint | number[] | string[];
+
+function scriptArgs(args: ScriptArg[]): Buffer {
   const parts: Buffer[] = [Buffer.from([args.length])];
   for (const arg of args) {
-    if (typeof arg === "bigint") {
+    if (Array.isArray(arg)) {
+      const strings = arg.length > 0 && typeof arg[0] === "string";
+      const head = Buffer.alloc(3);
+      head[0] = strings ? 4 : 3;
+      head.writeUInt16BE(arg.length, 1);
+      parts.push(head);
+      for (const value of arg as (number | string)[]) {
+        if (strings) parts.push(string(String(value)));
+        else {
+          const int = Buffer.alloc(4);
+          int.writeInt32BE(Number(value) | 0);
+          parts.push(int);
+        }
+      }
+    } else if (typeof arg === "bigint") {
       const value = Buffer.alloc(9);
       value[0] = 2;
       value.writeBigInt64BE(arg, 1);
@@ -2665,6 +2759,22 @@ export function resolveGameframeRoot(
 
 // Minimap orbs: desktop `orbs`, and the mobile toplevel's own `orbs_osm`, laid out for the
 // mobile orb art (live's Android client mounts it at toplevel_osm:orbs).
+export const POPOUT_GROUP_ID = 728;
+// popout:buttons (728:6), the desktop buttons: live enables op1 on its three right after the mount
+// (every rsprox capture, 227/02137.txt:3010). popout:osm_buttons (728:37) holds the mobile toplevel's,
+// each the even child before its icon (toplevel_osm_setup_popout_buttons), so op1 on 0-4.
+// plugins/interface/PopoutPanel.plugin.js answers the clicks.
+const POPOUT_BUTTONS_UID = (POPOUT_GROUP_ID << 16) | 6;
+const POPOUT_BUTTONS_LAST_SLOT = 2;
+const POPOUT_OSM_BUTTONS_UID = (POPOUT_GROUP_ID << 16) | 37;
+const POPOUT_OSM_BUTTONS_LAST_SLOT = 4;
+
+function encodePopoutButtonEvents(): Buffer[] {
+  return [
+    encodeWidgetSetFlagsRange(POPOUT_BUTTONS_UID, 0, POPOUT_BUTTONS_LAST_SLOT, FIRST_OPTION_FLAG),
+    encodeWidgetSetFlagsRange(POPOUT_OSM_BUTTONS_UID, 0, POPOUT_OSM_BUTTONS_LAST_SLOT, FIRST_OPTION_FLAG),
+  ];
+}
 export const ORBS_GROUP_ID = 160;
 export const MOBILE_ORBS_GROUP_ID = 897;
 
@@ -2699,6 +2809,10 @@ export function encodeGameframeBootstrap(playerName: string, root: number = 161,
     [88, 216], [89, 239],
     // The boss HP bar HUD (hpbar_hud), as OSRS opens it at login (164:2 resizable).
     [2, 303],
+    // The popout panel (popout -> toplevel_osrs_stretch:popout, 35): live opens it on every
+    // login (all rsprox captures). The mobile toplevel is the one that shows it, as 601:131
+    // (enum 1745); desktop uses the web sidebar, so the cache's popout reservation stays off.
+    ...(root === MOBILE_GAMEFRAME_ROOT ? [[35, POPOUT_GROUP_ID]] : []),
   ];
   const cameraScript = Buffer.concat([Buffer.alloc(2), scriptArgs([])]);
   cameraScript.writeUInt16BE(626, 0);
@@ -2711,7 +2825,9 @@ export function encodeGameframeBootstrap(playerName: string, root: number = 161,
     packet(ServerPacket.WIDGET_SET_ROOT, rootPayload, 0),
     // Mounts are addressed by the OSRS-stretch (161) child for every layout;
     // the client maps them onto the active root's components (pane redirects).
-    ...mounts.map(([child, group, postScript]) => encodeOpenSub(161, child, group, postScript)),
+    ...mounts.flatMap(([child, group, postScript]) => group === POPOUT_GROUP_ID
+      ? [encodeOpenSub(161, child, group, postScript), ...encodePopoutButtonEvents()]
+      : [encodeOpenSub(161, child, group, postScript)]),
     encodeOpenSub(SIDE_JOURNAL_GROUP_ID, SIDE_JOURNAL_TAB_CONTAINER_CHILD_ID, INTERFACE_CHARACTER_SUMMARY_ID),
     encodeOpenSub(SIDE_CHANNELS_GROUP_ID, SIDE_CHANNELS_CONTENT_CHILD_ID, CHAT_CHANNEL_GROUP_ID),
     ...encodeGameframeFlags(root),
@@ -2962,7 +3078,7 @@ export function createPlayerSyncState(
 
 export function createNpcSyncState(): NpcSyncState {
   return {
-    indices: [], lastTiles: new Map(), typeIds: new Map(), headIcons: new Map(),
+    indices: [], lastTiles: new Map(), typeIds: new Map(), spawnTypeIds: new Map(), headIcons: new Map(),
     interactionIndices: new Map(), worldViews: new Map(),
   };
 }
@@ -3020,7 +3136,7 @@ export function encodePlayerAppearance(
   text(name);
   byte(combatLevel);
   short(skillLevel);
-  byte(0); // visible
+  byte(appearance.hidden ? 1 : 0);
   short(0); // no colour/texture overrides
   text("");
   text("");
@@ -3062,6 +3178,7 @@ const PLAYER_MASK = {
 } as const;
 
 const NPC_MASK = {
+  TRANSFORMATION: 0x02,
   FACE_ENTITY: 0x08,
   ANIMATION: 0x10,
   HIT: 0x20,
@@ -3074,7 +3191,12 @@ const NPC_MASK = {
   TRANSPARENCY: 0x8000,
   SPOT_ANIM: 0x20000,
   TINT: 0x100,
+  TYPE_CUSTOMISATION: 0x40000,
+  FACE_ANGLE: 0x80000,
 } as const;
+
+/** TYPE_CUSTOMISATION's leading flags: which fields follow. None resets the customisation. */
+const NPC_TYPE_CUSTOMISATION = { MODELS: 0x1, RECOLOURS: 0x2, NAME: 0x4, COMBAT_LEVEL: 0x8 } as const;
 
 /** Overhead prayer icons (sprite group headicons_prayer); an NPC's head icon is an index in it. */
 const HEADICONS_PRAYER_ARCHIVE = 440;
@@ -3189,13 +3311,14 @@ function playerUpdateMask(
     (writeInteraction ? PLAYER_MASK.FACE_ENTITY : 0) |
     (view.forcedMovement ? PLAYER_MASK.FORCE_MOVEMENT : 0) |
     (writeMovementType ? PLAYER_MASK.MOVEMENT_TYPE : 0) |
-    (view.resetPath ? PLAYER_MASK.MOVEMENT_FLAG : 0) |
+    (view.resetPath || view.temporaryMovementType !== undefined ? PLAYER_MASK.MOVEMENT_FLAG : 0) |
     (view.tint ? PLAYER_MASK.TINT : 0) |
     (view.graphics?.length ? PLAYER_MASK.SPOT_ANIM : 0);
 }
 
-function npcUpdateMask(view: NpcView, writeInteraction: boolean, writeHeadIcon = false): number {
-  return (writeInteraction ? NPC_MASK.FACE_ENTITY : 0) |
+function npcUpdateMask(view: NpcView, writeInteraction: boolean, writeHeadIcon = false, writeTransform = false): number {
+  return (writeTransform ? NPC_MASK.TRANSFORMATION : 0) |
+    (writeInteraction ? NPC_MASK.FACE_ENTITY : 0) |
     (writeHeadIcon ? NPC_MASK.HEAD_ICONS : 0) |
     (view.animation ? NPC_MASK.ANIMATION : 0) |
     (view.hits || view.bars?.length ? NPC_MASK.HIT : 0) |
@@ -3206,7 +3329,30 @@ function npcUpdateMask(view: NpcView, writeInteraction: boolean, writeHeadIcon =
     (view.modelCustomisation ? NPC_MASK.MODEL_CUSTOMISATION : 0) |
     (view.baseAnimations ? NPC_MASK.BASE_ANIMATIONS : 0) |
     (view.transparency ? NPC_MASK.TRANSPARENCY : 0) |
-    (view.graphics?.length ? NPC_MASK.SPOT_ANIM : 0);
+    (view.graphics?.length ? NPC_MASK.SPOT_ANIM : 0) |
+    (view.typeCustomisation ? NPC_MASK.TYPE_CUSTOMISATION : 0) |
+    (view.faceAngle ? NPC_MASK.FACE_ANGLE : 0);
+}
+
+/** A flags byte, then the flagged fields: model ids, recolour pairs, a name, a combat level. */
+function writeTypeCustomisation(bytes: number[], view: NpcTypeCustomisationView): void {
+  const { MODELS, RECOLOURS, NAME, COMBAT_LEVEL } = NPC_TYPE_CUSTOMISATION;
+  const flags = (view.models ? MODELS : 0) | (view.recolours ? RECOLOURS : 0) |
+    (view.name !== undefined ? NAME : 0) | (view.combatLevel !== undefined ? COMBAT_LEVEL : 0);
+  bytes.push(flags);
+  if (view.models) {
+    bytes.push(view.models.length & 0xff);
+    for (const model of view.models) shortBE(bytes, model & 0xffff);
+  }
+  if (view.recolours) {
+    bytes.push(view.recolours.length & 0xff);
+    for (const { from, to } of view.recolours) {
+      shortBE(bytes, from & 0xffff);
+      shortBE(bytes, to & 0xffff);
+    }
+  }
+  if (view.name !== undefined) writeText(bytes, view.name);
+  if (view.combatLevel !== undefined) shortBE(bytes, view.combatLevel & 0xffff);
 }
 
 /** The forced-movement fields, as players' forced movement writes them. */
@@ -3248,7 +3394,8 @@ function writePlayerUpdateBlock(
     bytes.push(...view.appearance.subarray(0, length));
   }
   if (view.forcedMovement) writeForcedMovement(bytes, view.forcedMovement);
-  if (view.resetPath) byteS(bytes, 127);
+  if (view.resetPath || view.temporaryMovementType !== undefined)
+    byteS(bytes, view.resetPath ? 127 : view.temporaryMovementType!);
   if (view.graphics?.length) {
     byteA(bytes, view.graphics.length);
     for (const graphic of view.graphics) {
@@ -3268,9 +3415,14 @@ function writePlayerUpdateBlock(
   return Buffer.from(bytes);
 }
 
-function writeNpcUpdateBlock(view: NpcView, writeInteraction: boolean, writeHeadIcon = false): Buffer {
+function writeNpcUpdateBlock(
+  view: NpcView,
+  writeInteraction: boolean,
+  writeHeadIcon = false,
+  writeTransform = false
+): Buffer {
   const bytes: number[] = [];
-  const mask = npcUpdateMask(view, writeInteraction, writeHeadIcon);
+  const mask = npcUpdateMask(view, writeInteraction, writeHeadIcon, writeTransform);
   writeMask(bytes, mask);
   if (writeInteraction) {
     const target = (view.interactionIndex ?? -1) < 0 ? 0xffffff : view.interactionIndex! & 0xffffff;
@@ -3318,7 +3470,9 @@ function writeNpcUpdateBlock(view: NpcView, writeInteraction: boolean, writeHead
     bytes.push(view.modelCustomisation.length & 0xff);
     for (const entry of view.modelCustomisation) {
       bytes.push(entry.slot & 0xff);
+      // 32-bit model id as two little-endian shorts (low, high): custom models are >= 1,000,000.
       shortLE(bytes, entry.modelId & 0xffff);
+      shortLE(bytes, (entry.modelId >>> 16) & 0xffff);
     }
   }
   if (view.baseAnimations) {
@@ -3335,6 +3489,14 @@ function writeNpcUpdateBlock(view: NpcView, writeInteraction: boolean, writeHead
     shortBE(bytes, view.transparency.endCycles & 0xffff);
     shortBE(bytes, view.transparency.from < 0 ? 0xffff : view.transparency.from & 0xff);
     bytes.push(view.transparency.to & 0xff);
+  }
+  // Its new type, changed in place (OSRS rev 241 npc transformation, mask 0x2: the id as a
+  // big-endian short whose low byte is +128).
+  if (writeTransform) shortBEA(bytes, view.typeId & 0xffff);
+  if (view.typeCustomisation) writeTypeCustomisation(bytes, view.typeCustomisation);
+  if (view.faceAngle) {
+    shortBE(bytes, view.faceAngle.angle & 2047);
+    bytes.push(view.faceAngle.instant ? 1 : 0);
   }
   return Buffer.from(bytes);
 }
@@ -3599,6 +3761,8 @@ export function encodeNpcSync(
   deckLocal?: Tile,
   deckBase?: (worldView: number) => Tile | undefined,
   crossFloor = false,
+  /** The client reads the transformation block (LOGIN_FLAG_NPC_TRANSFORM); older ones get a re-add. */
+  transformInPlace = false,
 ): Buffer {
   const writer = new BitWriter();
   const desired = new Map<number, NpcView>();
@@ -3613,7 +3777,11 @@ export function encodeNpcSync(
   for (const index of state.indices.slice(0, 255)) {
     const view = desired.get(index);
     const last = state.lastTiles.get(index);
-    if (!view || !last || (crossFloor ? view.level !== last.level : view.level !== local.level) || state.typeIds.get(index) !== view.typeId
+    if (!view || !last || (crossFloor ? view.level !== last.level : view.level !== local.level)
+      || (state.spawnTypeIds.get(index) ?? -1) !== (view.spawnTypeId ?? -1)
+      // A new type is re-added for now: the in-place transformation (mask 0x2) left the Maiden invisible after her
+      // form change at 70% (kofi, 2026-11-03) - back on once that's found.
+      || (!transformInPlace && state.typeIds.get(index) !== view.typeId)
       || (state.worldViews.get(index) ?? -1) !== (view.worldView ?? -1)) {
       writer.writeBits(1, 1);
       writer.writeBits(2, 3);
@@ -3622,7 +3790,10 @@ export function encodeNpcSync(
     }
     const writeInteraction = state.interactionIndices.get(index) !== (view.interactionIndex ?? -1);
     const writeHeadIcon = (state.headIcons.get(index) ?? -1) !== (view.headIcon ?? -1);
-    const block = npcUpdateMask(view, writeInteraction, writeHeadIcon) !== 0;
+    // A new type (a transformation) is changed in place, keeping its tile, path and facing; a
+    // client without the block got a re-add above.
+    const writeTransform = state.typeIds.get(index) !== view.typeId;
+    const block = npcUpdateMask(view, writeInteraction, writeHeadIcon, writeTransform) !== 0;
     if (view.runDirection >= 0 && view.walkDirection >= 0) {
       writer.writeBits(1, 1);
       writer.writeBits(2, 2);
@@ -3659,7 +3830,7 @@ export function encodeNpcSync(
       readd.add(index);
     }
     if (block && nextIndices[nextIndices.length - 1] === index) {
-      updateBlocks.push(writeNpcUpdateBlock(view, writeInteraction, writeHeadIcon));
+      updateBlocks.push(writeNpcUpdateBlock(view, writeInteraction, writeHeadIcon, writeTransform));
     }
   }
 
@@ -3689,7 +3860,7 @@ export function encodeNpcSync(
     const worldView = view.worldView;
     writer.writeBits(1, worldView != null ? 1 : 0);
     if (worldView != null) writer.writeBits(32, worldView & 0xffff);
-    writer.writeBits(1, readd.has(view.index) ? 1 : 0);
+    writer.writeBits(1, readd.has(view.index) && view.jump !== false ? 1 : 0);
     writer.writeBits(large ? 8 : 5, signed(view.y - base.y, large ? 8 : 5));
     writer.writeBits(large ? 8 : 5, signed(view.x - base.x, large ? 8 : 5));
     writer.writeBits(3, view.rotation & 7);
@@ -3704,6 +3875,7 @@ export function encodeNpcSync(
   state.indices = nextIndices;
   state.lastTiles.clear();
   state.typeIds.clear();
+  state.spawnTypeIds.clear();
   state.headIcons.clear();
   state.interactionIndices.clear();
   state.worldViews.clear();
@@ -3712,6 +3884,7 @@ export function encodeNpcSync(
     if (view) {
       state.lastTiles.set(index, { x: view.x, y: view.y, level: view.level });
       state.typeIds.set(index, view.typeId);
+      state.spawnTypeIds.set(index, view.spawnTypeId ?? -1);
       state.headIcons.set(index, view.headIcon ?? -1);
       state.interactionIndices.set(index, view.interactionIndex ?? -1);
       state.worldViews.set(index, view.worldView ?? -1);

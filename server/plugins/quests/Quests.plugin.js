@@ -30,8 +30,10 @@ const QUESTS = [
   "DreamMentor", "DruidicRitual", "DwarfCannon", "EadgarsRuse",
   "EaglesPeak", "ElementalWorkshopI", "ElementalWorkshopII", "EnakhrasLament",
   "EnlightenedJourney", "ErnestTheChicken", "EthicallyAcquiredAntiquities", "EyesOfGlouphrie",
-  "FairytaleIGrowingPains", "FairytaleIICureAQueen", "FallenFromGrace", "FamilyCrest",
-  "FightArena", "FishingContest", "ForgettableTale", "ForsakenTower",
+  "FairytaleIGrowingPains", "FairytaleIICureAQueen", "FallenFromGrace",
+  // Family Pest first: dialogue variant hooks run in registration order and Family Crest answers every Dimintheis/sons conversation once done.
+  "FamilyPest", "FamilyCrest",
+  "FightArena", "FishingContest", "ForgettableTale", "ForsakenTower", "FrozenDoor",
   // Exiles owns eligible Brundt conversations and yields for earlier quests and lost Seals.
   "TheFremennikExiles", "FremennikTrials", "GardenOfDeath", "GardenOfTranquillity", "GertrudesCat",
   "GettingAhead", "GhostsAhoy", "GiantDwarf", "GoblinDiplomacy",
@@ -39,11 +41,11 @@ const QUESTS = [
   "HauntedMine", "HazeelCult", "HeroesQuest", "HisFaithfulServants", "HolyGrail",
   "HorrorFromTheDeep", "IcthlarinsLittleHelper", "IdesOfMilk", "ImpCatcher",
   "InAidOfTheMyreque", "InSearchOfKnowledge", "InSearchOfTheMyreque", "JunglePotion", "KingsRansom",
-  "KnightsSword", "LandOfTheGoblins", "LearningTheRopes", "LegendsQuest", "LostCity",
+  "KnightsSword", "LandOfTheGoblins", "HopespearsWill", "LearningTheRopes", "LegendsQuest", "LostCity",
   "LostTribe", "LunarDiplomacy", "MakingFriendsWithMyArm", "MakingHistory",
   "MeatAndGreet", "MerlinsCrystal", "MisthalinMystery", "MonkeyMadnessI",
   "MonkeyMadnessII", "MonksFriend", "MountainDaughter", "MourningsEndPartI",
-  "MourningsEndPartII", "MurderMystery", "MyArmsBigAdventure", "NatureSpirit",
+  "MourningsEndPartII", "MudfootsBigAdventure", "MurderMystery", "MyArmsBigAdventure", "NatureSpirit",
   // Prying Times owns Steve after Pandemonium and yields outside its own stage window.
   "ObservatoryQuest", "OlafsQuest", "OneSmallFavour", "PryingTimes", "Pandemonium",
   "PathOfGlouphrie", "PerilousMoons", "PiratesTreasure", "PlagueCity",
@@ -62,7 +64,7 @@ const QUESTS = [
   "TowerOfLife", "TreeGnomeVillage", "TribalTotem", "TrollRomance",
   "TrollStronghold", "TroubledTortugans", "TwilightPromise", "UndergroundPass",
   "ValeTotems", "VampyreSlayer", "Wanted", "Watchtower", "WaterfallQuest",
-  "WhatLiesBelow", "WitchsHouse", "WitchsPotion", "XMarksTheSpot",
+  "WhatLiesBelow", "WitchsHouse", "WitchsPotion", "TheWritingsOnTheWall", "XMarksTheSpot",
   "ZogreFleshEaters",
   // Enter the Abyss shares the Mage of Zamorak with Temple of the Eye and Wanted.
   // Registering it last lets their own stage windows claim the shared NPC first.
@@ -74,7 +76,7 @@ const F2P_QUESTS = new Set([
   "BelowIceMountain",
   "BlackKnightsFortress", "CooksAssistant", "CorsairCurse", "DemonSlayer", "DoricsQuest",
   "DragonSlayer", "ErnestTheChicken", "GoblinDiplomacy", "ImpCatcher", "KnightsSword",
-  "LearningTheRopes", "MisthalinMystery", "IdesOfMilk", "PiratesTreasure", "PrinceAliRescue", "RestlessGhost", "RomeoAndJuliet",
+  "LearningTheRopes", "MisthalinMystery", "MudfootsBigAdventure", "IdesOfMilk", "PiratesTreasure", "PrinceAliRescue", "RestlessGhost", "RomeoAndJuliet",
   "RuneMysteries", "SheepShearer", "ShieldOfArrav", "VampyreSlayer", "WitchsPotion",
   "XMarksTheSpot",
 ]);
@@ -111,13 +113,15 @@ function forPlayers(api) {
 
 let itemIds = null;
 
-/** Watchtower's members-only ground spawns: the death rune and the two cave nightshades. */
+/** Watchtower's members-only ground spawns: the death rune, the two cave nightshades and the shaman robe. */
 function watchtowerGroundItems() {
-  const { CAVE_NIGHTSHADE, DEATH_RUNE } = itemIds;
+  const { CAVE_NIGHTSHADE, DEATH_RUNE, SHAMAN_ROBE } = itemIds;
   return [
     { id: DEATH_RUNE, location: { x: 2500, y: 2967, z: 0 }, amt: 1, respawn: 200 },
     { id: CAVE_NIGHTSHADE, location: { x: 2528, y: 9415, z: 0 }, amt: 1, respawn: 100 },
     { id: CAVE_NIGHTSHADE, location: { x: 2530, y: 9462, z: 0 }, amt: 1, respawn: 100 },
+    // The shaman robe in the enclave's south-east corner (Wiki; Watchtower capture t5833). Ours: the respawn.
+    { id: SHAMAN_ROBE, location: { x: 2617, y: 9437, z: 0 }, amt: 1, respawn: 100 },
   ];
 }
 
@@ -137,10 +141,11 @@ module.exports = {
   config: {
     "quests:equipment-requirements": {
       type: "boolean", label: "Quest equipment and spellbook requirements", default: true,
-      help: "Require quest completion for equipment and spellbook access, and boss kills for ancient rings. Turn off to remove these restrictions. Player bots bypass equipment requirements.",
+      help: "Require quest completion for equipment and spellbook access (including the Arceuus spells that need A Kingdom Divided and the Lunar spells that need Dream Mentor), and boss kills for ancient rings. Turn off to remove these restrictions. Player bots bypass equipment requirements.",
     },
   },
   QUESTS,
+  F2P_QUESTS,
   register(api) {
     registerWatchtowerGroundItems(api);
     require("./Equipment.Quests")(api);
@@ -151,5 +156,8 @@ module.exports = {
       const questApi = forPlayers(api.withProfileLabel?.(`Quests/${quest}`) ?? api);
       require(`./quests/${quest}.Quest`)(questApi);
     }
+    if (api.core.WorldDefinition.isMembersWorld()) require("./SirTiffy.Quests")(api);
+    // After every quest, so a later Fremennik quest's own stage window claims a shared Rellekka NPC first.
+    if (api.core.WorldDefinition.isMembersWorld()) require("./fremenniktrials/Townsfolk.FremennikTrials")(api);
   },
 };

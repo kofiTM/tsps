@@ -4,7 +4,9 @@ import type { ScriptEvent } from "../../../rs/cs2/Cs2Vm";
 import { spawnSearchPick } from "../../../rs/cs2/spawnSearch";
 import { shouldShowMenuOption, shouldTransmitAction } from "../../../widgets/WidgetFlags";
 import {
+    getSelectionTargetEntries,
     isPauseButtonWidget as isPauseButtonWidgetUtil,
+    isSelectionActive,
     sanitizeText,
 } from "../../../widgets/menu/utils";
 import { runWidgetJsOp } from "../../../widgets/custom/dynamicWidgets";
@@ -15,6 +17,7 @@ import { spellClickNeedsTarget, spellWidgetChildSlot } from "../SpellSelectionCo
 import type { WidgetManager } from "../../../widgets/WidgetManager";
 import type { WidgetInputControllerDeps, WidgetInputFrame, WidgetInputState } from "./widgetInputTypes";
 import type { PrimaryWidgetAction } from "./widgetPrimaryAction";
+import { applyIf1ButtonVarp } from "./if1ButtonVarp";
 import { isCombatSkillWidgetAction } from "../widgetActionPayload";
 import { isChatMessageAreaWidget, isChatboxClickThroughActive } from "../interaction/chatboxClickThrough";
 
@@ -67,6 +70,20 @@ export function processWidgetClickInput(
             const chatClickThrough = isChatboxClickThroughActive(
                 (id) => deps.getVarManager?.()?.getVarbit(id) ?? 0,
                 (uid) => widgetManager?.getWidgetByUid(uid),
+            );
+            // A custom window's search box: a left-click on it focuses it and a click anywhere
+            // else blurs it, as the right-click menu path does (WidgetActionRouter). What was
+            // clicked is the top widget offering an op, as the click below decides: the top hit
+            // itself can be an empty layer over the whole screen (the resizable frame's 161:98),
+            // which would make every click, the search box's own, a click elsewhere.
+            const topHit = [...clickHits].reverse().find((w: any) => offersMenuOp(w, getWidgetFlags, getWidgetOpMask))
+                ?? clickHits[clickHits.length - 1];
+            deps.getCustomInterfaces?.()?.handleWidgetFocus?.(
+                topHit ? ((topHit.groupId ?? topHit.uid >>> 16) | 0) : -1,
+                !topHit ? -1
+                    : topHit.fileId != null && topHit.fileId >= 0 ? topHit.fileId | 0
+                    : typeof topHit.childIndex === "number" ? topHit.childIndex | 0
+                    : topHit.uid & 0xffff,
             );
             for (let i = clickHits.length - 1; i >= 0; i--) {
                 const w = clickHits[i];
@@ -194,6 +211,26 @@ export function processWidgetClickInput(
                     widgetInteraction.pressedWidget = w;
                     widgetManager?.invalidateAll?.();
                     continue;
+                }
+                // With an item or spell selected, a component that is not its target runs none of
+                // its ops: OSRS still fires its press script, and the click only ends the selection.
+                if (hasHandlers && isSelectionActive() && !getSelectionTargetEntries(w)) {
+                    if (w.eventHandlers?.onClick || w.onClick) {
+                        const scaleX = w._absScaleX ?? 1;
+                        const scaleY = w._absScaleY ?? 1;
+                        const pressCtx: Partial<ScriptEvent> = {
+                            mouseX: ((input.leftClickX - (w._absX ?? w.x ?? 0)) / scaleX) | 0,
+                            mouseY: ((input.leftClickY - (w._absY ?? w.y ?? 0)) / scaleY) | 0,
+                            opIndex: 1,
+                        };
+                        if (w.eventHandlers?.onClick) deps.getCs2Vm().invokeEventHandler(w, "onClick", pressCtx);
+                        else deps.executeScriptListener(w, w.onClick, pressCtx);
+                    }
+                    deps.getSpellSelection().clearSelectedSpell();
+                    ClientState.clearItemSelection();
+                    input.clickMode3 = ClickMode.NONE;
+                    widgetManager?.invalidateAll?.();
+                    break;
                 }
                 if (hasHandlers) {
                     widgetInteraction.clickedWidget = w;
@@ -369,6 +406,20 @@ export function processWidgetClickInput(
                     // Handlers can mutate widget ops (e.g., Mute -> Unmute), but the transmitted action
                     // should reflect what was clicked pre-mutation.
                     const primaryAction = getPrimaryWidgetAction(w);
+                    // OSRS opens the menu instead of running the top entry when that entry is a
+                    // low-priority op, or in one-button mode when there is a choice to make.
+                    if (primaryAction.opensMenu && deps.openWidgetMenuAt) {
+                        const menuX = input.leftClickX;
+                        const menuY = input.leftClickY;
+                        widgetInteraction.clickedWidget = null;
+                        widgetInteraction.clickedWidgetParent = null;
+                        input.clickMode3 = ClickMode.NONE;
+                        deps.openWidgetMenuAt(menuX, menuY);
+                        break;
+                    }
+                    // A legacy toggle or select button shows its new state at once.
+                    const varManager = deps.getVarManager?.();
+                    if (varManager) applyIf1ButtonVarp(w, varManager);
                     // A widget a plugin built (RuneLite's JavaScriptCallback op listener).
                     if (runWidgetJsOp({ widget: w, ...primaryAction })) {
                         widgetInteraction.clickedWidgetHandled = true;
@@ -381,6 +432,18 @@ export function processWidgetClickInput(
                         cursorX: widgetInteraction.clickedWidgetX,
                         cursorY: widgetInteraction.clickedWidgetY,
                     })) {
+                        widgetInteraction.clickedWidgetHandled = true;
+                        break;
+                    }
+
+                    // Local custom-interface controls must use the same path as menu
+                    // actions. Transmitting their op directly bypasses search, details
+                    // and tree toggles, so a working right-click would have no left-click.
+                    if (deps.getCustomInterfaces?.()?.handleWidgetClick?.(
+                        (w.groupId ?? w.uid >>> 16) | 0,
+                        (w.fileId >= 0 ? w.fileId : w.uid & 0xffff) | 0,
+                        primaryAction.opIndex ?? 1,
+                    )) {
                         widgetInteraction.clickedWidgetHandled = true;
                         break;
                     }
@@ -466,6 +529,7 @@ export function processWidgetClickInput(
                         mouseX: (widgetInteraction.clickedWidgetX / eventScaleX) | 0,
                         mouseY: (widgetInteraction.clickedWidgetY / eventScaleY) | 0,
                         opIndex: primaryAction.opIndex ?? 1,
+                        opSubIndex: primaryAction.opSubIndex ?? 0,
                         targetName: primaryAction.target,
                     };
                     let handled = false;
@@ -487,13 +551,17 @@ export function processWidgetClickInput(
                     }
 
                     // Try legacy handlers
+                    let ranCacheClick = false;
                     if (!handled && w.onClick) {
                         invokedAnyHandler = true;
                         deps.executeScriptListener(w, w.onClick, clickCtx);
                         handled = true;
+                        ranCacheClick = true;
                     }
 
-                    if (!handled && w.onOp) {
+                    // The same rule for listeners from the cache: a widget that offers an op runs
+                    // its op script as well as its press script.
+                    if ((!handled || (ranCacheClick && hasActions)) && w.onOp) {
                         invokedAnyHandler = true;
                         deps.executeScriptListener(w, w.onOp, clickCtx);
                         handled = true;
@@ -523,7 +591,7 @@ export function processWidgetClickInput(
                     // Only transmit widget ops to the server when the transmit flag is set
                     // for the action (IF_SETEVENTS / Client.widgetFlags).
                     // Avoid double-send when the GL widget system already dispatches onWidgetAction.
-                    const { option, target, slot, itemId, opIndex } = primaryAction;
+                    const { option, target, slot, itemId, opIndex, opSubIndex } = primaryAction;
                     try {
                         const payload = deps.buildWidgetActionPayload({
                             widget: w,
@@ -535,6 +603,7 @@ export function processWidgetClickInput(
                             slot,
                             itemId,
                             opIndex,
+                            opSubIndex,
                         });
                         if (payload) {
                             // PlayerDesign (679): handle locally and do not transmit arrow/button ops.

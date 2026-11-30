@@ -15,7 +15,11 @@ const { Direction } = require("../dist/game/model/Direction");
 const { TaskManager } = require("../dist/game/task/TaskManager");
 const { TeleportHandler } = require("../dist/game/model/teleportation/TeleportHandler");
 const realTeleportCheck = TeleportHandler.checkReqs;
+const { Dialogue } = require("../dist/game/model/dialogues/entries/Dialogue");
+const { StatementDialogue } = require("../dist/game/model/dialogues/entries/impl/StatementDialogue");
 const FairyRings = require("../plugins/world/FairyRings.plugin");
+// AJQ's dark warning is the WarningScreens plugin's (cws_warning_15, 578).
+const WarningScreens = require("../plugins/world/warningscreens/Screens.WarningScreens");
 
 const T = FairyRings._test;
 const DRAMEN_STAFF = 772;
@@ -24,6 +28,10 @@ let core;
 let canAttackHook;
 
 const undoneQuests = new Set();
+/** Quest stages a test sets (by key); any other quest is past every stage a code needs. */
+const questStages = new Map();
+/** The fairy-rings events the plugin emitted. */
+const emitted = [];
 const eliteLumbridge = new Set();
 
 before(async () => {
@@ -37,7 +45,10 @@ before(async () => {
     // Quests are done unless a test says otherwise (the codes' own quest locks).
     emitCustomEvent(name, event) {
       if (name === "quest:is-complete") event.complete = !undoneQuests.has(event.key);
+      if (name === "quest:get-stage") event.stage = questStages.get(event.key) ?? 1000;
+      if (name.startsWith("fairy-rings:")) emitted.push({ name, code: event.code });
       if (name === "diary:is-complete") event.complete = event.diary === "lumbridge" && event.tier === "elite" && eliteLumbridge.has(event.player);
+      if (name === "warning-screen:show") WarningScreens.show(event);
     },
     onPlayerLogin() {}, onCanAttack: handler => { canAttackHook = handler; }, log() {},
   });
@@ -71,6 +82,15 @@ function player({ weapon = DRAMEN_STAFF, inventory = [], at = new Location(3129,
   let dyingReturn = false;
   let open = -1;
   const item = (id) => ({ getId: () => id });
+  let blocked = false;
+  let generation = 0;
+  const queue = {
+    reset() { return queue; },
+    handleRegionChange() {},
+    isMovementBlocked: () => blocked,
+    setBlockMovement(value) { blocked = value; generation++; return queue; },
+    getBlockMovementGeneration: () => generation,
+  };
   const sender = {
     getVarbit: (id) => varbits.get(id) ?? 0,
     sendVarbit: (id, value) => (varbits.set(id, value), log(`varbit ${id}=${value}`), sender),
@@ -81,7 +101,10 @@ function player({ weapon = DRAMEN_STAFF, inventory = [], at = new Location(3129,
     closeSubInterface: () => sender,
     sendInterfaceRemoval: () => ((open = -1), log("close"), sender),
     sendClientScript: (id, ...args) => (log(`script ${id} [${args}]`), sender),
+    sendInterfaceScript: (id, args) => (log(`script ${id} [${args}]`), sender),
+    sendInterfaceDisplayState: () => sender,
     sendSoundEffect: (id) => (log(`sound ${id}`), sender),
+    sendTypedMessage: (type, text) => (log(`mesbox ${text}`), sender),
   };
   const p = {
     getEquipment: () => ({ get: () => item(weapon), getItems: () => [item(weapon)] }),
@@ -98,12 +121,16 @@ function player({ weapon = DRAMEN_STAFF, inventory = [], at = new Location(3129,
     getHitpoints: () => hitpoints,
     isDyingReturn: () => dyingReturn,
     getInterfaceId: () => open,
-    getMovementQueue: () => ({ reset() {}, handleRegionChange() {} }),
+    getMovementQueue: () => queue,
     setLocation: (to) => { location = to; log(`step ${to.getX()},${to.getY()}`); },
     setWalkingDirection: (direction) => log(`walk ${direction === Direction.SOUTH ? "SOUTH" : "other"}`),
     moveTo: (to) => { teleportSerial++; location = to; log(`teleport ${to.getX()},${to.getY()}`); },
     isRegistered: () => true,
-    getDialogueManager: () => ({ startDialogues: (chain) => { for (const d of chain.getDialogues().values()) log(`say ${d.getText()} ${d.expression}`); } }),
+    // A message box logs its own chat line as it opens, as the real one does.
+    getDialogueManager: () => ({ startDialogues: (chain) => { for (const d of chain.getDialogues().values()) {
+      if (d instanceof StatementDialogue) Dialogue.sendBoxChatLine(p, d.getText());
+      log(`say ${d.getText()} ${d.expression}`);
+    } } }),
   };
   return {
     p, ticks, varbits,
@@ -124,7 +151,11 @@ function runTicks({ ticks, nextTick }, count) {
 
 /** The ring in the capture (ring-walk.txt), configured from the tile north of it. */
 const RING = { x: 3129, y: 3496, z: 0 };
-const click = (p, groupId, childId, option, action) => T.interfaceAction({ player: p, groupId, childId, option, action, handled: false });
+const click = (p, groupId, childId, option, action) => {
+  const event = { player: p, groupId, childId, option, action, handled: false };
+  WarningScreens.click(event);
+  if (!event.handled) T.interfaceAction(event);
+};
 
 test("the cache's fairy ring table: 64 combinations, as captured for AJR and AJQ", () => {
   const rings = T.rings();
@@ -202,6 +233,58 @@ test("Confirm: the last destination, a step onto the ring, then the fairy telepo
   assert.equal(rec.p.getAttribute(T.USED_CODES_ATTRIBUTE), "AJR", "now in the travel log");
 });
 
+test("the fairy teleport holds the player from Confirm until the tick after busy clears", () => {
+  const rec = player({ at: new Location(RING.x, RING.y + 1, 0) });
+  const queue = rec.p.getMovementQueue();
+  T.openDial({ player: rec.p, location: RING });
+  T.setDials(rec.p, "AJR");
+  click(rec.p, 398, 26);
+  assert.equal(queue.isMovementBlocked(), true, "held from the click");
+  const held = [];
+  const busy = [];
+  for (let i = 0; i < 7; i++) {
+    runTicks(rec, 1);
+    held.push(queue.isMovementBlocked());
+    busy.push(rec.varbits.get(12393) ?? 0);
+  }
+  // The flowers, the vanish, the arrival, then busy clears; the hold goes at the start of the next tick.
+  assert.deepEqual(busy, [0, 1, 1, 1, 1, 0, 0]);
+  assert.deepEqual(held, [true, true, true, true, true, true, false]);
+  assert.equal(rec.varbits.get(12393), 0);
+});
+
+test("a player-wide task cancel mid-teleport, or after busy clears, gives back the hold", () => {
+  for (const runs of [2, 5]) {
+    const rec = player();
+    T.setDials(rec.p, "AJR");
+    T.confirmDial(rec.p);
+    runTicks(rec, runs);
+    assert.equal(rec.p.getMovementQueue().isMovementBlocked(), true);
+    TaskManager.cancelTasks(rec.p);
+    assert.equal(rec.p.getMovementQueue().isMovementBlocked(), false, `free after a cancel on run ${runs}`);
+    assert.equal(rec.varbits.get(12393), 0, "busy cleared");
+  }
+});
+
+test("the fairy teleport never takes or gives back a hold it doesn't own", () => {
+  const rec = player();
+  const queue = rec.p.getMovementQueue();
+  queue.setBlockMovement(true);
+  T.setDials(rec.p, "AJR");
+  T.confirmDial(rec.p);
+  runTicks(rec, 7);
+  assert.equal(queue.isMovementBlocked(), true, "another system's hold stays");
+
+  const other = player();
+  const otherQueue = other.p.getMovementQueue();
+  T.setDials(other.p, "AJR");
+  T.confirmDial(other.p);
+  assert.equal(otherQueue.isMovementBlocked(), true);
+  otherQueue.setBlockMovement(true); // taken over by something else mid-teleport
+  runTicks(other, 7);
+  assert.equal(otherQueue.isMovementBlocked(), true, "a hold taken since stays");
+});
+
 test("pending AIR and BIS fairy travel stops after teleport, movement, private-area change, or death", () => {
   const originalEmit = core.PluginManager.emitCustomEvent;
   const arrivals = [];
@@ -242,6 +325,7 @@ test("pending AIR and BIS fairy travel stops after teleport, movement, private-a
         }
         assert.equal(rec.p.getAttribute(T.USED_CODES_ATTRIBUTE), undefined, `${code} was not recorded after ${interruption}`);
         assert.equal(rec.varbits.get(12393), 0, "the cancelled travel releases the busy state");
+        assert.equal(rec.p.getMovementQueue().isMovementBlocked(), false, `${code} gives back its hold after ${interruption}`);
       }
     }
   } finally {
@@ -333,20 +417,112 @@ test("AJQ warns a player without a light source; No cancels, a lit candle skips 
 });
 
 // Wiki (Fairy ring): AJQ needs Death to the Dorgeshuun, BJS Regicide, CIP The Fremennik Trials, CLR Monkey Madness I,
-// DLS In Search of the Myreque.
-test("a code whose quest isn't done is refused, with no teleport and no last destination", () => {
-  for (const [code, key, name] of [["AJQ", "death_to_the_dorgeshuun", "Death to the Dorgeshuun"], ["CLR", "monkey_madness_i", "Monkey Madness I"], ["CIP", "fremennik_trials", "The Fremennik Trials"]]) {
-    undoneQuests.add(key);
+// DLS In Search of the Myreque; AIS, AJP and CKQ the first quetzal flight to Civitas illa Fortis; AKP entering the
+// Necropolis in Beneath Cursed Sands; BJR and BLQ partial completion of Holy Grail and Land of the Goblins.
+const VARLAMORE_VISITED = () => CacheDefinitions.getVarbitId("varlamore_visited");
+const VARLAMORE_LINE = "You can't use the fairy ring to go there until you have visited Varlamore.";
+const LOCKS = [
+  ["AJQ", "You need to complete Death to the Dorgeshuun to travel there.", () => undoneQuests.add("death_to_the_dorgeshuun")],
+  ["BJS", "You need to complete Regicide to travel there.", () => undoneQuests.add("regicide")],
+  ["CIP", "You need to complete The Fremennik Trials to travel there.", () => undoneQuests.add("fremennik_trials")],
+  ["CLR", "You need to complete Monkey Madness I to travel there.", () => undoneQuests.add("monkey_madness_i")],
+  ["DLS", "You need to complete In Search of the Myreque to travel there.", () => undoneQuests.add("in_search_of_the_myreque")],
+  ["AIS", VARLAMORE_LINE, (f) => f.varbits.set(VARLAMORE_VISITED(), 0)],
+  ["AJP", VARLAMORE_LINE, (f) => f.varbits.set(VARLAMORE_VISITED(), 0)],
+  ["CKQ", VARLAMORE_LINE, (f) => f.varbits.set(VARLAMORE_VISITED(), 0)],
+  ["AKP", "You can't use the fairy ring to go there until you have visited the Necropolis.",
+    () => questStages.set("beneath_cursed_sands", 13)],
+  ["BLQ", "You can't use the fairy ring to go there until you have visited Yu'biusk.",
+    () => questStages.set("land_of_the_goblins", 51)],
+  ["BJR", "You can't use the fairy ring to go there until you have visited the Fisher King's realm.",
+    () => questStages.set("holy_grail", 3)],
+];
+/** Each partial-quest or Varlamore code's requirement just met: the stage reached, Varlamore visited. */
+const UNLOCKS = new Map([
+  ["AIS", (f) => f.varbits.set(VARLAMORE_VISITED(), 1)], ["AJP", (f) => f.varbits.set(VARLAMORE_VISITED(), 1)],
+  ["CKQ", (f) => f.varbits.set(VARLAMORE_VISITED(), 1)], ["AKP", () => questStages.set("beneath_cursed_sands", 14)],
+  ["BLQ", () => questStages.set("land_of_the_goblins", 52)], ["BJR", () => questStages.set("holy_grail", 4)],
+]);
+const AT_RING = () => [...T.rings().values()].find((candidate) => candidate.destination?.getDistance(new Location(RING.x, RING.y, 0)) <= 1);
+
+/** Configure at the test ring from the tile north of it, dial the code, Confirm, and run the trip out. */
+function dialFromRing(code, setup = () => {}) {
+  const f = player({ at: new Location(RING.x, RING.y + 1, 0), inventory: [LIT_CANDLE] });
+  f.varbits.set(VARLAMORE_VISITED(), 1);
+  setup(f);
+  T.openDial({ player: f.p, location: RING });
+  f.nextTick();
+  runTicks(f, 1);
+  T.setDials(f.p, code);
+  emitted.length = 0;
+  const confirmTick = f.ticks.length - 1;
+  click(f.p, 398, 26);
+  f.nextTick();
+  runTicks(f, 6);
+  return { ...f, confirmTick, events: emitted.splice(0) };
+}
+
+function at(f) {
+  const l = f.p.getLocation();
+  return [l.getX(), l.getY(), l.getZ()];
+}
+
+test("each locked code: the last destination, the fairy teleport back onto your own ring, then the mesbox (as recorded)", () => {
+  const home = AT_RING();
+  assert.ok(home, "the test ring has a code");
+  for (const [code, message, lock] of LOCKS) {
     try {
-      const f = player({ inventory: [LIT_CANDLE] });
-      T.setDials(f.p, code);
-      click(f.p, 398, 26);
-      assert.ok(f.ticks.flat().includes(`You need to complete ${name} to travel there.`), `${code}: ${f.ticks.flat().join(" | ")}`);
-      assert.ok(!runTicks(f, 6).flat().some((e) => e.startsWith("teleport")), `${code}: no teleport`);
+      const ring = T.rings().get(code);
+      const f = dialFromRing(code, lock);
+      const confirmed = f.ticks[f.confirmTick];
+      assert.ok(confirmed.includes(`varp 817=${ring.destinationId}`) && confirmed.includes(`varbit 5374=${ring.index}`),
+        `${code}: the code is the last destination at once: ${confirmed.join(" | ")}`);
+      assert.equal(f.p.getAttribute(T.LAST_CODE_ATTRIBUTE), code);
+      assert.ok(!confirmed.some((entry) => entry.includes(message)), `${code}: no line before the teleport`);
+      const sent = f.ticks.slice(f.confirmTick).flat();
+      assert.ok(sent.includes("gfx 569") && sent.includes("anim 3265 delay 30") && sent.includes("anim 3266"), `${code}: ${sent.join(" | ")}`);
+      assert.deepEqual(at(f), [home.destination.getX(), home.destination.getY(), home.destination.getZ()], `${code}: back on its own ring`);
+      // Recorded: the appear animation, then the mesbox the next tick.
+      const appear = f.ticks.findIndex((entries) => entries.includes("anim 3266"));
+      const after = f.ticks[appear + 1];
+      assert.ok(after.includes(`mesbox ${message}`) && after.some((entry) => entry.startsWith(`say ${message}`)),
+        `${code}: the mesbox after arrival: ${after.join(" | ")}`);
+      assert.ok(!sent.some((entry) => entry.startsWith("say Wow")), `${code}: not the "hardly moved" line`);
+      assert.equal(f.p.getAttribute(T.USED_CODES_ATTRIBUTE), undefined, `${code}: no travel-log entry`);
+      assert.ok(!f.events.some((event) => event.name === "fairy-rings:travelled"), `${code}: no travel credit`);
+      assert.equal(f.varbits.get(12393), 0, `${code}: busy cleared`);
     } finally {
-      undoneQuests.delete(key);
+      undoneQuests.clear();
+      questStages.clear();
     }
   }
+});
+
+test("each partial-quest or Varlamore code goes once its requirement is met", () => {
+  for (const [code, unlock] of UNLOCKS) {
+    try {
+      const ring = T.rings().get(code);
+      const f = dialFromRing(code, unlock);
+      assert.deepEqual(at(f), [ring.destination.getX(), ring.destination.getY(), ring.destination.getZ()], code);
+      assert.ok(!f.ticks.flat().some((entry) => entry.startsWith("mesbox")), code);
+      assert.equal(f.p.getAttribute(T.USED_CODES_ATTRIBUTE), code, `${code}: in the travel log`);
+      assert.ok(f.events.some((event) => event.name === "fairy-rings:travelled" && event.code === code), code);
+    } finally {
+      questStages.clear();
+    }
+  }
+});
+
+test("Last-destination to a locked code refuses the same way, from the ring you stand at", () => {
+  const home = AT_RING();
+  const f = player({ at: new Location(RING.x, RING.y + 1, 0) });
+  f.p.setAttribute(T.LAST_CODE_ATTRIBUTE, "AJP");
+  T.lastDestination({ player: f.p, location: RING });
+  f.nextTick();
+  const ticks = runTicks(f, 6);
+  assert.deepEqual(at(f), [home.destination.getX(), home.destination.getY(), home.destination.getZ()]);
+  assert.ok(ticks.flat().includes(`mesbox ${VARLAMORE_LINE}`), ticks.flat().join(" | "));
+  assert.equal(f.p.getAttribute(T.USED_CODES_ATTRIBUTE), undefined);
 });
 
 test("Last-destination goes at once; to the ring you stand on, it only plays the animation", () => {
@@ -468,6 +644,112 @@ test("travel log right-click ops: op2 adds or removes a favourite without moving
   assert.equal(T.codeFromDials(p), "AIQ");
 });
 
+test("Add Favourite: the spaced-code line, the slot's varbits, the log again with both interfaces reopened", () => {
+  const rec = player();
+  const akr = T.rings().get("AKR");
+  rec.p.setAttribute(T.USED_CODES_ATTRIBUTE, "AKR,AIQ");
+  T.openDial({ player: rec.p, location: RING });
+  rec.nextTick();
+  click(rec.p, 381, akr.starComponent, undefined, 1);
+  const sent = rec.ticks[1];
+  assert.equal(sent[0], "Added A K R to your favourites.");
+  assert.deepEqual(sent.slice(1, 3), [`varbit ${T.FAVOURITE_VARBITS[0]}=${64 + akr.index}`, `varbit ${T.FAVOURITE_VARBITS[1]}=0`]);
+  assert.ok(sent.includes(`varbit ${T.FAVOURITE_OPVIS_VARBIT}=1`), "slot 1's bit");
+  assert.ok(sent.includes("text 141=<br>Great Kourend: Hosidius Vinery") && sent.includes("text 151=A K R"), sent.join(" | "));
+  assert.ok(sent.includes(`text ${akr.logComponent}=`), "a favourite leaves the list of used codes");
+  assert.ok(sent.includes("text 14=<br>Asgarnia: Mudskipper Point "), "other used codes stay");
+  assert.deepEqual(sent.slice(-4), ["script 917 [4212288,50]", "open 398", "open side 381", "script 101 [28]"]);
+  assert.equal(rec.p.getInterfaceId(), 398, "the dials stay open");
+});
+
+test("favourite slots: a removed one stays empty and the next added fills it; no line on removal", () => {
+  const rec = player();
+  const rings = T.rings();
+  for (const code of ["AIQ", "AJR", "AKR"]) click(rec.p, 381, rings.get(code).starComponent, undefined, 1);
+  assert.equal(rec.p.getAttribute(T.FAVOURITES_ATTRIBUTE), "AIQ,AJR,AKR");
+  rec.nextTick();
+  click(rec.p, 381, 162, undefined, 1); // slot 2's remove star
+  assert.equal(rec.p.getAttribute(T.FAVOURITES_ATTRIBUTE), "AIQ,,AKR");
+  const removed = rec.ticks[rec.ticks.length - 1];
+  assert.ok(!removed.some((line) => /favourites\./.test(line)), removed.join(" | "));
+  assert.equal(rec.varbits.get(T.FAVOURITE_VARBITS[1]), 0);
+  assert.equal(rec.varbits.get(T.FAVOURITE_OPVIS_VARBIT), 0b101);
+  assert.ok(removed.includes("text 142=") && removed.includes("text 152=") && removed.includes("text 153=A K R"));
+  click(rec.p, 381, rings.get("DKR").starComponent, undefined, 1);
+  assert.equal(rec.p.getAttribute(T.FAVOURITES_ATTRIBUTE), "AIQ,DKR,AKR");
+  assert.equal(rec.varbits.get(T.FAVOURITE_VARBITS[1]), 64 + rings.get("DKR").index);
+  assert.equal(rec.varbits.get(T.FAVOURITE_OPVIS_VARBIT), 0b111);
+  click(rec.p, 381, 142, undefined, 1);
+  assert.equal(T.codeFromDials(rec.p), "DKR", "slot 2's Use code");
+});
+
+test("Use code turns the dials with sound 2871: a used code, a favourite and the hideout", () => {
+  const rec = player();
+  const rings = T.rings();
+  click(rec.p, 381, rings.get("DKR").logComponent, undefined, 1);
+  assert.deepEqual(rec.ticks.flat().slice(0, 1), [`sound ${T.USE_CODE_SOUND}`]);
+  assert.equal(T.codeFromDials(rec.p), "DKR");
+  rec.p.setAttribute(T.FAVOURITES_ATTRIBUTE, "AIQ");
+  rec.nextTick();
+  click(rec.p, 381, 141, undefined, 1);
+  assert.equal(rec.ticks[1][0], `sound ${T.USE_CODE_SOUND}`);
+  assert.equal(T.codeFromDials(rec.p), "AIQ");
+  rec.nextTick();
+  click(rec.p, 381, 140, undefined, 1);
+  assert.equal(rec.ticks[2][0], `sound ${T.USE_CODE_SOUND}`);
+  assert.equal(T.codeFromDials(rec.p), "AIR");
+  rec.nextTick();
+  click(rec.p, 381, 143, undefined, 1);
+  assert.deepEqual(rec.ticks[3], [], "an empty slot does nothing");
+});
+
+test("the ring's Favourites option without a sub-menu choice, and the favourite slots at login", () => {
+  const rec = player();
+  assert.equal(CacheDefinitions.getObject(29495).actions[3], "Favourites");
+  T.ringOptions().Favourites({ player: rec.p, location: RING });
+  assert.deepEqual(rec.ticks.flat(), ["You will need to select a favourite from the sub-menu."]);
+  rec.p.setAttribute(T.FAVOURITES_ATTRIBUTE, "BJS,,AJR");
+  T.sendLastOnLogin({ player: rec.p });
+  assert.equal(rec.varbits.get(T.FAVOURITE_VARBITS[0]), 64 + 61, "BJS is index 61");
+  assert.equal(rec.varbits.get(T.FAVOURITE_VARBITS[2]), 64 + 14);
+  assert.equal(rec.varbits.get(T.FAVOURITE_OPVIS_VARBIT), 0b101);
+});
+
+test("the ring's Favourites sub-menu row teleports to that slot's favourite at once", () => {
+  const rec = player();
+  rec.p.setAttribute(T.FAVOURITES_ATTRIBUTE, "BJS,,AJR");
+  const ajr = T.rings().get("AJR");
+  // Sub-menu rows are the cache's 1-based sub-ops, one per saved slot (1..10).
+  T.ringOptions().Favourites({ player: rec.p, location: RING, subOpId: 3 });
+  rec.nextTick();
+  const sent = runTicks(rec, 6).flat();
+  assert.ok(
+    sent.includes(`teleport ${ajr.destination.getX()},${ajr.destination.getY()}`),
+    sent.join(" | "),
+  );
+
+  // An empty slot, no row at all and a row outside 1..10 only give the message.
+  const empty = player();
+  empty.p.setAttribute(T.FAVOURITES_ATTRIBUTE, "BJS,,AJR");
+  for (const event of [
+    { player: empty.p, location: RING, subOpId: 2 },
+    { player: empty.p, location: RING, subOpId: 11 },
+    { player: empty.p, location: RING },
+  ]) T.ringOptions().Favourites(event);
+  assert.deepEqual(empty.ticks.flat(), Array(3).fill("You will need to select a favourite from the sub-menu."));
+});
+
+test("a Favourites row resolves the code through fairy-rings:destination like Last-destination", () => {
+  const rec = player();
+  rec.p.setAttribute(T.FAVOURITES_ATTRIBUTE, "BJR");
+  emitted.length = 0;
+  T.ringOptions().Favourites({ player: rec.p, location: RING, subOpId: 1 });
+  assert.ok(
+    emitted.some((event) => event.name === "fairy-rings:destination" && event.code === "BJR"),
+    JSON.stringify(emitted),
+  );
+});
+
 test('database table indexing skips mixed tuple values without changing decoded rows', () => {
   const { DbRowType } = require('../dist/game/cache/codec/rs/config/dbrow/DbRowType');
   // Column 0: (string type 36, int, string type 42), two tuples, then table 300.
@@ -552,7 +834,13 @@ test('Fairytale II: permission and the four-code hideout route through real ring
       assert.equal(p.getPacketSender().getVarbit(2338), 4);
       p.closeInterruptibleInterfaces();
     }
-    if (permission) PluginManager.emitCustomEvent('npc-dialogue:choice', { player: p, npcId: core.NpcIdentifiers.FAIRY_GODFATHER, option: 'Yes, okay.' });
+    if (permission) {
+      // Permission comes as the Godfather's "wrong scroll" line shows (FairyTale2 tick 511).
+      const line = { player: p, npcId: core.NpcIdentifiers.FAIRY_GODFATHER,
+        step: { type: 'line', text: 'Eet does? Oh, sorry, must-a geeven yous da wrong-a scroll.' } };
+      PluginManager.emitCustomEvent('npc-dialogue:line', line);
+      line.before?.();
+    }
     if (!certificate) p.getInventory().deleteNumber(I.NUFFS_CERTIFICATE, 1);
     t.after(() => { p.setRegistered(false); core.TaskManager.cancelTasks(p.getIndex()); PluginManager.emitPlayerLogout({ player: p, username: p.getUsername() }); });
     return { p, packets, messages };
@@ -608,7 +896,7 @@ test('Fairytale II: permission and the four-code hideout route through real ring
     await nativeTravel('DJQ'); assert.deepEqual(at(p), [2213, 3099, 0], 'DJQ has no invented destination');
     assert.equal(quest.getStage(p), 40);
     await nativeTravel('AJS'); assert.deepEqual(at(p), [2328, 4426, 0]);
-    assert.equal(quest.getStage(p), 45, 'real teleport landing enters the existing hideout zone');
+    assert.equal(quest.getStage(p), 40, 'landing in the hideout keeps 40; Fairy Nuff\'s welcome sets 45 (FairyTale2 846, 976)');
     p.getSession().flushPackets();
     assert.ok(packets.length > 0, 'actual PacketSender encoded native dial and animation updates');
     travel(p, 'AJS'); assert.deepEqual(at(p), [2500, 3896, 0], 'a second AJS requires the sequence again');
@@ -654,6 +942,38 @@ test('Fairytale II: permission and the four-code hideout route through real ring
     p.getEquipment().set(core.Equipment.WEAPON_SLOT, new core.Item(-1));
     button(p, 26); ticks(p); assert.deepEqual(at(p), [RING.x, RING.y, 0]);
   });
+  await t.test('walk clicks during the fairy teleport do nothing; one the tick after busy clears walks', async t => {
+    const { p } = actor(t);
+    const connection = new ClientConnection(p.getSession().getChannel());
+    connection.player = p;
+    const air = T.rings().get('AIR').destination;
+    // Each tick as the world runs it: tasks, then the player's input, then their movement.
+    const tick = async (click) => {
+      core.TaskManager.process();
+      if (click) {
+        await connection.dispatch([{ type: 'move', worldX: click.getX(), worldY: click.getY(), modifierFlags: 0 }]);
+        connection.processTurnPackets();
+      }
+      p.getMovementQueue().process();
+      p.setNeedsPlacement(false);
+    };
+    dial(p, 'AIR');
+    const ring = new Location(RING.x, RING.y, 0);
+    const beside = new Location(RING.x, RING.y + 2, 0);
+    const trail = [];
+    // The flowers came with the click: three ticks of the vanish, the arrival, busy clearing, a click on each.
+    for (let n = 0; n < 5; n++) {
+      await tick(n < 3 ? beside : new Location(air.getX(), air.getY() + 2, air.getZ()));
+      trail.push(at(p));
+    }
+    assert.deepEqual(trail.slice(0, 3), [at({ getLocation: () => ring }), at({ getLocation: () => ring }), at({ getLocation: () => ring })],
+      'still on the ring until the teleport');
+    assert.deepEqual(trail.slice(3), [[air.getX(), air.getY(), air.getZ()], [air.getX(), air.getY(), air.getZ()]],
+      'the clicks on the arrival and busy-clear ticks do nothing');
+    assert.equal(p.getPacketSender().getVarbit(12393), 0);
+    await tick(new Location(air.getX(), air.getY() + 2, air.getZ()));
+    assert.notDeepEqual(at(p), [air.getX(), air.getY(), air.getZ()], 'a click on the next tick walks that tick');
+  });
   await t.test('sequence state belongs to each player and logout clears an incomplete route', t => {
     const a = actor(t).p, b = actor(t).p;
     travel(a, 'AIR'); travel(a, 'DLR'); travel(a, 'DJQ');
@@ -672,6 +992,69 @@ test('Fairytale II: permission and the four-code hideout route through real ring
     p.getMovementQueue().setBlockMovement(false);
     travel(p, 'DJQ'); travel(p, 'AJS'); assert.deepEqual(at(p), [2500, 3896, 0]);
     route(p); assert.deepEqual(at(p), [2328, 4426, 0]);
+  });
+  await t.test('locked codes through the native dials: AJP until Varlamore is visited, BJR by Holy Grail stage', async t => {
+    runtime.registerQuestWidgets(PluginManager.createApi('FairyRingLocksQuestRuntimeTest'));
+    require('../plugins/quests/quests/HolyGrail.Quest')(PluginManager.createApi('FairyRingLocksHolyGrailTest'));
+    const grail = runtime.getRegisteredQuests().findLast(q => q.key === 'holy_grail');
+    const { p } = actor(t);
+    const connection = new ClientConnection(p.getSession().getChannel());
+    connection.player = p;
+    const typed = [];
+    const sender = p.getPacketSender();
+    const sendTyped = sender.sendTypedMessage.bind(sender);
+    sender.sendTypedMessage = (type, text, from) => { typed.push(text); return sendTyped(type, text, from); };
+    const nativeClick = async childId => {
+      await connection.dispatch([{ type: 'widget_action', widgetId: (398 << 16) | childId, groupId: 398, childId, buttonNum: 1 }]);
+      connection.processTurnPackets();
+    };
+    const nativeTravel = async code => {
+      p.closeInterruptibleInterfaces();
+      objectAction(p, COMMON_RING, p.getLocation(), 'Configure');
+      assert.equal(p.getInterfaceId(), 398);
+      for (let i = 0; i < 3; i++) for (let n = 0; n < T.DIAL_LETTERS[i].indexOf(code[i]); n++) await nativeClick(19 + i * 2);
+      assert.equal(T.codeFromDials(p), code);
+      await nativeClick(26); ticks(p);
+    };
+    const used = () => String(p.getAttribute(T.USED_CODES_ATTRIBUTE) ?? '').split(',');
+    const home = [...T.rings().values()].find(r => r.destination?.getDistance(new Location(RING.x, RING.y, 0)) <= 1).destination;
+    const ajp = T.rings().get('AJP');
+    const visited = CacheDefinitions.getVarbitId('varlamore_visited');
+
+    sender.sendVarbit(visited, 0);
+    await nativeTravel('AJP');
+    assert.deepEqual(at(p), [home.getX(), home.getY(), home.getZ()], 'back onto the ring it was dialled from');
+    assert.equal(typed.at(-1), "You can't use the fairy ring to go there until you have visited Varlamore.");
+    assert.equal(p.getDialogueManager().isActive(), true, 'the mesbox is open');
+    assert.equal(p.getAttribute(T.LAST_CODE_ATTRIBUTE), 'AJP');
+    assert.equal(sender.getVarbit(5374), ajp.index, 'the code is the last destination');
+    assert.ok(!used().includes('AJP'), 'no travel-log entry');
+
+    sender.sendVarbit(visited, 1);
+    await nativeTravel('AJP');
+    assert.deepEqual(at(p), [ajp.destination.getX(), ajp.destination.getY(), ajp.destination.getZ()]);
+    assert.ok(used().includes('AJP'));
+
+    const bjr = T.rings().get('BJR').destination;
+    grail.setStage(p, 3);
+    const refusals = typed.length;
+    await nativeTravel('BJR');
+    assert.deepEqual(at(p), [ajp.destination.getX(), ajp.destination.getY(), ajp.destination.getZ()], 'BJR before the crone');
+    assert.equal(typed.length, refusals + 1);
+    assert.equal(typed.at(-1), "You can't use the fairy ring to go there until you have visited the Fisher King's realm.");
+    grail.setStage(p, 4);
+    await nativeTravel('BJR');
+    assert.deepEqual(at(p), [bjr.getX() + 128, bjr.getY(), bjr.getZ()], 'the withered realm, 128 tiles east');
+    // The withered ring has no arrival tile of its own in the cache: a locked code still teleports back onto it.
+    sender.sendVarbit(visited, 0);
+    const before = typed.length;
+    await nativeTravel('AJP');
+    assert.deepEqual(at(p), [bjr.getX() + 128, bjr.getY(), bjr.getZ()]);
+    assert.equal(typed.length, before + 1);
+    assert.equal(p.getAttribute(T.LAST_CODE_ATTRIBUTE), 'AJP');
+    grail.setStage(p, 9);
+    await nativeTravel('BJR');
+    assert.deepEqual(at(p), [bjr.getX(), bjr.getY(), bjr.getZ()], 'the restored realm once Percival is king');
   });
 });
 

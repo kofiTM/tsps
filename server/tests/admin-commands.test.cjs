@@ -60,7 +60,7 @@ test("::infrun keeps run energy full while running, until it is turned off", () 
 
   const run = (steps) => {
     for (let step = 0; step < steps; step++) {
-      owner.getMovementQueue().drainRunEnergy(); // what each running step costs
+      owner.getMovementQueue().drainRunEnergy(2); // a running step: two tiles (one tile is a walk and drains nothing)
       PluginManager.emitPlayerProcess({ player: owner }); // plugins process after movement in a tick
     }
   };
@@ -218,7 +218,6 @@ test("::setlevel refuses levels a skill can't have, and skill names it can't tel
   assert.equal(owner.messages.at(-1), "Player nobody is not online.");
   assert.equal(owner.getSkillManager().getMaxLevel(Skill.ATTACK), 1, "nothing changed");
 });
-
 
 /** A real bounded NPC list, without starting a server or touching world files. */
 function npcWorld(t, capacity = 30) {

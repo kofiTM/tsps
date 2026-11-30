@@ -7,7 +7,8 @@
  *   at 2 (3 during the fight). The safe room's door, chests, plaque, scoreboard and anvil are
  *   lifeless copies there.
  * - Joining asks whose fight; the owner must have the player as a friend, and no fight may be on
- *   ("The fight with Nex is already in progress...").
+ *   ("The fight with Nex is already in progress..."). Server custom: "on" means she can be hit, so
+ *   friends can still get in during her intro and as soon as she dies (Instance.locked).
  * - Nex appears 54 ticks after the instance is built and 36-38 ticks after each kill.
  * - Wiki: it costs 100,000 coins and needs the Hard Combat Achievements. It lasts while anyone is
  *   in it (not captured).
@@ -16,6 +17,7 @@ const Common = require("./Common.Nex");
 const Fight = require("./Fight.Nex");
 
 const COINS = 995;
+
 const CHUNK = 8;
 const PLANES = 4;
 
@@ -156,6 +158,7 @@ class Instance {
   arena() {
     return {
       area: this.area,
+      private: true,
       tile: (tile) => this.tile(tile),
       real: (location) => this.real(location),
       inChamber: (location) => this.inChamber(location),
@@ -173,6 +176,14 @@ class Instance {
     npc.__skipDefaultRespawn = true;
     this.area.add(npc);
     return npc;
+  }
+
+  /**
+   * Server custom: shut to friends only while she can be hit. Open through her "AT LAST!" intro and
+   * the mage calls (more time to get in), and again the moment she dies.
+   */
+  locked() {
+    return this.fight != null && !["spawning", "dying", "ended"].includes(this.fight.stage);
   }
 
   /** The barrier's state and the instance varbit, for one player. */
@@ -199,13 +210,27 @@ class Instance {
       player.getPacketSender().sendVarbit(instance.instanceVarbit, 0);
       player.getPacketSender().sendVarbit(varbits.barrier, barrierStates.prison);
     }
-    if (this.players.size === 0) this.end();
+    Common.api.emitCustomEvent("nex:instance-left", { player, instance: this });
+    // Bot teammates (Bots.Nex) don't keep a fight going on their own.
+    if (![...this.players].some((other) => other.isPlayerBot?.() !== true)) this.end();
+  }
+
+  /** Into this instance at the chamber's door, as a private fight's way in does after the fader. */
+  enter(player) {
+    this.addPlayer(player);
+    this.area.enter(player);
+    player.moveTo(this.tile(Common.data.chamber.entry));
+    player.getPacketSender().sendSong(Common.data.music.silence);
+    this.scheduleSpawn(Common.data.chamber.firstSpawnTicks);
+    Common.api.emitCustomEvent("nex:instance-entered", { player, instance: this });
   }
 
   scheduleSpawn(ticks) {
     if (this.fight || this.pendingSpawn || this.ended) return;
     const at = {};
     this.pendingSpawn = at;
+    // When she'll rise (bots back from the bank time their return by it).
+    this.riseAt = Common.core.World.getProcessCycle() + ticks;
     Common.later(ticks, () => {
       if (this.pendingSpawn !== at) return;
       this.pendingSpawn = null;
@@ -248,7 +273,7 @@ function instanceOf(player) {
  * `resolve()` gives the instance on that tick (a new one is only built and paid for then), or null.
  */
 function bringIn(player, resolve) {
-  const { instance: spec, chamber } = Common.data;
+  const { instance: spec } = Common.data;
   player.getMovementQueue().reset();
   player.getPacketSender().sendInterfaceRemoval();
   player.getPacketSender().sendClientScript(spec.faderScript, 1, 1, 1, (spec.fader[0] << 16) | spec.fader[1]);
@@ -256,11 +281,8 @@ function bringIn(player, resolve) {
     if (!player.isRegistered()) return;
     const instance = resolve();
     if (!instance || instance.ended) return;
-    instance.addPlayer(player);
-    instance.area.enter(player);
-    player.moveTo(instance.tile(chamber.entry));
-    player.getPacketSender().sendSong(Common.data.music.silence);
-    instance.scheduleSpawn(Common.data.chamber.firstSpawnTicks);
+    if (!require("./Chamber.Nex").mayJoin(player, [...instance.players])) return;
+    instance.enter(player);
   });
 }
 
@@ -281,15 +303,23 @@ function start(player) {
     Common.statement(player, texts.costShort.replace("[cost]", cost.toLocaleString("en-US")));
     return;
   }
-  confirm(player, () => bringIn(player, () => {
-    if (player.getInventory().getAmount(COINS) < cost || instanceOf(player)) return null;
-    player.getInventory().delete(COINS, cost);
+  // Server custom (kofi, 2026-11-26): no bot menu here. The team that answered their "/lft" in Nex's
+  // Grouping channel and waits at the barrier goes in with them (GroupFinder.Nex), for the instance fee alone.
+  confirm(player, () => teamIn(player, require("./GroupFinder.Nex").teamFor(player) ?? "none", cost));
+}
+
+function teamIn(player, botTeam, total) {
+  bringIn(player, () => {
+    if (player.getInventory().getAmount(COINS) < total || instanceOf(player)) return null;
+    player.getInventory().delete(COINS, total);
     // An old instance still holding friends carries on without its owner.
     instances.delete(player);
     const instance = new Instance(player);
+    // The bot team that follows them in (Bots.Nex onEntered).
+    instance.botTeam = botTeam;
     instances.set(player, instance);
     return instance;
-  }));
+  });
 }
 
 /** The captured warning and "Are you sure you wish to begin?", unless "don't ask again" was picked. */
@@ -336,13 +366,13 @@ function join(player) {
         Common.statement(player, texts.notFriend);
         return;
       }
-      if (instance.fight) {
+      if (instance.locked()) {
         Common.statement(player, texts.inProgress);
         return;
       }
       confirm(player, () => bringIn(player, () => {
         if (instance.ended) return null;
-        if (!instance.fight) return instance;
+        if (!instance.locked()) return instance;
         Common.statement(player, texts.inProgress);
         return null;
       }));

@@ -1,4 +1,5 @@
 // Run after `yarn build`: node --test tests/zoryas-tome.test.cjs
+process.env.ZORYA_LOG = '0';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
@@ -133,6 +134,29 @@ test('every cast spends a charge, base max hit is 18 at 3 ticks, and the last ch
     assert.equal(specials[0].drainAmount, 50);
 });
 
+test("max hit is floor(Magic / 3) - 9 from the current Magic level", () => {
+    const at = (level) => Zorya._test.maxHitFor({ getSkillManager: () => ({ getCurrentLevel: () => level }) });
+    assert.deepEqual([at(81), at(85), at(99), at(112)], [18, 19, 24, 28]);
+});
+
+test("an empty tome still pursues, so attacking says why instead of just staring", () => {
+    const built = playerWithTome({ charges: 0 });
+    const method = resolvers[0].resolve(built.player);
+    assert.equal(method.canPursue(built.player, NPC), true);
+    assert.equal(method.canAttack(built.player, NPC), false);
+    assert.match(built.messages.at(-1), /no charges/);
+    assert.equal(built.tome.getId(), I.ZORYAS_TOME_UNCHARGED_, "a spawned charged tome with no charges becomes the uncharged one");
+});
+
+test("load-outs fill the tome", () => {
+    const tome = new Item(I.ZORYAS_TOME_UNCHARGED_, 1);
+    const event = { item: tome, handled: false };
+    Zorya._test.fillCharges(event);
+    assert.equal(event.handled, true);
+    assert.equal(Zorya._test.chargesOf(tome), MAX_CHARGES);
+    assert.equal(tome.getId(), I.ZORYAS_TOME);
+});
+
 test("Zorya's flow: the special buffs accuracy and damage, a landed hit buffs the next three attacks at 2 ticks", (t) => {
     const built = playerWithTome({ charges: 10, special: 100 });
     const drained = [];
@@ -163,6 +187,50 @@ test("Zorya's flow: the special buffs accuracy and damage, a landed hit buffs th
     assert.equal(plain.maxHit, 20, 'the buff ends after 30 seconds');
 });
 
+
+test("the special's buff starts on the cast, so the very next attack is buffed", (t) => {
+    t.mock.method(core.CombatSpecial, 'drain', () => {});
+    const built = playerWithTome({ charges: 10, special: 100 });
+    const method = resolvers[0].resolve(built.player);
+    method.canAttack(built.player, NPC);
+    // hits() rolls the special: an accurate roll starts the buff there and then.
+    Zorya._test.startBuff(built.player, true);
+    built.player.isSpecialActivated = () => false;
+    method.canAttack(built.player, NPC);
+    assert.equal(Zorya._test.casts.get(built.player), 'buffed');
+    assert.equal(method.attackSpeed(built.player), 2);
+
+    const missed = playerWithTome({ charges: 10, special: 100 });
+    Zorya._test.startBuff(missed.player, false);
+    assert.equal(Zorya._test.buffAttacks(missed.player), 0, 'a missed special buffs nothing');
+});
+
+test("a special cast while buffed is stacked (+300% / +120%) and adds three attacks, up to five", (t) => {
+    t.mock.method(core.CombatSpecial, 'drain', () => {});
+    const built = playerWithTome({ charges: 10, special: 100 });
+    const method = resolvers[0].resolve(built.player);
+    buffs.set(built.player, { attacks: 3, expires: Date.now() + 30000 });
+    method.canAttack(built.player, NPC);
+    assert.equal(Zorya._test.casts.get(built.player), 'special', 'the armed special wins over a stored buff');
+    const r = { attacker: built.player, spell: built.castSpell, maxHit: 20, attackRoll: 1000 };
+    onMaxHit(r); onAttackRoll(r);
+    assert.deepEqual([r.maxHit, r.attackRoll], [44, 4000]);
+    Zorya._test.startBuff(built.player, true);
+    assert.equal(Zorya._test.buffAttacks(built.player), 5, '3 + 3, capped at 5');
+    buffs.set(built.player, { attacks: 1, expires: Date.now() + 30000 });
+    Zorya._test.startBuff(built.player, true);
+    assert.equal(Zorya._test.buffAttacks(built.player), 4);
+});
+
+test("each buffed attack restarts the 30 seconds, and teleporting clears the buff", () => {
+    const built = playerWithTome({ charges: 10 });
+    const method = resolvers[0].resolve(built.player);
+    buffs.set(built.player, { attacks: 3, expires: Date.now() + 1000 });
+    method.canAttack(built.player, NPC);
+    assert.ok(buffs.get(built.player).expires > Date.now() + 29000);
+    Zorya._test.onTeleported({ player: built.player });
+    assert.equal(Zorya._test.buffAttacks(built.player), 0);
+});
 
 test("real cache-backed inventory refuses capped refunds and accepts exact headroom", async () => {
     const path = require('node:path');

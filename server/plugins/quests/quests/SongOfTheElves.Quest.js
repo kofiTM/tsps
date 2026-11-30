@@ -2,6 +2,8 @@
  * Song of the Elves (members, Elf series #8). The Wiki transcript is the source
  * for dialogue and cutscene ids; quest state mirrors the cache's sote varbit.
  */
+const Saws = require("../../items/Saws");
+
 module.exports = function registerSongOfTheElves(api) {
   const { Area, Boundary, Equipment, GameObject, HitDamage, HitMask, ItemIdentifiers, Location, NpcIdentifiers, ObjectIdentifiers, ObjectManager, PrivateArea, Skill, World } = api.core;
   const { registerQuest, loadTranscripts, startTranscript } = require("../QuestRuntime");
@@ -215,6 +217,7 @@ module.exports = function registerSongOfTheElves(api) {
     [Equipment.FEET_SLOT, ItemIdentifiers.MOURNER_BOOTS],
     [Equipment.CAPE_SLOT, ItemIdentifiers.MOURNER_CLOAK],
   ];
+  const FLYING_HORSE_BARTENDER = 1319;
   const CITIZEN_SUPPORT = {
     "Priest": 6, "Nurse Sarah": 6, Chadwell: 4,
     "Silk merchant": 2, "Western baker": 4, "Eastern baker": 4,
@@ -583,8 +586,7 @@ module.exports = function registerSongOfTheElves(api) {
       if (state.lastCycle === cycle) return;
       state.lastCycle = cycle;
       // This fight uses normal hit queues but drives its warning specials from
-      // the private-area tick. Refresh engagement so generic NPC regeneration
-      // does not erase ranged hits between player attack cycles.
+      // the private-area tick. Refresh engagement between player attack cycles.
       state.boss.getCombat().getLastAttack().reset();
       if (state.boss.getHitpoints() <= 60) {
         finishArianwynEncounter(this, state);
@@ -1257,7 +1259,7 @@ module.exports = function registerSongOfTheElves(api) {
     }
     const inventory = player.getInventory();
     if (inventory.getAmount(ItemIdentifiers.LIMESTONE_BRICK) < 8 ||
-      inventory.getAmount(ItemIdentifiers.SAW) < 1 || inventory.getAmount(ItemIdentifiers.HAMMER) < 1) {
+      !Saws.holdsSaw(api.core, player) || inventory.getAmount(ItemIdentifiers.HAMMER) < 1) {
       player.sendMessage("You need a saw, a hammer, and eight limestone bricks to build Lady Ithell's statue.");
       return true;
     }
@@ -1602,7 +1604,10 @@ module.exports = function registerSongOfTheElves(api) {
       (Number(player.getAttribute(WEST_BATTLE_KILLS)) || 0) >= 21) {
       return startTranscript(api, player, event.npcId, PAGE, "battle-of-two-ardougnes-west-ardougne-returning-to-base");
     }
-    if (currentChapter(player) === 4 && Object.keys(CITIZEN_SUPPORT).some((name) => name.toLowerCase() === npcName)) {
+    // The bar taxed is East Ardougne's, the Flying Horse Inn's (npc:east:bartender); every other bar's bartender keeps
+    // their own talk.
+    if (currentChapter(player) === 4 && Object.keys(CITIZEN_SUPPORT).some((name) => name.toLowerCase() === npcName)
+      && (npcName !== "bartender" || event.npcId === FLYING_HORSE_BARTENDER)) {
       const aliases = {
         "nurse sarah": "retraining-nurse-sarah",
         chadwell: "taxing-chadwell-the-general-store-owner",

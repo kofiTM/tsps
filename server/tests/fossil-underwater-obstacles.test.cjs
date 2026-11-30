@@ -29,7 +29,10 @@ before(() => {
     persistAttribute() {},
     onObjectRoute: (handler) => hooks.route.push(handler),
     onObjectFirstClick: (ids, handler) => ids.forEach((id) => hooks.click.set(id, handler)),
+    onObjectInteraction() {},
+    onPlayerProcess() {},
     onCanTeleport() {},
+    registerRunEnergyRestoreModifier() {},
     registerArea() {},
     onPlayerLogout() {},
     onPlayerLogin() {},
@@ -50,7 +53,8 @@ function realPlayer(t, x, y) {
   t.mock.method(p, 'getSession', () => ({ sendClientPacket: () => true, write: () => true }));
   t.mock.method(p, 'isRegistered', () => true);
   t.mock.method(p, 'performAnimation', (animation) => { p.anims.push(animation.getId()); });
-  t.mock.method(p.getSkillManager(), 'addExperiences', () => { p.xp++; });
+  p.xpCalls = [];
+  t.mock.method(p.getSkillManager(), 'addExperiences', (skill, amount) => { p.xp++; p.xpCalls.push([skill, amount]); });
   return p;
 }
 
@@ -70,7 +74,7 @@ function tick(count = 1) {
   for (let i = 0; i < count; i++) TaskManager.process();
 }
 
-test('an obstacle: from either side, the cave-wall swim to the far side, no XP (231/00714)', (t) => {
+test('an obstacle: from either side, the cave-wall swim to the far side (231/00714)', (t) => {
   const p = realPlayer(t, 3759, 10260);
   // The click runs the tick after arriving (when the recording faces it); the swim is the tick after.
   navigate(p, 30962, 3758, 10260);
@@ -82,7 +86,8 @@ test('an obstacle: from either side, the cave-wall swim to the far side, no XP (
   navigate(p, 30962, 3758, 10260);
   tick(6);
   assert.deepEqual(at(p), [3759, 10260, 1], 'and back');
-  assert.equal(p.xp, 0);
+  // The captures record no XP; agility-shortcuts.json gives the Wiki's 4.5 a crossing.
+  assert.equal(p.xp, 2, 'XP for each crossing');
 });
 
 test('the ship-wall obstacle at 3754,10244 is crossed north-south, its join pieces east and west', (t) => {
@@ -91,6 +96,53 @@ test('the ship-wall obstacle at 3754,10244 is crossed north-south, its join piec
   tick(6);
   assert.deepEqual(at(p), [3754, 10243, 1]);
   assert.ok(p.anims.includes(core.CacheDefinitions.getSeqId('human_swim_shipwall')));
+});
+
+/** The loc_merge contracts a crossing sends, as [start, end, minZ, maxZ]. */
+function merges(t, p) {
+  const sent = [];
+  t.mock.method(p, 'mergeObject', (object, start, end, bounds) => { sent.push([start, end, bounds.minZ, bounds.maxZ]); return p; });
+  return sent;
+}
+
+test('the galleon hull obstacle: one tile north from its own tile, two tiles south from the far side (rsprox 227/1000336)', (t) => {
+  const p = realPlayer(t, 3785, 10256);
+  const sent = merges(t, p);
+  navigate(p, 30766, 3785, 10258);
+  assert.deepEqual(at(p), [3785, 10258, 1], 'routed onto the loc tile, south of the wall');
+  tick(1);
+  assert.deepEqual(p.anims, [core.CacheDefinitions.getSeqId('human_swim_cavewall')]);
+  assert.deepEqual(sent, [[0, 30, 0, 1]], '30-cycle merge, z 0..1');
+  tick(2);
+  assert.deepEqual(at(p), [3785, 10259, 1]);
+  navigate(p, 30766, 3785, 10258);
+  tick(1);
+  assert.deepEqual(sent.at(-1), [0, 60, 1, -1], '60-cycle merge, z 1..-1');
+  tick(4);
+  assert.deepEqual(at(p), [3785, 10257, 1], 'past the wall and its tile');
+  assert.deepEqual(p.xpCalls, [[core.Skill.AGILITY, 4.5], [core.Skill.AGILITY, 4.5]], "the Wiki's 4.5 Agility XP for each crossing");
+});
+
+test('the galleon interior obstacles swim the ship wall; the south-facing one mirrors the captured north-facing one', (t) => {
+  const p = realPlayer(t, 3789, 10255);
+  const sent = merges(t, p);
+  navigate(p, 30767, 3789, 10254);
+  tick(5);
+  assert.deepEqual(at(p), [3789, 10253, 1]);
+  assert.ok(p.anims.includes(core.CacheDefinitions.getSeqId('human_swim_shipwall')));
+  navigate(p, 30767, 3789, 10254);
+  tick(5);
+  assert.deepEqual(at(p), [3789, 10255, 1], 'and back to the north side');
+  assert.deepEqual(sent, [[0, 60, 1, -1], [0, 30, 0, 1]]);
+  const q = realPlayer(t, 3818, 10273);
+  const mirrored = merges(t, q);
+  navigate(q, 30767, 3818, 10273);
+  tick(5);
+  assert.deepEqual(at(q), [3818, 10272, 1]);
+  navigate(q, 30767, 3818, 10273);
+  tick(5);
+  assert.deepEqual(at(q), [3818, 10274, 1]);
+  assert.deepEqual(mirrored, [[0, 30, 0, -1], [0, 60, -1, 1]]);
 });
 
 /** An open tile beside (x, y): where the normal object route leaves the player. */

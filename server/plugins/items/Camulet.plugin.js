@@ -83,7 +83,6 @@ function chargedTeleport(player, destination) {
   }
   const { DialogueChainBuilder, ItemStatementDialogue } = core;
   // The box's mesbox chat line goes first, its <br> a space (231/03021.txt:24821, tick 5260), as Arclight's.
-  player.getPacketSender().sendTypedMessage(core.ChatType.MESBOX, OUT_OF_CHARGES_BOX.replace(/<br>/g, " "));
   player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(
     new ItemStatementDialogue(0, core.ItemIdentifiers.CAMULET, OUT_OF_CHARGES_BOX)));
 }
@@ -137,6 +136,11 @@ function onItemAction(event) {
   rub(event.player, event.subOption ?? null);
 }
 
+function describeTeleports({ list }) {
+  list.push({ path: ["Items", "Camulet"], key: "temple", name: "Enakhra's Temple", tile: [...TEMPLE] },
+    { path: ["Items", "Camulet"], key: "entrance", name: "Enakhra's Temple Entrance", tile: [...ENTRANCE] });
+}
+
 module.exports = {
   name: "Camulet",
   description: "Camulet: teleports to Enakhra's Temple or the quarry entrance using charges, recharged with ugthanki dung.",
@@ -146,6 +150,7 @@ module.exports = {
     core = pluginApi.core;
     api.persistAttribute(CHARGES_ATTRIBUTE, DEFAULT_CHARGES);
     api.onItemAction(onItemAction);
+    api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
     api.onItemOnItem("Ugthanki dung", "Camulet", rechargeWithDung, { noted: false });
   },
   _test: { charges, setCharges, unlimited, teleport, onItemAction, rechargeWithDung, TEMPLE, ENTRANCE, TEMPLE_TASK },

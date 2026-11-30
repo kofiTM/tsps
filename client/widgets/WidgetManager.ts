@@ -81,6 +81,18 @@ function layoutInputs(w: WidgetNode): string {
     return `${w.rawX},${w.rawY},${w.rawWidth},${w.rawHeight},${w.xPositionMode},${w.yPositionMode},${w.widthMode},${w.heightMode},${w.isHidden},${w.x},${w.y}`;
 }
 
+/**
+ * Widget.getWidget's group load for a CS2 lookup (IF_/CC_ ops, IF_FIND, CC_FIND): a closed
+ * interface is loaded without counting as opened. Stand-in managers without it just look up.
+ */
+export function loadGroupForCs2Lookup(
+    manager: Pick<WidgetManager, "getGroup"> & Partial<Pick<WidgetManager, "loadGroupForLookup">>,
+    groupId: number,
+): void {
+    if (typeof manager.loadGroupForLookup === "function") manager.loadGroupForLookup(groupId);
+    else manager.getGroup(groupId);
+}
+
 export class WidgetManager {
     private loader: WidgetLoader;
     private groups: Map<number, WidgetGroupInstance> = new Map();
@@ -151,17 +163,24 @@ export class WidgetManager {
     isMobileChatDisabled: (() => boolean) | null = null;
 
     private lastMobileChatDisabled = false;
+    private lastAllSettingsOpen = false;
 
     /**
-     * Lay the All Settings window (group 134) out again when the mobile chat is toggled, so it
-     * grows into or gives back the chat's space (MobileHudLayout). Call between frames.
+     * Lay the All Settings window (group 134) and the mobile main modal that hosts it out again
+     * when the mobile chat is toggled or the window opens or closes, so the window grows into or
+     * gives back the chat's space (MobileHudLayout). Call between frames.
      */
     syncMobileChatToggle(): void {
         const disabled = this.isMobileChatDisabled?.() ?? false;
-        if (disabled === this.lastMobileChatDisabled) return;
+        const mainModal = (601 << 16) | 27;
+        const settingsOpen = this.getSubInterface(mainModal)?.group === 134;
+        if (disabled === this.lastMobileChatDisabled && settingsOpen === this.lastAllSettingsOpen) return;
         this.lastMobileChatDisabled = disabled;
+        this.lastAllSettingsOpen = settingsOpen;
         const root = this.groups.get(134)?.root;
         if (root) this.invalidateWidget(root, "chat-toggle");
+        const modal = this.getWidgetByUid(mainModal);
+        if (modal) this.invalidateWidget(modal, "chat-toggle");
     }
 
     /** The widget with contentType 1339 - compass (rotates with camera yaw) */
@@ -189,6 +208,15 @@ export class WidgetManager {
     /** Current root/top-level interface ID (e.g., 548=fixed, 161=resizable, 601=mobile) */
     rootInterface: number = -1;
 
+    /**
+     * Bumped whenever the shape of the widget tree changes: a group is indexed, cleared or
+     * unloaded, an interface opens, closes or becomes the root, or a dynamic child registers or
+     * unregisters. Quest Helper reuses its last widget walk while this is unchanged and every
+     * widget it walked still reads the same (QuestHelperSnapshot), so a new place that changes
+     * the shape (the maps below, `rootInterface`) must bump it too.
+     */
+    structureVersion: number = 0;
+
     /** Maps widget UID -> mounted interface info */
     interfaceParents: Map<number, InterfaceParent> = new Map();
     /** PERF: Reverse lookup - maps interface group ID -> container UID for O(1) visibility checks */
@@ -201,6 +229,11 @@ export class WidgetManager {
      * RuneLite's WidgetLoaded sees it.
      */
     readonly groupRemountedListeners = new Set<(groupId: number) => void>();
+    /**
+     * Groups a CS2 lookup loaded (Widget.getWidget on a closed interface) that no open has
+     * mounted since: their first real open is still the load the listeners above hear about.
+     */
+    private readonly groupsLoadedForLookup = new Set<number>();
     readonly interfaceClosedListeners = new Set<(groupId: number, modalMode: number, unload: boolean) => void>();
 
     onLoadListener?: (scriptId: number, sourceWidget: WidgetNode) => void;
@@ -1385,6 +1418,7 @@ export class WidgetManager {
     registerWidget(widget: WidgetNode): void {
         if (widget && typeof widget.uid === "number") {
             this.widgetByUid.set(widget.uid, widget);
+            this.structureVersion++;
             this.modelWidgets = undefined;
             this.updateTimerWidget(widget);
             this.maybeInvalidateDynamicChildrenCache(widget);
@@ -1398,6 +1432,7 @@ export class WidgetManager {
         const widget = this.widgetByUid.get(uid);
         this.maybeInvalidateDynamicChildrenCache(widget);
         this.widgetByUid.delete(uid);
+        this.structureVersion++;
         this.modelWidgets = undefined;
         if (this.timerWidgets.delete(uid)) this.timerWidgetPaths = undefined;
         this.onWidgetUnregistered?.(uid);
@@ -1411,6 +1446,7 @@ export class WidgetManager {
         this.maybeInvalidateDynamicChildrenCache(widget);
         if (typeof widget.uid === "number") {
             this.widgetByUid.delete(widget.uid);
+            this.structureVersion++;
             this.modelWidgets = undefined;
             if (this.timerWidgets.delete(widget.uid)) this.timerWidgetPaths = undefined;
             this.onWidgetUnregistered?.(widget.uid);
@@ -1468,6 +1504,7 @@ export class WidgetManager {
         this.notifyInterfacesClosed(true);
 
         // Clear all widget group data
+        this.structureVersion++;
         this.groups.clear();
         this.widgetByUid.clear();
         this.modelWidgets = undefined;
@@ -1478,6 +1515,7 @@ export class WidgetManager {
         this.rootsByGroup.clear();
         this.dynamicChildrenByParent.clear();
         this.loadedGroups = [];
+        this.groupsLoadedForLookup.clear();
         this.loader.clearCache();
 
         // Clear dynamic UID allocators
@@ -1546,6 +1584,19 @@ export class WidgetManager {
      * Only loads if not already loaded (checks loadedGroups array)
      */
     loadGroup(groupId: number): WidgetGroupInstance | undefined {
+        return this.loadGroupInstance(groupId, true);
+    }
+
+    /**
+     * Widget.getWidget's load of a closed interface for a CS2 IF_ op: the widgets exist (decoded
+     * from the cache, onLoad not run), but nothing has opened it, so the open listeners
+     * (RuneLite WidgetLoaded and the plugins on it) wait for its first real open.
+     */
+    loadGroupForLookup(groupId: number): WidgetGroupInstance | undefined {
+        return this.groups.get(groupId) ?? this.loadGroupInstance(groupId, false);
+    }
+
+    private loadGroupInstance(groupId: number, opened: boolean): WidgetGroupInstance | undefined {
         // Check if already loaded
         if (this.loadedGroups[groupId]) {
             return this.groups.get(groupId);
@@ -1561,12 +1612,19 @@ export class WidgetManager {
             // Mark as loaded
             this.loadedGroups[groupId] = true;
             this.onGroupLoaded?.(groupId);
-            for (const listener of this.groupLoadedListeners) listener(groupId);
+            if (opened) for (const listener of this.groupLoadedListeners) listener(groupId);
+            else this.groupsLoadedForLookup.add(groupId);
 
             return instance;
         } catch {
             return undefined;
         }
+    }
+
+    /** A group a CS2 lookup loaded is opened for the first time: that open is its load. */
+    private notifyLookupLoadedGroupOpened(groupId: number): void {
+        if (!this.groupsLoadedForLookup.delete(groupId)) return;
+        for (const listener of this.groupLoadedListeners) listener(groupId);
     }
 
     /**
@@ -1587,6 +1645,7 @@ export class WidgetManager {
 
         // Only unload if actually loaded
         if (!this.loadedGroups[groupId]) return false;
+        this.groupsLoadedForLookup.delete(groupId);
 
         // Clear the group from our maps
         this.clearGroupIndex(groupId);
@@ -1602,6 +1661,7 @@ export class WidgetManager {
         this.dynamicUidNextByGroup.delete(groupId);
         this.modelWidgets = undefined;
         this.groups.delete(groupId);
+        this.structureVersion++;
         this.clearWidgetFlagsOverridesForGroup(groupId);
         this.loader.unloadGroup(groupId);
 
@@ -1810,6 +1870,7 @@ export class WidgetManager {
         }
 
         this.widgetUidsByGroup.set(groupId, uids);
+        this.structureVersion++;
         return { groupId, root, widgetsByUid, widgetsByFileId };
     }
 
@@ -1843,6 +1904,7 @@ export class WidgetManager {
         this.widgetUidsByGroup.delete(groupId);
         // PERF: Clear roots cache for this group
         this.rootsByGroup.delete(groupId);
+        this.structureVersion++;
     }
 
     /**
@@ -1868,6 +1930,7 @@ export class WidgetManager {
         this.compassWidget = null;
 
         // Clear mounted sub-interfaces (they belong to the old root)
+        this.structureVersion++;
         this.interfaceParents.clear();
         this.groupToContainerUid.clear();
         for (const [target, parent] of retained) {
@@ -1889,6 +1952,7 @@ export class WidgetManager {
         this.invalidateAll();
 
         this.rootInterface = groupId;
+        this.structureVersion++;
         this.pendingRootOnLoad = -1;
         // Install the root's layout adjustment before its first mounted interface is laid out.
         this.resize(this.canvasWidth, this.canvasHeight);
@@ -1897,6 +1961,7 @@ export class WidgetManager {
         if (!instance) {
             return undefined;
         }
+        this.notifyLookupLoadedGroupOpened(groupId);
 
         // Already-cached groups skip the load-time indexing, so always re-find
         // the root's scene viewport/minimap/compass. Without it a layout switch
@@ -2021,16 +2086,18 @@ export class WidgetManager {
         // Close any existing interface mounted here. Reopening the same group keeps it loaded.
         const existing = this.interfaceParents.get(targetUid);
         this.closeSubInterface(targetUid, existing?.group !== groupId);
-        const wasLoaded = this.loadedGroups[groupId] === true;
+        const wasLoaded = this.loadedGroups[groupId] === true && !this.groupsLoadedForLookup.has(groupId);
 
         // Load the interface
         const instance = this.getGroup(groupId);
         if (!instance) {
             return;
         }
+        this.notifyLookupLoadedGroupOpened(groupId);
 
         // Track the mounting
         this.interfaceParents.set(targetUid, { group: groupId, type, closeOnOutsideClick });
+        this.structureVersion++;
         this.timerWidgetPaths = undefined;
         // PERF: Maintain reverse lookup for O(1) visibility checks
         this.groupToContainerUid.set(groupId, targetUid);
@@ -2137,6 +2204,7 @@ export class WidgetManager {
             }
         }
         this.interfaceParents.delete(targetUid);
+        this.structureVersion++;
         this.timerWidgetPaths = undefined;
         // PERF: Maintain reverse lookup for O(1) visibility checks
         this.groupToContainerUid.delete(parent.group);
@@ -2521,14 +2589,33 @@ export class WidgetManager {
         }
     }
 
+    private lastMinimapSignature = NaN;
+    private lastMinimapWidget: WidgetNode | null = null;
+    private lastMinimapRedrawMs = -Infinity;
+
     /**
-     * Redraws the minimap every frame it is on screen, as OSRS draws it: its zoom, the player,
-     * the dots and the destination flag all change it, and none of them marks a widget dirty.
-     * Only the minimap's own rectangle is redrawn.
+     * Redraws the minimap's own rectangle while it is on screen: its zoom, the player, the dots
+     * and the destination flag all change it, and none of them marks a widget dirty. With a
+     * `signature` of what it shows (minimapSignature), an unchanged minimap is only redrawn
+     * every `refreshMs`; without one it is redrawn every frame.
      */
-    updateMinimap(): void {
+    updateMinimap(signature?: number, nowMs: number = performance.now(), refreshMs: number = 0): void {
         const minimap = this.minimapWidget;
-        if (!minimap || !this.isMinimapMapVisible() || this.isEffectivelyHidden(minimap.uid)) return;
+        if (!minimap || !this.isMinimapMapVisible() || this.isEffectivelyHidden(minimap.uid)) {
+            this.lastMinimapWidget = null;
+            return;
+        }
+        if (
+            signature !== undefined &&
+            signature === this.lastMinimapSignature &&
+            minimap === this.lastMinimapWidget &&
+            nowMs - this.lastMinimapRedrawMs < refreshMs
+        ) {
+            return;
+        }
+        this.lastMinimapSignature = signature ?? NaN;
+        this.lastMinimapWidget = minimap;
+        this.lastMinimapRedrawMs = nowMs;
         this.invalidateWidgetRect(minimap);
     }
 }

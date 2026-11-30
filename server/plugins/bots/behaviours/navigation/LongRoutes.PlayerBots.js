@@ -4,6 +4,7 @@ const { RegionManager } = require("../../../../src/main/typescript/elvarg/game/c
 const { MapObjects } = require("../../../../src/main/typescript/elvarg/game/entity/impl/object/MapObjects");
 const { RsmodRouteFinding } = require("../../../../src/main/typescript/elvarg/game/model/movement/path/RsmodRouteFinding");
 const { planRoute } = require("./LongRoutePlanner.PlayerBots");
+const { routeLimitFor } = require("../../brain/AreaLimit.PlayerBots");
 
 // Walks shorter than this are left to the route finder's own 128-tile window.
 const LONG_ROUTE_MIN_TILES = 32;
@@ -75,7 +76,10 @@ function sweep(nowMs) {
 /** A route toward `goal` this player can follow from where it stands; undefined = try later. */
 function routeFor(player, here, goal, nowMs) {
   sweep(nowMs);
-  const goalKey = areaKey(goal.x, goal.y, goal.z);
+  // Server custom (kofi, 2026-11-23): an area-limited bot (progressive: F2P/members land) gets routes that
+  // stay on its land, cached apart from everyone else's.
+  const limit = routeLimitFor(player);
+  const goalKey = `${limit ? `${limit.key}|` : ""}${areaKey(goal.x, goal.y, goal.z)}`;
   const plans = (routesByGoal.get(goalKey) ?? []).filter((plan) => nowMs - plan.at < ROUTE_TTL_MS);
   for (const plan of plans) {
     // Join at the furthest nearby waypoint actually walkable from here: a near one
@@ -104,6 +108,7 @@ function routeFor(player, here, goal, nowMs) {
     to: goal,
     getFlag: (x, y, z) => RegionManager.getClipping(x, y, z, null),
     isDoor: isDoorTile(player),
+    allowed: limit ? limit.test : null,
   });
   budget.spentMs += Date.now() - startedAt;
   if (!plan || plan.waypoints.length === 0) {

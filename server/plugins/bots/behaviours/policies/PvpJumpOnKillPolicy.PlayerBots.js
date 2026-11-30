@@ -1,6 +1,9 @@
 "use strict";
 
 const { Wilderness } = require("../../../../src/main/typescript/elvarg/game/content/wilderness/Wilderness");
+const {
+  canAttackByWildernessLevel,
+} = require("../../../areas/Wilderness.plugin");
 const { isPvpOnlyBotState } = require("../state/State.PlayerBots");
 
 const IMMEDIATE_PJ_DURATION_MS = 30000;
@@ -14,6 +17,7 @@ const DEFAULT_PJ_MAX_RESPONDERS = 3;
 
 class PvpJumpOnKillPolicy {
   constructor(options = {}) {
+    this.api = options.api; // CUSTOM(population): for the plugin event in getPjUseChance
     this.botStatesByName = options.botStatesByName ?? new Map();
     this.World = options.api.getWorld();
     this.behaviorMode = options.behaviorMode ?? {};
@@ -66,10 +70,13 @@ class PvpJumpOnKillPolicy {
       this.config?.pjUseChanceByProfile?.[profileId] ??
       DEFAULT_PJ_USE_CHANCE_BY_PROFILE[profileId] ??
       DEFAULT_PJ_USE_CHANCE_BY_PROFILE.standard;
-    if (!Number.isFinite(configuredChance)) {
-      return DEFAULT_PJ_USE_CHANCE_BY_PROFILE.standard;
-    }
-    return Math.max(0, Math.min(1, configuredChance));
+    // CUSTOM(population): a plugin may set a bot's own pile-jump chance.
+    const request = {
+      state,
+      chance: Number.isFinite(configuredChance) ? configuredChance : DEFAULT_PJ_USE_CHANCE_BY_PROFILE.standard,
+    };
+    this.api?.emitCustomEvent?.("player-bots:pvp-pj-chance", request);
+    return Math.max(0, Math.min(1, Number(request.chance) || 0));
   }
 
   shouldUsePj(state) {
@@ -97,6 +104,12 @@ class PvpJumpOnKillPolicy {
         continue;
       }
       if (candidate.getPrivateArea?.() !== victimPrivateArea) {
+        continue;
+      }
+      // A jump-on-kill response is still a Wilderness attack: only bots that may actually
+      // attack the real player at this depth join in. Otherwise a low-level bystander turns
+      // at a player it can never hit, and core refuses it a tick later (#5329).
+      if (!canAttackByWildernessLevel(candidate, target)) {
         continue;
       }
 
@@ -141,6 +154,9 @@ class PvpJumpOnKillPolicy {
     );
     const targetUsername = target.getUsername?.();
     if (!targetUsername) {
+      return false;
+    }
+    if (!canAttackByWildernessLevel(bot, target)) {
       return false;
     }
 

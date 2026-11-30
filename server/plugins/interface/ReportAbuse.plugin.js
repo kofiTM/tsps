@@ -80,9 +80,20 @@ function reportOptionDisabled(player) {
   return player.getPacketSender().getVarbit(REPORT_OPTION_DISABLED_VARBIT) === 1;
 }
 
+/**
+ * Server custom (kofi, 2026-11-22): another plugin may take player slot 8 ("report:player-option-label",
+ * e.g. the progressive bots' Lookup). Report stays on the chatbox button either way.
+ */
+function slotLabel(player) {
+  const query = { player, label: REPORT_PLAYER_OPTION };
+  pluginApi?.emitCustomEvent?.("report:player-option-label", query);
+  return typeof query.label === "string" ? query.label : REPORT_PLAYER_OPTION;
+}
+
 /** Live sends the option in slot 8, or an empty slot 8 while the setting turns it off. */
 function sendReportOption(player) {
-  const option = reportOptionDisabled(player) ? "" : REPORT_PLAYER_OPTION;
+  const label = slotLabel(player);
+  const option = label === REPORT_PLAYER_OPTION && reportOptionDisabled(player) ? "" : label;
   player.getPacketSender().sendPlayerOption(REPORT_PLAYER_OPTION_SLOT, option, false);
 }
 
@@ -122,6 +133,7 @@ function closeReportForm({ player }) {
 
 function reportFromPlayerOption(event) {
   if (event.option !== REPORT_PLAYER_OPTION_SLOT || reportOptionDisabled(event.player)) return;
+  if (event.handled || slotLabel(event.player) !== REPORT_PLAYER_OPTION) return; // slot 8 belongs to another plugin
   event.handled = true;
   openReportForm(event.player, event.target?.getUsername?.() ?? "");
 }

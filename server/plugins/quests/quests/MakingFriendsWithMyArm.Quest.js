@@ -62,6 +62,8 @@
  *  - The fight with Mother starts by dousing the Fire of Domination; the prison
  *    escort upstairs is a move rather than a walk.
  */
+const Saws = require("../../items/Saws");
+
 module.exports = function registerMakingFriendsWithMyArmQuest(api) {
   const {
     ActionDialogue,
@@ -72,6 +74,7 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
     NpcDialogue,
     NpcIdentifiers,
     ObjectIdentifiers,
+    PrayerHandler,
     Skill,
   } = api.core;
   const { refreshQuestList, registerQuest, startTranscript } = require("../QuestRuntime");
@@ -121,7 +124,10 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
     NpcIdentifiers.MOTHER_2, // 8426 (enthroned)
     8427, // my2arm_mother_multi_standing
   ]);
-  const MOTHER_BATTLE_MELEE_NPC_ID = NpcIdentifiers.MOTHER_3; // 8428
+  // Wiki (Mother; Protection prayers): he protects against the last style used until the Fire of Domination is
+  // out, then only against Magic ('Once he has switched to Protect From Magic, you have successfully put out the
+  // fire'). The fight here starts with the fire out, so he is the Protect from Magic form (headicons_prayer 2).
+  const MOTHER_BATTLE_MAGIC_NPC_ID = NpcIdentifiers.MOTHER_5; // 8430
   const SNOWFLAKE_NPC_ID = NpcIdentifiers.SNOWFLAKE; // 8431
   const SNOWFLAKE_NPC_IDS = new Set([
     SNOWFLAKE_NPC_ID,
@@ -509,7 +515,8 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
       removeTracked(player, "mfwma:dont-know-what");
     }
     if (stage >= STAGE_FIRE_OUT && stage < STAGE_MOTHER_DEAD) {
-      ensureTracked(player, "mfwma:mother", { id: MOTHER_BATTLE_MELEE_NPC_ID, ...MOTHER_BATTLE_LOCATION, wanderRadius: 0 });
+      const mother = ensureTracked(player, "mfwma:mother", { id: MOTHER_BATTLE_MAGIC_NPC_ID, ...MOTHER_BATTLE_LOCATION, wanderRadius: 0 });
+      mother?.setPrayerActive(PrayerHandler.PROTECT_FROM_MAGIC, true);
     } else {
       removeTracked(player, "mfwma:mother");
     }
@@ -562,10 +569,10 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
 
   function talkToBurntmeat(event) {
     const { player, npcId } = event;
-    if (npcId !== BURNTMEAT_NPC_ID) return;
+    if (npcId !== BURNTMEAT_NPC_ID) return false;
     const stage = quest.getStage(player);
     if (stage === 0) {
-      if (!meetsRequirements(player)) return; // My Arm's Big Adventure/Eadgar still own him
+      if (!meetsRequirements(player)) return false; // My Arm's Big Adventure/Eadgar still own him
       event.handled = true;
       startTranscript(api, player, npcId, PAGE, "starting-out-talking-to-burntmeat");
       return;
@@ -579,7 +586,9 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
       event.handled = true;
       player.getInventory().deleteNumber(WEISS_FIRE_NOTES_ITEM_ID, 1);
       startTranscript(api, player, npcId, "Burntmeat", "standard-dialogue-after-making-friends-with-my-arm-and-delivering-fire-notes");
+      return true;
     }
+    return false; // My Arm's Big Adventure loads after this plugin and answers him otherwise
   }
 
   function talkToMyArm(event) {
@@ -605,10 +614,12 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
 
   function talkToLarry(event) {
     const { player, npcId } = event;
-    if (!LARRY_NPC_IDS.has(npcId)) return;
+    // "Larry" is shared (Mahogany Homes' Falador client 10418 loads after this plugin): a bare
+    // return counts as handled and swallowed his Talk-to (issue 6834).
+    if (!LARRY_NPC_IDS.has(npcId)) return false;
     const stage = quest.getStage(player);
-    if (stage < STAGE_MY_ARM || quest.isComplete(player)) return;
-    if (npcId !== LARRY_RELLEKKA_NPC_ID) return;
+    if (stage < STAGE_MY_ARM || quest.isComplete(player)) return false;
+    if (npcId !== LARRY_RELLEKKA_NPC_ID) return false;
     let variant;
     if (stage < STAGE_LARRY) {
       variant = "starting-out-talking-to-larry";
@@ -657,7 +668,7 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
 
   function talkToSnowflake(event) {
     const { player, npcId } = event;
-    if (!SNOWFLAKE_NPC_IDS.has(npcId)) return;
+    if (!SNOWFLAKE_NPC_IDS.has(npcId)) return false;
     const stage = quest.getStage(player);
     if (quest.isComplete(player)) return false;
     let variant;
@@ -1048,7 +1059,7 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
       player.sendMessage("The coffin is already built.");
       return;
     }
-    if (!held(player, HAMMER_ITEM_ID) || !held(player, SAW_ITEM_ID)) {
+    if (!held(player, HAMMER_ITEM_ID) || !Saws.holdsSaw(api.core, player)) {
       player.sendMessage("You need a hammer and a saw to build the coffin.");
       return;
     }
@@ -1274,7 +1285,7 @@ module.exports = function registerMakingFriendsWithMyArmQuest(api) {
       player.sendMessage("Don't Know What collapses. You climb the steps to the throne room.");
       return;
     }
-    if (npcId === MOTHER_BATTLE_MELEE_NPC_ID) {
+    if (npcId === MOTHER_BATTLE_MAGIC_NPC_ID) {
       advanceTo(player, STAGE_MOTHER_DEAD);
       player.sendMessage("Mother falls. Snowflake calls the trolls of Weiss to her.");
     }

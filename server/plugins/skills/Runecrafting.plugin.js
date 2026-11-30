@@ -23,6 +23,8 @@ const OURANIA_DATA = require("./data/ourania-altar.json");
 const Pouches = require("./runecrafting/Pouches.Runecrafting");
 const Combination = require("./runecrafting/Combination.Runecrafting");
 const Raiments = require("./runecrafting/Raiments.Runecrafting");
+const DarkEssence = require("./runecrafting/DarkEssence.Runecrafting");
+const BarkArmour = require("./runecrafting/BarkArmour.Runecrafting");
 let RUINS;
 /** The exit portal's sound (synth 200). */
 const EXIT_PORTAL_SOUND = 200;
@@ -174,7 +176,8 @@ function initialize(api) {
   const ANY_ESSENCE = { ids: [ItemIdentifiers.RUNE_ESSENCE, ItemIdentifiers.PURE_ESSENCE], missing: "You don't have any essence in your inventory." };
   const PURE_ESSENCE_ONLY = { ids: [ItemIdentifiers.PURE_ESSENCE], missing: "You do not have any pure essences to bind.", mesbox: true };
   const DEATH_ESSENCE = { ids: [ItemIdentifiers.PURE_ESSENCE, ItemIdentifiers.DAEYALT_ESSENCE], missing: "You do not have any pure or daeyalt essences to bind.", mesbox: true };
-  // Kourend's Blood Altar binds dark essence fragments, never pure essence (Wiki: Blood Altar (Kourend)).
+  // Kourend's Blood and Soul Altars bind dark essence fragments, never pure essence (Wiki: Blood
+  // Altar (Kourend), Soul Altar (Kourend)).
   const DARK_ESSENCE = { ids: [ItemIdentifiers.DARK_ESSENCE_FRAGMENTS], missing: "You have nothing suitable to bind.", mesbox: true };
 
   RUNES_BY_ALTAR_ID = new Map([
@@ -197,6 +200,9 @@ function initialize(api) {
     [ObjectIdentifiers.ALTAR_58, { runeId: ItemIdentifiers.WRATH_RUNE, level: 95, xp: 8, essence: PURE_ESSENCE_ONLY, multiplier: [] }],
     // Wiki: 77 Runecraft, 23.8 XP and one blood rune a fragment.
     [ObjectIdentifiers.BLOOD_ALTAR, { runeId: ItemIdentifiers.BLOOD_RUNE, level: 77, xp: 23.8, essence: DARK_ESSENCE, multiplier: [] }],
+    // Wiki (Soul rune): 90 Runecraft, 29.7 XP and one soul rune a fragment; the refusal with none
+    // held is the Blood Altar's (rsprox_transcripts/226/01673.txt).
+    [ObjectIdentifiers.SOUL_ALTAR, { runeId: ItemIdentifiers.SOUL_RUNE, level: 90, xp: 29.7, essence: DARK_ESSENCE, multiplier: [] }],
   ]);
   // The true Blood Altar binds pure essence (Wiki: 77 Runecraft, 10.5 XP an essence).
   RUNES_BY_ALTAR_ID.set(ObjectIdentifiers.ALTAR_83, { runeId: ItemIdentifiers.BLOOD_RUNE, level: 77, xp: 10.5, essence: PURE_ESSENCE_ONLY, multiplier: [] });
@@ -491,6 +497,23 @@ function bindable(player, essence) {
   return essence.ids.concat(standIns(player, dark).filter((id) => !essence.ids.includes(id)));
 }
 
+/** How much of `essenceId` binds: a fragments item holds many fragments in one (DarkEssence). */
+function essenceCount(inventory, essenceId) {
+  if (essenceId !== ItemIdentifiers.DARK_ESSENCE_FRAGMENTS) return inventory.getAmount(essenceId);
+  return inventory.getItems().reduce((sum, item) => sum + DarkEssence.fragmentsIn(item), 0);
+}
+
+function takeEssence(inventory, essenceId, count, refresh = false) {
+  if (essenceId === ItemIdentifiers.DARK_ESSENCE_FRAGMENTS) {
+    DarkEssence.takeFragments(inventory);
+    if (refresh) inventory.refreshItems();
+  } else if (refresh) {
+    inventory.deleteNumber(essenceId, count);
+  } else {
+    inventory.deleted(essenceId, count, false);
+  }
+}
+
 function handleCraftRunes(event) {
   if (event.objectId === OURANIA_ALTAR) {
     craftOurania(event.player);
@@ -544,13 +567,13 @@ function handleCraftRunes(event) {
   const plan = [];
   // The raiments' bonus runes (no XP) come with the first stack, rolled once for the whole craft.
   let bonus = Raiments.bonusRunes(
-    player, essenceIds.reduce((sum, essenceId) => sum + preview.getAmount(essenceId), 0) * amountPerEssence);
+    player, essenceIds.reduce((sum, essenceId) => sum + essenceCount(preview, essenceId), 0) * amountPerEssence);
   const bonusRunes = bonus;
   for (const essenceId of essenceIds) {
     // Simulate each complete input stack in order: its freed slot can hold the runes.
-    const count = preview.getAmount(essenceId);
+    const count = essenceCount(preview, essenceId);
     if (count <= 0) continue;
-    preview.deleted(essenceId, count, false);
+    takeEssence(preview, essenceId, count);
     const output = new Item(runeData.runeId, count * amountPerEssence + bonus);
     bonus = 0;
     if (preview.getAddableAmount(output) < output.getAmount()) {
@@ -565,7 +588,7 @@ function handleCraftRunes(event) {
   let craftedEssence = 0;
   const craftedEssenceIds = [];
   for (const { essenceId, count, output } of plan) {
-    inventory.deleteNumber(essenceId, count);
+    takeEssence(inventory, essenceId, count, true);
     inventory.addItem(output);
     craftedEssence += count;
     craftedXp += count * (runeData.essenceXp?.[essenceId]
@@ -752,6 +775,56 @@ function handleEnterRuins({ player, objectId }) {
   return true;
 }
 
+/** The mine occupies this cache map square, separate from the mainland. */
+const inEssenceMine = (tile) => tile.z === RUNE_ESSENCE_MINE.getZ()
+  && (tile.x >> 6) === (RUNE_ESSENCE_MINE.getX() >> 6) && (tile.y >> 6) === (RUNE_ESSENCE_MINE.getY() >> 6);
+const travelTile = (location) => ({ x: location.getX(), y: location.getY(), z: location.getZ() });
+function essenceReturn(player) {
+  const saved = player.getAttribute(ESSENCE_MINE_RETURN_ATTRIBUTE);
+  const [x, y, z] = Array.isArray(saved) && saved.length === 3 ? saved : ESSENCE_MINE_DEFAULT_RETURN;
+  return { x, y, z };
+}
+
+/** Consumers rank mainland destinations from the portal's actual return, including other wizards' mines. */
+function essenceSurface(request) {
+  if (!inEssenceMine(request.at)) return;
+  request.surface = essenceReturn(request.player);
+  request.via = "essence portal";
+}
+
+/** Clickable connections for route planners. Travel still uses ordinary NPC/object packets and the quest checks. */
+function essenceConnections(request) {
+  const leaving = inEssenceMine(request.from);
+  if (leaving === inEssenceMine(request.to)) return;
+  request.connections = [];
+  const { World, MapObjects, RegionManager } = pluginApi.core;
+  if (leaving) {
+    const to = essenceReturn(request.player);
+    const mine = travelTile(RUNE_ESSENCE_MINE);
+    const baseX = (mine.x >> 6) << 6, baseY = (mine.y >> 6) << 6;
+    RegionManager.getClipping(mine.x, mine.y, mine.z, null);
+    for (let x = baseX; x < baseX + 64; x++) {
+      for (let y = baseY; y < baseY + 64; y++) {
+        for (const object of MapObjects.mapObjects.get(MapObjects.getHash(x, y, mine.z)) ?? []) {
+          const at = travelTile(object.getLocation());
+          if (at.x !== x || at.y !== y || object.getId() !== ESSENCE_MINE_PORTAL) continue;
+          request.connections.push({ from: [x, y, mine.z], to: [to.x, to.y, to.z], menu: "Use Portal", id: ESSENCE_MINE_PORTAL, object: at, ticks: 2 });
+        }
+      }
+    }
+  } else if (hasCompletedRuneMysteries(request.player)) {
+    const landing = travelTile(RUNE_ESSENCE_MINE);
+    for (const npc of World.getNpcs()) {
+      if (!npc || npc.getPrivateArea?.()) continue;
+      const definition = npc.getCurrentDefinition?.(request.player);
+      const name = definition?.getName?.();
+      if (!RUNE_ESSENCE_TELEPORT_NPCS.includes(name) || !(definition.getActions?.() ?? []).includes("Teleport")) continue;
+      const at = travelTile(npc.getLocation());
+      request.connections.push({ from: [at.x, at.y, at.z], to: [landing.x, landing.y, landing.z], menu: `Teleport ${name}`, id: npc.getId(), ticks: ESSENCE_TELEPORT_TICKS });
+    }
+  }
+}
+
 function handleRuneEssenceTeleport(event) {
   const player = event.player;
   if (!hasCompletedRuneMysteries(player)) {
@@ -773,7 +846,11 @@ function teleportToEssenceMine(player, wizard) {
   const wizardName = wizard?.getCurrentDefinition?.(player)?.getName();
   player.setAttribute(ESSENCE_MINE_RETURN_ATTRIBUTE, [at.getX(), at.getY(), at.getZ()]);
   player.getPacketSender().sendInterfaceRemoval();
-  travel(player, ESSENCE_TELEPORT_TICKS, RUNE_ESSENCE_MINE.clone(), {}, undefined, () => {
+  // A quest may take the arrival over (Wanted!'s last stop is an instanced scene): it adds `steps`
+  // for the teleport's ticks and a `land` that replaces the move into the mine.
+  const claim = { player, wizard, from: [at.getX(), at.getY(), at.getZ()], steps: {}, land: null };
+  pluginApi.emitCustomEvent("runecrafting:essence-teleport", claim);
+  travel(player, ESSENCE_TELEPORT_TICKS, RUNE_ESSENCE_MINE.clone(), claim.steps, undefined, () => {
     if (wizardName === "Archmage Sedridor") {
       pluginApi.emitCustomEvent("diary:task", { player, diary: "lumbridge", task: "have-sedridor-teleport-you-to-the-essence-mine" });
     } else if (wizardName === "Wizard Cromperty") {
@@ -783,7 +860,7 @@ function teleportToEssenceMine(player, wizard) {
     } else if (wizardName === "Aubury") {
       pluginApi.emitCustomEvent("diary:task", { player, diary: "varrock", task: VARROCK_ESSENCE_TELEPORT_TASK });
     }
-  });
+  }, typeof claim.land === "function" ? claim.land : undefined);
   if (wizard) {
     wizard.forceChat?.(ESSENCE_TELEPORT_LINE);
     wizard.setPositionToFace?.(at);
@@ -801,10 +878,11 @@ function teleportToEssenceMine(player, wizard) {
  * the core's teleports hold them (TeleportHandler): movement blocked, untargetable and
  * teleporting until the landing. The landing emits "teleport:landed" with where the travel began,
  * as the core's teleports do. A death (dying, or the respawn's onPlayerDeath), a logout or a later
- * travel cancels it; `onRelease` runs whenever the hold ends, landed or not. A death leaves the
- * movement and targeting holds to the death sequence, which resets them on respawn.
+ * travel cancels it; `onRelease` runs whenever the hold ends, landed or not.
+ * A death leaves the movement and targeting holds to the death sequence, which resets them on
+ * respawn. `land`, when given, replaces the move to `destination`, its "teleport:landed" and `onLanded`.
  */
-function travel(player, ticks, destination, steps = {}, onRelease = undefined, onLanded = undefined) {
+function travel(player, ticks, destination, steps = {}, onRelease = undefined, onLanded = undefined, land = undefined) {
   const { Task } = pluginApi.core;
   const token = { from: player.getLocation?.()?.clone?.() ?? null, fromInstance: player.getPrivateArea?.() != null, onRelease };
   player.setAttribute(TRAVEL_ATTRIBUTE, token);
@@ -831,6 +909,12 @@ function travel(player, ticks, destination, steps = {}, onRelease = undefined, o
       steps[tick]?.();
       if (tick < ticks) return;
       releaseTravel(player, token);
+      if (land) {
+        // Not in the mine, so the mine-teleport diary tasks (onLanded) don't count.
+        land();
+        this.stop();
+        return;
+      }
       player.moveTo(destination);
       const landed = player.getLocation?.();
       if (landed?.getX?.() === destination.getX() && landed?.getY?.() === destination.getY() && landed?.getZ?.() === destination.getZ()) {
@@ -876,8 +960,7 @@ function cancelTravelOnDeath({ player }) {
 function handleEssenceMinePortal(event) {
   const { player, location } = event;
   if (player.getAttribute(ESSENCE_MINE_LEAVING_ATTRIBUTE)) return true;
-  const saved = player.getAttribute(ESSENCE_MINE_RETURN_ATTRIBUTE);
-  const [x, y, z] = Array.isArray(saved) && saved.length === 3 ? saved : ESSENCE_MINE_DEFAULT_RETURN;
+  const { x, y, z } = essenceReturn(player);
   const here = player.getLocation();
   spam(player, "You step through the portal...");
   player.getPacketSender().sendProjectile(
@@ -1097,16 +1180,28 @@ function useDenseOnDarkAltar(event) {
   convertDenseEssence(event.player);
 }
 
+function describeTeleports({ list }) {
+  for (const ruins of RUINS) list.push({ path: ["Runecrafting", "Mysterious ruins"], key: ruins.name,
+    name: `${ruins.name} altar`, tile: [...ruins.destination] });
+  for (const wizard of RUNE_ESSENCE_TELEPORT_NPCS) list.push({ path: ["NPC teleports", wizard], key: "essence-mine",
+    name: "Rune essence mine", location: RUNE_ESSENCE_MINE.clone() });
+  list.push({ path: ["NPC teleports", "Mage of Zamorak"], key: "abyss", name: "Abyss outer ring", location: ABYSS_OUTER_RING_LANDING.clone() });
+}
+
 module.exports = {
   name: "Runecrafting",
-  description: "Runecrafting: entering altars with talismans or tiaras, crafting runes, binding tiaras, the Blood Altar and Dark Altar and exit portals.",
+  description: "Runecrafting: entering altars with talismans or tiaras, crafting runes, binding tiaras, the Blood, Soul and Dark Altars, dark essence fragments, swampbark and bloodbark infusion, and exit portals.",
   register(api) {
+    require("../items/JewelleryPlaceholders")(api, [ABYSSAL_BRACELETS]);
     initialize(api);
+    api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
     api.persistAttribute(ESSENCE_MINE_RETURN_ATTRIBUTE);
 
     api.onPlayerLogin(syncTiaraOptions);
     api.onPlayerDeath(cancelTravelOnDeath);
     api.onCustomEvent("equipment:changed", syncTiaraOptions);
+    api.onCustomEvent?.("travel:surface", essenceSurface);
+    api.onCustomEvent?.("travel:connections", essenceConnections);
     api.onCustomEvent("runecrafting:dark-altar-venerate", venerateDarkAltar);
     api.onItemOnObject(handleTalismanOnRuins, { noted: false });
     api.onItemOnObject(handleBindTiara, { noted: false });
@@ -1114,11 +1209,14 @@ module.exports = {
     api.onObjectInteraction("Mysterious ruins", { Enter: handleEnterRuins });
     api.onObjectInteraction("Altar", { "Craft-rune": handleCraftRunes });
     api.onObjectInteraction("Blood Altar", { Bind: handleCraftRunes });
+    api.onObjectInteraction("Soul Altar", { Bind: handleCraftRunes });
     api.onObjectInteraction("Portal", { Use: handleExitPortal });
 
     Pouches.attach(api);
     Combination.attach(api, { standIns });
     Raiments.attach(api);
+    DarkEssence.attach(api);
+    BarkArmour.attach(api);
     api.onCustomEvent("runecrafting:altar-rune", answerAltarRune);
 
     for (const talisman of TALISMANS.values()) {

@@ -46,6 +46,8 @@ export class ItemDefinition {
 
     public static definitions: Map<number, ItemDefinition> = new Map<number, ItemDefinition>();
     public static DEFAULT = new ItemDefinition();
+    /** Player trading is unavailable until the required policy and complete definition load succeed. */
+    public static playerTradeabilityReady: boolean = false;
 
     public static registerCustom(id: number, baseId: number, raw: Record<string, unknown> = {}): ItemDefinition {
         const base = baseId >= 0 ? this.forId(baseId) : this.DEFAULT;
@@ -57,7 +59,7 @@ export class ItemDefinition {
         definition.bonuses = [...(base.bonuses ?? new Array(14).fill(0))];
         definition.requirements = [...(base.requirements ?? new Array(23).fill(0))];
         for (const key of ["equipmentType", "weaponInterface", "doubleHanded", "stackable",
-            "tradeable", "dropable", "sellable", "value", "grandExchangeValue", "grandExchangeSellValue",
+            "tradeable", "dropable", "sellable", "value", "grandExchangeValue", "grandExchangeSellValue", "guidePrice",
             "highAlch", "lowAlch", "dropValue",
             "bloodMoneyValue", "blockAnim", "standAnim", "walkAnim", "runAnim", "standTurnAnim",
             "turn180Anim", "turn90CWAnim", "turn90CCWAnim", "attackAnim", "equipSound", "bonuses",
@@ -66,6 +68,10 @@ export class ItemDefinition {
             if (value !== undefined) {
                 (definition as any)[key] = Array.isArray(value) ? [...value] : value;
             }
+        }
+        if (typeof raw.tradeable === "boolean") {
+            definition.untradeable = !raw.tradeable;
+            definition.playerTradeable = raw.tradeable;
         }
         this.definitions.set(id, definition);
         return definition;
@@ -79,12 +85,17 @@ export class ItemDefinition {
     private doubleHanded: boolean;
     private stackable: boolean;
     private tradeable: boolean;
+    /** The cache's explicit `tradeable=no`: see {@link isPlayerTradeable}. Unknown items count as untradeable. */
+    private untradeable: boolean = true;
+    /** Explicit exact-ID Wiki policy, then a world/custom override; null keeps the cache fallback. */
+    private playerTradeable: boolean | null = null;
     private dropable: boolean;
     private sellable: boolean;
     private noted: boolean;
     private value: number;
     private grandExchangeValue: number;
     private grandExchangeSellValue: number;
+    private guidePrice: number;
     private bloodMoneyValue: number;
     private highAlch: number;
     private lowAlch: number;
@@ -144,7 +155,10 @@ export class ItemDefinition {
         this.name = cached.name;
         this.examine = cached.examine ?? this.examine;
         this.stackable = cached.stackability === ObjStackability.ALWAYS;
-        this.tradeable = cached.isTradable || id === ItemIdentifiers.COINS;
+        // The cache flag means Grand Exchange tradeable: coins and platinum tokens aren't on the
+        // exchange but trade between players as in OSRS.
+        this.tradeable = cached.isTradable || id === ItemIdentifiers.COINS || id === ItemIdentifiers.PLATINUM_TOKEN;
+        this.untradeable = cached.isUntradable === true && !this.tradeable;
         this.dropable = cached.inventoryActions[4]?.toLowerCase() === "drop";
         this.noted = cached.noteTemplate !== -1;
         this.noteId = cached.note;
@@ -196,6 +210,20 @@ export class ItemDefinition {
         return this.grandExchangeValue > 0;
     }
 
+    /**
+     * The official Grand Exchange guide price (data/definitions/item-guide-prices.json, yarn fetch:prices),
+     * what examine and trade values show; falls back to the Grand Exchange quote. Grand Exchange offers
+     * keep their own buy/sell quotes.
+     */
+    public getGuidePrice(): number {
+        return this.guidePrice > 0 ? this.guidePrice : this.getGrandExchangeValue();
+    }
+
+    /** Whether the item has a guide price or a Grand Exchange quote to stand in for one. */
+    public hasGuidePrice(): boolean {
+        return this.guidePrice > 0 || this.hasGrandExchangeValue();
+    }
+
     /** The guide sell quote, falling back to the buy quote when there is none. */
     public getGrandExchangeSellValue(): number {
         return this.grandExchangeSellValue > 0 ? this.grandExchangeSellValue : this.getGrandExchangeValue();
@@ -223,6 +251,16 @@ export class ItemDefinition {
 
     public isTradeable(): boolean {
         return this.tradeable;
+    }
+
+    /**
+     * Tradeable between players: explicit Wiki policy when loaded, otherwise the Grand Exchange flag
+     * ({@link isTradeable}) or neither cache flag. Rings of dueling below (8), burnt meat and the like
+     * trade but are not on the Exchange ("exchange: No"), so they have no `tradeable=yes`.
+     */
+    public isPlayerTradeable(): boolean {
+        if (!ItemDefinition.playerTradeabilityReady) return false;
+        return this.playerTradeable ?? (this.tradeable === true || !this.untradeable);
     }
 
     public isSellable(): boolean {

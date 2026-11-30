@@ -26,6 +26,7 @@ function makeHarness(pluginFile, levels = {}, extraPlugins = []) {
   const tasks = [], spawned = [], removed = [], xp = [], transcripts = [], playedDialogues = [], groundSpawns = [], persisted = [];
   let tick = 0;
   const executed = new Set();
+  const boatAfterTick = [];
   const core = {
     ...PluginManager.getCoreApi(),
     CountdownTask: class { constructor(key, ticks, run) { Object.assign(this, { key, ticks, run }); } },
@@ -34,6 +35,7 @@ function makeHarness(pluginFile, levels = {}, extraPlugins = []) {
     BoatManager: {
       getBoatAboard: (actor) => actor?.boat,
       getDeck: (boat) => boat?.deck,
+      onAfterTick: (listener) => boatAfterTick.push(listener),
     },
   };
   const api = new Proxy({
@@ -68,6 +70,7 @@ function makeHarness(pluginFile, levels = {}, extraPlugins = []) {
         isPlayer: () => false, isNpc: () => true, getAsNpc: () => npc,
         getArea: () => area, setArea(value) { area = value; },
         getHitpoints: () => hitpoints, setHitpoints(value) { hitpoints = value; },
+        getCombat: () => ({ getLastDamage: () => ({ reset() { npc.damageClockReset = true; } }) }),
         getLocation: () => tile, moveTo(value) { tile = value; },
         setNpcTransformationId(id) { npc.transformedId = id; },
         performAnimation(animation) { npc.animation = animation; },
@@ -469,6 +472,7 @@ test('Troubled Tortugans follows the Quest Helper stages through repairs, tracki
   const h = makeHarness('../plugins/quests/quests/TroubledTortugans.Quest');
   const N = h.core.NpcIdentifiers, I = h.core.ItemIdentifiers;
   const injured = N.INJURED_TORTUGAN;
+  h.varbits.set(4608, 1); // transparent: capture 235/03456 prints chatbox_transparency (4608) = 1 beside this 0ab0ff link
   h.emit('npc-dialogue:hook', { npcId: injured, hook: 'quest:troubled-tortugans:start' });
   assert.equal(h.quest.getStage(h.player), 2);
   assert.ok(h.messages.includes("You've started a new quest: <col=0ab0ff>Troubled Tortugans</col>"),
@@ -630,10 +634,11 @@ test('Troubled Tortugans Shieldbane fight and final hand-in complete once', () =
 
   h.attrs.set('troubled-tortugans:trail', 5);
   const shippedFinal = runtime.loadTranscripts(h.api)['Troubled Tortugans'].variants['part-3-talking-to-floopa-or-elder-raley'];
+  h.varbits.set(4608, 1); // capture 3456 is a transparent-chat capture: the quest link is 0ab0ff on that background
   h.line(N.ELDER_RALEY, shippedFinal.find(step => step.text?.startsWith('No, no, no!')).text);
   assert.equal(h.quest.getStage(h.player), 44);
   assert.ok(h.messages.includes("Congratulations, you've completed a quest: <col=0ab0ff>Troubled Tortugans</col>"),
-    'capture 3456 uses the 0ab0ff completion colour');
+    'capture 3456 uses the 0ab0ff completion colour on a transparent chatbox');
   assert.equal(h.quest.completionJingleId, 152);
   assert.equal(h.quest.scrollItemId, h.core.ItemIdentifiers.SEA_SHELL);
   for (const varbit of [18322, 18323, 18324, 18325, 18326]) {
@@ -732,6 +737,19 @@ test('Prying Times start gate requires both quests, both skills and an open task
   openSlot = false; assert.equal(condition('PSw89b'), true); openSlot = true;
   h.inventory.delete(I.CAPTAINS_LOG);
   assert.equal(condition('KQdAeL'), true);
+});
+
+test('Prying Times start sees the full captain log Pandemonium swaps in, not only the starter log (#6661)', () => {
+  const h = makeHarness('../plugins/quests/quests/PryingTimes.Quest', { Sailing: 12, Smithing: 30 });
+  const N = h.core.NpcIdentifiers, I = h.core.ItemIdentifiers;
+  const condition = (stepId) => h.hooks.conditions[0]({ player: h.player, npcId: N.SQUAWKING_STEVE_BEANIE, stepId });
+  assert.equal(condition('KQdAeL'), true, 'no log');
+  h.inventory.set(I.CAPTAINS_LOG_2, 1);
+  assert.equal(condition('KQdAeL'), false, 'full log');
+  assert.equal(condition('gOV6qS'), false, 'full log, asked again');
+  h.inventory.delete(I.CAPTAINS_LOG_2);
+  h.inventory.set(I.CAPTAINS_LOG, 1);
+  assert.equal(condition('KQdAeL'), false, 'starter log');
 });
 
 test('Troubled Tortugans Floopa follows boarding, at-sea distance and disembark recovery', () => {
@@ -888,16 +906,17 @@ test('Troubled Tortugans keeps the Pearl fight going when leaving the deck mid-f
   assert.ok(deckBoss);
   deckBoss.setHitpoints(40);
 
-  h.varbits.set(19136, 0);
   h.sailing.boats[0].location = { kind: 'docked', dock: 'the_little_pearl' };
-  h.player.moveTo(new h.core.Location(3354, 2215, 0));
-  h.emit('sailing:left', { reason: 'disembark' });
+  h.player.moveTo(new h.core.Location(10116, 9604, 0));
+  // The leave event can reach the quest before the boarded varbit clears and before landing.
+  h.emit('sailing:left', { reason: 'disembark', boat: { worldTile: () => ({ x: 3354, y: 2216, level: 0 }) } });
   assert.ok(h.removed.includes(deckBoss), 'the deck copy is removed');
   const landBoss = h.spawned.filter((npc) => npc.getId() === N.SHELLBANE_GRYPHON_2).at(-1);
   assert.notEqual(landBoss, deckBoss);
   assert.deepEqual([landBoss.getLocation().getX(), landBoss.getLocation().getY()], [3356, 2208],
     'the island fallback uses the captured Shellbane tile');
   assert.equal(landBoss.getHitpoints(), 40, 'earned damage is preserved across the deck change');
+  assert.equal(landBoss.damageClockReset, true, 'normal regeneration waits after the transfer');
 });
 
 test('Prying Times owns Steve only after Pandemonium, so the captured start menu is reachable', () => {
@@ -1223,4 +1242,11 @@ test('completed Current Affairs Arhein still replaces a lost duck', () => {
   h.inventory.set(I.CURRENT_DUCK, 1);
   assert.equal(h.hooks.variants[0]({ player: h.player, npcId: N.ARHEIN }),
     'starting-off-talking-to-arhein-again');
+});
+
+test("Troubled Tortugans' start link is 081190 on an opaque (default) chatbox", () => {
+  const h = makeHarness('../plugins/quests/quests/TroubledTortugans.Quest');
+  h.emit('npc-dialogue:hook', { npcId: h.core.NpcIdentifiers.INJURED_TORTUGAN, hook: 'quest:troubled-tortugans:start' });
+  assert.equal(h.quest.getStage(h.player), 2);
+  assert.ok(h.messages.includes("You've started a new quest: <col=081190>Troubled Tortugans</col>"), h.messages.join('|'));
 });

@@ -20,6 +20,7 @@ const APRONS = /^(?:brown|golden) apron$/i;
 
 let api;
 let core;
+let bankChestId;
 
 function wornName(player, slot) {
   const id = player.getEquipment().getItems()[slot]?.getId?.() ?? -1;
@@ -40,17 +41,34 @@ function masterCrafterSays(player, variant) {
   api.emitCustomEvent("npc-dialogue:start", { player, npcId: core.NpcIdentifiers.MASTER_CRAFTER, variant, handled: false });
 }
 
-function later(player, ticks, action) {
+const DOOR_BLOCKER_ID = 38848; // inviswall
+const DOOR_OPEN_ID = 1539; // inactivepoordoor
+const DOOR_OPEN_FACE = 0;
+const DOOR_CLOSE_TICKS = 2;
+
+/**
+ * The door swap is world state (every player sees it), so its restore is keyed to the door, not to the player who
+ * opened it: a player-wide TaskManager.cancelTasks(player) (logging out, a quest) can't leave it open for good.
+ */
+const DOOR_TASK_KEY = "crafting-guild:door";
+
+function later(ticks, action) {
   core.TaskManager.submit(new (class extends core.Task {
-    constructor() { super(ticks, player, false); }
+    constructor() { super(ticks, DOOR_TASK_KEY, false); }
     execute() { this.stop(); action(); }
   })());
+}
+
+/** Mid-swap (inviswall on the doorway): another click, queued or another player's, waits for the door. */
+function doorwayOpen(doorTile) {
+  return core.ObjectManager.objectsAt(doorTile).some((object) => object.getId() === DOOR_BLOCKER_ID);
 }
 
 function crossDoor(player, door, entering) {
   if (player.getForceMovement()) return;
   const { Location, ForceMovement, ForceMovementTask } = core;
   const doorTile = door.getLocation();
+  if (doorwayOpen(doorTile)) return;
   const inside = new Location(doorTile.getX(), doorTile.getY() - 1, doorTile.getZ());
   const from = entering ? doorTile : inside;
   const to = entering ? inside : doorTile;
@@ -59,11 +77,22 @@ function crossDoor(player, door, entering) {
   const dx = to.getX() - from.getX();
   const dy = to.getY() - from.getY();
   const direction = dy > 0 ? 0 : dx > 0 ? 1 : dy < 0 ? 2 : 3;
-  const sender = player.getPacketSender();
-  sender.sendObjectRemoval(door);
+  // rsprox 232/03130.txt:31143-31169: for everyone, inviswall 38848 on the doorway and the open door (inactivepoordoor
+  // 1539) on the tile inside, then the guild door back two ticks later.
+  const { GameObject, ObjectManager } = core;
+  const area = door.getPrivateArea?.() ?? null;
+  const blocker = new GameObject(DOOR_BLOCKER_ID, doorTile.clone(), 0, door.getFace(), area);
+  const open = new GameObject(DOOR_OPEN_ID, inside.clone(), 0, DOOR_OPEN_FACE, area);
+  ObjectManager.deregister(door, true);
+  ObjectManager.register(blocker, true);
+  ObjectManager.register(open, true);
   core.TaskManager.submit(new ForceMovementTask(player, 2,
     new ForceMovement(from.clone(), new Location(dx, dy), 0, 30, direction, WALK_ANIMATION)));
-  later(player, 3, () => sender.sendObject(door));
+  later(DOOR_CLOSE_TICKS, () => {
+    ObjectManager.deregister(open, true);
+    ObjectManager.deregister(blocker, true);
+    ObjectManager.register(door, true);
+  });
 }
 
 function openDoor(event) {
@@ -99,6 +128,13 @@ function useBank(event) {
   return true;
 }
 
+// CUSTOM(autoskill): share the chest's access rule with the bank picker.
+function describeBank(request) {
+  if (!request.bank.booths?.some(({ id }) => id === bankChestId)) return;
+  request.name = "Crafting Guild bank";
+  if (request.player && !canBank(request.player)) request.reason = `Needs ${BANK_LEVEL} Crafting or the hard Falador Diary`;
+}
+
 module.exports = {
   name: "CraftingGuild",
   description: "Guards the Crafting Guild door (40 Crafting and a brown apron or cape) and limits its bank chest to the hard Falador diary or 99 Crafting.",
@@ -108,8 +144,10 @@ module.exports = {
     core = pluginApi.core;
     const { CacheDefinitions } = core;
     api.onObjectFirstClick(CacheDefinitions.getLocId("craftingguilddoor"), openDoor);
-    api.onObjectFirstClick(CacheDefinitions.getLocId("diary_guild_bankchest"), useBank);
-    api.onObjectSecondClick(CacheDefinitions.getLocId("diary_guild_bankchest"), useBank);
+    bankChestId = CacheDefinitions.getLocId("diary_guild_bankchest");
+    api.onObjectFirstClick(bankChestId, useBank);
+    api.onObjectSecondClick(bankChestId, useBank);
     api.onObjectFirstClick(CacheDefinitions.getLocId("diary_guild_deposit_box"), useBank);
+    api.onCustomEvent?.("bank:describe-site", describeBank);
   },
 };

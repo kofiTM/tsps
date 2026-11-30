@@ -100,6 +100,15 @@ const BOOK_PAGE_VARP = 334;
 const BOOK_TURN_RIGHT = { animation: 3140, graphic: 548 };
 const BOOK_TURN_LEFT = { animation: 3141, graphic: 549 };
 const BOOK_TURN_GRAPHIC_HEIGHT = 92;
+/** human_readbook: the reader holds the book open while it is up. */
+const BOOK_READ_ANIMATION = 1350;
+/** busy: set while the book is open, cleared when it closes. */
+const BUSY_VARBIT = 12393;
+/** longscroll (625) and longscroll_setup (418): a scroll's title and its <br>-joined lines. */
+const LONGSCROLL_GROUP = 625;
+const LONGSCROLL_SETUP_SCRIPT = 418;
+const openScrolls = new WeakSet();
+const READING_ANIMATIONS = new Set([BOOK_READ_ANIMATION, BOOK_TURN_RIGHT.animation, BOOK_TURN_LEFT.animation]);
 // indexed_book (680): the two-page book with a contents page (RSProx capture of Atlax's Diary).
 const INDEXED_BOOK_GROUP = 680;
 const INDEXED_BOOK = {
@@ -210,13 +219,13 @@ function refreshQuestRequirements({ player }) {
  */
 
 
-function journalLines(quest, player) {
-  return typeof quest.buildJournal === "function" ? quest.buildJournal(player, quest) : [];
+function journalLines(quest, player, row) {
+  return typeof quest.buildJournal === "function" ? quest.buildJournal(player, quest, { row }) : [];
 }
 
 function openJournalById(player, id) {
   const quest = nativeQuestIndex(quests, coreApi?.CacheDefinitions).get(id);
-  if (quest) openJournal(player, quest);
+  if (quest) openJournal(player, quest, questRowById(id, coreApi?.CacheDefinitions));
 }
 
 /**
@@ -261,12 +270,12 @@ function questListAction({ player, slot, opId, action }) {
         return typeof value === "function" ? value.bind(target) : value;
       },
     });
-    start = startSentence(row, journalLines(quest, view));
+    start = startSentence(row, journalLines(quest, view, row));
   }
   if (op === 1 && start) {
     openOverview(player, { name: row.displayname[0] }, row, start);
   } else if (quest) {
-    openJournal(player, quest);
+    openJournal(player, quest, row);
   } else if (start) {
     openOverview(player, { name: row.displayname[0] }, row, start);
   }
@@ -275,12 +284,19 @@ function questListAction({ player, slot, opId, action }) {
 
 /**
  * A journal line as live OSRS sends it: navy text, with each highlight returning to navy rather
- * than to the widget's black. Crossed-out lines and the red "QUEST COMPLETE!" keep their own.
+ * than to the widget's black. Crossed-out lines and the red "QUEST COMPLETE!" keep their own, and
+ * a line already opening on navy gets no second one: live never doubles it ("<col=000080><col=000080>"
+ * is in no RSProx journal; 235/3344's Mage Arena charge lines open on one navy tag).
  */
-function journalText(line) {
+function journalText(line, quest = null) {
   const text = String(line ?? "");
+  // A quest whose lines were copied from a capture sends them as live wrote each one: a wrapped
+  // line that opens on a highlight sometimes carries the navy tag first and sometimes doesn't
+  // (local 1001343's Below Ice Mountain journal has both).
+  if (quest?.journalAsSent) return text;
   if (!text || text.startsWith("<str>") || text.includes("<col=ff0000>")) return text;
-  return JOURNAL_TEXT_COLOUR + text.replace(/<\/col>/g, JOURNAL_TEXT_COLOUR);
+  const opening = text.startsWith(JOURNAL_TEXT_COLOUR) ? "" : JOURNAL_TEXT_COLOUR;
+  return opening + text.replace(/<\/col>/g, JOURNAL_TEXT_COLOUR);
 }
 
 /**
@@ -301,7 +317,7 @@ function journalWidgets(quest, player) {
       id: (JOURNAL_GROUP << 16) | JOURNAL_TEXTLAYER_CHILD,
       staticChildren: journalLines(quest, player).map((line, index) => ({
         id: (JOURNAL_GROUP << 16) | (JOURNAL_FIRST_LINE_CHILD + index),
-        text: journalText(line),
+        text: journalText(line, quest),
       })),
     },
   ];
@@ -360,15 +376,17 @@ function showStartOnMap({ player, slot }) {
  * The quest list's "Read journal": the overview for a quest not started yet (as live OSRS opens
  * it), otherwise the journal (119) with the quest's progress lines.
  */
-function openJournal(player, quest) {
-  const lines = journalLines(quest, player);
-  const row = questMetadata(quest, coreApi?.CacheDefinitions);
+function openJournal(player, quest, row = questMetadata(quest, coreApi?.CacheDefinitions)) {
+  const lines = journalLines(quest, player, row);
   if (row && !quest.isStarted(player)) {
     const start = startSentence(row, lines);
     if (start) {
-      openOverview(player, quest, row, start);
+      openOverview(player, { name: row.displayname?.[0] ?? quest.name }, row, start);
       return;
     }
+    // A quest that asks for it (`hideEmptyJournal`: The Enchanted Key before Making History) opens
+    // nothing while it has no start text and no journal lines, rather than an empty journal.
+    if (quest.hideEmptyJournal && lines.length === 0) return;
   }
   const packet = player.getPacketSender();
   const updater = player.getFrameUpdater?.();
@@ -384,9 +402,9 @@ function openJournal(player, quest) {
   packet.sendInterfaceFlagsRange((JOURNAL_GROUP << 16) | JOURNAL_CLOSE_CHILD, -1, -1, 1 << 1);
   packet.sendInterfaceFlagsRange((JOURNAL_GROUP << 16) | JOURNAL_SWITCH_CHILD, -1, -1, 1 << 1);
   packet.sendInterfaceScript(SCRIPT_QJ_RESET, []);
-  setText((JOURNAL_GROUP << 16) | JOURNAL_TITLE_CHILD, `<col=7f0000>${quest.name}</col>`);
+  setText((JOURNAL_GROUP << 16) | JOURNAL_TITLE_CHILD, `<col=7f0000>${row?.displayname?.[0] ?? quest.name}</col>`);
   lines.forEach((line, index) => {
-    setText((JOURNAL_GROUP << 16) | (JOURNAL_FIRST_LINE_CHILD + index), journalText(line));
+    setText((JOURNAL_GROUP << 16) | (JOURNAL_FIRST_LINE_CHILD + index), journalText(line, quest));
   });
   packet.sendInterfaceScript(SCRIPT_QJ_SCROLL, [0, lines.length]);
 }
@@ -394,14 +412,17 @@ function openJournal(player, quest) {
 /** The scroll's reward groups after the quest points, in live's usual order unless a quest sets its own. */
 const DEFAULT_REWARD_ORDER = ["xp", "item", "other"];
 
-function rewardLines(quest) {
+function rewardLines(quest, player) {
   const lines = ["You are awarded:"];
+  // A quest whose scroll live words its own way (The Fremennik Trials: "2,800 XP each in ...").
+  if (Array.isArray(quest.rewardText)) return [...lines, ...quest.rewardText].slice(0, COMPLETED_LINE_COUNT);
   const points = quest.questPoints || 0;
   lines.push(`${points} Quest Point${points === 1 ? "" : "s"}`);
   const groups = {
     xp: (quest.xpRewards ?? []).map((reward) => `${reward.amount.toLocaleString("en-US")} ${reward.label} XP`),
     item: quest.rewardItemLabel ? [quest.rewardItemLabel] : [],
-    other: quest.otherRewards ?? [],
+    // A function of the player for a scroll that names what this player got (Daddy's Home: a house, or 1,000 coins).
+    other: (typeof quest.otherRewards === "function" ? quest.otherRewards(player) : quest.otherRewards) ?? [],
   };
   for (const group of quest.rewardOrder ?? DEFAULT_REWARD_ORDER) lines.push(...(groups[group] ?? []));
   return lines.slice(0, COMPLETED_LINE_COUNT);
@@ -422,15 +443,19 @@ function openCompletedScroll(player, quest, questPoints) {
   packet.sendInterface(COMPLETED_GROUP);
   packet.sendInterfaceFlagsRange((COMPLETED_GROUP << 16) | COMPLETED_CLOSE_CHILD, -1, -1, 1 << 1);
   setText((COMPLETED_GROUP << 16) | COMPLETED_TITLE_CHILD, "Congratulations!");
-  setText((COMPLETED_GROUP << 16) | COMPLETED_NAME_CHILD, `You have completed ${quest.name}!`);
+  // `scrollTitle`: the quest's own words where live has them ("You have solved the Murder Mystery!").
+  setText((COMPLETED_GROUP << 16) | COMPLETED_NAME_CHILD, quest.scrollTitle ?? `You have completed ${quest.name}!`);
   const scrollItemId = typeof quest.scrollItemId === "function"
     ? quest.scrollItemId(player)
     : quest.scrollItemId ?? quest.rewardItemId;
   if (scrollItemId !== undefined) {
     packet.sendItemOnInterfaces((COMPLETED_GROUP << 16) | COMPLETED_REWARD_ITEM_CHILD, scrollItemId, 1);
+    // `scrollItemPosition`: where live places the model for this quest (if_setposition), when captured.
+    const position = quest.scrollItemPosition;
+    if (position) packet.sendInterfacePosition?.((COMPLETED_GROUP << 16) | COMPLETED_REWARD_ITEM_CHILD, position[0], position[1]);
   }
   setText((COMPLETED_GROUP << 16) | COMPLETED_POINTS_CHILD, `Quest points: ${questPoints}`);
-  const lines = rewardLines(quest);
+  const lines = rewardLines(quest, player);
   for (let i = 0; i < COMPLETED_LINE_COUNT; i++) {
     setText((COMPLETED_GROUP << 16) | (COMPLETED_FIRST_LINE_CHILD + i), lines[i] ?? "");
   }
@@ -505,9 +530,22 @@ function answerGetStage(request) {
 const QUEST_SHOP_VERSION = /\((?:(After|During|Before) )?([^()]+)\)$/;
 
 /** Case, a leading "The" and punctuation don't count: "Another Slice of H.A.M" is "Another Slice of H.A.M.". */
+const plainQuestName = (text) => String(text).toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
+// Quests by plain name, rebuilt when one registers (quests are only ever added). Every
+// "quest:is-complete" question used to normalise every quest's name: about 5 s per minute of
+// logins with hundreds of players online. The first registered quest keeps a shared name.
+let questsByPlainName = new Map();
+let questsIndexed = 0;
 function questNamed(name) {
-  const plain = (text) => String(text).toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, " ").trim();
-  return quests.find((quest) => plain(quest.name) === plain(name));
+  if (questsIndexed !== quests.length) {
+    questsByPlainName = new Map();
+    for (const quest of quests) {
+      const key = plainQuestName(quest.name);
+      if (!questsByPlainName.has(key)) questsByPlainName.set(key, quest);
+    }
+    questsIndexed = quests.length;
+  }
+  return questsByPlainName.get(plainQuestName(name));
 }
 
 function questShopVersionApplies(name, player) {
@@ -525,6 +563,12 @@ function pickQuestShopVersion(request) {
   request.shop = request.shops.find((name) => questShopVersionApplies(name, request.player)) ?? null;
 }
 
+/** A quest declares only its actual combat opponents, never all its scene actors. */
+function describeEncounters(quest, { npcIds }) {
+  const ids = typeof quest.combatNpcIds === "function" ? quest.combatNpcIds() : quest.combatNpcIds ?? [];
+  for (const id of ids) npcIds.add(id);
+}
+
 function registerQuestWidgets(api) {
   coreApi = api.core;
   if (widgetsRegistered) return;
@@ -534,6 +578,9 @@ function registerQuestWidgets(api) {
   api.onInterfaceActionButton(INDEXED_BOOK_BUTTONS, turnIndexedBookPage);
   api.onCustomEvent("interface:closed", ({ player, interfaceId }) => {
     if (interfaceId === BOOK_GROUP || interfaceId === INDEXED_BOOK_GROUP) closeBook(player);
+    if (interfaceId === LONGSCROLL_GROUP && openScrolls.delete(player)) {
+      player.getPacketSender().sendVarbit?.(BUSY_VARBIT, 0);
+    }
   });
 
   // "Read journal:" on a quest list row.
@@ -568,13 +615,44 @@ function registerQuestWidgets(api) {
 
 /**
  * The cache's two-page book (392), using the captured text lines for each spread.
+ * A page maps its text components (44-58 left, 60-74 right) to their lines, and may map a
+ * line's picture component (12-26 left, 28-42 right) to `{ item, zoom }`.
+ * Opening it sets busy and plays the reading animation; closing it clears both.
  * `onClose` runs once when the reader closes the book (X, close button, or the
  * interface being removed), so quests can advance only after it has been read.
  */
 function openBook(player, title, pages, onClose) {
   if (!pages.length) return;
+  closeOtherModal(player, BOOK_GROUP);
   openBooks.set(player, { title, pages, page: 0, onClose });
+  player.getPacketSender().sendVarbit?.(BUSY_VARBIT, 1);
+  readingAnimation(player, BOOK_READ_ANIMATION);
   showBookPage(player);
+}
+
+/**
+ * The cache's long scroll (625) with the given text lines, as live sends it for the Castle Drakan
+ * poem scroll (rsprox recording 4288, tick 3136): busy set, the modal background reset, the
+ * scroll, then its setup script. Closing it clears busy; no reading animation plays.
+ */
+function openLongScroll(player, title, lines) {
+  const packet = player.getPacketSender();
+  closeOtherModal(player, LONGSCROLL_GROUP);
+  openScrolls.add(player);
+  packet.sendVarbit?.(BUSY_VARBIT, 1);
+  packet.sendInterfaceScript(2524, [-1, -1]);
+  packet.sendInterface(LONGSCROLL_GROUP);
+  packet.sendClientScript(LONGSCROLL_SETUP_SCRIPT, title, lines.join("<br>"));
+}
+
+/**
+ * Item actions reach plugins before the inventory click closes the open modal, so a reader
+ * switching from a book to a scroll (or back) would get the old modal's busy 0 after the new
+ * busy 1. Close any other modal first, as live does.
+ */
+function closeOtherModal(player, group) {
+  const current = player.getInterfaceId?.() ?? -1;
+  if (current >= 0 && current !== group) player.getPacketSender().sendInterfaceRemoval?.();
 }
 
 /** Closes an open book and runs its reader callback, if it has one. */
@@ -582,7 +660,32 @@ function closeBook(player) {
   const book = openBooks.get(player);
   if (!book) return;
   openBooks.delete(player);
+  if (!book.indexed) {
+    player.getPacketSender().sendVarbit?.(BUSY_VARBIT, 0);
+    // The reset stops the reading pose, not an animation the closing action has just started.
+    const current = player.getAnimation?.();
+    if (!current || READING_ANIMATIONS.has(current.getId?.())) readingAnimation(player, -1);
+  }
   if (typeof book.onClose === "function") book.onClose();
+}
+
+function readingAnimation(player, animation) {
+  if (coreApi?.Animation) player.performAnimation?.(new coreApi.Animation(animation));
+}
+
+/**
+ * Book 392 pages from `[left, right]` spreads of up to 15 lines a side: a line is its text,
+ * or `{ item, zoom }` for an item picture on that line.
+ */
+function bookPagesFromSpreads(spreads) {
+  return spreads.map((sides) => {
+    const page = {};
+    sides.forEach((lines, side) => lines.forEach((line, index) => {
+      if (typeof line === "string") page[(side ? 60 : 44) + index] = line;
+      else page[(side ? 28 : 12) + index] = { item: line.item, zoom: line.zoom };
+    }));
+    return page;
+  });
 }
 
 function showBookPage(player) {
@@ -593,8 +696,10 @@ function showBookPage(player) {
   packet.sendString(String(page * 2 + 2), (BOOK_GROUP << 16) | 10);
   for (let line = 0; line < 15; line++) {
     for (const [text, model] of [[44 + line, 12 + line], [60 + line, 28 + line]]) {
+      const picture = pages[page][model];
       packet.sendString(pages[page][text] ?? "", (BOOK_GROUP << 16) | text);
-      packet.sendInterfaceDisplayState((BOOK_GROUP << 16) | model, true);
+      packet.sendInterfaceDisplayState((BOOK_GROUP << 16) | model, !picture);
+      if (picture) packet.sendItemOnInterface((BOOK_GROUP << 16) | model, picture.item, 0, picture.zoom);
     }
   }
   packet.sendInterfaceDisplayState(BOOK_NEXT, page === pages.length - 1);
@@ -628,9 +733,13 @@ function showIndexedBookPage(player) {
     for (let line = 0; line < INDEXED_BOOK_LINES; line++) {
       const entry = lines[line];
       const index = typeof entry === "object" && entry ? entry.index : null;
-      packet.sendInterfaceDisplayState(indexedUid(side.model + line), true);
+      // `{ model: objId, zoom? }`: the line's slot shows that item's model, as live draws the bird book's birds
+      // (Eagles' Peak capture t247: if_setobject on page_*_model_4, zoom 200).
+      const model = typeof entry === "object" && entry && Number.isInteger(entry.model) ? entry.model : null;
+      packet.sendInterfaceDisplayState(indexedUid(side.model + line), model === null);
+      if (model !== null) packet.sendItemOnInterfaces(indexedUid(side.model + line), model, entry.zoom ?? 200);
       packet.sendInterfaceDisplayState(indexedUid(side.index + line), !index);
-      packet.sendString(index ? "" : (entry ?? ""), indexedUid(side.text + line));
+      packet.sendString(index || model !== null ? "" : (entry ?? ""), indexedUid(side.text + line));
       if (index) packet.sendString(index, indexedUid(side.index + line));
     }
   }
@@ -727,15 +836,18 @@ function sendQuestVarps({ player }) {
  *
  * @param api  the plugin api
  * @param def  { key, name, varpId, varbitId, varbitValue, startedValue, completionValue, questPoints,
- *               xpRewards?, rewardItemId?, rewardItemLabel?, otherRewards?,
+ *               xpRewards?, rewardItemId?, rewardItemLabel?, otherRewards? (lines, or a function of player), rewardText? (the scroll's lines after
+ *               "You are awarded:", in place of the generated ones),
  *               rewardOrder? (the scroll's groups after the points: "xp", "item", "other"),
  *               scrollItemId? (item id or function of player),
- *               buildJournal?(player, quest), onReward?(player, quest),
+ *               buildJournal?(player, quest, { row }?), onReward?(player, quest),
+ *               hideEmptyJournal? (open nothing while not started with no start text or journal lines),
  *               varpValue?(stage, player) }
  */
 function registerQuest(api, def) {
   if (!def || !def.key || !def.name) throw new Error("registerQuest requires a key and name");
   registerQuestWidgets(api);
+  if (def.combatNpcIds) api.onCustomEvent("bestiary:encounters", describeEncounters.bind(null, def));
   api.persistAttribute(stageAttribute(def.key), 0);
   api.persistAttribute(QUEST_POINTS_ATTRIBUTE, 0);
   api.persistAttribute(EXPERIENCE_WITHHELD_ATTRIBUTE, []);
@@ -800,13 +912,23 @@ function registerQuest(api, def) {
       if (def.onReward) def.onReward(player, quest, options);
       // A plain add would clamp at a capped stack; giveReward's forceAdd floors what does not fit.
       if (def.rewardItemId !== undefined) giveReward(player, def.rewardItemId, 1);
+      quest.announceCompletion(player, options);
+      // `options` as passed in: listeners can tell a played completion from a quest pack's (scroll: false).
+      api.emitCustomEvent?.("quest:completed", { player, key: def.key, quest, options });
+      return true;
+    },
+    /**
+     * The completion jingle, chat line and scroll on their own: a quest whose live stage and rewards
+     * land before its scroll (Fairytale II's lamp box) completes with `{ scroll: false, announce:
+     * false }` and calls this once the player continues. `options` as complete() takes them.
+     */
+    announceCompletion(player, options = {}) {
+      const points = Number(player.getAttribute(QUEST_POINTS_ATTRIBUTE)) || 0;
       if (options.scroll !== false) player.getPacketSender().sendJingle(def.completionJingleId ?? QUEST_COMPLETE_JINGLE, 0);
       if (options.announce !== false) {
-        player.sendMessage(`Congratulations, you've completed a quest: <col=${def.completionMessageColor ?? "081190"}>${def.name}</col>`);
+        player.sendMessage(`Congratulations, you've completed a quest: ${questLink(player, def.name)}`);
       }
       if (options.scroll !== false) showCompletedScroll(player, quest, points | 0);
-      api.emitCustomEvent?.("quest:completed", { player, key: def.key, quest });
-      return true;
     },
   };
   quests.push(quest);
@@ -943,9 +1065,35 @@ function giveReward(player, itemId, amount = 1) {
   else inventory.adds(itemId, amount);
 }
 
+const CHATBOX_TRANSPARENCY_VARBIT = 4608; // chatbox_transparency: 1 is the transparent background, anything else opaque
+
+/**
+ * A quest's name as the chat link live sends it in the start and completion messages: <col=081190> on an opaque
+ * chatbox and <col=0ab0ff> on a transparent one (ClientProtocol CHAT_HIGHLIGHTS.blu; the transcripts print chatbox_transparency 4608 beside each colour).
+ */
+function questLink(player, name) {
+  const sender = player.getPacketSender?.();
+  const transparent = typeof sender?.getVarbit === "function" && sender.getVarbit(CHATBOX_TRANSPARENCY_VARBIT) === 1;
+  // The plugin API always has resolveChatHighlights; a stand-in api for a test may not, so fall back to the built helper.
+  const resolve = coreApi?.resolveChatHighlights ?? require("../../dist/net/protocol/ClientProtocol").resolveChatHighlights;
+  return resolve(`@mes_hl_blu@${name}</col>`, transparent);
+}
+
+/**
+ * "You've started a new <kind>: <link>" with the link coloured for the player's chatbox. `kind` is the word the site
+ * already sends ("quest" by default, "miniquest" for a miniquest): the colour follows the chatbox, the wording is the site's.
+ */
+function questStartMessage(player, name, kind = "quest") {
+  return `You've started a new ${kind}: ${questLink(player, name)}`;
+}
+
 module.exports = {
+  questLink,
+  questStartMessage,
   rewardLines,
   openBook,
+  openLongScroll,
+  bookPagesFromSpreads,
   openIndexedBook,
   journalWidgets,
   QUEST_POINTS_VARP,

@@ -25,6 +25,7 @@ const {
   needsLoadoutRestore,
 } = require("../../behaviours/policies/PvpLoadoutPolicy.PlayerBots");
 const { pickPvpOpponent } = require("../../behaviours/policies/PvpTargetSelectionPolicy.PlayerBots");
+const { isInNoBotArea } = require("../../behaviours/pvp/WildernessHotspotRegistry.PlayerBots");
 const {
   scheduleCombatAction,
   scheduleFreezeReview,
@@ -39,6 +40,7 @@ const {
   initPvpPressureCombatPolicyCoreAccess,
   maybeRunPressureCombatScript,
 } = require("../../behaviours/policies/PvpPressureCombatPolicy.PlayerBots");
+const { stowSpecWeapon } = require("../../behaviours/policies/PvpSpecWeaponPolicy.PlayerBots"); // CUSTOM(population)
 const {
   clearFollowState,
   isPvpOnlyBotState,
@@ -68,8 +70,8 @@ const PVP_DURATION_DEFAULT_MIN_MS = 18000;
 const PVP_DURATION_DEFAULT_MAX_MS = 50000;
 const POST_PVP_DECISION_MIN_MS = 3500;
 const POST_PVP_DECISION_MAX_MS = 9000;
-const POST_PVP_COOLDOWN_MIN_MS = 35000;
-const POST_PVP_COOLDOWN_MAX_MS = 110000;
+const POST_PVP_COOLDOWN_MIN_MS = 15000;
+const POST_PVP_COOLDOWN_MAX_MS = 45000;
 const SEEK_RETRY_MIN_MS = 1200;
 const SEEK_RETRY_MAX_MS = 3500;
 const HOTSPOT_DECISION_JITTER_MS = 2600;
@@ -85,6 +87,15 @@ const DITCH_NON_WILD_STRIP_MAX_Y = 3524;
 const DITCH_WILDERNESS_RETURN_Y = 3525;
 const REAL_PLAYER_OPPONENT_VALIDATION_POOL_SIZE = 4;
 const MULTI_REAL_PLAYER_ATTACKER_CAP = 2;
+
+/** Server custom (kofi, 2026-11-09): pairOnly spots fight only each other unless attacked first. */
+function isPairOnlyState(state) {
+  return getWildernessHotspot(state?.pvp?.hotspotId)?.pairOnly === true;
+}
+function pairOnlyAllows(sourceEntry, candidate) {
+  if (!isPairOnlyState(sourceEntry?.state) && !isPairOnlyState(candidate?.state)) return true;
+  return (sourceEntry?.state?.pvp?.hotspotId ?? null) === (candidate?.state?.pvp?.hotspotId ?? null);
+}
 
 const PVP_PHASE = Object.freeze({
   IDLE: "idle",
@@ -205,6 +216,22 @@ function chooseWalkableWildernessReturnTile(regionManager, player, state) {
   return null;
 }
 
+// Restore the main weapon after temporary switches, including plugin-driven PvP turns.
+let stowErrors = 0;
+function stowAfterTurn(context) {
+  try {
+    stowSpecWeapon(context);
+  } catch (error) {
+    if (stowErrors++ === 0) {
+      console.warn(`[PlayerBots] PvP spec weapon switch-back failed: ${error?.stack ?? error}`);
+    }
+  }
+}
+
+// CUSTOM(population): a real player this far from a bot in the Wilderness isn't someone it's fighting
+// (tsps looks for fights within 16).
+const FIGHT_REACH_TILES = 20;
+
 class PvpController {
   constructor(botStatesByName, api, options) {
     this.botStatesByName = botStatesByName;
@@ -300,7 +327,10 @@ class PvpController {
   }
 
   getProfile(state) {
-    return getPvpProfile(state?.pvp?.profileId);
+    // CUSTOM(population): a plugin may give a bot a profile of its own.
+    const request = { state, profile: getPvpProfile(state?.pvp?.profileId) };
+    this.api?.emitCustomEvent?.("player-bots:pvp-profile", request);
+    return request.profile;
   }
 
   isPvpOnly(state) {
@@ -521,6 +551,8 @@ class PvpController {
       pick("bait", bait) ||
       pick("fight", fight) ||
       "escape";
+    // A bot that chose to escape doesn't want a fight; if one finds it, it prays.
+    if (state?.pvp) state.pvp.avoidingFight = activity === "escape";
     if (activity === "fight" || activity === "seek") {
       return true;
     }
@@ -568,10 +600,16 @@ class PvpController {
   }
 
   shouldPrioritizeRealPlayerAggro(sourcePlayer, targetPlayer) {
-    return (
-      this.isHighWildernessAggressionActive(sourcePlayer) ||
-      this.isHighWildernessAggressionActive(targetPlayer)
-    );
+    // CUSTOM(population): a plugin may have a bot go for a real player more often.
+    const request = {
+      source: sourcePlayer,
+      target: targetPlayer,
+      prioritize:
+        this.isHighWildernessAggressionActive(sourcePlayer) ||
+        this.isHighWildernessAggressionActive(targetPlayer),
+    };
+    this.api?.emitCustomEvent?.("player-bots:pvp-real-player-aggro", request);
+    return request.prioritize;
   }
 
   compareScoredCandidates(a, b) {
@@ -624,6 +662,7 @@ class PvpController {
 
     if (sourceState?.pvp) {
       sourceState.pvp.phase = PVP_PHASE.COMBAT;
+      sourceState.pvp.avoidingFight = false;
       scheduleCombatAction(sourceState, nowMs);
       scheduleReviewTimers(sourceState, nowMs);
     }
@@ -692,7 +731,7 @@ class PvpController {
 
     const isInCombatCheck = (candidate) => this.isInCombat(candidate);
 
-    const realPlayerOpponent = this.ServerPerf.measurePhase(
+    const realPlayerOpponent = isPairOnlyState(sourceState) ? null : this.ServerPerf.measurePhase(
       "bot.pvp.try_start.real_player_scan",
       () =>
         this.resolvePreferredRealPlayerOpponent({
@@ -762,7 +801,8 @@ class PvpController {
       () =>
         pickPvpOpponent({
           sourceEntry: entry,
-          candidateEntries: nearby(index.botBuckets, sourcePlayer, pvpMaxDistanceTiles),
+          candidateEntries: [...nearby(index.botBuckets, sourcePlayer, pvpMaxDistanceTiles)]
+            .filter((candidate) => pairOnlyAllows(entry, candidate)),
           index,
           nowMs,
           pvpMaxDistanceTiles,
@@ -827,6 +867,7 @@ class PvpController {
 
     if (sourceState?.pvp) {
       sourceState.pvp.phase = PVP_PHASE.COMBAT;
+      sourceState.pvp.avoidingFight = false;
       scheduleCombatAction(sourceState, nowMs);
       scheduleReviewTimers(sourceState, nowMs);
     }
@@ -990,6 +1031,9 @@ class PvpController {
       if (candidatePlayer.isPlayerBot?.() === true) {
         return;
       }
+      if (candidatePlayer.getAttribute?.("admin:invisible") === true) {
+        return;
+      }
       if (!this.World.isPlayerSessionConnected(candidatePlayer)) {
         return;
       }
@@ -1000,6 +1044,10 @@ class PvpController {
         return;
       }
       if (!Wilderness.isIn(candidatePlayer)) {
+        return;
+      }
+      // Server custom (kofi): a player at a Wilderness boss is left alone.
+      if (isInNoBotArea(candidatePlayer.getLocation?.())) {
         return;
       }
       if (!canAttackByWildernessLevel(sourcePlayer, candidatePlayer)) {
@@ -1096,7 +1144,18 @@ class PvpController {
    * Boosts, retreat/defensive and food, run before every brain action. Returns
    * { skip: true } when one of them took the turn, so the action waits.
    */
-  tickSupport({ player, state, nowMs }) {
+  tickSupport(context) {
+    // CUSTOM(population): a plugin may take a bot's support turn (player-bots:pvp-support-tick) and
+    // follow it up (player-bots:pvp-support-ticked); runTickSupport is tsps's own.
+    const turn = { controller: this, context, handled: false, result: undefined };
+    this.api?.emitCustomEvent?.("player-bots:pvp-support-tick", turn);
+    const result = turn.handled ? turn.result : PvpController.prototype.runTickSupport.call(this, context);
+    this.api?.emitCustomEvent?.("player-bots:pvp-support-ticked", { controller: this, context, handled: turn.handled, result });
+    stowAfterTurn(context); // CUSTOM(population)
+    return result;
+  }
+
+  runTickSupport({ player, state, nowMs }) {
     const base = { player, state, nowMs };
     // Boosts and defensive only apply to pvp-mode bots (their own contracts
     // gate that); eating applies to every brain activity.
@@ -1130,6 +1189,17 @@ class PvpController {
   }
 
   tick(context) {
+    // CUSTOM(population): a plugin may take a bot's PvP turn (player-bots:pvp-tick) and follow it up
+    // (player-bots:pvp-ticked); runTick is tsps's own.
+    const turn = { controller: this, context, handled: false, result: undefined };
+    this.api?.emitCustomEvent?.("player-bots:pvp-tick", turn);
+    const result = turn.handled ? turn.result : PvpController.prototype.runTick.call(this, context);
+    this.api?.emitCustomEvent?.("player-bots:pvp-ticked", { controller: this, context, handled: turn.handled, result });
+    stowAfterTurn(context); // CUSTOM(population)
+    return result;
+  }
+
+  runTick(context) {
     const resolved = this.ServerPerf.measurePhase("bot.pvp.tick.resolve_context", () =>
       resolveBotNodeContext(context, this.botStatesByName, {
         requiredMode: this.behaviorMode.PVP,
@@ -1213,7 +1283,12 @@ class PvpController {
         target,
       })
     );
-    this.freezeAndKiteNode.maybeMoveBetweenHits(player, state, target, this.getProfile(state), nowMs);
+    // CUSTOM(population): a plugin may hold a bot's step between hits.
+    const step = { player, state, target, allow: true };
+    this.api?.emitCustomEvent?.("player-bots:pvp-step-between-hits", step);
+    if (step.allow) {
+      this.freezeAndKiteNode.maybeMoveBetweenHits(player, state, target, this.getProfile(state), nowMs);
+    }
     return combatStatus;
   }
 
@@ -1231,6 +1306,22 @@ class PvpController {
       return false;
     }
     if (player.getPrivateArea?.() !== target.getPrivateArea?.()) {
+      return false;
+    }
+    // CUSTOM(population): for a bot in the Wilderness, a real player who has left it, or gone to another
+    // floor or out of reach, is no longer someone it can be fighting, and it looks for another fight.
+    if (target.isPlayerBot?.() !== true && Wilderness.isIn(player)) {
+      const at = player.getLocation?.();
+      const there = target.getLocation?.();
+      if (!at || !there || at.getZ() !== there.getZ() || !Wilderness.isIn(target) ||
+          Math.max(Math.abs(at.getX() - there.getX()), Math.abs(at.getY() - there.getY())) > FIGHT_REACH_TILES) {
+        return false;
+      }
+    }
+    // The Wilderness combat-level range applies through the whole fight, not just when the
+    // target is picked. A reactive seed (a jump-on-kill or a retaliation) or either side
+    // changing depth can leave a bot holding a player it may no longer attack (#5329).
+    if (!canAttackByWildernessLevel(player, target)) {
       return false;
     }
     return true;

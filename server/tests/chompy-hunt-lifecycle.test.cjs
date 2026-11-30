@@ -73,6 +73,34 @@ test("success at the fourth boundary is processed before the bait bursts", t => 
   assert.ok(core.RegionManager.canProjectileAttackBounds(origin, bird.getLocation(), 1, 1, 1, 1, null));
 });
 
+test("#6281: a bird never lands on the sea off Rantz's coast", t => {
+  const f = setup(t);
+  // 3 tiles from the shore east of Rantz: the sea there is water overlay with no collision.
+  const at = new core.Location(2637, 2980, 0);
+  let pick = 0;
+  t.mock.method(Math, "random", () => pick);
+  const landed = [];
+  for (let i = 0; i < 50; i++) {
+    f.player.setLocation(at);
+    assert.ok(f.hunt.place(f.player));
+    pick = 0;
+    tick(24);
+    // The 25th tick rolls (0 succeeds) and then picks a landing tile spread across the candidates.
+    let calls = 0;
+    t.mock.method(Math, "random", () => (calls++ === 0 ? 0 : i / 50));
+    tick(1);
+    const bird = birds(f)[0];
+    assert.ok(bird, "pick " + i + " lands a bird");
+    landed.push(bird.getLocation());
+    f.hunt.cleanup(f.player);
+    t.mock.method(Math, "random", () => pick);
+  }
+  for (const loc of landed) {
+    assert.equal(core.RegionManager.isWater(loc), false, `bird landed on water at ${loc.getX()},${loc.getY()}`);
+  }
+  assert.ok(landed.some(loc => loc.getX() >= 2638), "landings still use the shore east of the bait");
+});
+
 test("successful bait stops rolling and concurrent bait keeps its own birth tick and bird", t => {
   const f = setup(t);
   t.mock.method(Math, "random", () => 0);
@@ -232,4 +260,20 @@ test("burst damage cannot kill the owner: skipped at 1 HP, clamped to leave 1 HP
     f.hunt.shutdown();
     t.mock.restoreAll();
   }
+});
+
+test("another hunter sees placed bait and its chompy but cannot attack the bird", t => {
+  const f = setup(t), g = setup(t);
+  t.mock.method(Math, "random", () => 0);
+  f.hunt.place(f.player);
+  tick(25);
+  const [toad] = bait(f), [bird] = birds(f);
+  assert.ok(toad && bird);
+  for (const npc of [toad, bird]) npc.setNeedsPlacement?.(false);
+  core.World.updateLocalNpcs(g.player, [toad, bird]);
+  const seen = g.player.getLocalNpcs();
+  assert.ok(seen.includes(toad), "other players see a placed bloated toad (226/01694)");
+  assert.ok(seen.includes(bird), "other players see the attracted chompy bird (226/01694)");
+  const { CombatFactory } = require("../dist/game/content/combat/CombatFactory");
+  assert.equal(CombatFactory.validTarget(g.player, bird), false, "only the bait owner can attack its chompy");
 });

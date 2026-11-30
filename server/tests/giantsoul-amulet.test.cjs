@@ -10,9 +10,11 @@ const Giantsoul = require('../plugins/items/GiantsoulAmulet.plugin');
 const core = PluginManager.getCoreApi();
 const { Item, ItemIdentifiers: I } = core;
 const prompts = [];
+const emitted = [];
 Giantsoul.register(new Proxy({
   core,
   sendMultiChatboxPrompt: (player, title, ...pairs) => prompts.push({ title, pairs }),
+  emitCustomEvent: (name, payload) => emitted.push([name, payload]),
 }, { get: (object, key) => object[key] ?? (() => {}) }));
 
 function fakePlayer(carried = {}) {
@@ -21,6 +23,7 @@ function fakePlayer(carried = {}) {
   const player = {
     messages,
     sendMessage: (message) => messages.push(message),
+    getDialogueManager: () => ({ startDialogues: (chain) => { player.dialogue = chain; } }),
     getInventory: () => ({
       getItems: () => player.amulet ? [player.amulet] : [],
       getAmount: (id) => items.get(id) ?? 0,
@@ -73,7 +76,11 @@ test('charging without both items says what it needs', () => {
   const item = amulet(0);
   assert.equal(use(player, item, I.BIG_BONES), true);
   assert.equal(item.getId(), I.GIANTSOUL_AMULET_UNCHARGED_);
-  assert.equal(player.messages.at(-1), 'You need 1 law rune and 1 big bone to charge the Giantsoul amulet.');
+  assert.deepEqual(player.messages, [], 'the refusal is an item box, not a chat message');
+  const box = player.dialogue?.getDialogues().get(0);
+  assert.equal(box?.constructor?.name, 'ItemStatementDialogue');
+  assert.equal(box.getItemId(), I.GIANTSOUL_AMULET, 'the box shows the charged amulet (transcript)');
+  assert.equal(box.getText(), 'You need 1 law rune and 1 big bone to charge the<br>Giantsoul amulet.');
   assert.equal(use(player, item, I.SHARK), false, 'other items are left alone');
 });
 
@@ -93,6 +100,7 @@ test("Rub offers the three lairs and Nowhere; worn options go straight there", (
   assert.deepEqual(prompt.pairs.filter((entry) => typeof entry === 'string'), ["Bryophyta's lair", "Obor's lair", "Branda and Eldric's lair", 'Nowhere']);
   prompt.pairs[5]();
   assert.deepEqual(arrivals.at(-1), [2950, 9574], "the titans' entrance tunnel");
+  assert.equal(emitted.filter(([name]) => name === 'giantsoul-amulet:teleported').at(-1)?.[1].lair, 'branda and eldric', "a league's \"teleport to the Royal Titans\"");
   assert.equal(Giantsoul._test.charges(item), 1);
   Giantsoul._test.itemAction(event('Obor'));
   assert.deepEqual(arrivals.at(-1), [3095, 9833]);

@@ -1,3 +1,4 @@
+import { processWidgetShortcutInput } from "./widgetShortcutInput";
 import { chatHistory } from "../../../rs/cs2/ChatHistory";
 import type { ScriptEvent } from "../../../rs/cs2/Cs2Vm";
 import { VARBIT_KEYBINDING_ESC_TO_CLOSE } from "../../../common/vars";
@@ -56,12 +57,23 @@ export function processConstructionKeyboardInput(
     return false;
 }
 
+/**
+ * Varc MESLAYERMODE (VarClientID): the chatbox input mode, 0 when no prompt is open. Every prompt
+ * mode is positive; before any prompt has been opened the varc is unset, which reads -1 here.
+ */
+const VARC_MESLAYERMODE = 5;
+
 export function processWidgetKeyboardInput(
     deps: WidgetInputControllerDeps,
     frame: WidgetInputFrame,
     widgetManager: WidgetManager,
 ): void {
     const { input, mx, my } = frame;
+    const shortcutMode = deps.getCs2Vm().widgetKeyInputMode;
+    const dialogOwnsKeys = deps.getCs2Vm().inputDialogType > 1 ||
+        deps.getPendingInputDialogAction() !== null || deps.getPendingTradeQuantityAction() !== null;
+    const shortcutKeys = !dialogOwnsKeys && !isConstructionOpen(widgetManager)
+        ? processWidgetShortcutInput(deps, frame, widgetManager) : new Set<number>();
     processWidgetKeyDownUpInput(deps, frame, widgetManager);
     if (input.keyEvents.length > 0) {
         if (processConstructionKeyboardInput(deps, input, widgetManager)) return;
@@ -70,8 +82,13 @@ export function processWidgetKeyboardInput(
             deps.getPendingInputDialogAction() !== null ||
             deps.getPendingTradeQuantityAction() !== null
         );
+        // A chatbox prompt the server opened (Enter amount, Enter name, a text answer: VarC
+        // MESLAYERMODE is set to a mode) takes the keys, not a custom window's search box behind it.
+        // Unset (-1 here, until a prompt first opens) is no prompt: a search box takes them.
+        const chatboxPromptOpen = (deps.getVarManager().getVarcInt(VARC_MESLAYERMODE) | 0) > 0;
         const customInterfaceSearchHandled =
-            !dialogActive && deps.getCustomInterfaces().handleSearchKeyEvents(input.keyEvents);
+            !dialogActive && !chatboxPromptOpen &&
+            deps.getCustomInterfaces().handleSearchKeyEvents(input.keyEvents);
 
         // Process keyboard input for active dialog before widget handlers
         if (dialogActive) {
@@ -174,6 +191,7 @@ export function processWidgetKeyboardInput(
         const OSRS_KEY_ESCAPE = 13;
         if (
             input.keyEvents.some((keyEvent) => keyEvent.keyTyped === OSRS_KEY_ESCAPE) &&
+            !shortcutKeys.has(OSRS_KEY_ESCAPE) && (shortcutMode === 0 || shortcutMode === undefined) &&
             deps.getVarManager().getVarbit(VARBIT_KEYBINDING_ESC_TO_CLOSE) !== 0
         ) {
             if (closeOpenModal(widgetManager, deps.getCs2Vm())) return;
@@ -270,6 +288,14 @@ function processWidgetKeyDownUpInput(
     dispatch(input.keyUpCodes, "onKeyUp");
 }
 
+/** Whether a modal interface (bank, shop, ...) is open: what Esc and the B button would close. */
+export function hasOpenModal(widgetManager: Pick<WidgetManager, "interfaceParents">): boolean {
+    for (const parent of widgetManager.interfaceParents.values()) {
+        if (parent && (parent.type === 0 || parent.type === 3)) return true;
+    }
+    return false;
+}
+
 /**
  * Closes the open modal interface (bank, shop, ...) as the server expects, returning whether one
  * was open. Shared by Esc and the controller's B button.
@@ -278,14 +304,7 @@ export function closeOpenModal(
     widgetManager: Pick<WidgetManager, "interfaceParents">,
     cs2Vm: { deferIfClose(): void },
 ): boolean {
-    let hasOpenModal = false;
-    for (const parent of widgetManager.interfaceParents.values()) {
-        if (parent && (parent.type === 0 || parent.type === 3)) {
-            hasOpenModal = true;
-            break;
-        }
-    }
-    if (!hasOpenModal) return false;
+    if (!hasOpenModal(widgetManager)) return false;
     // IF_CLOSE (55): a 0-byte payload that decodes server-side to {type: "interface_close"},
     // handled in NetworkBuilder.ts via Player.closeInterruptibleInterfaces(). Esc and IF1 close
     // buttons (handleWidgetActionCloseButton) both close through here.

@@ -34,10 +34,10 @@ const FLAX_ATTRIBUTE = "kandarin-diary:flax-picked";
 let api;
 
 function inBox(location, box) {
-  return location
-    && location.getX() >= box.minX && location.getX() <= box.maxX
-    && location.getY() >= box.minY && location.getY() <= box.maxY
-    && location.getZ() === box.z;
+  const x = location?.getX?.() ?? location?.x;
+  const y = location?.getY?.() ?? location?.y;
+  const z = location?.getZ?.() ?? location?.z;
+  return x >= box.minX && x <= box.maxX && y >= box.minY && y <= box.maxY && z === box.z;
 }
 
 function credit(player, task) {
@@ -133,13 +133,20 @@ function npcDeath({ killer, npc }) {
   }
 }
 
-function playOrgan({ player, object }) {
+function playOrgan({ player, object, option }) {
+  if (option !== "play" || object.getDefinition().getName() !== "Church organ") return;
   if (inBox(object.getLocation(), SEERS_ORGAN)) credit(player, "play-the-organ-in-seers-church");
 }
 
 function talkToSherlock({ player }) {
   credit(player, "speak-to-sherlock");
   return false; // Let the normal conversation continue after diary credit.
+}
+
+/** `treasure-trails:npc-talked-to`: a Talk-to the clue hook took (a Sherlock clue) still speaks to him. */
+function clueTalk({ player, npc, npcId }) {
+  const name = npc?.getCurrentDefinition?.(player)?.getName?.() ?? api.core.CacheDefinitions.getNpc(npcId)?.name;
+  if (player && name === SHERLOCK) talkToSherlock({ player });
 }
 
 module.exports = {
@@ -159,11 +166,12 @@ module.exports = {
     api.onCustomEvent("fairy-rings:travelled", fairyRingTravelled);
     api.onCustomEvent("spell:teleport-arrival", teleportArrival);
     api.onNpcDeath(npcDeath);
-    api.onObjectInteraction("Church organ", { Play: playOrgan });
+    api.onCustomEvent("object:operated", playOrgan);
     api.onNpcInteraction(SHERLOCK, { "Talk-to": talkToSherlock });
+    api.onCustomEvent("treasure-trails:npc-talked-to", clueTalk);
   },
   _test: {
-    inBox, playOrgan, talkToSherlock, fishingSuccess, farmingPlanted, farmingHarvested, miningSuccess,
+    inBox, playOrgan, talkToSherlock, clueTalk, fishingSuccess, farmingPlanted, farmingHarvested, miningSuccess,
     smithingSuccess, craftingMade, picked, barbarianAssaultWave, agilityObstacle,
     fairyRingTravelled, teleportArrival, npcDeath, credit,
     CATHERBY_FISHING, OTTO_GROTTO, SEERS_ORGAN, SEERS_FLAX_FIELD, COAL_TRUCKS, JUTE_PATCH,

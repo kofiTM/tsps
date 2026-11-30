@@ -1,5 +1,9 @@
+import { CustomSeqTypeLoader as UpstreamCustomSeqTypeLoader } from "../../../custom/animations/CustomSeqTypeLoader";
 import { CustomDefinitionLoader } from "../../../custom/definitions/CustomDefinitionStore";
 import { CustomObjTypeLoader } from "../../../custom/items/CustomObjTypeLoader";
+import { CustomSpotAnimTypeLoader } from "../../../custom/spotanims/CustomSpotAnimTypeLoader";
+import { CustomSeqBaseLoader, CustomSeqFrameLoader, CustomSeqTypeLoader } from "../../../custom/seqs/CustomSeqLoaders";
+import { CustomSkeletalSeqLoader } from "../../../custom/seqs/CustomSkeletal";
 import { CustomNpcTypeLoader } from "../../../custom/npcs/CustomNpcTypeLoader";
 import { createDefinitionArchiveView } from "../../../custom/archives/ArchivedDefinitionStore";
 import { ArchivedTypeLoader } from "../../config/ArchivedTypeLoader";
@@ -7,6 +11,8 @@ import { LocType } from "../../config/loctype/LocType";
 import { NpcType } from "../../config/npctype/NpcType";
 import { ObjType } from "../../config/objtype/ObjType";
 import { SeqType } from "../../config/seqtype/SeqType";
+import { SpotAnimType } from "../../config/spotanimtype/SpotAnimType";
+import { CustomAnimationRegistry, withCustomTypes } from "../../../custom/animations/CustomAnimationRegistry";
 import {
     ArchiveBasTypeLoader,
     BasTypeLoader,
@@ -92,11 +98,15 @@ import { CacheInfo } from "../CacheInfo";
 import { CacheSystem } from "../CacheSystem";
 import { CacheType } from "../CacheType";
 import { ConfigType } from "../ConfigType";
+import { DeferredArchiveInvTypeLoader, InvTypeLoader } from "../../config/invtype/InvTypeLoader";
 import { IndexType } from "../IndexType";
 import { CacheLoaderFactory } from "./CacheLoaderFactory";
 
 export class Dat2CacheLoaderFactory implements CacheLoaderFactory {
-    private archivedLoaders?: { npc: NpcTypeLoader; loc: LocTypeLoader; obj: ObjTypeLoader; seq: SeqTypeLoader };
+    private archivedLoaders?: {
+        npc: NpcTypeLoader; loc: LocTypeLoader; obj: ObjTypeLoader; seq: SeqTypeLoader;
+        hasSequence: (id: number) => boolean;
+    };
 
     private getArchivedLoaders() {
         if (this.archivedLoaders) return this.archivedLoaders;
@@ -132,8 +142,11 @@ export class Dat2CacheLoaderFactory implements CacheLoaderFactory {
             // (this loader runs per animated actor per frame).
             seq: new ArchivedTypeLoader(native.seq, SeqType,
                 id => id < nativeSeqCount ? undefined : view().getSource("seq", id), () => view().getCount("seq")),
+            hasSequence: (id) => id < nativeSeqCount || native.seq.archive.getFile(id) !== undefined ||
+                view().getSource("seq", id) !== undefined,
         };
     }
+    private invTypeLoader?: InvTypeLoader;
     private enumTypeLoader?: EnumTypeLoader;
     private underlayTypeLoader?: FloorTypeLoader;
     private overlayTypeLoader?: OverlayFloorTypeLoader;
@@ -274,15 +287,20 @@ export class Dat2CacheLoaderFactory implements CacheLoaderFactory {
     getSeqTypeLoader(): SeqTypeLoader {
         if (this.seqTypeLoader) return this.seqTypeLoader;
         if (this.cacheInfo.game === "oldschool") {
-            return this.seqTypeLoader = this.getArchivedLoaders().seq;
+            // kofi's custom sequences (client/custom/seqs: the Angel of Death's fall 60100 and the rest) sit
+            // over upstream's custom animations (CustomAnimationRegistry), which sit over the cache loaders.
+            const archived = this.getArchivedLoaders();
+            const base = withCustomTypes(archived.seq, SeqType, this.cacheInfo, id => CustomAnimationRegistry.seq(id));
+            return this.seqTypeLoader = new CustomSeqTypeLoader(new UpstreamCustomSeqTypeLoader(base, this.cacheInfo,
+                id => CustomAnimationRegistry.seq(id) !== undefined || archived.hasSequence(id)));
         }
         if (this.isIndexConfigs()) {
             const seqIndex = this.cacheSystem.getIndex(IndexType.RS2.seqs);
-            return (this.seqTypeLoader = new IndexSeqTypeLoader(this.cacheInfo, seqIndex));
+            return (this.seqTypeLoader = new CustomSeqTypeLoader(new UpstreamCustomSeqTypeLoader(new IndexSeqTypeLoader(this.cacheInfo, seqIndex), this.cacheInfo)));
         } else {
             const configIndex = this.cacheSystem.getIndex(IndexType.DAT2.configs);
             const seqsArchive = configIndex.getArchive(ConfigType.DAT2.seqs);
-            return (this.seqTypeLoader = new ArchiveSeqTypeLoader(this.cacheInfo, seqsArchive));
+            return (this.seqTypeLoader = new CustomSeqTypeLoader(new UpstreamCustomSeqTypeLoader(new ArchiveSeqTypeLoader(this.cacheInfo, seqsArchive), this.cacheInfo)));
         }
     }
 
@@ -290,17 +308,20 @@ export class Dat2CacheLoaderFactory implements CacheLoaderFactory {
         if (this.spotAnimTypeLoader) return this.spotAnimTypeLoader;
         if (this.isIndexConfigs()) {
             const spotIndex = this.cacheSystem.getIndex(IndexType.RS2.spotAnims);
-            return (this.spotAnimTypeLoader = new IndexSpotAnimTypeLoader(
+            return (this.spotAnimTypeLoader = new CustomSpotAnimTypeLoader(new IndexSpotAnimTypeLoader(
                 this.cacheInfo,
                 spotIndex,
-            ));
+            )));
         } else {
             const configIndex = this.cacheSystem.getIndex(IndexType.DAT2.configs);
             const spotArchive = configIndex.getArchive(ConfigType.DAT2.spotAnims);
-            return (this.spotAnimTypeLoader = new ArchiveSpotAnimTypeLoader(
+            // kofi's custom spot anims over upstream's custom graphics (CustomAnimationRegistry), over the cache.
+            return (this.spotAnimTypeLoader = new CustomSpotAnimTypeLoader(withCustomTypes(
+                new ArchiveSpotAnimTypeLoader(this.cacheInfo, spotArchive),
+                SpotAnimType,
                 this.cacheInfo,
-                spotArchive,
-            ));
+                id => CustomAnimationRegistry.spotanim(id),
+            )));
         }
     }
 
@@ -336,6 +357,15 @@ export class Dat2CacheLoaderFactory implements CacheLoaderFactory {
         const configIndex = this.cacheSystem.getIndex(IndexType.DAT2.configs);
         const idkArchive = configIndex.getArchive(ConfigType.DAT2.identkits);
         return (this.idkTypeLoader = new ArchiveIdkTypeLoader(this.cacheInfo, idkArchive));
+    }
+
+    getInvTypeLoader(): InvTypeLoader | undefined {
+        if (this.invTypeLoader) return this.invTypeLoader;
+        const configIndex = this.cacheSystem.getIndex(IndexType.DAT2.configs);
+        if (!configIndex.archiveExists(ConfigType.DAT2.inv)) return undefined;
+        return this.invTypeLoader = new DeferredArchiveInvTypeLoader(this.cacheInfo, () =>
+            configIndex.getArchive(ConfigType.DAT2.inv),
+        );
     }
 
     getEnumTypeLoader(): EnumTypeLoader | undefined {
@@ -413,33 +443,35 @@ export class Dat2CacheLoaderFactory implements CacheLoaderFactory {
     getSeqBaseLoader(): SeqBaseLoader {
         if (this.seqBaseLoader) return this.seqBaseLoader;
         const index = this.cacheSystem.getIndex(IndexType.DAT2.skeletons);
-        return (this.seqBaseLoader = new IndexSeqBaseLoader(this.cacheInfo, index));
+        // Custom skeletons (custom/seqs, e.g. RS3 ports): the cache's own otherwise.
+        return (this.seqBaseLoader = new CustomSeqBaseLoader(new IndexSeqBaseLoader(this.cacheInfo, index), this.cacheInfo));
     }
 
     getSeqFrameLoader(): SeqFrameLoader {
         if (this.seqFrameLoader) return this.seqFrameLoader;
         const index = this.cacheSystem.getIndex(IndexType.DAT2.animations);
-        return (this.seqFrameLoader = new Dat2SeqFrameLoader(
+        // Custom sequences' frames (custom/seqs): the cache's own frames otherwise.
+        return (this.seqFrameLoader = new CustomSeqFrameLoader(new Dat2SeqFrameLoader(
             this.cacheInfo,
             index,
             this.getSeqBaseLoader(),
-        ));
+        ), this.cacheInfo, this.getSeqBaseLoader()));
     }
 
     getSkeletalSeqLoader(): SkeletalSeqLoader | undefined {
         if (this.skeletalSeqLoader) return this.skeletalSeqLoader;
         if (this.cacheInfo.game === "oldschool" && this.cacheInfo.revision >= 229) {
             const index = this.cacheSystem.getIndex(IndexType.OSRS.animKeyFrames);
-            return (this.skeletalSeqLoader = new IndexSkeletalSeqLoader(
+            return (this.skeletalSeqLoader = new CustomSkeletalSeqLoader(new IndexSkeletalSeqLoader(
                 index,
                 this.getSeqBaseLoader(),
-            ));
+            ), this.getSeqBaseLoader()));
         }
         const index = this.cacheSystem.getIndex(IndexType.DAT2.animations);
-        return (this.skeletalSeqLoader = new IndexSkeletalSeqLoader(
+        return (this.skeletalSeqLoader = new CustomSkeletalSeqLoader(new IndexSkeletalSeqLoader(
             index,
             this.getSeqBaseLoader(),
-        ));
+        ), this.getSeqBaseLoader()));
     }
 
     getWorldEntityTypeLoader(): WorldEntityTypeLoader | undefined {

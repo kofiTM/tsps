@@ -34,6 +34,27 @@ class LoginBroker(
             { runnable -> Thread(runnable, "login-utilities-http").apply { isDaemon = true } },
             ThreadPoolExecutor.AbortPolicy(),
         )
+    private val busy = ThreadLocal.withInitial { false }
+    /**
+     * Requests the workers cannot take run here and are answered "busy" at once, so a burst beyond
+     * 36 logins gets a reply instead of a connection the HTTP server drops unanswered. Past its
+     * queue too, AbortPolicy throws back to the HTTP server, which closes the connection at once
+     * (a discarded task would leave it open, unanswered, until maxReqTime).
+     */
+    private val overflow =
+        ThreadPoolExecutor(
+            1,
+            1,
+            0L,
+            TimeUnit.MILLISECONDS,
+            ArrayBlockingQueue(64),
+            { runnable ->
+                Thread({ busy.set(true); runnable.run() }, "login-utilities-busy").apply {
+                    isDaemon = true
+                }
+            },
+            ThreadPoolExecutor.AbortPolicy(),
+        )
     private val timer =
         Executors.newSingleThreadScheduledExecutor {
             Thread(it, "login-utilities-expiry").apply { isDaemon = true }
@@ -46,6 +67,16 @@ class LoginBroker(
             System.setProperty("sun.net.httpserver.maxRspTime", "25")
         HttpServer.create(InetSocketAddress("127.0.0.1", port), 16)
     }
+    /**
+     * The JDK times maxReqTime from the moment it hands a request to the executor, and closes a
+     * request it has not finished reading by then without a reply. A worker can hold a login for
+     * 8 s + 12 s, so a request still queued this long before that limit is answered busy instead.
+     * Null when maxReqTime is off (zero or less).
+     */
+    private val queueWaitMillis =
+        (System.getProperty("sun.net.httpserver.maxReqTime")?.toLongOrNull() ?: 10L)
+            .takeIf { it > 0 }
+            ?.let { (it * 1000L - 2000L).coerceAtLeast(500L) }
 
     class Pending(
         val username: String,
@@ -103,13 +134,32 @@ class LoginBroker(
     }
 
     init {
-        server.executor = workers
+        server.executor = Executor { task ->
+            try {
+                workers.execute(task)
+                if (queueWaitMillis != null)
+                    timer.schedule(
+                        {
+                            // Still queued: no worker started it, so the busy thread answers it.
+                            if (workers.remove(task))
+                                try {
+                                    overflow.execute(task)
+                                } catch (_: RejectedExecutionException) {}
+                        },
+                        queueWaitMillis,
+                        TimeUnit.MILLISECONDS,
+                    )
+            } catch (_: RejectedExecutionException) {
+                overflow.execute(task)
+            }
+        }
         server.createContext("/login-utilities/v1/session") { exchange ->
             var socket: TspsSocket? = null
             var retained = false
             try {
                 exchange.responseHeaders.set("Cache-Control", "no-store")
                 exchange.responseHeaders.set("Content-Type", "text/plain; charset=utf-8")
+                require(!busy.get())
                 // Only Caddy may reach this loopback listener. It replaces this header.
                 val ip =
                     normalizeIp(exchange.requestHeaders.getFirst("X-Real-IP") ?: "")
@@ -120,18 +170,26 @@ class LoginBroker(
                 )
                 require(exchange.requestHeaders.getFirst("Origin") == null)
                 val now = clock()
-                attempts.entries.removeIf { now - it.value.first > 60_000 }
-                require(attempts.size < 2048 || attempts.containsKey(ip))
+                // One step, so concurrent new addresses can't all evict the same entry and insert.
                 val rate =
-                    attempts.compute(ip) { _, old ->
-                        if (old == null || now - old.first > 60_000) now to 1
-                        else old.first to old.second + 1
-                    }!!
+                    synchronized(attempts) {
+                        attempts.entries.removeIf { now - it.value.first > 60_000 }
+                        // A full table forgets its oldest window instead of refusing every new
+                        // address: otherwise 2048 rotating addresses lock everyone else out.
+                        if (attempts.size >= 2048 && !attempts.containsKey(ip))
+                            attempts.entries
+                                .minByOrNull { it.value.first }
+                                ?.let { attempts.remove(it.key) }
+                        attempts.compute(ip) { _, old ->
+                            if (old == null || now - old.first > 60_000) now to 1
+                            else old.first to old.second + 1
+                        }!!
+                    }
                 require(rate.second <= 20 && tickets.size < 64)
                 val data = exchange.requestBody.readNBytes(4097)
                 require(data.size <= 4096)
                 val fields = String(data, Charsets.UTF_8).trimEnd('\n', '\r').split('\n')
-                require(fields.size == 3 && fields[0] in listOf("password", "token"))
+                require(fields.size == 3 && fields[0] in listOf("password", "token", "forget"))
                 val username = String(Base64.getDecoder().decode(fields[1]), Charsets.UTF_8)
                 val secret = String(Base64.getDecoder().decode(fields[2]), Charsets.UTF_8)
                 require(
@@ -139,6 +197,7 @@ class LoginBroker(
                         secret.length in 1..64 &&
                         '\u0000' !in secret
                 )
+                require(fields[0] != "forget" || secret.matches(Regex("[A-Za-z0-9_-]{43}")))
                 val bridge = Bridge()
                 val loginResult = bridge.resultFuture()
                 val connection = TspsSocket.connect(tspsUrl, ip, bridge)
@@ -149,6 +208,13 @@ class LoginBroker(
                         connection.whenComplete { late, _ -> late?.close() }
                         throw error
                     }
+                if (fields[0] == "forget") {
+                    // Forget account: tsps drops this token from the account's save. It replies
+                    // nothing, so OK only means the request reached tsps.
+                    socket.send(TspsClientPacket.loginForget(username, secret))
+                    reply(exchange, 200, "OK\n")
+                    return@createContext
+                }
                 socket.send(
                     TspsClientPacket.login(
                         username,
@@ -231,10 +297,14 @@ class LoginBroker(
         return tickets.remove(ticket)
     }
 
+    /** Addresses in the rate table (tests). */
+    internal fun rateTableSize(): Int = attempts.size
+
     override fun close() {
         server.stop(0)
         timer.shutdownNow()
         workers.shutdownNow()
+        overflow.shutdownNow()
         tickets.values.forEach { it.close() }
         tickets.clear()
     }

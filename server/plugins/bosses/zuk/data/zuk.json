@@ -1,0 +1,1110 @@
+{
+  "_readme": "TzKal-Zuk Unchained (docs/zuk-unchained.md). Read again on every ::zuk / ::zukscene, and on ::zukreload. Tiles are world [x, y]; camera heights are the client's units (as QuestScenes). Ticks are game ticks (0.6s); camera cycles are client cycles (30 a tick).",
+  "hitpoints": {
+    "base": 1200,
+    "perExtraFighter": 500
+  },
+  "glyph": {
+    "hitpoints": 600,
+    "perExtraFighter": 250,
+    "pauseTicks": 4,
+    "fastPauseTicks": 2
+  },
+  "arena": {
+    "bounds": {
+      "minX": 2240,
+      "maxX": 2303,
+      "minY": 5312,
+      "maxY": 5375
+    },
+    "zuk": [
+      2268,
+      5364
+    ],
+    "glyph": {
+      "spawn": [
+        2270,
+        5363
+      ],
+      "rest": [
+        2270,
+        5361
+      ],
+      "west": [
+        2257,
+        5361
+      ],
+      "east": [
+        2283,
+        5361
+      ],
+      "size": 3
+    },
+    "shieldRows": {
+      "minY": 5356,
+      "maxY": 5358
+    },
+    "shieldReach": 2,
+    "starts": [
+      [
+        2271,
+        5356
+      ],
+      [
+        2270,
+        5357
+      ],
+      [
+        2272,
+        5357
+      ],
+      [
+        2269,
+        5356
+      ],
+      [
+        2273,
+        5356
+      ]
+    ],
+    "exit": [
+      2495,
+      5111
+    ],
+    "seamX": 2271,
+    "room": {
+      "minX": 2257,
+      "maxX": 2285,
+      "minY": 5340,
+      "maxY": 5362
+    },
+    "introStarts": [
+      [
+        2271,
+        5344
+      ],
+      [
+        2267,
+        5344
+      ],
+      [
+        2275,
+        5344
+      ],
+      [
+        2263,
+        5344
+      ],
+      [
+        2279,
+        5344
+      ]
+    ]
+  },
+  "timing": {
+    "firstAttackTicks": 8,
+    "endTicks": 10,
+    "summonFirstTicks": 60,
+    "summonEveryTicks": 300
+  },
+  "phases": [
+    {
+      "n": 1,
+      "from": 1.0,
+      "name": "The Prison Breaks",
+      "attackTicks": 10,
+      "blastTargets": 1,
+      "bombEvery": 16,
+      "bombTargets": 1,
+      "flameWallEvery": 0
+    },
+    {
+      "n": 2,
+      "from": 0.7,
+      "name": "Fire of the Ancestors",
+      "attackTicks": 9,
+      "blastTargets": 1,
+      "bombEvery": 12,
+      "bombTargets": 2,
+      "flameWallEvery": 30,
+      "jads": 1,
+      "say": "The ancestors' fire answers me!",
+      "cut": "jad"
+    },
+    {
+      "n": 3,
+      "from": 0.4,
+      "name": "The Healers Rise",
+      "attackTicks": 7,
+      "blastTargets": 2,
+      "bombEvery": 12,
+      "bombTargets": 2,
+      "flameWallEvery": 26,
+      "healers": 4,
+      "say": "Mend me, children of the flame!",
+      "cut": "healers"
+    },
+    {
+      "n": 4,
+      "from": 0.15,
+      "name": "Unchained",
+      "attackTicks": 8,
+      "blastAll": true,
+      "blastMax": 55,
+      "bombEvery": 8,
+      "bombTargets": 3,
+      "flameWallEvery": 20,
+      "shatterGlyph": true,
+      "say": "NO SHIELD WILL SAVE YOU NOW!",
+      "cut": "unchained"
+    }
+  ],
+  "attacks": {
+    "blast": {
+      "max": 148,
+      "projectile": 1375,
+      "anim": 7566,
+      "glyphBlockAnim": 7568
+    },
+    "bomb": {
+      "projectile": 1481,
+      "impactGfx": 157,
+      "min": 25,
+      "max": 50,
+      "radius": 1
+    },
+    "flameWall": {
+      "warnTicks": 5,
+      "warnGfx": 1460,
+      "fireGfx": 157,
+      "min": 45,
+      "max": 75,
+      "gridStep": 3,
+      "warn": {
+        "west": "The fire gathers in the west!",
+        "east": "The fire gathers in the east!"
+      }
+    },
+    "healer": {
+      "healMin": 15,
+      "healMax": 24,
+      "blastMin": 5,
+      "blastMax": 10,
+      "actTicks": 3,
+      "projectile": 660,
+      "spawnAnim": 2864,
+      "actAnim": 2868,
+      "spots": [
+        [
+          2262,
+          5363
+        ],
+        [
+          2266,
+          5363
+        ],
+        [
+          2276,
+          5363
+        ],
+        [
+          2280,
+          5363
+        ]
+      ]
+    },
+    "summons": {
+      "ranger": [
+        2275,
+        5351
+      ],
+      "mager": [
+        2266,
+        5350
+      ],
+      "jads": [
+        [
+          2270,
+          5347
+        ],
+        [
+          2264,
+          5349
+        ]
+      ],
+      "attackDelay": 8
+    }
+  },
+  "cutscene": {
+    "_events": "Camera: focus (on aod / zuk / glyph follows them; on tile centres on at), camReset. Old free-camera events (cut, pan, arc) still work but need hand-tuned coordinates. Also: fade, shake (slots, ticks), shakeStop, zukSpawn, zukAnim, zukSay, aodSpawn, aodSay, aodAnim, aodFace, aodCast, aodLeave, iceWave, flash, graphicOn, rocks, glyphRest, place, botsSay, message, end",
+    "events": [
+      {
+        "tick": 0,
+        "do": "fade",
+        "out": true
+      },
+      {
+        "tick": 1,
+        "do": "place",
+        "set": "intro"
+      },
+      {
+        "tick": 1,
+        "do": "imprison"
+      },
+      {
+        "tick": 2,
+        "do": "focus",
+        "on": "tile",
+        "at": [
+          2270,
+          5352
+        ]
+      },
+      {
+        "tick": 2,
+        "do": "fade",
+        "out": false
+      },
+      {
+        "tick": 3,
+        "do": "message",
+        "text": "<col=7fd4ff>Mor Ul Rek, beneath the volcano. You followed her here.</col>"
+      },
+      {
+        "tick": 5,
+        "do": "aodSpawn"
+      },
+      {
+        "tick": 6,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            2,
+            2,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 7,
+        "do": "focus",
+        "on": "aod"
+      },
+      {
+        "tick": 8,
+        "do": "aodSay",
+        "text": "They broke my pillars. They took my elements. They humbled me."
+      },
+      {
+        "tick": 14,
+        "do": "aodSay",
+        "text": "But the Angel of Death does not stay down."
+      },
+      {
+        "tick": 19,
+        "do": "aodFace",
+        "to": [
+          2271,
+          5366
+        ]
+      },
+      {
+        "tick": 19,
+        "do": "aodSay",
+        "text": "TzKal-Zuk! Wake, prisoner of the ancestors!"
+      },
+      {
+        "tick": 23,
+        "do": "focus",
+        "on": "tile",
+        "at": [
+          2271,
+          5366
+        ]
+      },
+      {
+        "tick": 25,
+        "do": "zukSpawn"
+      },
+      {
+        "tick": 25,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 25,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            2,
+            2,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 25,
+        "do": "zukSay",
+        "text": "Who dares wake TzKal-Zuk?"
+      },
+      {
+        "tick": 30,
+        "do": "focus",
+        "on": "aod"
+      },
+      {
+        "tick": 30,
+        "do": "aodSay",
+        "text": "The JalYt who did this to me stand in your mountain. Burn them for me."
+      },
+      {
+        "tick": 36,
+        "do": "aodSay",
+        "text": "They came for the Wand of the Praesul and the Imperium core."
+      },
+      {
+        "tick": 42,
+        "do": "aodAnim",
+        "id": 9189
+      },
+      {
+        "tick": 42,
+        "do": "aodSay",
+        "text": "The two mightiest weapons of the ancients."
+      },
+      {
+        "tick": 46,
+        "do": "aodSay",
+        "text": "Smoke, shadow, blood and ice, all bound within them."
+      },
+      {
+        "tick": 51,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 51,
+        "do": "zukSay",
+        "text": "Your ancient trinkets mean nothing to TzKal-Zuk."
+      },
+      {
+        "tick": 55,
+        "do": "zukSay",
+        "text": "I serve no outsider. Leave my mountain, Angel."
+      },
+      {
+        "tick": 60,
+        "do": "focus",
+        "on": "aod"
+      },
+      {
+        "tick": 60,
+        "do": "aodAnim",
+        "id": 9188
+      },
+      {
+        "tick": 60,
+        "do": "aodSay",
+        "text": "Then hear me, Zuk."
+      },
+      {
+        "tick": 62,
+        "do": "flash",
+        "colour": 8377599,
+        "strength": 110,
+        "inCycles": 15,
+        "outCycles": 45
+      },
+      {
+        "tick": 62,
+        "do": "iceWave",
+        "centre": [
+          2270,
+          5351
+        ],
+        "radius": 12,
+        "step": 3,
+        "perTick": 2
+      },
+      {
+        "tick": 62,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            2,
+            2,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 65,
+        "do": "aodSay",
+        "text": "Refuse me, and I will drown this volcano in ice and water."
+      },
+      {
+        "tick": 71,
+        "do": "message",
+        "text": "<col=7fd4ff>Frost creeps across the lava. The cavern groans as it freezes.</col>"
+      },
+      {
+        "tick": 71,
+        "do": "aodSay",
+        "text": "Every TzHaar frozen where they stand. Your fires, gone forever."
+      },
+      {
+        "tick": 77,
+        "do": "aodAnim",
+        "id": 9189
+      },
+      {
+        "tick": 77,
+        "do": "aodSay",
+        "text": "But serve me, and destroy them... and I will ascend you. A god, Zuk."
+      },
+      {
+        "tick": 84,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 84,
+        "do": "zukSay",
+        "text": "...A god."
+      },
+      {
+        "tick": 88,
+        "do": "zukSay",
+        "text": "Free me, Angel. They will burn."
+      },
+      {
+        "tick": 93,
+        "do": "focus",
+        "on": "tile",
+        "at": [
+          2270,
+          5358
+        ]
+      },
+      {
+        "tick": 93,
+        "do": "aodAnim",
+        "id": 9189
+      },
+      {
+        "tick": 93,
+        "do": "aodCast",
+        "to": [
+          [
+            2269,
+            5364
+          ],
+          [
+            2273,
+            5364
+          ]
+        ]
+      },
+      {
+        "tick": 95,
+        "do": "rocks"
+      },
+      {
+        "tick": 95,
+        "do": "flash",
+        "colour": 16738816,
+        "strength": 90,
+        "inCycles": 10,
+        "outCycles": 30
+      },
+      {
+        "tick": 95,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            3,
+            0,
+            0
+          ],
+          [
+            1,
+            3,
+            0,
+            0
+          ],
+          [
+            2,
+            3,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 98,
+        "do": "focus",
+        "on": "aod"
+      },
+      {
+        "tick": 98,
+        "do": "aodSay",
+        "text": "Good. I will be watching."
+      },
+      {
+        "tick": 102,
+        "do": "aodLeave"
+      },
+      {
+        "tick": 103,
+        "do": "message",
+        "text": "<col=7fd4ff>The Angel of Death rises into the dark, out of sight.</col>"
+      },
+      {
+        "tick": 106,
+        "do": "fade",
+        "out": true
+      },
+      {
+        "tick": 108,
+        "do": "release"
+      },
+      {
+        "tick": 108,
+        "do": "place",
+        "set": "starts"
+      },
+      {
+        "tick": 108,
+        "do": "glyphRest"
+      },
+      {
+        "tick": 108,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 109,
+        "do": "fade",
+        "out": false
+      },
+      {
+        "tick": 109,
+        "do": "botsSay"
+      },
+      {
+        "tick": 111,
+        "do": "zukAnim",
+        "id": 7566
+      },
+      {
+        "tick": 111,
+        "do": "zukSay",
+        "text": "Group Zuk encounter! Coming soon!"
+      },
+      {
+        "tick": 111,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            2,
+            2,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 116,
+        "do": "fade",
+        "out": true
+      },
+      {
+        "tick": 118,
+        "do": "end"
+      }
+    ],
+    "botLines": [
+      "she's got zuk on her side now??",
+      "behind the glyph boys",
+      "we beat her once, we beat him too",
+      "pray up",
+      "dont tank the fire lol",
+      "send it"
+    ],
+    "nameColours": {
+      "Angel of Death": "7fd4ff",
+      "TzKal-Zuk": "ef1020"
+    },
+    "_story": "After her defeat in her own arena, the Angel of Death flees to Mor Ul Rek. She wakes TzKal-Zuk and demands he burn the players who humbled her: thieves who came for the Wand of the Praesul and the Imperium core, the two mightiest ancient weapons, holding every ancient element. He refuses; she shows him the ice she will bury the volcano in, every TzHaar frozen, and promises to ascend him to godhood if he wins. He accepts, she breaks his prison open, and leaves to watch."
+  },
+  "cuts": {
+    "jad": [
+      {
+        "tick": 0,
+        "do": "focus",
+        "on": "tile",
+        "at": [
+          2270,
+          5349
+        ]
+      },
+      {
+        "tick": 4,
+        "do": "end"
+      }
+    ],
+    "healers": [
+      {
+        "tick": 0,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 4,
+        "do": "end"
+      }
+    ],
+    "unchained": [
+      {
+        "tick": 0,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 0,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            2,
+            2,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 4,
+        "do": "end"
+      }
+    ],
+    "outroWin": [
+      {
+        "tick": 0,
+        "do": "focus",
+        "on": "tile",
+        "at": [
+          2270,
+          5357
+        ]
+      },
+      {
+        "tick": 1,
+        "do": "aodSpawn",
+        "at": [
+          2268,
+          5355
+        ]
+      },
+      {
+        "tick": 2,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            2,
+            2,
+            0,
+            0
+          ]
+        ],
+        "ticks": 2
+      },
+      {
+        "tick": 3,
+        "do": "focus",
+        "on": "aod"
+      },
+      {
+        "tick": 4,
+        "do": "aodSay",
+        "text": "Useless! I offered you godhood, and you fall to JalYt?"
+      },
+      {
+        "tick": 10,
+        "do": "aodAnim",
+        "id": 9188
+      },
+      {
+        "tick": 10,
+        "do": "aodSay",
+        "text": "Keep your volcano, little prisoner. It can burn on without you."
+      },
+      {
+        "tick": 16,
+        "do": "aodFace",
+        "to": [
+          2271,
+          5350
+        ]
+      },
+      {
+        "tick": 16,
+        "do": "aodSay",
+        "text": "And the wand and the core stay with me. You will never hold them."
+      },
+      {
+        "tick": 22,
+        "do": "aodSay",
+        "text": "This is not over. The Angel of Death will return."
+      },
+      {
+        "tick": 28,
+        "do": "flash",
+        "colour": 8377599,
+        "strength": 90,
+        "inCycles": 10,
+        "outCycles": 30
+      },
+      {
+        "tick": 28,
+        "do": "aodLeave"
+      },
+      {
+        "tick": 30,
+        "do": "message",
+        "text": "<col=7fd4ff>She is gone. Mor Ul Rek's fires burn on.</col>"
+      },
+      {
+        "tick": 33,
+        "do": "end"
+      }
+    ],
+    "outroLoss": [
+      {
+        "tick": 0,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 1,
+        "do": "aodSpawn",
+        "at": [
+          2268,
+          5355
+        ]
+      },
+      {
+        "tick": 3,
+        "do": "focus",
+        "on": "aod"
+      },
+      {
+        "tick": 4,
+        "do": "aodSay",
+        "text": "Well done, Zuk. The JalYt are ash."
+      },
+      {
+        "tick": 10,
+        "do": "aodAnim",
+        "id": 9189
+      },
+      {
+        "tick": 10,
+        "do": "aodSay",
+        "text": "As I promised... rise, TzKal-Zuk. Rise as a god!"
+      },
+      {
+        "tick": 12,
+        "do": "focus",
+        "on": "zuk"
+      },
+      {
+        "tick": 12,
+        "do": "graphicOn",
+        "on": "zuk",
+        "id": 2014
+      },
+      {
+        "tick": 12,
+        "do": "flash",
+        "colour": 16777215,
+        "strength": 170,
+        "inCycles": 20,
+        "outCycles": 60
+      },
+      {
+        "tick": 12,
+        "do": "shake",
+        "slots": [
+          [
+            0,
+            3,
+            0,
+            0
+          ],
+          [
+            1,
+            3,
+            0,
+            0
+          ],
+          [
+            2,
+            3,
+            0,
+            0
+          ]
+        ],
+        "ticks": 3
+      },
+      {
+        "tick": 16,
+        "do": "zukSay",
+        "text": "I... AM... ETERNAL!"
+      },
+      {
+        "tick": 21,
+        "do": "message",
+        "text": "<col=ef1020>TzKal-Zuk has ascended. The Angel of Death has her god.</col>"
+      },
+      {
+        "tick": 25,
+        "do": "fade",
+        "out": true
+      },
+      {
+        "tick": 27,
+        "do": "end"
+      }
+    ]
+  },
+  "botTalk": {
+    "phase": {
+      "2": [
+        "jad incoming",
+        "jad is mine",
+        "fire wall, move",
+        "pray mage on jad"
+      ],
+      "3": [
+        "healers up, tag them",
+        "hit the healers",
+        "zuk is speeding up"
+      ],
+      "4": [
+        "glyph is gone!",
+        "dps race now",
+        "brew up and send everything",
+        "eat eat eat"
+      ]
+    },
+    "won": [
+      "gg",
+      "ez zuk",
+      "gz everyone",
+      "infernal squad",
+      "that was sick"
+    ],
+    "died": [
+      "rip",
+      "i'm out, finish him",
+      "my bad",
+      "that fire wall got me"
+    ]
+  },
+  "loot": {
+    "_readme": "Rolled once per player still standing in the arena when he dies. Items are ItemIdentifiers names; amount is [min, max].",
+    "always": [
+      {
+        "item": "TOKKUL",
+        "amount": [
+          8000,
+          16000
+        ]
+      }
+    ],
+    "table": [
+      {
+        "item": "COINS",
+        "amount": [
+          200000,
+          600000
+        ],
+        "weight": 30
+      },
+      {
+        "item": "DEATH_RUNE",
+        "amount": [
+          700,
+          1400
+        ],
+        "weight": 25
+      },
+      {
+        "item": "BLOOD_RUNE",
+        "amount": [
+          500,
+          1000
+        ],
+        "weight": 25
+      },
+      {
+        "item": "DRAGON_ARROW",
+        "amount": [
+          150,
+          300
+        ],
+        "weight": 20
+      },
+      {
+        "item": "ONYX_BOLTS_E_",
+        "amount": [
+          50,
+          120
+        ],
+        "weight": 15
+      },
+      {
+        "item": "ZENYTE_SHARD",
+        "amount": [
+          1,
+          1
+        ],
+        "weight": 6
+      },
+      {
+        "item": "UNCUT_ONYX",
+        "amount": [
+          1,
+          1
+        ],
+        "weight": 2
+      }
+    ],
+    "uniques": [
+      {
+        "item": "INFERNAL_CAPE",
+        "chance": 25
+      },
+      {
+        "item": "TZREK_ZUK",
+        "chance": 100,
+        "pet": true
+      }
+    ]
+  },
+  "aod": {
+    "_readme": "The Angel of Death in the story scenes (npc 17000, NexAod.plugin.js). Her animations are from aod/data/aod.json: 60100 her fall from the sky, 60101 her leap out of sight (her death scene's jump; 9187 is a spin, kofi 2026-11-12), 9188/9189 her casts. Ice: Glacies's projectile 60013, ice barrage's burst 369.",
+    "id": 17000,
+    "at": [
+      2268,
+      5349
+    ],
+    "landAnim": 60100,
+    "riseAnim": 60101,
+    "castAnims": [
+      9188,
+      9189
+    ],
+    "iceProjectile": 60013,
+    "iceGfx": 369,
+    "ascendGfx": 2014,
+    "prison": {
+      "_readme": "Nex's Ice Prison stalagmite (nex/data/nex.json objects.icePrison) round each player for the whole intro; ice barrage's burst on them as it forms.",
+      "object": 42944,
+      "gfx": 369
+    },
+    "leaveSounds": [
+      [
+        5236,
+        0
+      ],
+      [
+        5241,
+        30
+      ]
+    ]
+  }
+}

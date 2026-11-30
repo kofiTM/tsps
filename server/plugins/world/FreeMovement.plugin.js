@@ -16,7 +16,7 @@ function sendPosition(core, player, state, forceObservers = false) {
   const packet = core.encodeFinePosition(snapshot(player, state));
   player.getSession().sendClientPacket(packet);
   const now = performance.now();
-  if (forceObservers || now - state.broadcastAt >= 100) {
+  if (forceObservers || now - state.broadcastAt >= 75) {
     state.broadcastAt = now;
     for (const observer of player.getLocalPlayers()) {
       if (observer.getPrivateArea() === player.getPrivateArea() &&
@@ -72,7 +72,9 @@ function input(core, { player, packet }) {
   state.blocked = player.getHitpoints() <= 0 || !mobility.canMove() ||
     player.getForceMovement() != null || player.isNeedsPlacement();
   if (state.blocked) {
-    cancel(core, player, state, location, true);
+    // Hold the player where they stand, off-centre too; only coordinates left on another tile
+    // (an inactive controller from before a teleport) fall back to this tile's centre.
+    cancel(core, player, state, location);
     return;
   }
   if (!state.active) {

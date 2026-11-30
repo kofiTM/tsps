@@ -16,6 +16,9 @@ Status:
   - the wave (tethering, masts and totems breaking, repairs), lightning and spreading fires,
     the torrent;
   - points, permits, kill count, personal bests; the reward pool, its net and casket;
+  - the eight Combat Achievements: the subdued counts, five fires doused in one fight, a mast
+    or totem repaired, both cannons on both ships loaded, a solo win with no fire, torrent or
+    wave hit, ten permits from one win, and the angler outfit;
   - the `::teleports` Minigames entry and `::tempoross` developer commands.
 - **Not done:** listed under "Not captured" and "Follow-ups".
 
@@ -145,7 +148,12 @@ here; this is an approximation, not the exact OSRS formula.
   "Tempoross is drawing in water, prepare yourselves!"; +2 script 4068 (300); +13 the wave hits:
   tethered players get "...the rope keeps you securely upright as the wave washes over you."
   and 10 points, Tempoross is 10572 again with seq `fsb_spawn`, water splashes (1843) and debris
-  locs 41292-41295 appear. Untethering sends script 4069 (60). If Tempoross submerges before
+  locs 41292-41295 appear. Untethered players are knocked down: "...the wave slams into you,
+  knocking you to the ground.", a same-tick teleport up to five tiles along the eight-way octant
+  away from the boss base (3043,2845), stopping at the first blocked tile, with
+  `human_knockdown_loop` (7211) and facing the boss; a player already at an edge stays put but
+  still plays the animation, and the loss line ends "to the waves." (rev 241/242 captures).
+  Untethering sends script 4069 (60). If Tempoross submerges before
   the hit, there is no hit, but everyone still gets 4069 so the overlay closes (no capture of
   that case).
 - **Lightning:** "A strong wind blows as clouds roll in..." (red); a cloud's shadow
@@ -217,6 +225,10 @@ cooks half the catch, so their fishing is quicker than on a normal world:
   fish; a spirit pool scatter 1.1 times it. Crystallised fish give 20% more for filling.
 - **Catch chance:** low 170 / high 255 (dragon 178/267, crystal 187/280) out of 256; the jumping
   spots give a bonus fish half the time.
+- **Infernal harpoon:** a charged one fishes as a dragon harpoon and cooks 1 in 3 harpoonfish as
+  they're caught (the cooked fish is kept): 5 Cooking XP (half the shrine's 10) and one charge a
+  cook, no shrine points. The jumping spot's bonus fish rolls its own cook. An uncharged one
+  fishes as a dragon harpoon only.
 - **Damage:** raw and crystallised 10 energy, cooked 15. A spirit pool scatter takes up to 12
   essence (boosts don't help).
 - **Points:** fish 5, cook 10, load raw 20 / crystallised 20 / cooked 65, repair 40, douse 40,
@@ -231,8 +243,9 @@ cooks half the catch, so their fishing is quicker than on a normal world:
 
 ## Not captured (ours, from the Wiki's descriptions)
 
-- **An untethered player hit by a wave:** they lose one tool and 1-3 harpoonfish, with the fire's
-  message format ("You lose ... to the wave."). The Wiki's push of a few tiles is not done.
+- **An untethered player hit by a wave:** they lose one tool and 1-3 harpoonfish; how many fish
+  is ours, and the loss line follows the captured "to the waves." A player stood between the
+  ammunition crates is not pushed (Wiki), though they still lose items.
 - **Fires:** a fire takes one tool and 1-3 harpoonfish every 2 ticks; how many fish is ours.
 - **Lightning:** 4-8 strikes, half of them near players, on tiles a player can reach (flood
   fill from the west ship); a cloud NPC is spawned over each strike for its animations.
@@ -261,8 +274,6 @@ cooks half the catch, so their fishing is quicker than on a normal world:
 
 - Item perks the loot gives: tome of water charging, fish barrel, tackle box, spirit flakes'
   extra fish (if not already in tsps).
-- The infernal harpoon's auto-cook and charges at the cove (it fishes as a dragon harpoon),
-  barbarian (barehanded) fishing, and harpoon special attacks.
-- Combat achievements, the Spirit Angler stats board, the Retired sailor's exchange, the hosts'
-  Talk-to variants in the cove.
-- The wave's push for untethered players.
+- Harpoon special attacks.
+- The Spirit Angler stats board, the Retired sailor's exchange, the hosts' Talk-to variants in
+  the cove.

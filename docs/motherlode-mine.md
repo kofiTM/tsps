@@ -10,10 +10,11 @@ The plugin lives under `areas/` so that its "Ladder" handler runs before the gen
   - Mining needs level 30 (not boostable) and gives 60 XP per pay-dirt. The roll for each pay-dirt is OpenRune's, made every pickaxe interval.
   - A vein's timer starts with its first pay-dirt. It depletes 38-45 ticks later (Wiki: 23-27 seconds), or 60-67 on the upper level (36-40 seconds). Everyone mining it stops.
   - It respawns 159-176 ticks later, or 94-101 upstairs.
-- **The ore** is rolled when the pay-dirt is mined, not when it's cleaned (Wiki). Pay-dirt from elsewhere, such as the bank, is rolled when it's deposited.
+- **The ore** is rolled when the pay-dirt is mined, not when it's cleaned (Wiki). Pay-dirt with no roll (given by a command, or banked before #6804) is rolled when it's deposited.
   - Rolls go top-down: nugget, runite (85), adamantite (70), mithril (55), gold (40), else coal.
   - The rates give a nugget 1 in 32 at every level, and coal 96.9% at level 30 down to 24.6% at 99, as the Wiki's chart shows.
   - Cleaning gives the Wiki's bonus XP: coal and gold 15, mithril 30, adamantite 45, runite 75.
+- **Banking:** pay-dirt can't be banked (Wiki, Pay-dirt: "Pay-dirt cannot be deposited in the bank"). Every bank and deposit box path refuses it through `onCanBankItem` with the repo's unbankable-item line, "A magical force prevents you from banking this item!" (ours: no capture has the refusal). A Deposit-all sends it once, for the first pay-dirt slot. Pay-dirt banked before the veto stays in the bank and can be withdrawn; it can't go back in.
 - **The machine:**
   - A hopper takes as much pay-dirt as the sack has room for. The sack holds 108, or 189 with the bigger sack, counting what's still being washed.
   - The pay-dirt floats down the channel and becomes ore in the sack 12 ticks after the deposit.
@@ -47,7 +48,10 @@ The plugin lives under `areas/` so that its "Ladder" handler runs before the gen
 | Cave 30374 "Enter" | Mining Guild (3055, 9743) | (3718, 5678) |
 | Tunnel 30375 "Exit" | (3717, 5678) | Mining Guild (3054, 9744), needs 60 Mining |
 | Ladder 19044 / 19045 | (3755, 5673) / (3755, 5674) | (3755, 5675) up / (3755, 5672) down |
-| Dark tunnels 10047 | (3760, 5670) ↔ (3764, 5671), (3744, 5642) ↔ (3745, 5645) | the other end, needs 54 Agility |
+| Dark tunnel 10047, eastern | (3760, 5670) ↔ (3764, 5671) | (3765, 5671) / (3759, 5670), needs 54 Agility and the medium Falador Diary's reward claimed |
+| Dark tunnel 10047, southern | (3744, 5642) ↔ (3745, 5645) | (3745, 5646) / (3744, 5641), needs 54 Agility |
+
+The dark tunnels are `skills/data/agility-shortcuts.json` entries, one per tunnel (`at`); this plugin no longer handles them (its own handler ran first and let anyone with 54 Agility through, #6420). The Wiki (Dark tunnel (Motherlode Mine)) says the northern one by the bank needs the easy and medium Falador Diary, with "the reward for the medium diary must be accepted", and the southern one needs no diary. The refusal "You need to complete the medium Falador Diary to use this shortcut." is ours: no capture or Wiki page has it.
 
 Bold is captured; the rest are OpenRune's.
 
@@ -63,13 +67,21 @@ Bold is captured; the rest are OpenRune's.
   - The respawn timers sent were 159-176 ticks below and 94-101 above (one outlier, 69, on a "left" vein).
 - **The hopper:**
   - Deposit plays animation 832 and sound 2496.
-  - A pay-dirt NPC (6564) appears at (3748, 5671) the next tick and moves one tile south each tick.
+  - A pay-dirt NPC (6564) appears at (3748, 5671) the next tick and moves one tile south each tick. Each move is an NPC teleport that keeps it in view (local recording mlm-loop: added tick 554, 11 moves at ticks 556-566 down to (3748, 5660), removed at 567), sent without the jump flag (rsprox prints `teleport`, never `telejump`), so the client floats it from tile to tile. The server moves it with `NPC.teleportInView`: a plain move drops an NPC from view for the tick, which hid it the whole way down (#6420), and a telejump would snap it.
   - With both wheels jammed it still appears the next tick, then stays idle at (3748, 5671).
-  - 12 ticks after the deposit, varbit 5558 rose by the deposit, with "Some ore is ready to be collected from the sack." and sound 2739 (delay 30).
+  - 12 ticks after the deposit, varbit 5558 rose by the deposit, with "Some ore is ready to be collected from the sack." and sound 2739 (delay 30). When that batch filled the sack (5558 81 → 108, local 1002196), the line was "Some ore is ready to be collected from the sack. The sack is now full." (10 recordings).
+    - The Wiki (Motherlode Mine) quotes "Some ore is ready to be collected from the sack. It's getting full." for this moment, but no recording has it. The server uses the recorded line, because captures are the first-hand source for exact messages (`server/docs/agents/sources.md`). The Wiki's "getting full" may be mixed up with the full-sack hopper refusal below.
+  - Every hopper line is the pay-dirt objectbox (193, zoom 400), from local recordings 1000521, 1001618-1002202 (revisions 227-242). In 657 captured deposits:
+    - No pay-dirt: "You don't have any pay-dirt to put in the hopper." (1000521).
+    - The player's last batch still in the machine: "You've already got some pay-dirt in the machine.<br>You can put more in once the last batch comes out." Nothing is deposited and no animation plays (37 attempts, 31 with both wheels jammed, e.g. 1002095 ticks 16873-16952).
+    - The sack full: "The sack is getting full. You should empty it before<br>putting any more pay-dirt into the machine." Nothing is deposited (1002196).
+    - Both wheels jammed: the pay-dirt still goes in, with the animation and sound, then "The machine will need to be repaired before your pay-<br>dirt can be cleaned." (158 of 159 deposits on two jammed wheels; 1002095 tick 16863). With one wheel jammed, the deposit says nothing.
+    - Room for only part of the pay-dirt: what fits goes in, the rest stays in the inventory, and no line is shown (1000521 tick 232: sack 98, 10 of 11 deposited).
 - **The sack:**
   - Search took the 7 nuggets, then 26 ores into the free slots.
   - Varbit 5558 was updated twice (172 → 165 → 139).
   - Interface 193 (objectbox) showed pay-dirt with "You collect your ore from the sack." even though ore was left. It is built by script 2868, with the item at zoom 400. This is the new core `ItemStatementDialogue`.
+  - When the search empties the sack the objectbox says "You collect your ore from the sack.<br>The sack is now empty." (187 of 586 searches, 59 recordings).
 - **A rockfall:** it was gone 2 ticks after the swing. It came down again 78 ticks later as two falling rocks (projectile 645, from heights 1000 and 900, landing after 30 cycles), a splash (spotanim 305) and sound 360.
 - **The channel:**
   - Water overlays (10459) and small foams (2018) are spawned by the server. They are all re-sent every 3 ticks while a wheel turns, and a single jammed wheel leaves them as they are.
@@ -114,12 +126,11 @@ Bold is captured; the rest are OpenRune's.
   - the Mining Guild.
 
   These are OpenRune's, or this plugin's own.
-- **Getting out** through the tunnels, the Mining Guild cave, the ladder and the shortcuts: their tiles and timings are OpenRune's.
+- **Getting out** through the tunnels, the Mining Guild cave and the ladder: their tiles and timings are OpenRune's. The dark tunnels' animation (844), message and timing are the Agility shortcut builder's; no capture has them.
 
 ## Not built yet
 
 - The rockfall's splash (spotanim 305): there's no packet for a graphic on a tile.
 - The respawn timers drawn over depleted veins (client script 5474, `add_overlaytimer_loc`).
-- The medium Falador diary that the eastern dark tunnel needs, since there are no achievement diaries yet.
 - The prospector outfit's XP bonus. The coal bag and gem bag work (docs/storage-items.md), but the sack's ore and gems don't go into them.
 - Mercy's other dialogue, and the Falador elite diary's better ore chances.

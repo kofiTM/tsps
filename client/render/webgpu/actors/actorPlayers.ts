@@ -1,3 +1,5 @@
+import { getModelGearTextures } from "../../../custom/items/GearVisualRuntime";
+import { isGearTextureId } from "../../../custom/items/GearVisualRegistry";
 import { packedActorBounds, type ActorBounds } from "../../ActorVisibility";
 import { playerInterpolation } from "../../player/PlayerInterpolation";
 import { applyInterpolatedFrames, interpolationFrame, interpolationKey, type ActorInterpolation } from "../../../rs/model/seq/FrameInterpolation";
@@ -24,6 +26,7 @@ import { LabelPose, LabelRig } from "../../player/LabelPose";
  */
 
 export interface PosedActorGeometry {
+    gearTextureIds?: readonly number[];
     /** Geometry cache key: the pose for CPU-posed meshes, the appearance for rest meshes. */
     key: string;
     opaqueVertices: Uint8Array;
@@ -71,6 +74,7 @@ export function buildLabelledActorRestMesh(
     const alpha = build(true);
     return {
         key,
+        gearTextureIds: getModelGearTextures(baseModel.faceTextures),
         opaqueVertices: opaque.vertices,
         opaqueIndices: opaque.indices,
         opaqueLabels: opaque.labels,
@@ -134,7 +138,9 @@ export class PlayerPoseGeometry {
             app = withActionSeqHandItems(app, this.client.seqTypeLoader.load(actionSeqId), actionSeqId, actionDelay);
         } catch {}
 
-        const base = this.baseForAppearance(app);
+        // One key per player per frame: the base, pose and rest caches all start from it.
+        const appKey = app.getCacheKey?.() ?? this.appearanceFallbackKey(app);
+        const base = this.baseForAppearance(app, appKey);
         if (!base) return undefined;
 
         let movementFrameIdx = 0;
@@ -172,8 +178,7 @@ export class PlayerPoseGeometry {
                 ? `|${overlaySeqId | 0}|${overlayFrameIdx | 0}`
                 : "";
         const cycleKey = interpolationKey(interpolation);
-        const appKey = app.getCacheKey?.() ?? this.appearanceFallbackKey(app);
-        const key = `${appKey}|${seqId}|${frameIdx}${cycleKey}${overlayKey}`;
+        const key =`${appKey}|${seqId}|${frameIdx}${cycleKey}${overlayKey}`;
 
         const cpuPose = this.geomCache.get(key);
         // Only final CPU poses have bounds; rest meshes do not bound a GPU label animation.
@@ -303,8 +308,8 @@ export class PlayerPoseGeometry {
         return `${app.getHash?.().toString() ?? "0"}|${app.getEquipKey?.() ?? ""}`;
     }
 
-    private baseForAppearance(app: PlayerAppearance): BaseAppearance | undefined {
-        const key = app.getCacheKey?.() ?? this.appearanceFallbackKey(app);
+    private baseForAppearance(app: PlayerAppearance, appKey?: string): BaseAppearance | undefined {
+        const key = appKey ?? app.getCacheKey?.() ?? this.appearanceFallbackKey(app);
         const cached = this.baseCache.get(key);
         if (cached !== undefined) return cached;
 
@@ -335,6 +340,7 @@ export class PlayerPoseGeometry {
             result = undefined;
         }
         this.baseCache.set(key, result);
+        while(this.baseCache.size>256)this.baseCache.delete(this.baseCache.keys().next().value!);
         return result;
     }
 
@@ -346,7 +352,7 @@ export class PlayerPoseGeometry {
             if (model.faceTextures) {
                 for (let i = 0; i < model.faceCount; i++) {
                     const tid = model.faceTextures[i];
-                    if (tid !== -1 && textureLoader.isSd?.(tid)) used.add(tid);
+                    if (tid !== -1 && !isGearTextureId(tid) && textureLoader.isSd?.(tid)) used.add(tid);
                 }
             }
             if (used.size === 0) return;
@@ -413,6 +419,7 @@ export class PlayerPoseGeometry {
 
             model.calculateBoundsCylinder();
             return [{
+                gearTextureIds: getModelGearTextures(model.faceTextures),
                 logicalHeight: model.height,
                 key: "",
                 opaqueVertices,

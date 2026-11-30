@@ -10,6 +10,12 @@ data/saves/characters
 data/saves/*.sqlite*
 data/saves/gauntlet-scoreboard.json
 data/saves/clans.json
+data/saves/groups.json
+data/saves/groups.json.tmp
+data/saves/group-storage.json
+data/saves/group-storage.json.tmp
+data/saves/group-ironman.json
+data/saves/group-ironman.json.tmp
 data/saves/hardcore-world.json
 data/saves/hardcore-world.json.tmp
 data/saves/display-names.json
@@ -26,6 +32,16 @@ Server
 
 # AI bots roster (plugins/bots/ai/AiBotRoster.js)
 data/saves/ai-bots.json
+data/saves/bot-activation.json
+data/saves/bot-activation.json.tmp
+data/saves/bot-deployment-plans.json
+data/saves/bot-deployment-plans.json.tmp
+data/saves/bot-routine-setups.json
+data/saves/bot-routine-setups.json.tmp
+# Player bots' rebuilt object index (plugins/bots/lib/TraversalAssist.PlayerBots.js); the tracked
+# plugins/bots/data/object-index.json is only its seed.
+data/saves/bot-object-index.json
+data/saves/bot-object-index.json.tmp
 data/saves/colosseum-scoreboard.json
 data/saves/araxxor-scoreboard.json
 # Every boss/minigame scoreboard keeps its world records here (and a .tmp while saving).
@@ -34,3 +50,8 @@ data/saves/*-scoreboard.json.tmp
 # Seasonal rares claims per account and stock used (plugins/events/SeasonalRares.plugin.js).
 data/saves/seasonal-rares.json
 data/saves/seasonal-rares.json.tmp
+# The Bank PIN host-key secret (plugins/interface/bankpin/Common.BankPin.js); never in a player save.
+data/saves/bank-pin-host.key
+
+# Per-world uploads from the host panels
+data/client-artwork/

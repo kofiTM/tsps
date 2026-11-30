@@ -11,6 +11,7 @@ const { HitDamage } = require("../../src/main/typescript/elvarg/game/content/com
 const { HitMask } = require("../../src/main/typescript/elvarg/game/content/combat/hit/HitMask");
 const { Graphic } = require("../../src/main/typescript/elvarg/game/model/Graphic");
 const { WeaponInterfaceManager } = require("../../src/main/typescript/elvarg/game/content/combat/WeaponInterfaceManager");
+const ValueWarning = require("../interface/ValueWarning");
 
 const META_KEY = "barrows";
 const MAX_DURABILITY = 1000;
@@ -18,7 +19,12 @@ const TICKS_PER_DEGRADE = 90;
 const WORN_OPTION_PARAM = 451;
 const FIRST_WORN_OPTION_CLICK = 2;
 const REPAIR_COSTS = [60, 100, 90, 80]; // helm, weapon, body, legs
+/** NpcIdentifiers.BLACKSMITH_3: the Civitas illa Fortis blacksmith other blacksmiths share the name with. */
+const CIVITAS_BLACKSMITH = 13332;
 const BARROWS_WEAPONS = new Set([4710, 4718, 4726, 4734, 4747, 4755]);
+/** Each brother's full set in the equipment effects panel (enum 3047); with the amulet of the damned, 2000 higher. */
+const SET_TEXTS = { ahrims: 1, dharoks: 2, guthans: 3, karils: 4, torags: 5, veracs: 6 };
+const DAMNED_SET_TEXT_OFFSET = 2000;
 
 function durability(item) {
   const id = item?.getId?.();
@@ -29,6 +35,15 @@ function durability(item) {
   const stage = Barrows.stageOf(id);
   if (stage == null) return null;
   return [MAX_DURABILITY, 750, 500, 250, 0][stage] ?? MAX_DURABILITY;
+}
+
+function addSetTexts(request) {
+  const player = request?.player;
+  if (!player || !Array.isArray(request.setTexts)) return;
+  const offset = Barrows.hasDamnedAmulet(player) ? DAMNED_SET_TEXT_OFFSET : 0;
+  for (const [set, id] of Object.entries(SET_TEXTS)) {
+    if (Barrows.hasFullSet(player, set)) request.setTexts.push(id + offset);
+  }
 }
 
 function stageFor(remaining) {
@@ -58,10 +73,7 @@ function checkDurability(event) {
     ? event.option ?? definition.params?.get?.(WORN_OPTION_PARAM + event.clickType - FIRST_WORN_OPTION_CLICK)
     : definition.inventoryActions?.[event.clickType - 1];
   if (option !== "Check") return;
-  const slot = event.item.getDefinition().getEquipmentType().getSlot();
-  const part = { [Equipment.HEAD_SLOT]: "helm", [Equipment.WEAPON_SLOT]: "weapon",
-    [Equipment.BODY_SLOT]: "body", [Equipment.LEG_SLOT]: "legs" }[slot];
-  const name = `${baseName(event.item).split("'s")[0]}'s ${part}`;
+  const name = pieceName(event.item);
   const pristine = Barrows.isPristine(event.itemId);
   const percent = Math.ceil(((durability(event.item) - 1) % 250 + 1) * 100 / 250);
   event.player.sendMessage(pristine
@@ -76,6 +88,16 @@ function checkDurability(event) {
  * hood, Karil's coif), body, legs ("have", platelegs) or skirt, weapon.
  */
 function degradedLine(item) {
+  const name = pieceName(item);
+  return `<col=ef1020>${name} ${name.endsWith(" legs") ? "have" : "has"} degraded slightly.</col>`;
+}
+
+/**
+ * "<Brother>'s <part>", as both the degrade line and Check name the piece: rsprox 2600/2601 Check "Torag's weapon" and
+ * "Torag's legs", the degrade lines above "Torag's helmet" and "Torag's weapon". Ours: Check naming a head piece the
+ * degrade line's way (hood, coif, helmet); no recording Checks a helm.
+ */
+function pieceName(item) {
   const name = baseName(item);
   const brother = name.split("'s")[0];
   const slot = item.getDefinition?.()?.getEquipmentType?.()?.getSlot?.();
@@ -83,7 +105,7 @@ function degradedLine(item) {
   if (slot === Equipment.HEAD_SLOT) part = /hood/i.test(name) ? "hood" : /coif/i.test(name) ? "coif" : "helmet";
   else if (slot === Equipment.BODY_SLOT) part = "body";
   else if (slot === Equipment.LEG_SLOT) part = /skirt/i.test(name) ? "skirt" : "legs";
-  return `<col=ef1020>${brother}'s ${part} ${part === "legs" ? "have" : "has"} degraded slightly.</col>`;
+  return `${brother}'s ${part}`;
 }
 
 function sendDegradeMessage(player, item, stage) {
@@ -144,6 +166,43 @@ function degradeEquipment(player) {
   return changed;
 }
 
+/**
+ * Each player's current fight: `cycle`, when its first swing (theirs or one at them) started, and `seen`, once the
+ * player was in combat after it. `outgoing` preserves a genuine first use when manual spell teardown clears the
+ * target before the next task. Cleared when a seen fight ends.
+ */
+const engagedCycles = new WeakMap();
+/**
+ * How long a swing at a player keeps its record before the player is in combat. The defender only gets an attacker
+ * when the hit lands (CombatFactory sets under-attack on impact), a turn or more after the swing, and their task can
+ * run in between; ranged and magic hits land up to several ticks later. Ours: 10 ticks covers the longest of those.
+ */
+const PENDING_SWING_TICKS = 10;
+
+function processCycle() {
+  return Number(pluginApi?.core?.World?.getProcessCycle?.()) || 0;
+}
+
+/**
+ * "combat:attack-started": a swing, the player's own or one at them, is what puts them in combat for their gear. A
+ * target picked with Attack and still being run at is not (issue 6061): rsprox 2600 attacks an NPC (OpNpc) on tick
+ * 2669, walks, swings (seq 2068) on 2671 and the pristine Torag's hammers turn 100 on 2672, the tick after the swing.
+ */
+function swingStarted({ attacker, target }) {
+  for (const entity of [attacker, target]) {
+    if (!entity?.isPlayer?.()) continue;
+    let engaged = engagedCycles.get(entity);
+    if (!engaged) {
+      engaged = { cycle: processCycle(), seen: false, outgoing: false };
+      engagedCycles.set(entity, engaged);
+    }
+    if (entity === attacker && !engaged.seen && !engaged.outgoing) {
+      engaged.outgoing = true;
+      engaged.cycle = processCycle();
+    }
+  }
+}
+
 function startDegradation(player, TaskManager, CombatFactory, tasks) {
   if (tasks.has(player)) return;
   let inCombat = false;
@@ -156,11 +215,20 @@ function startDegradation(player, TaskManager, CombatFactory, tasks) {
         this.stop();
         return;
       }
-      if (!CombatFactory.inCombat(player)) {
+      const engaged = engagedCycles.get(player);
+      // A hand-cast's real swing is already a use, even though MagicCombatMethod.finished resets its target.
+      // Incoming-only records still wait for impact; this does not extend the existing combat-exit policy.
+      const outgoingFirstUse = engaged?.outgoing && !engaged.seen && processCycle() > engaged.cycle;
+      if (!CombatFactory.inCombat(player) && !outgoingFirstUse) {
+        // A swing at the player whose hit has not landed yet keeps its record (PR 6072 review): only a fight they
+        // were in, or a swing that never connected, ends here.
+        if (engaged?.seen || (engaged && processCycle() - engaged.cycle > PENDING_SWING_TICKS)) engagedCycles.delete(player);
         inCombat = false;
         ticks = 0;
         return;
       }
+      if (engaged === undefined || processCycle() <= engaged.cycle) return;
+      engaged.seen = true;
       if (!inCombat) {
         inCombat = true;
         ticks = TICKS_PER_DEGRADE;
@@ -177,16 +245,53 @@ function startDegradation(player, TaskManager, CombatFactory, tasks) {
   TaskManager.submit(task);
 }
 
-function repairAll(player, costMultiplier = 1) {
+/** This warning's name in "item:drop-warning"'s `answered`. */
+const DROP_WARNING = "barrows-break";
+/** Wiki (Dharok's helm, infobox): the drop warning's own words. */
+const DROP_WARNING_TEXT = "If you drop this item it will break. Are you sure you want to drop it?";
+
+/**
+ * Wiki (Barrows equipment): "When dropped, any piece of Barrows equipment will automatically degrade to 0. Players who
+ * attempt to drop Barrows equipment will receive a warning message about this." A broken piece has nothing left to
+ * lose and drops at once. Ours: the dialogue's layout (item box, then the yes/no options), as the value warning's.
+ */
+function dropWarning(request) {
+  const { player, item } = request ?? {};
+  const id = item?.getId?.();
+  if (!player || request.warned || request.answered?.includes(DROP_WARNING)) return;
+  if (!Barrows.isBarrowsItem(id) || Barrows.isBroken(id)) return;
+  request.warned = true;
+  ValueWarning.confirm(pluginApi.core, player, {
+    itemId: id,
+    text: DROP_WARNING_TEXT,
+    title: `${item.getDefinition().getName()}: Really drop it?`,
+    yes: "Drop it.",
+    no: "No, keep it.",
+    proceed: () => request.proceed(DROP_WARNING),
+  });
+}
+
+/**
+ * "item:dropping": the piece breaks as it leaves the inventory, once every warning (this one, the value warning) is
+ * answered. Breaking it in the drop policy, before the warnings, left a cancelled drop broken in the inventory and
+ * made the confirmed one miss, as the slot no longer held the id that was clicked (issue 6061; the wiki's 8 January
+ * 2025 changelog fixes the same "break prematurely ... with the 'valuable item' warning active" on live).
+ */
+function breakOnDrop({ item }) {
+  if (Barrows.isBarrowsItem(item?.getId?.())) setDurability(item, 0);
+}
+
+/** Repairs every damaged piece; returns false when it refuses (nothing to fix, or too few coins). */
+function repairAll(player, costMultiplier = 1, announce = true) {
   const items = barrowsItems(player);
   const cost = Math.floor(items.reduce((total, item) => total + repairCost(item), 0) * costMultiplier);
   if (cost <= 0) {
     player.sendMessage("You have no damaged Barrows equipment to repair.");
-    return;
+    return false;
   }
   if (player.getInventory().getAmount(995) < cost) {
     player.sendMessage(`You need ${cost.toLocaleString("en-US")} coins to repair your Barrows equipment.`);
-    return;
+    return false;
   }
   player.getInventory().deleteNumber(995, cost);
   let weaponChanged = false;
@@ -196,7 +301,8 @@ function repairAll(player, costMultiplier = 1) {
     item.setId(base).setMetaValue(META_KEY, undefined);
   }
   refresh(player, weaponChanged);
-  player.sendMessage(`Your Barrows equipment has been repaired for ${cost.toLocaleString("en-US")} coins.`);
+  if (announce) player.sendMessage(`Your Barrows equipment has been repaired for ${cost.toLocaleString("en-US")} coins.`);
+  return true;
 }
 
 function toragDefence(entity, effectiveDefence) {
@@ -258,6 +364,29 @@ function repairElsewhere({ player, itemId, costMultiplier = 1 }) {
   pluginApi.sendMultiChatboxPrompt(player, `Repair all Barrows equipment for ${cost.toLocaleString("en-US")} coins?`, "Repair", () => repairAll(player, costMultiplier), "Cancel", () => {});
 }
 
+/**
+ * Wiki (Update: Bank Placeholders & PID, 14 April 2016): partially degraded Barrows items
+ * share their family's placeholder, so a withdrawn 100/75/50/25 piece leaves the undegraded
+ * item's placeholder and any stage goes back into that slot. The cache gives the pristine and
+ * the broken ids their own placeholder but not the partial stages, so map those onto the
+ * family's undegraded id. Broken pieces keep their own cache placeholder.
+ */
+function placeholderIdentity(event) {
+  const id = event.itemId;
+  if (!Barrows.isBarrowsItem(id) || Barrows.isBroken(id)) return;
+  const pristine = Barrows.pristineItemId(id);
+  if (pristine == null) return;
+  const partial = [];
+  for (let stage = 0; stage < 4; stage++) {
+    const stageId = Barrows.stageItemIdFor(pristine, stage);
+    if (stageId != null) partial.push(stageId);
+  }
+  // Families the cache gives a placeholder of their own per stage (Echo pieces) keep them.
+  if (partial.some((stageId) => pluginApi.core.ItemDefinition.forId(stageId).getPlaceholderId() >= 0)) return;
+  event.placeholderId = pristine;
+  event.itemIds = [...new Set([pristine, ...partial])];
+}
+
 function repairEquipment(event) {
   const { player } = event;
   const cost = barrowsItems(player).reduce((total, item) => total + repairCost(item), 0);
@@ -274,11 +403,70 @@ function repairEquipment(event) {
   return true;
 }
 
+/**
+ * The Civitas illa Fortis blacksmith (NPC 13332) repairs Barrows gear for coins; the same name
+ * belongs to other blacksmiths, so this answers only that NPC. Wiki (Transcript:Blacksmith):
+ * "Can you repair something for me?", with the fee filled into the transcript's "[x]".
+ */
+function blacksmithCost(player) {
+  return barrowsItems(player).reduce((total, item) => total + repairCost(item), 0);
+}
+
+function isCivitasBlacksmith(npcId) {
+  return npcId === CIVITAS_BLACKSMITH;
+}
+
+function blacksmithCondition({ player, npcId, text }) {
+  if (!isCivitasBlacksmith(npcId)) return null;
+  const cost = blacksmithCost(player);
+  const coins = player.getInventory().getAmount(995);
+  const value = String(text ?? "").toLowerCase();
+  if (value.includes("no repairable equipment")) return cost <= 0;
+  if (value.includes("has repairable equipment")) return cost > 0;
+  if (value.includes("doesn't have enough coins")) return cost > 0 && coins < cost;
+  if (value.includes("has enough coins")) return cost > 0 && coins >= cost;
+  return null;
+}
+
+function blacksmithLine(request) {
+  if (!isCivitasBlacksmith(request.npcId)) return;
+  const text = String(request.text ?? "");
+  if (!text.includes("[x]")) return;
+  request.text = text.replace(/\[x\]/g, blacksmithCost(request.player).toLocaleString("en-US"));
+}
+
+function blacksmithMenu(notice) {
+  if (!isCivitasBlacksmith(notice.npcId) || !Array.isArray(notice.options)) return;
+  const cost = blacksmithCost(notice.player).toLocaleString("en-US");
+  notice.options = notice.options.map((option) => {
+    const text = String(option.text ?? "");
+    return text.includes("[x]") ? { ...option, text: text.replace(/\[x\]/g, cost) } : option;
+  });
+}
+
+/**
+ * The repair row's steps are the Wiki's wording; the repair itself happens on the choice. The menu's
+ * figure is the fee the player agreed to, so charge only that: the price can change while the menu is
+ * open (a piece leaving or entering the bank) and a refused repair must not play the thank-you line.
+ */
+function blacksmithChoice(choice) {
+  if (!isCivitasBlacksmith(choice.npcId) || !String(choice.option ?? "").startsWith("Repair that item:")) return;
+  const quoted = Number(String(choice.option).replace(/\D/g, ""));
+  if (blacksmithCost(choice.player) !== quoted || !repairAll(choice.player, 1, false)) choice.end = true;
+}
+
+/** The right-click Repair option, only on the Civitas blacksmith. */
+function civitasRepair(event) {
+  if (!isCivitasBlacksmith(event.npcId)) return false;
+  return repairEquipment(event);
+}
+
 module.exports = {
   name: "BarrowsEquipment",
   description: "Barrows armour and weapons: durability that degrades over time, repairs, and the Dharok, Guthan, Verac, Torag and Karil set-effect combat modifiers.",
   members: true,
-  _test: { durability, setDurability, stageFor, degradeEquipment, repairAll, refresh },
+  _test: { addSetTexts, durability, setDurability, stageFor, degradeEquipment, repairAll, refresh, placeholderIdentity, dropWarning, breakOnDrop, swingStarted, pieceName, DROP_WARNING_TEXT,
+    blacksmithCost, blacksmithCondition, blacksmithLine, blacksmithMenu, blacksmithChoice, civitasRepair },
   register(api) {
     pluginApi = api;
     BonusManager = api.getBonusManager();
@@ -297,7 +485,7 @@ module.exports = {
 
     api.registerMeleeHitModifier((attacker, maxHit) => {
       if (!attacker.isNpc() || !CombatFactory.fullVeracs(attacker)) return maxHit;
-      const target = attacker.getCombat().getTarget();
+      const target = api.core.hitTargetOf(attacker);
       return target && PrayerHandler.isActivated(target, PrayerHandler.PROTECT_FROM_MELEE)
         ? Math.floor(maxHit * 2 / 3) : maxHit;
     });
@@ -311,10 +499,11 @@ module.exports = {
       if (hit.getCombatType() === CombatType.RANGED && Barrows.hasDamnedSet(player, "karils") && chance()) {
         const secondHit = new PendingHit(player, target, hit.getCombatMethod(), {
           delay: hit.getDelay() + 1,
+          damage: Math.floor(hit.getTotalDamage() / 2),
+          experience: false,
           handleAfterHitEffects: false,
           rollAccuracy: false,
         });
-        secondHit.setTotalDamage(Math.floor(hit.getTotalDamage() / 2));
         api.getCombatFactory().addPendingHit(secondHit);
       }
     });
@@ -353,7 +542,6 @@ module.exports = {
       }
     });
     api.onItemDropPolicy((event) => {
-      if (Barrows.isBarrowsItem(event.item?.getId?.())) setDurability(event.item, 0);
       if (event.item?.getId?.() === Barrows.AMULET_OF_THE_DAMNED) {
         event.item.setId(-1);
         event.handled = true;
@@ -361,19 +549,30 @@ module.exports = {
     });
     api.onPlayerDeathItemDrop((event) => {
       // Wiki (Items Kept on Death): an unprotected piece goes to the grave unbroken after a PvM death, and to the
-      // PKer as its broken version; a protected piece is kept as it is.
-      const pvp = event.killer?.isPlayer?.() === true && event.killer !== event.player;
+      // PKer as its broken version; a protected piece is kept as it is. A PvP death is the one Death.BrokenItems
+      // breaks items on: a player killer, in the Wilderness or PvP-world ground (Wilderness.isIn).
+      const pvp = event.killer?.isPlayer?.() === true && event.killer !== event.player && api.core.Wilderness.isIn(event.player);
       if (Barrows.isBarrowsItem(event.item?.getId?.()) && !event.kept && pvp) setDurability(event.item, 0);
       if (event.item?.getId?.() === Barrows.AMULET_OF_THE_DAMNED) {
         event.item.setId(-1);
         event.handled = true;
       }
     });
+    api.onCustomEvent("item:drop-warning", dropWarning);
+    api.onCustomEvent("item:dropping", breakOnDrop);
+    api.onCustomEvent("combat:attack-started", swingStarted);
     api.onItemAction(checkDurability);
     api.onNpcInteraction("Bob", { Repair: repairEquipment });
     api.onNpcInteraction("Aneirin", { Repair: repairEquipment });
     api.onNpcInteraction("Dunstan", { "Talk-to": repairEquipment });
     api.onNpcInteraction("Tindel Marchant", { "Talk-to": repairEquipment });
+    api.onNpcInteraction("Blacksmith", { Repair: civitasRepair });
+    api.onNpcDialogueCondition(blacksmithCondition);
+    api.onCustomEvent("npc-dialogue:line", blacksmithLine);
+    api.onCustomEvent("npc-dialogue:menu", blacksmithMenu);
+    api.onCustomEvent("npc-dialogue:choice", blacksmithChoice);
     api.onCustomEvent("barrows:repair", repairElsewhere);
+    api.onCustomEvent("equipment:effects", addSetTexts);
+    api.onCustomEvent(api.core.Bank.PLACEHOLDER_IDENTITY_EVENT, placeholderIdentity);
   },
 };

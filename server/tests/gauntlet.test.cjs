@@ -25,6 +25,7 @@ before(async () => {
   Shared.bind({ core: PluginManager.getCoreApi() });
   // As on a members world, the minigame loads before the quest registration.
   nativeApi = PluginManager.createApi('GauntletQuestEntryTest');
+  require('../plugins/minigames/gauntlet/Equipment.Gauntlet').register(nativeApi);
   require('../plugins/minigames/gauntlet/Lobby.Gauntlet')(nativeApi);
   require('../plugins/quests/quests/SongOfTheElves.Quest')(nativeApi);
   songQuest = require('../plugins/quests/QuestRuntime').questNamed('Song of the Elves');
@@ -142,7 +143,7 @@ Scoreboard.useFile(scoreboardFile);
 
 // Saves are recorded, not written.
 const saves = [];
-PluginManager.getCoreApi().GameConstants.PLAYER_PERSISTENCE = { save: (player) => saves.push(player.getUsername()) };
+PluginManager.getCoreApi().GameConstants.PLAYER_PERSISTENCE = { save: (player) => saves.push(player.getUsername()), flush() {} };
 
 /** A plugin NPC: enough of one for the maze to hold it. */
 function fakeNpc(id, x, y, z) {
@@ -187,6 +188,8 @@ function fakeApi() {
     onShouldDropItemsOnDeath: (handler) => hooks.drops.push(handler),
     onPlayerDeath: (handler) => hooks.death.push(handler),
     onCanTeleport: (handler) => hooks.teleports.push(handler),
+    onPlayerLogout: handler => { (hooks.logout ??= []).push(handler); },
+    onPlayerDisconnect: handler => { (hooks.disconnect ??= []).push(handler); },
     onCanAttack: (handler) => { (hooks.canAttackAll ??= []).push(handler); hooks.canAttack ??= handler; },
     onNpcHitModify: (handler) => { hooks.hitModify = handler; },
     onNpcDeath: (handler) => { hooks.npcDeathHandler = handler; },
@@ -198,7 +201,10 @@ function fakeApi() {
     onNpcDialogueVariant: (handler) => hooks.variants.push(handler),
     sendMultiChatboxPrompt: (player, title, ...args) => hooks.prompts.push({ player, title, args }),
     getBonusManager: () => ({ update() {} }),
-    getItemOnGroundManager: () => ({ registerLocation: (player, item) => (hooks.ground ??= []).push(item.getId()) }),
+    getItemOnGroundManager: () => ({ registerLocation: (player, item, at, area, options) => {
+      (hooks.ground ??= []).push(item.getId());
+      (hooks.groundOptions ??= []).push({ id: item.getId(), options });
+    } }),
     spawnNpc: ({ id, x, y, z }) => { const npc = fakeNpc(id, x, y, z); spawnedNpcs.push(npc); return npc; },
     removeNpc: (npc) => { npc.removed = true; },
     emitCustomEvent: (name, event) => PluginManager.emitCustomEvent(name, event),
@@ -212,15 +218,16 @@ function bindHooks() {
   return api;
 }
 
-// Shards and dust stack; everything else takes a slot each.
-const STACKABLE = new Set([23866, 23867, 23824, 23830, 23904, 23858]);
+// Shards, dust, ore, bark and linum stack (as in the cache); everything else takes a slot each.
+const STACKABLE = new Set([23866, 23867, 23824, 23830, 23904, 23858, 23877, 23878, 23876, 23837, 23838, 23836]);
 
 /** A container of { id, amount } slots. */
 function container(size) {
   const slots = new Array(size).fill(null);
   const self = {
     slots,
-    getItems: () => slots.map((slot) => ({ getId: () => slot?.id ?? -1, getAmount: () => slot?.amount ?? 0 })),
+    getItems: () => slots.map((slot) => ({ getId: () => slot?.id ?? -1, getAmount: () => slot?.amount ?? 0, getMeta: () => slot?.meta })),
+    setItems(items) { items.forEach((item,index)=>{ slots[index]=item.getId()>=0?{id:item.getId(),amount:item.getAmount(),meta:item.getMeta()}:null; }); return self; },
     getValidItems: () => slots.filter(Boolean).map((slot) => ({ getId: () => slot.id })),
     resetItems() { slots.fill(null); return self; },
     refreshItems() { return self; },
@@ -301,9 +308,11 @@ function fakePlayer(name = 'Tester') {
     getQuickPrayers: () => ({ setEnabled() {} }),
     getCombat: () => ({
       reset() {},
+      holdFullStall() { p.storageLocked = true; },
+      releaseFullStall() { p.storageLocked = false; },
       getHitQueue: () => ({ addPendingDamage: (hits) => p.damage.push(...hits.map((hit) => hit.getDamage())) }),
     }),
-    getMovementQueue: () => ({ reset() {} }),
+    getMovementQueue: () => ({ reset() {}, setBlockMovement(blocked) { p.movementBlocked = blocked; } }),
     getDialogueManager: () => ({ startDialogues: (chain) => p.statements.push(chain) }),
     getPacketSender() {
       const sender = {
@@ -354,7 +363,7 @@ test('the Gauntlet Portal in Prifddinas lands two tiles south of where runs end,
   assert.deepEqual([player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ()], [3032, 6125, 1]);
 });
 
-test('the entrance turns players away until they have spoken to Bryn, and with items on them', () => {
+test('the entrance requires Bryn and stores carried items before entering', () => {
   bindHooks();
   const player = fakePlayer('Entrant');
   player.setAttribute('quest.song_of_the_elves.stage', songQuest.completionValue);
@@ -365,7 +374,9 @@ test('the entrance turns players away until they have spoken to Bryn, and with i
   assert.equal(hooks.variants[0]({ player, npcId: 9020 }), null, 'only the first time');
   player.inventory.adds(995);
   interact('The Gauntlet', 'Enter', player, null);
-  assert.equal(Run.runOf(player), null, 'nothing may be taken in');
+  assert.ok(Run.runOf(player), 'carried items are accepted and stored');
+  Run.runOf(player).end('exit', { fade: false });
+  assert.equal(player.inventory.getAmount(995), 1, 'the original coins are still carried');
   player.inventory.resetItems();
   interact('The Gauntlet', 'Enter-corrupted', player, null);
   assert.equal(Run.runOf(player), null, 'Corrupted needs a completion first');
@@ -413,6 +424,8 @@ function questEntrant(t, name, complete, errors) {
   // The Corrupted option must already be unlocked to make quest refusal causal.
   player.setAttribute(Run.ATTR_STATS, { completions: { regular: 1, corrupted: 0 } });
   player.setLocation(new Location(3032, 6127, 1));
+  player.setRegistered(true);
+  player.needsPlacement = false;
   return player;
 }
 
@@ -629,27 +642,202 @@ test('lit rooms are stocked by the walls, clear of the doorways, and their nodes
   assert.ok(stocked > 50, `rooms hold resources (${stocked})`);
 });
 
-test('gathering a deposit gives 3 ore, one every 2 ticks, then leaves it depleted', () => {
+/** A resource node placed in the start room, for gathering tests. */
+function placeNode(run, id, x = 5, y = 9) {
+  const room = run.map.room(run.map.start.x, run.map.start.y);
+  const node = new (PluginManager.getCoreApi().GameObject)(id, run.map.roomTile(room, x, y), 10, 0, run.map);
+  PluginManager.getCoreApi().ObjectManager.register(node, true);
+  return node;
+}
+
+const nodeAt = (run, node) => run.map.getObjects().find((o) => o.getLocation().equals(node.getLocation()));
+const noShards = () => 0.99;
+
+test('a deposit gives its 3 ore a tick after the swing and every 3 ticks after, with 10 XP each (rsprox, Wiki)', () => {
   bindPrep();
   const { player, run } = startedRun('Miner', { random: seeded(21) });
   try {
-    const room = run.map.room(run.map.start.x, run.map.start.y);
-    const deposit = new (PluginManager.getCoreApi().GameObject)(36064, run.map.roomTile(room, 5, 9), 10, 0, run.map);
-    PluginManager.getCoreApi().ObjectManager.register(deposit, true);
+    const deposit = placeNode(run, 36064);
     player.inventory.delete(I.CRYSTAL_PICKAXE_3, 1);
+    player.statements.length = 0;
     interact('Crystal Deposit', 'Mine', player, deposit);
     assert.equal(player.inventory.getAmount(23877), 0, 'no pickaxe, no ore');
+    assert.equal(player.messages.at(-1), 'You need a pickaxe to mine this rock.', 'a chat message (local 1000628)');
+    assert.equal(player.statements.length, 0, 'not a message box');
     player.inventory.adds(I.CRYSTAL_PICKAXE_3);
-    interact('Crystal Deposit', 'Mine', player, deposit);
-    ticks(1);
-    assert.equal(player.inventory.getAmount(23877), 0);
-    ticks(1);
-    assert.equal(player.inventory.getAmount(23877), 1, 'the first after 2 ticks');
+    Resources.gather(run, player, deposit, noShards);
+    assert.equal(player.messages.at(-1), 'You swing your pick at the rock.');
+    player.sounds = [];
+    const yields = [];
+    for (let tick = 1; tick <= 8; tick++) {
+      ticks(1);
+      yields.push(player.inventory.getAmount(23877));
+    }
+    assert.deepEqual(yields, [1, 1, 1, 2, 2, 2, 3, 3], 'ticks 1, 4 and 7');
+    assert.deepEqual(player.sounds, [3600, 3600, 3600], 'synth 3600 with each ore');
+    assert.equal(player.messages.at(-1), 'You mine the last of the salvageable ore from the rock.');
+    assert.equal(nodeAt(run, deposit)?.getId(), 36065, 'the depleted deposit');
+    assert.equal(player.xp.Mining ?? player.xp.MINING ?? Object.values(player.xp)[0], 30, '10 XP an ore');
+    assert.equal(player.animations.at(-1), -1, 'the last yield stops the animation');
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('phren roots: the area chop sound each bark, and the captured last-bark line and sound', () => {
+  bindPrep();
+  const { player, run } = startedRun('Chopper', { random: seeded(22) });
+  try {
+    const roots = placeNode(run, 36066);
+    const areaSounds = [];
+    const Sounds = PluginManager.getCoreApi().Sounds;
+    const original = Sounds.playAreaSound;
+    Sounds.playAreaSound = (options) => areaSounds.push(options);
+    try {
+      player.sounds = [];
+      Resources.gather(run, player, roots, noShards);
+      ticks(7);
+    } finally {
+      Sounds.playAreaSound = original;
+    }
+    assert.equal(player.inventory.getAmount(23878), 3);
+    const at = player.getLocation();
+    assert.deepEqual(areaSounds.map((sound) => [sound.soundId, sound.x, sound.y, sound.radius]),
+      new Array(3).fill([2735, at.getX(), at.getY(), 1]), 'sound_area 2735 on the chopper\'s tile, range 1');
+    assert.deepEqual(player.sounds, [2734], 'synth 2734 as the last bark comes off');
+    assert.equal(player.messages.at(-1), 'You chop the last of the salvageable bark from the roots.');
+    assert.equal(nodeAt(run, roots)?.getId(), 36067);
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('a fishing spot: four fish, "You catch the last of the fish.", and a full inventory stops it in a message box', () => {
+  bindPrep();
+  const { player, run } = startedRun('Fisher', { random: seeded(23) });
+  try {
+    const spot = placeNode(run, 36068);
+    Resources.gather(run, player, spot, noShards);
     ticks(10);
-    assert.equal(player.inventory.getAmount(23877), 3, 'three from a deposit');
-    const depleted = run.map.getObjects().find((o) => o.getLocation().equals(deposit.getLocation()));
-    assert.equal(depleted?.getId(), 36065, 'the depleted deposit');
-    assert.equal(player.xp.Mining ?? player.xp.MINING ?? Object.values(player.xp)[0], 3);
+    assert.equal(player.inventory.getAmount(23872), 4);
+    assert.equal(player.messages.at(-1), 'You catch the last of the fish.');
+    assert.equal(nodeAt(run, spot)?.getId(), 36069);
+    assert.equal(player.xp.Fishing ?? player.xp.FISHING ?? Object.values(player.xp)[0], 40, '10 XP a fish');
+    // Room for one fish: it is caught, and the next tick the full inventory ends it (rsprox 3276).
+    const second = placeNode(run, 36068, 9, 9);
+    ticks(3); // the last fish's cycle runs out before the next spot
+    while (player.inventory.getFreeSlots() > 1) player.inventory.adds(23872);
+    player.statements.length = 0;
+    player.sounds = [];
+    Resources.gather(run, player, second, noShards);
+    ticks(1);
+    assert.equal(player.inventory.getFreeSlots(), 0, 'the last slot filled');
+    assert.equal(player.statements.length, 0);
+    ticks(1);
+    assert.equal(player.statements.length, 1, '"You can\'t carry any more fish." in a message box');
+    assert.deepEqual(player.sounds, [2277]);
+    assert.equal(player.animations.at(-1), -1);
+    assert.equal(nodeAt(run, second)?.getId(), 36068, 'the spot keeps its other fish');
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('linum: no last-fibre line, and a full inventory that already holds linum keeps picking (it stacks)', () => {
+  bindPrep();
+  const { player, run } = startedRun('Picker', { random: seeded(24) });
+  try {
+    const plant = placeNode(run, 36072);
+    player.inventory.adds(23876);
+    while (player.inventory.getFreeSlots() > 0) player.inventory.adds(23872);
+    player.sounds = [];
+    Resources.gather(run, player, plant, noShards);
+    ticks(7);
+    assert.equal(player.inventory.getAmount(23876), 4, 'three more onto the stack');
+    assert.equal(player.messages.at(-1), 'You pick some fibre from the plant.', 'no message as it runs out (rsprox 3276)');
+    assert.deepEqual(player.sounds, [2581, 2581, 2581]);
+    assert.equal(nodeAt(run, plant)?.getId(), 36073);
+    assert.equal(player.xp.Farming ?? player.xp.FARMING ?? Object.values(player.xp)[0], 3, '1 Farming XP a fibre');
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('re-clicking, or switching node, never yields sooner than the running 3-tick cycle', () => {
+  bindPrep();
+  const { player, run } = startedRun('Clicker', { random: seeded(26) });
+  try {
+    const deposit = placeNode(run, 36064);
+    const other = placeNode(run, 36064, 9, 9);
+    const ore = [];
+    for (let tick = 1; tick <= 7; tick++) {
+      Resources.gather(run, player, tick % 2 ? deposit : other, noShards);
+      ticks(1);
+      ore.push(player.inventory.getAmount(23877));
+    }
+    assert.deepEqual(ore, [1, 1, 1, 2, 2, 2, 3], 'one ore every 3 ticks however often it is clicked');
+    // Stopped mid-cycle (moved away), the cycle keeps counting: a click 1 tick later waits for it.
+    Resources.stopGathering(player);
+    ticks(1);
+    Resources.gather(run, player, other, noShards);
+    ticks(1);
+    assert.equal(player.inventory.getAmount(23877), 3, 'not on tick 9, a tick after the click');
+    ticks(1);
+    assert.equal(player.inventory.getAmount(23877), 4, 'due on tick 10, as without the stop');
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('a move the gathering task notices itself keeps the cycle on time', () => {
+  bindPrep();
+  const { player, run } = startedRun('Mover', { random: seeded(27) });
+  try {
+    const deposit = placeNode(run, 36064);
+    const other = placeNode(run, 36064, 9, 9);
+    const start = player.getLocation();
+    Resources.gather(run, player, deposit, noShards);
+    ticks(2); // ore on tick 1
+    player.moveTo(start.transform(1, 0, 0));
+    ticks(1); // tick 3: the task sees the move and stops
+    Resources.gather(run, player, other, noShards);
+    ticks(1);
+    assert.equal(player.inventory.getAmount(23877), 2, 'the next ore on tick 4, as without the stop');
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('no shard find when a full inventory has nowhere to put them', () => {
+  bindPrep();
+  const { player, run } = startedRun('Crammed', { random: seeded(28) });
+  try {
+    const roots = placeNode(run, 36066);
+    player.inventory.adds(23878);
+    while (player.inventory.getFreeSlots() > 0) player.inventory.adds(23872);
+    Resources.gather(run, player, roots, () => 0);
+    ticks(1);
+    assert.equal(player.inventory.getAmount(23878), 2, 'the bark stacks');
+    assert.equal(player.inventory.getAmount(23866), 0);
+    assert.ok(!player.messages.some((message) => /crystal shards/.test(message)));
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('a yield finds 10-30 shards one time in three (Wiki)', () => {
+  assert.equal(Resources.SHARD_CHANCE, 3);
+  assert.deepEqual(Resources.SHARDS, { min: 10, max: 30 });
+  bindPrep();
+  const { player, run } = startedRun('Lucky', { random: seeded(25) });
+  try {
+    const roots = placeNode(run, 36066);
+    // 0 rolls the find; 0.999... the top amount.
+    const rolls = [0, 0.9999];
+    Resources.gather(run, player, roots, () => rolls.shift() ?? 0.99);
+    ticks(1);
+    assert.equal(player.inventory.getAmount(23866), 30);
+    assert.ok(player.messages.includes('You find 30 crystal shards.'));
   } finally {
     run.end('exit', { fade: false });
   }
@@ -886,10 +1074,10 @@ function bossRun(name, options = {}) {
 }
 
 /** A player hit of a style, as the NpcHitModify hook sees it. */
-function playerHit(style, amount = 10) {
+function playerHit(style, amount = 10, bypass = false) {
   const parts = [{ damage: amount, setDamage(value) { this.damage = value; }, getDamage() { return this.damage; } }];
   const type = { melee: CombatType.MELEE, ranged: CombatType.RANGED, magic: CombatType.MAGIC }[style];
-  return { parts, getCombatType: () => type, getHits: () => parts, updateTotalDamage() {} };
+  return { parts, getCombatType: () => type, getHits: () => parts, updateTotalDamage() {}, bypassesProtectionPrayer: () => bypass };
 }
 
 test('the Hunllef waits in its room and fights once the boss phase starts', () => {
@@ -964,6 +1152,21 @@ test('hits it protects against do nothing; the 6th off-prayer hit changes its pr
     assert.equal(fight.protecting, 'ranged', 'the sixth (even a zero) decides');
     assert.equal(fight.npc.transform, 9022, 'it takes its protect-from-ranged form');
     assert.equal(fight.npc.headIcon, Hunllef.HEAD_ICON.ranged, 'and shows Protect from Missiles overhead');
+  } finally {
+    run.end('exit', { fade: false });
+  }
+});
+
+test('a hit that bypasses protection prayers goes through its prayer (issue 5037)', () => {
+  const { run, fight } = bossRun('Piercer');
+  try {
+    fight.protecting = 'ranged';
+    const pierced = playerHit('ranged', 12, true);
+    fight.onHit(pierced);
+    assert.equal(pierced.parts[0].damage, 12, 'prayer penetration keeps the damage');
+    assert.equal(fight.wrongStyleHits, 1, 'it is still a hit on its prayer');
+    for (let i = 0; i < 6; i++) fight.onHit(playerHit('ranged', 5, true));
+    assert.equal(fight.protecting, 'ranged', 'hits on its prayer never switch it');
   } finally {
     run.end('exit', { fade: false });
   }
@@ -1189,4 +1392,427 @@ test('a login in another copied instance is not taken for a Gauntlet run: only t
   for (const hook of hooks.login) hook({ player });
   assert.equal(player.location.getX(), 8400, 'left where the other instance put them');
   assert.ok(!player.messages.some((message) => message.includes('no longer available')));
+});
+
+test("a chest reward that overflows to the floor keeps its own ground options; other overflow keeps the defaults", () => {
+  bindPrep();
+  const ORB = PluginManager.getCoreApi().ItemIdentifiers.TIRANNWN_ECHO_ORB;
+  const ground = { goesGlobal: false, despawnDelay: 18000 };
+  let addOrb = true;
+  nativeApi.onCustomEvent('npc-drops:roll', (event) => {
+    if (addOrb && event.source === 'Corrupted Hunllef') event.drops.push({ itemId: ORB, id: ORB, amount: 1, ground });
+  });
+  const player = fakePlayer('Overflow');
+  try {
+    Rewards.setReward(player, 'corrupted', 'completed');
+    while (player.inventory.getFreeSlots() > 1) player.inventory.adds(1);
+    hooks.groundOptions = [];
+    Rewards.openChest(player, seeded(3));
+    const orb = hooks.groundOptions.find((entry) => entry.id === ORB);
+    assert.ok(orb, 'the orb overflowed to the floor');
+    assert.deepEqual(orb.options, ground);
+    const others = hooks.groundOptions.filter((entry) => entry.id !== ORB);
+    assert.ok(others.length > 0, 'other rewards overflowed too');
+    for (const entry of others) assert.deepEqual(entry.options, {}, 'the usual floor lifetime');
+  } finally {
+    addOrb = false;
+  }
+});
+
+test('Echo Hunllef skips prep, supplies the Wiki kit and restores exact original slots and metadata on every exit', () => {
+  const Echo=require('../plugins/minigames/gauntlet/Echo.Gauntlet');
+  for(const reason of ['exit','death','logout','left','completed']) {
+    const api=bindHooks(),player=fakePlayer(`Echo${reason}`),events=[];
+    player.inventory.slots[3]={id:995,amount:123,meta:{owner:'original'}};
+    player.equipment.slots[3]={id:1277,amount:1,meta:{charge:7}};
+    const originalInventory=Echo.snapshot(player.inventory),originalEquipment=Echo.snapshot(player.equipment);
+    api.emitCustomEvent=(name,event)=>{
+      events.push(name);
+      if(name==='echo-boss:configure') {event.configured=true;event.npc.hitpoints=1000;event.npc.getMaxHitpoints=()=>1000;event.npc.getCurrentDefinition=()=>({getAttackSpeed:()=>5,getMaxHit:()=>85});}
+      if(name==='echo-boss:completed'){event.queueReward([{itemId:I.CORRUPTED_SCEPTRE,amount:1}]);messagesBeforeCompleted=[...player.messages];}
+    };
+    let messagesBeforeCompleted=null;
+    const run=Run.startRun(player,{corrupted:true,random:seeded(91),echo:{token:'fixture-token'}});
+    assert.ok(player.getAttribute(Echo.ESCROW_ATTRIBUTE),'original gear saved before fade/kit');
+    ticks(3);assert.equal(run.stage,'boss');assert.equal(run.prepLeft,750,'no preparation timer ran');
+    assert.equal(run.hunllef.attackCap(false,0),85,'Wiki Echo base hit applies');
+    assert.equal(run.hunllef.attackCap(true,3),10,'normal perfected armour/prayer ratio is retained');
+    assert.equal(player.inventory.getAmount(Items.SHARED.paddlefish),14);
+    assert.equal(player.inventory.getAmount(I.EGNIOL_POTION_4_),2);
+    assert.equal(player.equipment.contains(Items.MODES.corrupted.helm[2]),true);
+    assert.equal(player.inventory.contains(I.CRYSTAL_DAGGER_PERFECTED_),true);
+    run.end(reason);
+    assert.deepEqual(Echo.snapshot(player.inventory),originalInventory);
+    assert.deepEqual(Echo.snapshot(player.equipment),originalEquipment);
+    assert.equal(player.getAttribute(Echo.ESCROW_ATTRIBUTE),null);assert.equal(Run.runOf(player),null);
+    assert.equal(run.map.isDestroyed(),true);
+    run.end(reason);assert.equal(events.filter(event=>event==='echo-boss:completed').length,reason==='completed'?1:0);
+    if(reason==='completed'){
+      assert.equal(Rewards.waitingReward(player).echoDrops.length,1);
+      // Live (rsprox.net 1158): the Corrupted times before the Echo kill count, no Corrupted completion count.
+      assert.ok(messagesBeforeCompleted.some(m=>/^Corrupted challenge duration: <col=ff0000>.+<\/col> \(new personal best\)\.$/.test(m)),'duration, a shared Corrupted best');
+      assert.ok(messagesBeforeCompleted.some(m=>m.startsWith('Preparation time: <col=ff0000>')));
+      assert.equal(player.messages.some(m=>m.includes('completion count is')),false,'not a Corrupted completion');
+      assert.ok(Run.statsOf(player).bestTicks.corrupted>0,'the Corrupted personal best is recorded');
+      assert.equal(Run.statsOf(player).completions.corrupted,0);
+    }
+  }
+});
+
+test('Echo Hunllef recovery survives save-shaped metadata and malformed escrow never deletes carried items', () => {
+  bindHooks();const Echo=require('../plugins/minigames/gauntlet/Echo.Gauntlet'),player=fakePlayer('EchoRecovery');
+  player.inventory.slots[7]={id:995,amount:44,meta:{identity:'saved'}};
+  const inventory=Echo.snapshot(player.inventory),equipment=Echo.snapshot(player.equipment);
+  player.setAttribute(Echo.ESCROW_ATTRIBUTE,JSON.parse(JSON.stringify({version:1,inventory,equipment})));
+  Echo.giveKit(player);assert.equal(Echo.recover(player),true);assert.deepEqual(Echo.snapshot(player.inventory),inventory);
+  player.setAttribute(Echo.ESCROW_ATTRIBUTE,{version:1,inventory:[{id:-2,amount:0}],equipment});
+  assert.equal(Echo.recover(player),true);assert.deepEqual(Echo.snapshot(player.inventory),inventory);
+  assert.ok(player.getAttribute(Echo.ESCROW_ATTRIBUTE),'invalid data retained for manual recovery');
+});
+
+test('Echo Hunllef logout during entry fade restores originals before any temporary kit is given', () => {
+  bindHooks();const Echo=require('../plugins/minigames/gauntlet/Echo.Gauntlet'),player=fakePlayer('EchoFadeLogout');
+  player.inventory.slots[4]={id:995,amount:9};const before=Echo.snapshot(player.inventory);
+  const run=Run.startRun(player,{corrupted:true,random:seeded(19),echo:{token:'fade-token'}});
+  Echo.logout({player});ticks(3);
+  assert.equal(run.stage,'ended');assert.equal(Run.runOf(player),null);assert.deepEqual(Echo.snapshot(player.inventory),before);
+});
+
+test('Echo Hunllef chest preserves normal corrupted rewards and saved uniques without another orb roll', () => {
+  bindHooks();const player=fakePlayer('EchoChest'),seen=[];
+  hooks.ground=[];
+  Shared.api().emitCustomEvent=(name,event)=>{if(name==='npc-drops:roll')seen.push(event.source)};
+  Rewards.setReward(player,'corrupted','completed',[{itemId:I.CORRUPTED_SCEPTRE,amount:1}]);
+  const persisted=JSON.parse(JSON.stringify(Rewards.waitingReward(player)));player.setAttribute(Rewards.ATTR_REWARD,persisted);
+  Rewards.openChest(player,seeded(3));assert.ok(player.inventory.contains(I.CORRUPTED_SCEPTRE)||hooks.ground.includes(I.CORRUPTED_SCEPTRE));
+  assert.equal(player.inventory.contains(Rewards.ID.CRYSTAL_SHARD),true);assert.deepEqual(seen,[undefined]);
+  assert.equal(Rewards.waitingReward(player),null);Rewards.openChest(player);assert.equal(seen.length,1);
+});
+
+test('Gauntlet entry stores a real player\'s carried slots instead of requiring the bank (#6708)', t => {
+  const errors = [], player = questEntrant(t, 'carried-gauntlet', true, errors);
+  Shared.bind(nativeApi);
+  player.getInventory().setItem(7, new (Shared.core().Item)(995, 120, { original: ['coins'] }));
+  player.getEquipment().setItem(3, new (Shared.core().Item)(1277, 1, { original: 'sword' }));
+  assert.equal(nativeEntrance(player, 1), true);
+  assert.ok(Run.runOf(player), 'the production lobby accepts carried inventory and equipment');
+});
+
+const EquipmentStore = require('../plugins/minigames/gauntlet/Equipment.Gauntlet');
+const drainWrites = () => new Promise(resolve => setImmediate(resolve));
+function pendingPersistence(t) {
+  const constants = Shared.core().GameConstants, original = constants.PLAYER_PERSISTENCE;
+  const writes = [], barriers = [];
+  constants.PLAYER_PERSISTENCE = {
+    save(player) { writes.push({ inventory: EquipmentStore.snapshot(player.getInventory()), equipment: EquipmentStore.snapshot(player.getEquipment()),
+      escrow: JSON.parse(JSON.stringify(player.getAttribute(EquipmentStore.ESCROW_ATTRIBUTE) ?? null)),
+      reward: JSON.parse(JSON.stringify(Rewards.waitingReward(player) ?? null)) }); },
+    flush() { return new Promise((resolve, reject) => barriers.push({ resolve, reject })); },
+  };
+  t.after(() => { constants.PLAYER_PERSISTENCE = original; });
+  return { writes, barriers };
+}
+function originals(player) {
+  return { inventory: EquipmentStore.snapshot(player.getInventory()), equipment: EquipmentStore.snapshot(player.getEquipment()) };
+}
+
+test('normal and corrupted Gauntlet return exact original slots and nested metadata on every exit', () => {
+  for (const corrupted of [false, true]) for (const reason of ['exit', 'death', 'logout', 'left', 'completed']) {
+    bindHooks();
+    const p = fakePlayer(`Stored${corrupted}${reason}`);
+    p.inventory.slots[26] = { id: 995, amount: 54321, meta: { nested: { original: ['coins'] } } };
+    p.equipment.slots[3] = { id: 1277, amount: 1, meta: { original: 9 } };
+    const before = originals(p);
+    const run = Run.startRun(p, { corrupted, random: seeded(8) });
+    ticks(3);
+    assert.equal(p.inventory.contains(995), false);
+    assert.equal(p.equipment.contains(1277), false);
+    assert.equal(p.getAttribute(EquipmentStore.ESCROW_ATTRIBUTE).stored, true);
+    run.end(reason, { fade: false });
+    assert.deepEqual(originals(p), before);
+    assert.equal(p.getAttribute(EquipmentStore.ESCROW_ATTRIBUTE), null);
+    assert.equal(p.storageLocked, false);
+    assert.equal(run.map.isDestroyed(), true);
+    run.end(reason);
+    assert.deepEqual(originals(p), before, 'a second end never duplicates or clears originals');
+  }
+});
+
+test('entry and recovery await durable writes; originals and completion reward share the terminal snapshot', async t => {
+  bindHooks();
+  const p = fakePlayer('DurableGauntlet'); p.inventory.slots[7] = { id: 995, amount: 17, meta: { nested: [1] } };
+  const before = originals(p), io = pendingPersistence(t);
+  const run = Run.startRun(p, { random: seeded(9) });
+  assert.equal(run.stage, 'entering');
+  assert.equal(p.storageLocked, true);
+  assert.deepEqual(originals(p), before, 'save queued, original containers untouched');
+  ticks(4);
+  assert.deepEqual(originals(p), before, 'ticking alone cannot pass the write barrier');
+  io.barriers.shift().resolve(); await drainWrites(); ticks(3);
+  assert.equal(run.stage, 'prep');
+  assert.equal(p.storageLocked, false);
+  assert.equal(p.inventory.contains(995), false);
+  run.end('completed', { fade: false });
+  assert.deepEqual(originals(p), before);
+  assert.equal(p.storageLocked, true, 'restored items remain unavailable while their save is pending');
+  assert.equal(EquipmentStore.has(p), true);
+  const final = io.writes.at(-1);
+  assert.deepEqual(final.inventory, before.inventory);
+  assert.equal(final.escrow, null);
+  assert.ok(final.reward, 'pending completion reward is included in the same durable snapshot');
+  io.barriers.shift().resolve(); await drainWrites();
+  assert.equal(p.storageLocked, false);
+  assert.equal(EquipmentStore.has(p), false);
+});
+
+test('reordering items during the entry write aborts without restoring an older snapshot', async t => {
+  bindHooks();
+  const p = fakePlayer('ChangedEntry'); p.inventory.slots[3] = { id: 995, amount: 8 };
+  const io = pendingPersistence(t), warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args));
+  const run = Run.startRun(p, { random: seeded(10) });
+  p.inventory.slots[8] = p.inventory.slots[3]; p.inventory.slots[3] = null;
+  io.barriers.shift().resolve(); await drainWrites(); ticks(3);
+  assert.equal(run.stage, 'ended');
+  assert.equal(p.inventory.slots[8].amount, 8);
+  assert.equal(p.inventory.slots[3], null, 'the pre-clear recovery keeps the actual current containers');
+  assert.equal(p.storageLocked, true);
+  io.barriers.shift().resolve(); await drainWrites();
+  assert.equal(p.storageLocked, false);
+  assert.equal(p.inventory.getAmount(995), 8);
+  assert.equal(warnings.length, 1);
+});
+
+test('failed entry/restore writes keep recovery protected and failed old-session callbacks never enqueue another save', async t => {
+  bindHooks();
+  const warnings = []; t.mock.method(console, 'warn', (...args) => warnings.push(args));
+  const p = fakePlayer('FailedEntry'); p.inventory.slots[2] = { id: 995, amount: 12 };
+  const before = originals(p), io = pendingPersistence(t);
+  const run = Run.startRun(p, { random: seeded(10) });
+  io.barriers.shift().reject(new Error('write failed')); await drainWrites();
+  assert.equal(run.stage, 'ended'); assert.deepEqual(originals(p), before);
+  io.barriers.shift().reject(new Error('recovery write also failed')); await drainWrites();
+  assert.equal(p.storageLocked, true); assert.equal(EquipmentStore.has(p), true);
+  EquipmentStore.recover(p);
+  io.barriers.shift().resolve(); await drainWrites();
+  assert.deepEqual(originals(p), before); assert.equal(p.storageLocked, false);
+
+  const old = fakePlayer('RemovedEntry'); old.inventory.slots[4] = { id: 995, amount: 99 };
+  old.isRegistered = () => true;
+  const removed = Run.startRun(old, { random: seeded(11) });
+  old.isRegistered = () => false;
+  const count = io.writes.length;
+  io.barriers.shift().reject(new Error('old-session failure')); await drainWrites();
+  assert.equal(io.writes.length, count, 'removed old player never writes over a later login');
+  assert.equal(removed.map.isDestroyed(), true); assert.equal(Run.runOf(old), null);
+  assert.equal(old.inventory.getAmount(995), 99);
+});
+
+test('disconnect during either entry or exit fade restores originals once and cannot run a late kit replacement', () => {
+  for (const exit of [false, true]) {
+    bindHooks(); const p = fakePlayer(`Fade${exit}`);
+    p.inventory.slots[5] = { id: 995, amount: 40 }; const before = originals(p);
+    const run = Run.startRun(p, { random: seeded(4) });
+    if (exit) { ticks(3); run.end('exit'); assert.equal(Run.runOf(p), run); }
+    assert.equal(p.storageLocked, true);
+    for (const handler of hooks.disconnect) handler({ player: p });
+    assert.equal(Run.runOf(p), null);
+    assert.deepEqual(originals(p), before);
+    ticks(4);
+    assert.deepEqual(originals(p), before);
+    assert.equal(p.storageLocked, false);
+  }
+});
+
+test('save-shaped stored and legacy Echo equipment recover; malformed rows never discard current items', () => {
+  bindHooks(); const p = fakePlayer('SavedEquipment');
+  p.inventory.slots[21] = { id: 995, amount: 22, meta: { tree: { a: [2] } } };
+  const before = originals(p);
+  const record = JSON.parse(JSON.stringify({ version: 1, stored: true, ...before }));
+  p.inventory.resetItems(); p.inventory.adds(I.CRYSTAL_AXE_3);
+  p.setAttribute(EquipmentStore.ESCROW_ATTRIBUTE, record);
+  EquipmentStore.recover(p); assert.deepEqual(originals(p), before);
+  p.setAttribute(EquipmentStore.LEGACY_ECHO_ATTRIBUTE, { version: 1, ...before });
+  p.inventory.resetItems(); EquipmentStore.recover(p); assert.deepEqual(originals(p), before);
+  for (const invalid of [false, 0, '', { id: 995, amount: 0 }, { id: 9999999, amount: 1 }]) {
+    const broken = JSON.parse(JSON.stringify(record)); broken.inventory[1] = invalid;
+    p.setAttribute(EquipmentStore.ESCROW_ATTRIBUTE, broken);
+    assert.equal(EquipmentStore.recover(p), true);
+    assert.deepEqual(originals(p), before);
+    assert.equal(p.getAttribute(EquipmentStore.ESCROW_ATTRIBUTE), broken);
+    assert.equal(p.storageLocked, true);
+  }
+  p.setAttribute(EquipmentStore.ESCROW_ATTRIBUTE, record); EquipmentStore.recover(p);
+});
+
+test('native queued bank, worn, drag and trade packets cannot transfer stored items; a legacy reorder safely cancels entry', async t => {
+  const { PlayerSession } = require('../dist/net/PlayerSession');
+  const { ClientConnection } = require('../dist/net/NetworkBuilder');
+  const channel = { kind: 'test', remoteAddress: '127.0.0.1', isOpen: () => true, send: () => true, close() {}, onData() {}, onError() {}, onClose() {} };
+  const session = new PlayerSession(channel), p = new Player(session), connection = new ClientConnection(channel);
+  connection.player = p; session.setPlayer(p);
+  p.setIndex(1700); p.setUsername('native-gauntlet'); p.setRegistered(true);
+  songQuest.setStage(p, songQuest.completionValue);
+  p.setAttribute(Lobby.ATTR_SPOKEN_TO_BRYN, true);
+  p.setAttribute(Run.ATTR_STATS, { completions: { regular: 1, corrupted: 0 } });
+  p.setLocation(new Location(3032, 6127, 1)); p.needsPlacement = false;
+  p.getInventory().setItem(7, new (Shared.core().Item)(995, 120, { original: ['coins'] }));
+  p.getEquipment().setItem(3, new (Shared.core().Item)(1277, 1, { original: 'sword' }));
+  Shared.bind(nativeApi); Run.sendCompletionVarp(p);
+  t.after(() => { Run.runOf(p)?.end('logout', { fade: false }); TaskManager.cancelTasks(p); p.setRegistered(false); });
+  const io = pendingPersistence(t), before = originals(p), warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args));
+  const loc = Shared.core().MapObjects.get(37340, new Location(3032, 6128, 1), null);
+  assert.ok(loc, 'the actual entrance multiloc is in the cache map');
+  assert.equal(ObjectDefinition.forPlayer(loc.getId(), p).id, 36084);
+  await connection.dispatch([{ type: 'object_option', id: 36084, x: 3032, y: 6128, clickType: 1 }]);
+  connection.processTurnPackets();
+  for (let i = 0; i < 12 && !Run.runOf(p); i++) {
+    TaskManager.process(); const mq = p.getMovementQueue(); mq.beginCycle(); if (mq.hasPendingWork()) mq.process();
+    TaskManager.processWalkTo(p.getIndex());
+  }
+  const run = Run.runOf(p); assert.ok(run, 'actual ClientConnection -> object packet -> route -> lobby entry');
+  assert.equal(p.getCombat().isHeldStall(), true);
+  assert.equal(Shared.core().Bank.isOpen(p), false);
+  await connection.dispatch([
+    { type: 'bank_deposit_inventory' }, { type: 'bank_deposit_equipment' },
+    { type: 'bank_move', from: 0, to: 1, mode: 'swap' },
+    { type: 'widget_action', groupId: 387, childId: 15, widgetId: (387 << 16) | 15, slot: 3, itemId: 1277, buttonNum: 1 },
+    { type: 'widget_drag', sourceWidgetId: 3214, sourceSlot: 7, targetWidgetId: 3214, targetSlot: 8 },
+    { type: 'trade_action', action: 'offer', itemId: 995, quantity: 120, slot: 7 },
+    { type: 'inventory_action', widgetId: 149 << 16, slot: 7, itemId: 995, option: 'Drop', optionIndex: 5 },
+  ]);
+  connection.processTurnPackets();
+  assert.deepEqual(originals(p), before, 'stale transfer packets move neither original container');
+  assert.equal(p.getBanks().some(bank => bank && (bank.getAmount(995) || bank.getAmount(1277))), false);
+  await connection.dispatch([{ type: 'inventory_move', widgetId: 3214, from: 7, to: 8 }]); connection.processTurnPackets();
+  assert.equal(p.getInventory().getItems()[8].getAmount(), 120, 'legacy inventory reorder changes slots only');
+  io.barriers.shift().resolve(); await drainWrites(); ticks(3);
+  assert.equal(run.stage, 'ended', 'entry revalidation catches the changed container');
+  assert.equal(p.getInventory().getItems()[8].getAmount(), 120);
+  assert.equal(p.getInventory().getItems()[7].getId(), -1, 'recovery does not re-create the old slot');
+  await connection.dispatch([{ type: 'inventory_move', widgetId: 3214, from: 8, to: 9 }]); connection.processTurnPackets();
+  io.barriers.shift().resolve(); await drainWrites();
+  assert.equal(p.getCombat().isHeldStall(), true, 'a recovery-time reorder waits for its own save');
+  assert.equal(io.writes.at(-1).inventory[9].amount, 120);
+  io.barriers.shift().resolve(); await drainWrites();
+  assert.equal(p.getCombat().isHeldStall(), false);
+  assert.equal(p.getInventory().getAmount(995), 120);
+  assert.equal(warnings.length, 1);
+});
+
+test('pre-snapshot entry errors preserve carried items and release the allocated map without a transfer lock', t => {
+  bindHooks(); const p = fakePlayer('PreSnapshotFailure'); p.inventory.slots[3] = { id: 995, amount: 33 };
+  p.getStatus = () => Shared.core().PlayerStatus.TRADING;
+  const before = originals(p);
+  assert.throws(() => Run.startRun(p, { random: seeded(3) }), /Finish trading/);
+  assert.deepEqual(originals(p), before);
+  assert.equal(Run.runOf(p), null);
+  assert.equal(EquipmentStore.has(p), false);
+  assert.equal(p.storageLocked === true, false);
+});
+
+test('real JSON writes preserve original gear and the recovery record across a fresh backend and player', async t => {
+  const plugin = require('../plugins/persistence/JsonPlayerPersistence.plugin');
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'gauntlet-equipment-'));
+  const oldDirectory = plugin.JsonPlayerPersistence.SAVE_DIRECTORY, oldPersistence = Shared.core().GameConstants.PLAYER_PERSISTENCE;
+  const p = questEntrant(t, 'stored-json', true, []);
+  Shared.bind(nativeApi);
+  p.getInventory().setItem(23, new (Shared.core().Item)(995, 91, { charged: { bits: [1, 2] } }));
+  p.getEquipment().setItem(3, new (Shared.core().Item)(1277, 1, { original: 'sword' }));
+  const before = originals(p);
+  try {
+    plugin.JsonPlayerPersistence.SAVE_DIRECTORY = directory;
+    plugin.register({ getSkillManager: () => Shared.core().SkillManager, setPlayerPersistence: backend => { Shared.core().GameConstants.PLAYER_PERSISTENCE = backend; }, log() {} });
+    const persistence = Shared.core().GameConstants.PLAYER_PERSISTENCE;
+    const run = Run.startRun(p, { random: seeded(18) });
+    await persistence.flush(); await drainWrites();
+    const pendingSave = new plugin.JsonPlayerPersistence().load(p.getUsername());
+    assert.equal(pendingSave.attributes[EquipmentStore.ESCROW_ATTRIBUTE].stored, false);
+    ticks(3);
+    assert.equal(p.getAttribute(EquipmentStore.ESCROW_ATTRIBUTE).stored, true);
+    assert.equal(p.getInventory().contains(995), false);
+    persistence.save(p, 'gauntlet-mid-run'); await persistence.flush();
+    TaskManager.cancelTasks(p); Run.forgetRun(run); run.map.destroy(); p.setRegistered(false); // An interrupted process cannot finish its old fade or write again.
+    const freshBackend = new plugin.JsonPlayerPersistence(), saved = freshBackend.load(p.getUsername());
+    assert.ok(saved.attributes[EquipmentStore.ESCROW_ATTRIBUTE], 'the real backend committed escrow before the kit');
+    assert.equal(saved.attributes[EquipmentStore.ESCROW_ATTRIBUTE].stored, true);
+    const fresh = new Player(null); fresh.setUsername(p.getUsername()); saved.applyToPlayer(fresh);
+    const sender = new Proxy({}, { get: () => () => sender }); fresh.getPacketSender = () => sender;
+    const refreshedWeapons = [], assign = Shared.core().WeaponInterfaceManager.assign;
+    t.mock.method(Shared.core().WeaponInterfaceManager, 'assign', player => {
+      if (player === fresh) refreshedWeapons.push(player.getEquipment().getItems()[3].getId());
+      return assign(player);
+    });
+    EquipmentStore.recover(fresh);
+    await persistence.flush(); await drainWrites();
+    assert.deepEqual(originals(fresh), before);
+    assert.deepEqual(refreshedWeapons, [1277], 'combat interface refresh sees the restored sword, never the temporary kit');
+    assert.equal(fresh.getBonusManager().attackBonus[0], Shared.core().ItemDefinition.forId(1277).getBonuses()[0]);
+    assert.equal(fresh.getCombat().isHeldStall(), false);
+    const committed = new plugin.JsonPlayerPersistence().load(p.getUsername());
+    assert.equal(committed.attributes[EquipmentStore.ESCROW_ATTRIBUTE] ?? null, null);
+    const final = new Player(null); committed.applyToPlayer(final); assert.deepEqual(originals(final), before);
+    await persistence.flush(); await drainWrites();
+  } finally {
+    Shared.core().GameConstants.PLAYER_PERSISTENCE = oldPersistence;
+    plugin.JsonPlayerPersistence.SAVE_DIRECTORY = oldDirectory;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('native Gauntlet kit retains the selected carried flask, activates it without consuming it, and restores the original on exit', async t => {
+  const { PlayerSession } = require('../dist/net/PlayerSession'), { ClientConnection } = require('../dist/net/NetworkBuilder');
+  const core = PluginManager.getCoreApi(), channel = { kind: 'test', remoteAddress: '127.0.0.1', isOpen: () => true, send: () => true, close() {}, onData() {}, onError() {}, onClose() {} };
+  const session = new PlayerSession(channel), p = new Player(session), connection = new ClientConnection(channel);
+  session.setPlayer(p); connection.player = p;
+  p.setUsername('nativeflask'); p.setLongUsername(core.Misc.stringToLongBigInt(p.getUsername())); p.setProfile('league');
+  p.setAttribute('bot-skip-persistence', true); p.setAttribute('league:relics', { 7: 3 });
+  p.setAttribute(Lobby.ATTR_SPOKEN_TO_BRYN, true); songQuest.setStage(p, songQuest.completionValue);
+  p.setLocation(new Location(3032, 6127, 1));
+  Shared.bind(nativeApi);
+  nativeApi.onCustomEvent('league:profile', request => { if (request.player === p) request.league = 6; });
+  require('../plugins/modes/leaguerelics/Common.LeagueRelics').init(nativeApi);
+  require('../plugins/modes/leaguerelics/FlaskOfFervour.LeagueRelics')(nativeApi);
+  const key = require('../plugins/modes/leaguerelics/FlaskOfFervour.LeagueRelics').READY_AT_ATTRIBUTE;
+  p.setAttribute(key, Date.now() + 180000);
+  const flask = I.FLASK_OF_FERVOUR;
+  p.getInventory().setItem(20, new core.Item(flask, 1, { original: { tag: ['carried'] } }));
+  p.getInventory().setItem(25, new core.Item(995, 314)); const before = originals(p);
+  assert.equal(core.World.getPlayers().add(p), true);
+  t.after(() => { Run.runOf(p)?.end('logout', { fade: false }); core.World.getPlayers().remove(p); TaskManager.cancelTasks(p); });
+  for (let i = 0; i < 4 && p.isNeedsPlacement(); i++) core.World.process();
+  assert.equal(p.isNeedsPlacement(), false);
+  await connection.dispatch([{ type: 'object_option', id: 36083, x: 3032, y: 6128, clickType: 1 }]); connection.processTurnPackets();
+  for (let i = 0; i < 12 && !Run.runInside(p); i++) core.World.process();
+  const run = Run.runInside(p); assert.ok(run, 'ordinary routed entrance reached the real instance');
+  assert.equal(p.getInventory().getAmount(flask), 1);
+  assert.equal(p.getInventory().contains(995), false);
+  assert.equal(p.getAttribute(key), 0, 'entry resets the carried selected flask cooldown');
+  const slot = p.getInventory().getItems().findIndex(item => item?.getId() === flask);
+  await connection.dispatch([{ type: 'inventory_action', widgetId: 149 << 16, slot, itemId: flask, option: 'Activate', optionIndex: 1 }]); connection.processTurnPackets();
+  assert.ok(p.getAttribute(key) > Date.now(), 'the production item action activated the flask');
+  assert.equal(p.getInventory().getAmount(flask), 1, 'activation never changes to the unobtainable empty variant');
+  run.end('exit', { fade: false });
+  assert.deepEqual(originals(p), before);
+  assert.equal(p.getInventory().getAmount(flask), 1);
+});
+
+test('Gauntlet gear command cannot replace original items during entry or recovery waits', async t => {
+  const commands = {}, api = bindHooks();
+  require('../plugins/minigames/gauntlet/Commands.Gauntlet')({ ...api, registerCommand: (name, fn) => { commands[name] = fn; } });
+  const p = fakePlayer('PendingGearCommand'); p.inventory.slots[1] = { id: 995, amount: 45 };
+  const before = originals(p), io = pendingPersistence(t);
+  const run = Run.startRun(p, { random: seeded(6) });
+  commands.gauntletgear({ player: p, parts: ['gauntletgear'] });
+  commands.gauntletboss({ player: p });
+  commands.gauntlettime({ player: p, parts: ['gauntlettime', '1'] });
+  assert.equal(run.stage, 'entering');
+  assert.equal(p.storageLocked, true);
+  assert.deepEqual(originals(p), before);
+  io.barriers.shift().resolve(); await drainWrites(); ticks(3);
+  run.end('exit', { fade: false });
+  commands.gauntletgear({ player: p, parts: ['gauntletgear'] });
+  assert.deepEqual(originals(p), before);
+  io.barriers.shift().resolve(); await drainWrites();
 });

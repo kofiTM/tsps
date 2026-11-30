@@ -3,7 +3,10 @@
  * close, played as live OSRS does (docs/loc-teleports.md):
  * - plugins/world/data/loc-teleports.json: where a loc placement takes the player
  *   (scripts/sync-loc-teleports.cjs writes it from the rsprox capture database);
- * - plugins/world/data/loc-swaps.json: trapdoors whose Open/Close swaps the loc for its other state.
+ * - plugins/world/data/loc-swaps.json: trapdoors and household drawers whose Open/Close swaps the loc
+ *   for its other state (and an open drawer's Search, which only answers "The drawers are empty."),
+ *   and (`toggles`) per-player multiloc trapdoors whose Open/Close sets the varbit showing the other
+ *   state, kept across logins (Evil Dave's cellar trapdoor).
  *
  * - A loc nobody else handles: the generic object hook takes the click when the clicked tile
  *   and option have an entry, or the loc and option have a swap.
@@ -12,12 +15,18 @@
  *
  * Gates (an entry's `requires`, decided in plugins/world/data/loc-teleport-sync.json) are checked in
  * order first: a total level, worn items (any one set), an item used on the loc once before (a
- * rope tied to the Elid crevice), or a completed quest (`quest`: the Prifddinas gates, Dorgesh-Kaan's doors). The first one the player lacks plays its captured refusal: a
+ * rope tied to the Elid crevice), a completed quest (`quest`: the Prifddinas gates, Dorgesh-Kaan's doors),
+ * a started quest (`questStarted`: the Troll Stronghold's roof ladder),
+ * a skill level or a Slayer task (`skill`, `slayerTask`: Araxxor's lair). The first one the player lacks plays its refusal: a
  * game message, a message box, or an NPC's line.
  *
  * A loc whose option asks first (`ask`: "Climb out of the window?") shows the game's question and
  * options; the options that lead on move the player, and a ladder direction the captures never
  * saw goes to Ladders (ladders:climbUp / ladders:climbDown), which finds it on the map.
+ *
+ * A loc with a warning screen (`warningScreen`: the cws_warning_<n> number, the Waterbirth cave's 1)
+ * shows it through WarningScreens ("warning-screen:show") and goes on when Yes is clicked, or at
+ * once with the warning turned off.
  *
  * A loc with a warning (`warn`: Cavey Davey at the Mos Le'Harmless cave) plays the captured
  * conversation and its question until the player turns the warning off; its other option
@@ -25,14 +34,18 @@
  *
  * Each plays its captured animation, sound and fade, and moves the player (or swaps the loc) on
  * the captured tick. An entry's `message` (with `messageType` "spam" for the filterable channel)
- * is the game message live OSRS sends on a successful crossing, on the move's tick, before it. Ticks in the data count from the player arriving at the loc; the click is
- * handled on the tick after that, as Ladders' climbs are.
+ * (or a list of them, sent in order) is the game message live OSRS sends on a successful crossing, on the move's tick, before it.
+ * `messages` are the captured lines of a crossing, each on its own tick: `{ text, type, afterMove }`, `type`
+ * "spam" for the filterable channel and `afterMove` the ticks from the move (negative: before it; none: on it).
+ * Lines after the move are sent only once the player has landed. Ticks in the data count from the player
+ * arriving at the loc; the click is handled on the tick after that, as Ladders' climbs are.
  *
  * Not members-only: free-to-play ladders are in the data too. On a free-to-play world,
  * FreeToPlay moves anyone who ends up in a members area back to free land.
  */
 const fs = require("fs");
 const path = require("path");
+const { listWarps, warpForObject, warpMenuActions, warpArrival } = require("./MapWarps");
 
 const MINIMAP_STATE_VARBIT = 6719;
 const MINIMAP_OFF = 2;
@@ -44,6 +57,13 @@ const FADE_CYCLES = 50;
 const TIED_ATTRIBUTE = "loc-teleports:tied";
 /** Warnings a player has turned off (Toggle-warning), by varbit name; the varbit is sent again at login. */
 const WARNINGS_OFF_ATTRIBUTE = "loc-teleports:warnings-off";
+/** Toggled trapdoor varbits a player has changed, by varbit name -> value; sent again at login. */
+const TOGGLED_ATTRIBUTE = "loc-teleports:toggled";
+/**
+ * A warning screen's Yes: the move on the click's own tick (rsprox 91, local 1000243/1000283), for a loc
+ * with no animation or fade. An entry with either gives its captured `warningAnswer` ticks instead.
+ */
+const WARNING_SCREEN_ANSWER = Object.freeze({ animTick: 0, tick: 0 });
 /** The handler runs one tick after the arrival the captured ticks count from. */
 const HANDLER_TICK = 1;
 
@@ -53,6 +73,8 @@ let pluginApi = null;
 let entries = new Map();
 /** "id:op" -> trapdoor swap. */
 let swaps = new Map();
+/** "id:op" -> the varbit toggles of a per-player multiloc trapdoor for that option. */
+let toggles = new Map();
 
 const keyOf = (x, y, z, op) => `${x},${y},${z}:${op}`;
 /** A captured tick, counted from the click instead of the arrival. */
@@ -68,6 +90,15 @@ function loadEntries() {
 
 function loadSwaps() {
   return new Map(readDefinitions("loc-swaps.json").swaps.map((swap) => [`${swap.id}:${swap.op}`, swap]));
+}
+
+function loadToggles() {
+  const byKey = new Map();
+  for (const toggle of readDefinitions("loc-swaps.json").toggles ?? []) {
+    const key = `${toggle.id}:${toggle.op}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), toggle]);
+  }
+  return byKey;
 }
 
 function entryFor(object, clickType) {
@@ -97,10 +128,11 @@ function fade(player, out) {
 
 /**
  * Runs `steps` (tick from the click -> actions) one tick at a time, with the player's movement
- * blocked until the last. Steps due on the click's own tick run now. Stops if the player leaves,
+ * blocked until the last (or from tick `release` on, when given: the overlay can close after the
+ * player may walk again). Steps due on the click's own tick run now. Stops if the player leaves,
  * dies or is moved off their tile before `holdUntil`.
  */
-function runSteps(player, steps, holdUntil) {
+function runSteps(player, steps, holdUntil, release = Infinity) {
   const { Task, TaskManager } = core;
   const movement = player.getMovementQueue();
   if (movement.isMovementBlocked()) return;
@@ -121,11 +153,14 @@ function runSteps(player, steps, holdUntil) {
     constructor() { super(1, player, false); }
     execute() {
       tick++;
-      const moved = tick <= holdUntil && !player.getLocation().equals(start);
-      if (!player.isRegistered() || player.getHitpoints() <= 0 || player.getPrivateArea() !== privateArea || moved) {
+      // Until the move: the player walked off, or something else moved them into or out of an instance.
+      // After it, leaving an instance (Araxxor's lair) is the move itself, and the fade back in still plays.
+      const moved = tick <= holdUntil && (!player.getLocation().equals(start) || player.getPrivateArea() !== privateArea);
+      if (!player.isRegistered() || player.getHitpoints() <= 0 || moved) {
         this.stop();
         return;
       }
+      if (tick >= release) movement.setBlockMovement(false);
       run();
       if (tick >= last) this.stop();
     }
@@ -144,25 +179,57 @@ function schedule() {
 
 /** The game message of a successful crossing: a plain game message, or spam the chat filter hides. */
 function sayCrossed(player, { message, messageType }) {
-  if (messageType === "spam") player.getPacketSender().sendTypedMessage(core.ChatType.SPAM, message);
-  else player.sendMessage(message);
+  for (const line of [].concat(message)) {
+    if (messageType === "spam") player.getPacketSender().sendTypedMessage(core.ChatType.SPAM, line);
+    else player.sendMessage(line);
+  }
 }
 
-function animateAndSound(player, { anim, sound }) {
+/** One captured line of a crossing: spam (the chat filter hides it) or a plain game message. */
+function sayLine(player, { text, type }) {
+  if (type === "spam") player.getPacketSender().sendTypedMessage(core.ChatType.SPAM, text);
+  else player.sendMessage(text);
+}
+
+/** The lines after the move, each on its tick; they don't hold the player's movement. */
+function sayAfterMove(player, lines) {
+  const { Task, TaskManager } = core;
+  for (const line of lines) {
+    TaskManager.submit(new (class extends Task {
+      constructor() { super(line.afterMove, player, false); }
+      execute() {
+        if (player.isRegistered()) sayLine(player, line);
+        this.stop();
+      }
+    })());
+  }
+}
+
+/** `soundDelay`: the sound's client delay as captured (synth_sound delay), 0 when not given. */
+function animateAndSound(player, { anim, sound, soundDelay = 0 }) {
   if (anim !== undefined) player.performAnimation(new core.Animation(anim));
-  if (sound !== undefined) player.getPacketSender().sendSound(sound, 1, 0);
+  if (sound !== undefined) player.getPacketSender().sendSound(sound, 1, soundDelay);
+}
+
+/** No animation, sound, fade or message box before the move, so the move needn't wait a tick for them. */
+function playsNothingFirst({ anim, sound, fade, mesbox }) {
+  return anim === undefined && sound === undefined && !fade && !mesbox;
 }
 
 /**
  * A loc teleport: animation and sound (and the fade out) on the animation's tick, the minimap
- * off a tick later, the move, then the fade back in a tick after it and the overlay closed two
- * ticks later.
+ * off a tick later, the move, then the fade back in a tick after it (`fadeInTicks` after it when
+ * given) and the overlay closed two ticks later.
  */
 function travel(player, entry, destination, answer = null) {
   const { steps, at } = schedule();
   // After a question, the captured ticks count from the answer, which is handled on its own tick.
   const animTick = answer ? answer.animTick : fromClick(entry.animTick ?? entry.tick);
-  const moveTick = answer ? Math.max(animTick + 1, answer.tick) : Math.max(animTick + 1, fromClick(entry.tick));
+  // An answer's move can share its tick (a warning screen's Yes: the move on the click, captures 91, 1000243).
+  // So does an entry that plays nothing before the move (no animation, sound, fade or message box): the
+  // move is on its captured tick (the Sorcerer's Tower Portal on the tick after arriving, local 1001616).
+  const sharesTick = answer ? true : playsNothingFirst(entry);
+  const moveTick = Math.max(sharesTick ? animTick : animTick + 1, answer ? answer.tick : fromClick(entry.tick));
   at(animTick, () => {
     animateAndSound(player, entry);
     if (entry.fade) fade(player, true);
@@ -170,21 +237,33 @@ function travel(player, entry, destination, answer = null) {
   });
   if (entry.fade) at(animTick + 1, () => player.getPacketSender().sendVarbit(MINIMAP_STATE_VARBIT, MINIMAP_OFF));
   if (entry.message) at(moveTick, () => sayCrossed(player, entry));
+  const lines = entry.messages ?? [];
+  // Lines up to the move: before it on its tick, none before the click is handled (tick 0).
+  for (const line of lines.filter(({ afterMove = 0 }) => afterMove <= 0)) {
+    at(Math.max(0, moveTick + (line.afterMove ?? 0)), () => sayLine(player, line));
+  }
   at(moveTick, () => {
     const landing = new core.Location(destination[0], destination[1], destination[2]);
     player.moveTo(landing);
-    if (player.getLocation().equals(landing)) pluginApi.emitCustomEvent("loc-teleports:arrived", {
+    if (!player.getLocation().equals(landing)) return;
+    pluginApi.emitCustomEvent("loc-teleports:arrived", {
       player, objectId: entry.id, location: { x: entry.x, y: entry.y, z: entry.z },
     });
+    sayAfterMove(player, lines.filter(({ afterMove = 0 }) => afterMove > 0));
   });
+  // With `fadeInTicks`, the player may walk again a tick after the fade back in, before the overlay closes
+  // (233/03234.txt: the lift's move on 301, fade in 303, the first run step 304, overlay closed 305).
+  let release = Infinity;
   if (entry.fade) {
-    at(moveTick + 1, () => {
+    const fadeInTick = moveTick + (entry.fadeInTicks ?? 1);
+    if (entry.fadeInTicks !== undefined) release = fadeInTick + 1;
+    at(fadeInTick, () => {
       player.getPacketSender().sendVarbit(MINIMAP_STATE_VARBIT, 0);
       fade(player, false);
     });
-    at(moveTick + 3, () => player.getPacketSender().closeSubInterface(OVERLAY_ATMOSPHERE_UID));
+    at(fadeInTick + 2, () => player.getPacketSender().closeSubInterface(OVERLAY_ATMOSPHERE_UID));
   }
-  runSteps(player, steps, moveTick);
+  runSteps(player, steps, moveTick, release);
 }
 
 /** Puts `id` in place of the loc, for everyone (the game sends it as a zone update). */
@@ -195,17 +274,69 @@ function replaceLoc(object, id) {
   ObjectManager.register(new GameObject(id, new Location(location.getX(), location.getY(), location.getZ()), object.getType(), object.getFace(), null), true);
 }
 
-/** A trapdoor's Open or Close: the message, the animation and sound, then the swap. */
+/**
+ * A trapdoor's or drawer's Open or Close: the message, the animation and sound, then the swap.
+ * A row without `becomes` (an open drawer's Search) only sends its message.
+ */
 function swapLoc(player, object, swap) {
   const { steps, at } = schedule();
   if (swap.message) at(fromClick(swap.messageTick ?? swap.tick), () => player.sendMessage(swap.message));
   at(fromClick(swap.animTick ?? swap.tick), () => animateAndSound(player, swap));
   const swapTick = fromClick(swap.tick);
-  at(swapTick, () => {
+  if (swap.becomes != null) at(swapTick, () => {
     // Someone else may have opened or closed it meanwhile.
     if (core.MapObjects.get(swap.id, object.getLocation(), object.getPrivateArea?.() ?? null) === object) replaceLoc(object, swap.becomes);
   });
   runSteps(player, steps, swapTick);
+}
+
+/**
+ * "loc-swaps:states": for an op that only sends its message (an open drawer's Search), adds the
+ * loc's other states (the closed drawer's id) to `request.states`. Ops that swap the loc (Close)
+ * add nothing, so they still reach this plugin.
+ */
+function answerStates(request) {
+  if (!request || !Array.isArray(request.states)) return;
+  const row = swaps.get(`${request.objectId}:${request.clickType}`);
+  if (!row || row.becomes != null) return;
+  for (const swap of swaps.values()) {
+    if (swap.id === request.objectId && swap.becomes != null && !request.states.includes(swap.becomes)) request.states.push(swap.becomes);
+  }
+}
+
+function toggled(player) {
+  const value = player.getAttribute(TOGGLED_ATTRIBUTE);
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+/** The toggle this click plays: the option whose `from` state the player's varbit shows. */
+function toggleFor(player, object, clickType) {
+  const candidates = object ? toggles.get(`${object.getId()}:${clickType}`) : null;
+  if (!candidates) return null;
+  return candidates.find((toggle) => {
+    const id = varbitId(toggle.varbit);
+    return id != null && player.getPacketSender().getVarbit(id) === toggle.from;
+  }) ?? null;
+}
+
+/** A per-player trapdoor's Open or Close: the animation and sound, and the varbit, kept for the next login. */
+function toggleLoc(player, toggle) {
+  const { steps, at } = schedule();
+  const tick = fromClick(toggle.tick);
+  at(fromClick(toggle.animTick ?? toggle.tick), () => animateAndSound(player, toggle));
+  at(tick, () => {
+    player.getPacketSender().sendVarbit(varbitId(toggle.varbit), toggle.to);
+    player.setAttribute(TOGGLED_ATTRIBUTE, { ...toggled(player), [toggle.varbit]: toggle.to });
+  });
+  runSteps(player, steps, tick);
+}
+
+/** The client's copy of the toggled trapdoors, which a login starts without. */
+function restoreToggled(player) {
+  for (const [name, value] of Object.entries(toggled(player))) {
+    const id = varbitId(name);
+    if (id != null && Number.isInteger(value)) player.getPacketSender().sendVarbit(id, value);
+  }
 }
 
 function tied(player) {
@@ -220,7 +351,18 @@ function meets(player, entry, requirement) {
   if (requirement.tied !== undefined) return tied(player).includes(entry.name);
   if (requirement.varbit !== undefined) return player.getPacketSender().getVarbit(requirement.varbit) >= (requirement.atLeast ?? 1);
   if (requirement.quest !== undefined) return questComplete(player, requirement.quest);
+  if (requirement.questStarted !== undefined) return questStarted(player, requirement.questStarted);
+  if (requirement.skill !== undefined) return player.getSkillManager().getCurrentLevel(core.Skill[requirement.skill.toUpperCase()]) >= requirement.atLeast;
+  if (requirement.slayerTask !== undefined) return onSlayerTask(player, requirement.slayerTask);
   return true;
+}
+
+/** Whether the player's Slayer task is one of `names` (araxyte or spider), as the Slayer plugin answers. */
+function onSlayerTask(player, names) {
+  const query = { player, task: null };
+  pluginApi.emitCustomEvent("slayer:current-task", query);
+  const task = String(query.task?.name ?? "").toLowerCase();
+  return names.some((name) => task.includes(name));
 }
 
 /** A quest the loc needs done (`{ quest: key }`), answered by the quest system. */
@@ -228,6 +370,13 @@ function questComplete(player, key) {
   const query = { player, key, complete: false };
   pluginApi.emitCustomEvent("quest:is-complete", query);
   return query.complete === true;
+}
+
+/** A quest the loc needs started (`{ questStarted: key }`), answered by the quest system. */
+function questStarted(player, key) {
+  const query = { player, key, started: false };
+  pluginApi.emitCustomEvent("quest:is-started", query);
+  return query.started === true;
 }
 
 /** The captured refusal: a game message, a message box, or an NPC's line. */
@@ -272,8 +421,9 @@ function warningOff(player, name) {
   return warningsOff(player).includes(name);
 }
 
-/** The client's copy of the warnings turned off, which a login starts without. */
-function restoreWarnings({ player }) {
+/** The client's copy of the warnings turned off and the toggled trapdoors, which a login starts without. */
+function restoreVarbits({ player }) {
+  restoreToggled(player);
   for (const name of warningsOff(player)) {
     const id = varbitId(name);
     if (id != null) player.getPacketSender().sendVarbit(id, 1);
@@ -312,6 +462,12 @@ function failedGate(player, entry) {
 
 /** Plays the entry or swap for this click, if there is one; true when it did. */
 function play(player, object, clickType) {
+  // A per-player trapdoor's closed Open and open Close; the open state's option 1 is its entry below.
+  const toggle = toggleFor(player, object, clickType);
+  if (toggle) {
+    toggleLoc(player, toggle);
+    return true;
+  }
   const entry = entryFor(object, clickType);
   if (entry) {
     if (entry.toggle) {
@@ -325,11 +481,32 @@ function play(player, object, clickType) {
       refuse(player, gate.refuse);
       return true;
     }
+    if (entry.warningScreen !== undefined) {
+      // The cache's warning screen (WarningScreens: counted, toggled off after enough showings, the Doomsayer);
+      // Yes leads on as it is clicked. With that plugin off, the player goes straight on.
+      const start = player.getLocation().clone();
+      const proceed = (answered) => {
+        if (!player.getLocation().equals(start)) return;
+        travel(player, entry, destination, answered ? entry.warningAnswer ?? WARNING_SCREEN_ANSWER : null);
+      };
+      const screen = { player, warning: entry.warningScreen, handled: false };
+      // Turned off, the screen proceeds at once, inside the event: the entry's own timing then.
+      let showing = true;
+      screen.proceed = () => proceed(!showing);
+      pluginApi.emitCustomEvent("warning-screen:show", screen);
+      showing = false;
+      if (!screen.handled) travel(player, entry, destination);
+      return true;
+    }
     if (entry.warn && !warningOff(player, entry.warn.varbit)) {
       warn(player, object, entry, destination);
       return true;
     }
-    if (entry.ask) {
+    // "loc-teleports:ask" { player, object, objectId, ask }: content may skip the question (a house robbery's
+    // window after the warning whistle goes straight out).
+    const question = entry.ask ? { player, object, objectId: object.getId(), ask: true } : null;
+    if (question) pluginApi.emitCustomEvent("loc-teleports:ask", question);
+    if (question?.ask) {
       ask(player, object, entry, destination);
       return true;
     }
@@ -362,6 +539,64 @@ function useLoc(event) {
   if (play(event.player, event.object, event.clickType)) event.handled = true;
 }
 
+function sendWarpMenuActions({ player }) {
+  if (!player.getSession?.() || !player.getPacketSender()?.sendContentData) return;
+  const rows = warpMenuActions();
+  // Content packets have a 65,535-byte frame. Publish the list in bounded batches.
+  for (let start = 0; start < Math.max(rows.length, 1); start += 250) {
+    player.getPacketSender().sendContentData("server", [{
+      key: start === 0 ? "mapWarpActions" : "mapWarpActionsAppend",
+      rows: rows.slice(start, start + 250),
+    }]);
+  }
+}
+
+function refreshWarpMenuActions() {
+  for (const player of core.World.getPlayers()) if (player) sendWarpMenuActions({ player });
+}
+
+function onLogin(event) {
+  restoreVarbits(event);
+  sendWarpMenuActions(event);
+}
+
+function resolveWarpMenuActions({ player, object, options }) {
+  if (player.getPrivateArea() || object.getPrivateArea?.()) return;
+  for (let op = 1; op <= 5; op++) {
+    const label = warpForObject(core, object, op)?.actionLabel;
+    if (label) options[op - 1] = label;
+  }
+}
+
+/** Placement-specific editor links run before generic doors, stairs and ladders. */
+function useMapWarp(event) {
+  const { player, object, clickType } = event;
+  if (event.handled || player.getPrivateArea() || object.getPrivateArea?.()) return;
+  const location = object.getLocation();
+  const from = [location.getX(), location.getY(), location.getZ()];
+  const warp = warpForObject(core, object, clickType);
+  if (!warp) return;
+  event.handled = true;
+  const vanilla = entryFor(object, clickType);
+  const entry = { id: warp.id, x: from[0], y: from[1], z: from[2], tick: 2, ...vanilla };
+  const gate = failedGate(player, entry);
+  if (gate) return refuse(player, gate.refuse);
+  const start = player.getLocation().clone();
+  const cross = (destination) => {
+    if (!player.getLocation().equals(start) || player.getPrivateArea()) return;
+    const arrival = warpArrival(core, destination, from);
+    if (!arrival) return player.sendMessage("There is no clear arrival tile beside that object.");
+    const landing = new core.Location(...arrival);
+    if (!core.TeleportHandler.destinationAllowed(player, landing)) return;
+    if (entry.warn && !warningOff(player, entry.warn.varbit)) warn(player, object, entry, arrival);
+    else if (entry.ask) ask(player, object, entry, arrival);
+    else travel(player, entry, arrival);
+  };
+  if (warp.destinations.length === 1) cross(warp.destinations[0]);
+  else pluginApi.sendMultiChatboxPrompt(player, "Where would you like to go?",
+    ...warp.destinations.flatMap((destination) => [destination.label, () => cross(destination)]));
+}
+
 /** Ladders' "does anyone own this ladder?": captured ladders and staircases answer it. */
 function claimLadder(request) {
   if (request.handled) return;
@@ -387,21 +622,28 @@ function claimDoorToggle(request) {
 
 module.exports = {
   name: "LocTeleports",
-  description: "Handles ladders, stairs, caves and holes with no other handler from captured data, plus opening and closing trapdoors, with level, item and quest gates.",
-  _test: { entryFor, destinationFor, play, useItemOnLoc, claimDoorToggle, get entries() { return entries; }, get swaps() { return swaps; } },
+  description: "Handles ladders, stairs, caves and holes with no other handler from captured data, plus opening and closing trapdoors and household drawers, with level, item and quest gates.",
+  _test: { entryFor, destinationFor, play, useItemOnLoc, claimDoorToggle, get entries() { return entries; }, get swaps() { return swaps; }, get toggles() { return toggles; }, TOGGLED_ATTRIBUTE },
   register(api) {
     core = api.core;
     pluginApi = api;
     entries = loadEntries();
     swaps = loadSwaps();
+    toggles = loadToggles();
+    listWarps();
     api.persistAttribute(TIED_ATTRIBUTE);
     api.persistAttribute(WARNINGS_OFF_ATTRIBUTE);
-    api.onPlayerLogin(restoreWarnings);
+    api.persistAttribute(TOGGLED_ATTRIBUTE);
+    api.onPlayerLogin(onLogin);
     api.onObjectInteraction(useLoc);
+    api.onBeforeObjectInteraction(useMapWarp);
     api.onObjectRoute(routeToLoc);
     api.onItemOnObject(useItemOnLoc);
+    api.onCustomEvent("map-warps:changed", refreshWarpMenuActions);
+    api.onCustomEvent("object:menu-options", resolveWarpMenuActions);
     api.onCustomEvent("ladders:climb", claimLadder);
     api.onCustomEvent("loc-teleports:captured", answerCaptured);
     api.onCustomEvent("door:toggle", claimDoorToggle);
+    api.onCustomEvent("loc-swaps:states", answerStates);
   },
 };

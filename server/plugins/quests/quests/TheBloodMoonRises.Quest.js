@@ -16,6 +16,7 @@ module.exports = function registerTheBloodMoonRises(api) {
   const { handleDrakanDodgeRoll } = require("../bmr/DrakanDodgeRoll.TheBloodMoonRises");
   const refinery = require("../bmr/Refinery.TheBloodMoonRises")(api, stage);
   require("../bmr/FinalCastleDeposit.TheBloodMoonRises")(api);
+  require("../bmr/CastleMap.TheBloodMoonRises")(api);
   const PAGE = "The Blood Moon Rises";
   const Scenes = createQuestScenes(api);
   const START_HOOK = "quest:the-blood-moon-rises:start";
@@ -37,6 +38,12 @@ module.exports = function registerTheBloodMoonRises(api) {
   const GALLERY_CHEST_ATTRIBUTE = "quest.the_blood_moon_rises.gallery-chest";
   const REFINER_ATTRIBUTE = "quest.the_blood_moon_rises.castle-refiner";
   const CASTLE_LAB_NOTES = ItemIdentifiers.LAB_NOTES;
+  // castle_drakan_poem_scroll: live drops it on this dining-room tile when the castle loads
+  // there (rsprox recording 4288, tick 3124). Read is in items/ReadingBooks.plugin.js.
+  const CASTLE_POEM_SCROLL = ItemIdentifiers.POEM_SCROLL;
+  const CASTLE_POEM_SCROLL_TILE = Object.freeze({ x: 2337, y: 7365, z: 0 });
+  // rsprox 239/04288: mysterious jerky (33802) lies in the dining room with the poem scroll.
+  const CASTLE_DINING_JERKY_TILE = Object.freeze({ x: 2353, y: 7362, z: 0 });
   const HUNT_ATTRIBUTE = "quest.the_blood_moon_rises.blood-hunt";
   const HUNT_FOOD_SHOP_DOOR_VARBIT = 15583;
   const HUNT_DOOR_VARBITS = Object.freeze({
@@ -81,9 +88,10 @@ module.exports = function registerTheBloodMoonRises(api) {
   const CASTLE_ROOM_ATTRIBUTE = "quest.the_blood_moon_rises.castle-room";
   const CASTLE_FLOOR_ATTRIBUTE = "quest.the_blood_moon_rises.castle-floor";
   const CASTLE_FACING_ATTRIBUTE = "quest.the_blood_moon_rises.castle-facing";
-  const CASTLE_WORLD_MAP_FLOOR_VARBIT = 15489;
+  // castle_drakan_world_map_floor (15489) follows the map square: bmr/CastleMap.TheBloodMoonRises.js.
   const CASTLE_LAST_ROOM_VARBIT = 15499;
-  const CASTLE_LAST_FLOOR_VARBIT = 15549;
+  // castle_drakan_last_floor (15549) also follows the map square (CastleMap): the map marks the
+  // player's room only when it equals castle_drakan_world_map_floor.
   const CASTLE_LAST_FACING_VARBIT = 15500;
   const CASTLE_VENATOR_HEAD_VARBIT = 15523;
   const CASTLE_GIBBOUS_DISPLAY_CASE_VARBIT = 15563;
@@ -3979,9 +3987,7 @@ module.exports = function registerTheBloodMoonRises(api) {
     const floor = Number(player.getAttribute(CASTLE_FLOOR_ATTRIBUTE)) || CASTLE_GROUND_FLOOR;
     player.setAttribute(CASTLE_ROOM_ATTRIBUTE, room);
     player.setAttribute(CASTLE_FLOOR_ATTRIBUTE, floor);
-    player.getPacketSender().sendVarbit(CASTLE_WORLD_MAP_FLOOR_VARBIT, floor);
     player.getPacketSender().sendVarbit(CASTLE_LAST_ROOM_VARBIT, room);
-    player.getPacketSender().sendVarbit(CASTLE_LAST_FLOOR_VARBIT, floor);
     const story = castleStory(player);
     player.getPacketSender().sendVarbit(CASTLE_VANESCULA_WALL_VARBIT, story.vanesculaWallBlown ? 1 : 0);
     player.getPacketSender().sendVarbit(CASTLE_VANESCULA_EMBLEM_VARBIT, story.vanesculaEmblemPlaced
@@ -4008,6 +4014,40 @@ module.exports = function registerTheBloodMoonRises(api) {
     }
     syncCastleExplosiveBarrel(player);
     syncCastleLabNotes(player);
+    syncCastlePoemScroll(player);
+    syncCastleDiningJerky(player);
+  }
+
+  // Ours: live shows one drop and one pickup; it is put back on a later visit while the player
+  // does not carry it, the lab notes' rule.
+  function syncCastlePoemScroll(player) {
+    if (!player || stage(player) !== STAGE.CASTLE ||
+      Number(player.getAttribute(CASTLE_ROOM_ATTRIBUTE)) !== CASTLE_ROOM.DINING ||
+      (Number(player.getAttribute(CASTLE_FLOOR_ATTRIBUTE)) || CASTLE_GROUND_FLOOR) !== CASTLE_GROUND_FLOOR ||
+      hasItem(player, CASTLE_POEM_SCROLL)) return;
+    const manager = api.getItemOnGroundManager?.();
+    if (!manager?.registerLocation) return;
+    const { x, y, z } = CASTLE_POEM_SCROLL_TILE;
+    const tile = new Location(x, y, z);
+    if (!manager.getGroundItem?.(player.getUsername?.(), CASTLE_POEM_SCROLL, tile, player.getPrivateArea?.() ?? null)) {
+      manager.registerLocation(player, new Item(CASTLE_POEM_SCROLL, 1), tile);
+    }
+  }
+
+  // rsprox 239/04288 tick 3124: the jerky is added with the poem scroll as the castle loads (2353,7362), and taken
+  // once (tick 3153, no message). Ours: it stays until picked up, then is gone for good, the library jerky's rule.
+  function syncCastleDiningJerky(player) {
+    if (!player || stage(player) !== STAGE.CASTLE ||
+      Number(player.getAttribute(CASTLE_ROOM_ATTRIBUTE)) !== CASTLE_ROOM.DINING ||
+      (Number(player.getAttribute(CASTLE_FLOOR_ATTRIBUTE)) || CASTLE_GROUND_FLOOR) !== CASTLE_GROUND_FLOOR ||
+      castleStory(player).diningJerkyClaimed) return;
+    const manager = api.getItemOnGroundManager?.();
+    if (!manager?.registerLocation) return;
+    const { x, y, z } = CASTLE_DINING_JERKY_TILE;
+    const tile = new Location(x, y, z);
+    if (!manager.getGroundItem?.(player.getUsername?.(), CASTLE_BOOK_ITEMS.mysteryJerky, tile, player.getPrivateArea?.() ?? null)) {
+      manager.registerLocation(player, new Item(CASTLE_BOOK_ITEMS.mysteryJerky, 1), tile);
+    }
   }
 
   function syncCastleLabNotes(player) {
@@ -5477,6 +5517,12 @@ module.exports = function registerTheBloodMoonRises(api) {
       return;
     }
     if (player && event?.groundItemId === CASTLE_BOOK_ITEMS.mysteryJerky && stage(player) === STAGE.CASTLE &&
+      x === CASTLE_DINING_JERKY_TILE.x && y === CASTLE_DINING_JERKY_TILE.y && z === CASTLE_DINING_JERKY_TILE.z) {
+      if ((player.getInventory?.()?.getFreeSlots?.() ?? 1) < 1) return;
+      player.setAttribute(CASTLE_STORY_ATTRIBUTE, { ...castleStory(player), diningJerkyClaimed: true });
+      return;
+    }
+    if (player && event?.groundItemId === CASTLE_BOOK_ITEMS.mysteryJerky && stage(player) === STAGE.CASTLE &&
       x === 2433 && y === 7415 && z === CASTLE_LIBRARY.z && castleStory(player).bookPuzzleComplete) {
       const story = castleStory(player);
       player.setAttribute(CASTLE_STORY_ATTRIBUTE, { ...story, mysteryJerkyClaimed: true });
@@ -5698,6 +5744,11 @@ module.exports = function registerTheBloodMoonRises(api) {
     if (!started) return false;
     event.handled = true;
     return true;
+  }
+
+  // A separate read-only catalogue includes the canonical landing without quest/player checks.
+  function describeCastleMedallionDestination({ destinations }) {
+    destinations.push({ label: "Castle Drakan", tile: { ...CASTLE_TELEPORT_TILE } });
   }
 
   function addCastleMedallionDestination(event) {
@@ -8611,8 +8662,6 @@ module.exports = function registerTheBloodMoonRises(api) {
       recipe = [[PREP.incompleteStew, PREP.cookedMeat], [PREP.incompleteStew, PREP.cookedMeat], [[PREP.uncookedStew, 1]]];
     } else if (pair.has(PREP.cookedStew) && pair.has(PREP.leaves)) {
       recipe = [[PREP.cookedStew, PREP.leaves], [PREP.cookedStew, PREP.leaves], [[PREP.stew, 1]]];
-    } else if (pair.has(PREP.blessedSickle) && pair.has(PREP.diamond)) {
-      recipe = [[PREP.blessedSickle, PREP.diamond], [PREP.blessedSickle, PREP.diamond], [[PREP.diamondSickle, 1]]];
     } else if (pair.has(PREP.diamondSickle) && pair.has(PREP.diamondTablet)) {
       recipe = [[PREP.diamondSickle, PREP.diamondTablet], [PREP.diamondSickle, PREP.diamondTablet], [[PREP.enchantedSickle, 1]]];
     } else if (pair.has(PREP.enchantedSickle) && pair.has(PREP.logs)) {
@@ -8622,9 +8671,8 @@ module.exports = function registerTheBloodMoonRises(api) {
     }
     if (!recipe) return;
     event.handled = true;
-    if (pair.has(PREP.blessedSickle) || pair.has(PREP.enchantedSickle)) {
-      const diamond = pair.has(PREP.blessedSickle);
-      api.sendMultiChatboxPrompt(player, diamond ? "Craft a diamond sickle?" : "Craft an enhanced blisterwood sickle?",
+    if (pair.has(PREP.enchantedSickle)) {
+      api.sendMultiChatboxPrompt(player, "Craft an enhanced blisterwood sickle?",
         "Yes.", () => craftPrepRecipe(player, recipe, pair), "No.", () => {});
     } else craftPrepRecipe(player, recipe, pair);
   }
@@ -8645,6 +8693,19 @@ module.exports = function registerTheBloodMoonRises(api) {
     return true;
   }
 
+  /** The diamond on a silver sickle (b) (Crafting's gem sickles) belongs to the preparations. */
+  function allowDiamondSickle(request) {
+    if (request.product !== PREP.diamondSickle || quest.isComplete(request.player)) return;
+    if (stage(request.player) === STAGE.PREPARATIONS) request.allowed = true;
+  }
+
+  /** A diamond sickle made: the preparations' helper varbits follow the inventory, as after any prep recipe. */
+  function diamondSickleMade({ player, product }) {
+    if (product === PREP.diamondSickle && !quest.isComplete(player) && stage(player) === STAGE.PREPARATIONS) {
+      quest.setStage(player, STAGE.PREPARATIONS);
+    }
+  }
+
   function craftPrepRecipe(player, recipe, pair) {
     const currentStage = stage(player);
     const stakesRecipe = pair.has(PREP.logs) && pair.has(PREP.knife);
@@ -8655,8 +8716,6 @@ module.exports = function registerTheBloodMoonRises(api) {
       player.setAttribute(PREP_ATTRIBUTE, { ...(player.getAttribute(PREP_ATTRIBUTE) ?? {}), stakes: true });
       publishHelperVarbits(player);
       player.sendMessage("You cut the blisterwood logs into five stakes.");
-    } else if (pair.has(PREP.blessedSickle)) {
-      player.sendMessage("You embed the diamond into the sickle.");
     } else if (pair.has(PREP.diamondSickle)) {
       player.sendMessage("You enchant the diamond sickle.");
     } else if (pair.has(PREP.enchantedSickle)) {
@@ -8780,6 +8839,7 @@ module.exports = function registerTheBloodMoonRises(api) {
   api.onObjectInteraction(handleFinalDrakanSupplyChest);
   api.onObjectInteraction(handleFinalDrakanRoofDoor);
   api.onCustomEvent("drakan-medallion:destinations", addCastleMedallionDestination);
+  api.onCustomEvent("drakan-medallion:catalogue", describeCastleMedallionDestination);
   api.onCustomEvent("world:object-examine", inspectHideoutShrine);
   // The shipped loc 61177 exposes Inspect (not Examine): use the named object hook.
   api.onObjectInteraction("Makeshift shrine", { Inspect: inspectHideoutShrine });
@@ -8876,6 +8936,8 @@ module.exports = function registerTheBloodMoonRises(api) {
   api.onItemOnObject(handleBloodHuntItemOnObject, { noted: false });
   api.onItemOnItem(handleAncientShieldAssembly);
   api.onItemOnItem(handlePrepItemOnItem);
+  api.onCustomEvent("crafting:gem-sickle-allowed", allowDiamondSickle);
+  api.onCustomEvent("crafting:gem-sickle-made", diamondSickleMade);
   api.onItemOnItem(handleBloodHuntItemOnItem);
   api.onItemOnNpc(feedSafalaan);
   api.onItemAction("Dusty book", { Read: readDustyBook });

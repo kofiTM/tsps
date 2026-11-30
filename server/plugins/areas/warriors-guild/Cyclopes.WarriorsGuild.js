@@ -14,6 +14,8 @@ const TOKENS_PER_MINUTE = 10;
 const MINUTE_TICKS = 100;
 const DEFENDER_CHANCE = 50;
 const DRAGON_DEFENDER_CHANCE = 100;
+/** The defenders' row on a league's Boosted drops page. */
+const DROP_SOURCE = "Cyclops";
 const EARNED_ATTRIBUTE = "warriors-guild:defender";
 const LORELAI_ATTRIBUTE = "warriors-guild:basement-unlocked";
 /** The room a player is inside and its clock, kept current so any save (autosave, shutdown, logout) can resume it ({} when outside). */
@@ -251,8 +253,23 @@ function exitTile(room) {
   return room === "top" ? Guild.tile(TOP_DOORS.x - 1, TOP_DOORS.ys[0], 2) : Guild.tile(BASEMENT_DOOR.x, BASEMENT_DOOR.y, 0);
 }
 
+/**
+ * Someone found in a room without coming through its door (an admin's teleport) is in it from now: its clock
+ * starts with no entry fee, as a resumed room does, and the top floor drops the defender after the best owned.
+ */
+function arrivedUnannounced(player) {
+  const location = player.getLocation();
+  const room = inTopRoom(location) ? "top" : inBasementRoom(location) ? "basement" : null;
+  if (!room) return null;
+  const tier = room === "top" ? Math.min(ownedTier(player) + 1, 6) : DRAGON_TIER;
+  const state = { room, tier, ticks: 0, graceTicks: -1, free: Guild.wearsAttackCape(player), arriving: 0 };
+  inside.set(player, state);
+  writeRoom(player, state);
+  return state;
+}
+
 function spendTime({ player }) {
-  const state = inside.get(player);
+  const state = inside.get(player) ?? arrivedUnannounced(player);
   if (!state) return;
   if (state.arriving > 0) {
     state.arriving--;
@@ -334,8 +351,19 @@ function dropDefenders({ player, npc, npcId, drops }) {
   const state = inside.get(player);
   if (!state || state.room !== (top ? "top" : "basement") || npc.getLocation().getZ() !== player.getLocation().getZ()) return;
   const Items = Guild.core.ItemIdentifiers;
-  if (top && Guild.random(1, DEFENDER_CHANCE) === 1) drops.push({ itemId: DEFENDERS[state.tier], amount: 1 });
-  if (!top && Guild.random(1, DRAGON_DEFENDER_CHANCE) === 1) drops.push({ itemId: Items.DRAGON_DEFENDER, amount: 1 });
+  const defender = top ? DEFENDERS[state.tier] : Items.DRAGON_DEFENDER;
+  if (Guild.random(1, top ? DEFENDER_CHANCE : DRAGON_DEFENDER_CHANCE) <= defenderBoost(player, defender)) drops.push({ itemId: defender, amount: 1 });
+}
+
+/**
+ * How many times likelier content makes the defender: "drops:chance" { player, source, rules }
+ * (a league's boosted drops, the page's Cyclops row) answers rules on the defender's name.
+ */
+function defenderBoost(player, itemId) {
+  const rules = [];
+  api.emitCustomEvent("drops:chance", { player, source: DROP_SOURCE, rules });
+  const name = String(Guild.core.ItemDefinition.forId(itemId)?.getName?.() ?? "");
+  return rules.reduce((value, rule) => (rule.pattern.test(name) ? value * rule.multiplier : value), 1);
 }
 
 /** Ranged and magic do nothing to the guild's cyclopes and animated armour. */

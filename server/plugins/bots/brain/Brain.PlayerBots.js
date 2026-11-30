@@ -40,6 +40,9 @@ function restoreMode(state, endingMode, previousMode) {
   }
 }
 
+// Server custom (kofi, 2026-11-23): brain runs this slow are logged (tick()).
+const SLOW_BRAIN_MS = 200;
+
 class BehaviourFrame {
   constructor(behaviour) {
     this.behaviour = behaviour;
@@ -82,6 +85,7 @@ class BotBrain {
     this.chooseNext = typeof options.chooseNext === "function" ? options.chooseNext : null;
     // A paused brain does nothing at all (a bot in a trade must not walk off or close it).
     this.paused = false;
+    this.stopped = false;
     // Optional human pacing (AI bots): { actionPauseMs, activityPauseMs, walkPauseChance,
     // walkPauseMs, dropsPerTick }, each range [min, max]. Without it a bot acts every tick.
     this.pacing = options.pacing ?? null;
@@ -193,6 +197,7 @@ class BotBrain {
   /** Drops everything the brain is doing and starts `activity` as its root. */
   replaceRoot(activity, nowMs = Date.now()) {
     this.reset();
+    this.stopped = false;
     this.rootActivityId = activity.id;
     this.pushRoot(activity, nowMs);
   }
@@ -343,6 +348,10 @@ class BotBrain {
       this.onExhausted?.();
       return;
     }
+    if (behaviour.oneShot === true) {
+      this.stopped = true;
+      return;
+    }
     this.assignNext(nowMs);
   }
 
@@ -474,8 +483,50 @@ class BotBrain {
     }) ?? null;
   }
 
-  /** @returns {"running"|"idle"} */
+  /**
+   * What a fighting bot's downsampled cycles still run: its support (above) and, while it retreats on foot,
+   * its walk. A retreat's route goes out a leg at a time from dispatchMovement, so at one brain tick in 20
+   * an offscreen bot stood still between legs while the teleport retreat fired at once. In the order tick
+   * uses (walk, then support), and a rest still holds the walk.
+   */
+  tickDownsampled(nowMs = Date.now()) {
+    if (this.paused) {
+      return null;
+    }
+    if (this.state?.pvp?.retreat && nowMs >= this.restUntil) {
+      this.dispatchMovement(nowMs);
+    }
+    return this.tickSupport(nowMs);
+  }
+
+  /**
+   * Server custom (kofi, 2026-11-23): a brain run over SLOW_BRAIN_MS is logged (console: server.log) with the
+   * bot, its activity/action, plane, walk and how long the movement dispatch took, to find lag spikes
+   * (10 s BotBehaviorTask ticks around rooftop agility).
+   */
   tick(nowMs = Date.now()) {
+    const startedAt = Date.now();
+    this.dispatchMs = 0;
+    const result = this.tickInner(nowMs);
+    const ms = Date.now() - startedAt;
+    if (ms >= SLOW_BRAIN_MS) {
+      try {
+        const frame = this.frames[this.frames.length - 1];
+        const loc = this.player.getLocation?.();
+        const request = this.player.__botMovementRequest ?? null;
+        const nav = require("../behaviours/navigation/Navigation.PlayerBots").peekMovementRequest?.(this.player) ?? request;
+        console.log(`[bot_brain_slow] ${this.player.getUsername?.() ?? "?"} ${ms}ms dispatch=${this.dispatchMs}ms ` +
+          `activity=${frame?.behaviour?.id ?? "-"} action=${frame?.action?.()?.id ?? "-"} state=${frame?.state ?? "-"} ` +
+          `at=${loc?.getX?.()},${loc?.getY?.()},${loc?.getZ?.()} walk=${nav ? `${nav.x},${nav.y},${nav.z ?? "?"} ${nav.reason ?? ""}${nav.climbVia ? " climbVia" : ""}` : "none"}`);
+      } catch {
+        // logging never breaks the bot
+      }
+    }
+    return result;
+  }
+
+  /** @returns {"running"|"idle"} */
+  tickInner(nowMs = Date.now()) {
     this.lastTickAt = nowMs;
     if (this.paused) {
       return "running";
@@ -484,7 +535,9 @@ class BotBrain {
     // support below: a resting bot still eats and defends itself.
     const resting = nowMs < this.restUntil;
     if (!resting) {
+      const dispatchStart = Date.now();
       this.dispatchMovement(nowMs);
+      this.dispatchMs = Date.now() - dispatchStart;
     }
     // Support runs before the activity action: boosts, defensive/retreat,
     // then eating.
@@ -496,7 +549,7 @@ class BotBrain {
     const frame = this.frames[this.frames.length - 1];
     this.debugTick(frame);
     if (!frame) {
-      if (!this.ephemeral) {
+      if (!this.ephemeral && !this.stopped) {
         this.assignNext(nowMs);
       }
       return "running";

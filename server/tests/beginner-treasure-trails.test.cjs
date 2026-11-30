@@ -27,7 +27,7 @@ function fixture() {
   };
   const sender = new Proxy({}, {get: (_, name) => (...args) => sent.push([name, ...args])});
   const player = { getInventory: () => inventory, getEquipment: () => ({getItems: () => worn}), getBanks: () => [], getBank: () => ({getItems: () => []}),
-    getPacketSender: () => sender, getLocation: () => position, getPrivateArea: () => null,
+    getPacketSender: () => sender, getLocation: () => position, getPrivateArea: () => null, isPlayer: () => true, getAsPlayer: () => player,
     getAttribute: key => attributes.get(key), setAttribute: (key, value) => attributes.set(key, value),
     sendMessage: message => sent.push(["message", message]), performAnimation: value => sent.push(["animation", value]),
     getDialogueManager: () => ({startDialogues: value => { chain = value; }}) };
@@ -53,6 +53,7 @@ function fixture() {
     event: (slot = 0) => ({player, slot, item: items[slot], itemId: items[slot]?.getId()}),
     move: target => { position = new core.Location(target.x, target.y, target.z); },
     finish: () => { for (const d of chain.getDialogues().values()) if (d instanceof core.ActionDialogue) d.send(player); },
+    said: () => [...chain.getDialogues().values()].filter(d => d instanceof core.NpcDialogue).map(d => d.getText()),
   };
 }
 
@@ -165,6 +166,7 @@ test("all five maps show their cache map and require the exact tile and plane", 
     Runtime.dig(event); assert.equal(event.allow, true);
     f.move({...step.location,z:1}); Runtime.dig(event); assert.equal(event.allow,true);
     f.move(step.location); Runtime.dig(event); assert.equal(event.allow,false);
+    assert.ok(f.sent.some(([name,id])=>name==="sendSoundEffect"&&id===1470),"dig sound");
     assert.equal(f.items[0].getId(),23245,step.key);
     assert.equal(Runtime.advance(f.player,trail),false);
   }
@@ -201,7 +203,8 @@ test("Reldo supplies only beginner devices and all five hot/cold targets dig wit
     f.move(target.location);
     const deviceSlot=f.items.findIndex(i=>i?.getId()===23183);
     Runtime.feel(f.event(deviceSlot));
-    assert.match(f.sent.at(-1)[1],/visibly shaking/);
+    assert.match(f.sent.findLast(([name])=>name==="message")[1],/visibly shaking/);
+    assert.deepEqual(f.sent.at(-1).slice(0,2),["sendSoundEffect",1197],"history_key_burning");
     f.move({...target.location,x:target.location.x+5});
     let e={player:f.player,itemId:core.ItemIdentifiers.SPADE,option:"Dig",allow:true};
     Runtime.dig(e);assert.equal(e.allow,true);
@@ -230,6 +233,40 @@ test("all six emote clues require location, actual equipment and talking to pers
   }
 });
 
+// Wiki Transcript:Uri; a medium Uri stays after refusing (rsprox 235/1060). Unhandled, the click would
+// reach Uri's success transcript, which announces a new clue that was never given.
+test("Uri refuses a player out of the outfit and waits for it to go back on",()=>{
+  const f=fixture();
+  const step=Runtime.data().steps.find(s=>s.kind==="emote"&&s.equipment.length>1);
+  const trail=f.place(step);
+  for(const id of step.equipment)f.worn.push(new core.Item(id,1));
+  f.worn.push(new core.Item(1153,1)); // anything else worn is allowed
+  Runtime.emote({player:f.player,slot:step.emote});
+  const uri=f.spawned.at(-1);assert.ok(uri);
+  const taken=f.worn.shift();
+  assert.equal(f.talk(trail,Runtime.data().uri,uri).handled,true);
+  assert.deepEqual(f.said(),["I do not believe we have any business, Comrade."]);
+  f.finish();
+  assert.notEqual(uri.removed,true,"he stays");
+  assert.equal(f.items[0].getId(),23182,"no step is completed");
+  f.worn.push(taken);
+  assert.equal(f.talk(trail,Runtime.data().uri,uri).handled,true);f.finish();
+  assert.equal(f.items[0].getId(),23245);assert.equal(uri.removed,true);
+});
+
+test("Uri refuses and leaves once the clue he came for is gone",()=>{
+  const f=fixture();
+  const step=Runtime.data().steps.find(s=>s.kind==="emote"&&s.equipment.length>1);
+  const trail=f.place(step);
+  for(const id of step.equipment)f.worn.push(new core.Item(id,1));
+  Runtime.emote({player:f.player,slot:step.emote});
+  const uri=f.spawned.at(-1);
+  f.items[0]=null;
+  assert.equal(f.talk(trail,Runtime.data().uri,uri).handled,true);
+  assert.deepEqual(f.said(),["I do not believe we have any business, Comrade."]);
+  assert.equal(uri.removed,true);
+});
+
 test("canonical rewards cover all items with an exact full weighted probability table",()=>{
   assert.equal(Rewards.TABLE.entries.length,74);
   assert.equal(Rewards.TABLE.entries.reduce((sum,e)=>sum+e.weight,0),Rewards.TABLE.out_of);
@@ -256,6 +293,46 @@ test("casket opens once, grants full-inventory overflow, increments completion a
   assert.equal(f.attributes.get(Runtime.COMPLETED_ATTRIBUTE),1);
   const request={player:f.player,category:"Beginner Treasure Trails",count:null};
   f.api.emitCustomEvent("collection-log:category-count",request);assert.equal(request.count,1);
+});
+
+// rsprox 227/00091.txt:346300-346305: "Well done, you've completed the Treasure Trail!", then the red count and worth.
+test("opening a casket says the trail is done, the red count and the treasure's worth, in that order",()=>{
+  const f=fixture();
+  f.items[0]=new core.Item(23245,1);
+  assert.equal(Rewards.open(f.event()),true);
+  const messages=f.sent.filter(([name])=>name==="message").map(([,text])=>text);
+  assert.equal(messages[0],"Well done, you've completed the Treasure Trail!");
+  assert.equal(messages[1],"<col=ef1020>You have completed 1 beginner Treasure Trail.</col>");
+  assert.match(messages[2],/^<col=ef1020>Your treasure is worth around [\d,]+ coins!<\/col>$/);
+  assert.equal(messages.length,3);
+});
+
+// rsprox (227/00091.txt:346841, 346163): "You've found a new clue!" and "You've obtained a casket!" in an item box.
+test("a finished step shows the new clue or the casket in an item box",()=>{
+  for(const [length,itemId,text] of [[2,23182,"You've found a new clue!"],[1,23245,"You've obtained a casket!"]]){
+    const f=fixture();
+    const step=Runtime.data().steps.find(s=>s.kind==="npc");
+    const trail=f.place(step,length);
+    let box=null;
+    f.player.getDialogueManager=()=>({startDialogues:chain=>{
+      for(const d of chain.getDialogues().values()){
+        if(d instanceof core.ItemStatementDialogue) box=d;
+        if(d instanceof core.ActionDialogue) d.send(f.player);
+      }
+    }});
+    assert.equal(f.talk(trail).handled,true);
+    assert.ok(box,`${text}: an item box`);
+    assert.equal(JSON.stringify(box).includes(text),true,`${text}: ${JSON.stringify(box)}`);
+    assert.equal(JSON.stringify(box).includes(String(itemId)),true,`${text}: shows ${itemId}`);
+    assert.equal(f.sent.some(([name,t])=>name==="message"&&/found|casket/.test(t)),false,"not in chat");
+  }
+});
+
+test("Check steps: 'You have completed N steps on this beginner clue scroll.'",()=>{
+  const f=fixture();
+  const trail=f.place(Runtime.data().steps[0],3);
+  assert.equal(Runtime.checkSteps({player:f.player,slot:trail.slot,item:trail.item,itemId:trail.item.getId()}),true);
+  assert.deepEqual(f.sent.filter(([name])=>name==="message").map(([,t])=>t),["You have completed 0 steps on this beginner clue scroll."]);
 });
 
 test("Entrana blocks beginner caskets without consuming them",()=>{
@@ -332,4 +409,21 @@ test("impling clue ownership uses the beginner capacity query without changing e
     f.items[1]=new core.Item(24361,1);assert.equal(C.ownsClue(f.player,"BEGINNER"),true);
     f.items[2]=new core.Item(core.ItemIdentifiers.CLUE_SCROLL_EASY_,1);assert.equal(C.ownsClue(f.player,"EASY"),true);
   }finally{Object.assign(C.H,previous);}
+});
+
+test("Uri's refusal is read from his Wiki transcript",()=>{
+  const f=fixture();
+  const asked=[];
+  f.api.onCustomEvent("npc-dialogue:start",request=>{
+    asked.push([request.npcId,request.variant,request.exact]);
+    request.select([{npc:"A line from the transcript."}]);
+  });
+  const step=Runtime.data().steps.find(s=>s.kind==="emote"&&s.equipment.length>1);
+  const trail=f.place(step);
+  for(const id of step.equipment)f.worn.push(new core.Item(id,1));
+  Runtime.emote({player:f.player,slot:step.emote});
+  f.worn.shift();
+  f.talk(trail,Runtime.data().uri,f.spawned.at(-1));
+  assert.deepEqual(asked,[[Runtime.data().uri,"speaking-with-another-player-s-uri-or-with-incorrect-attire",true]]);
+  assert.deepEqual(f.said(),["A line from the transcript."]);
 });

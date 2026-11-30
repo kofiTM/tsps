@@ -11,7 +11,10 @@ const CASE_ATTRIBUTES = Object.freeze(Object.fromEntries(TIERS.map(tier => [tier
 const WARNING_VARBITS = Object.freeze({beginner: 10693, easy: 10694, medium: 10695, hard: 10723, elite: 10724, master: 10725});
 const MINOR_ATTRIBUTE = CASE_ATTRIBUTES.beginner.minor;
 const MAJOR_ATTRIBUTE = CASE_ATTRIBUTES.beginner.major;
+const BOX_OPENED = "You open the clue box and find a clue scroll inside!";
+const CLUE_ALCHEMY = "Wouldn't you rather solve the clue?";
 const FORM = /^(Clue scroll|Scroll box|Clue bottle|Clue nest|Clue geode) \((beginner|easy|medium|hard|elite|master)\)$/;
+const Dialogue = require("./trails/Dialogue.TreasureTrails");
 let api, core;
 let cases = new Map(), forms = new Map();
 
@@ -179,8 +182,11 @@ function openBox(event) {
     event.player.sendMessage("You need an inventory space to open the scroll box.");
     return true;
   }
+  const clue = core.ItemIdentifiers[`CLUE_SCROLL_${type.tier.toUpperCase()}_`];
   inventory.deleteAtSlot(event.slot, 1);
-  inventory.adds(core.ItemIdentifiers[`CLUE_SCROLL_${type.tier.toUpperCase()}_`], 1);
+  inventory.adds(clue, 1);
+  // The clue is shown in an item box, with the box's line copied to the chat.
+  Dialogue.itemBox(event.player, clue, BOX_OPENED);
   return true;
 }
 
@@ -233,6 +239,14 @@ function eligible(player, id) {
     container?.getItems?.().some(item => item?.getId() === id && item.getAmount() > 0));
 }
 
+/**
+ * Alchemy on a clue scroll asks "Wouldn't you rather solve the clue?" alone in the item box,
+ * then "Proceed to cast ... on it." / "Cancel the alchemy spell." (rsprox 1000473, a hard clue).
+ */
+function clueAlchemy(request) {
+  if (classify(request?.itemId)?.form === "Clue scroll") request.box = CLUE_ALCHEMY;
+}
+
 function caseEligible(request) {
   if (request?.player && cases.has(request.itemId)) request.eligible = eligible(request.player, request.itemId);
 }
@@ -277,6 +291,7 @@ function openCase(event) {
 
 module.exports = function attach(pluginApi) {
   api = pluginApi; core = api.core; forms = new Map(); cases = new Map();
+  Dialogue.attach(api);
   for (const tier of TIERS) {
     for (const kind of ["minor", "major"]) {
       const id = core.ItemIdentifiers[`${kind.toUpperCase()}_${tier.toUpperCase()}_SCROLL_CASE`];
@@ -300,7 +315,8 @@ module.exports = function attach(pluginApi) {
   api.onCustomEvent("ground-items:taken", taken);
   api.onCustomEvent("npc-drops:roll", filterDrops);
   api.onCustomEvent("treasure-trails:missed-clue", missedClue);
+  api.onCustomEvent("magic:alchemy-warning", clueAlchemy);
   api.onPlayerLogin(sync);
 };
 Object.assign(module.exports, {MINOR_ATTRIBUTE, MAJOR_ATTRIBUTE, MIMIC_ATTRIBUTE, CASE_ATTRIBUTES, WARNING_VARBITS,
-  capacity, count, canReceive, filterDrops, missedClue, openBox, openCase, milestoneRewards, sync});
+  capacity, count, canReceive, clueAlchemy, filterDrops, missedClue, openBox, openCase, milestoneRewards, sync});

@@ -1,8 +1,10 @@
 import { GameConstants } from "../../../GameConstants";
+import { getNpcViewDistance, MAX_NPC_VIEW_DISTANCE } from "../../../definition/WorldDefinition";
 import { MAIN_PROFILE, type PlayerProfile } from "./persistence/PlayerProfile";
 import { Sound } from "../../../Sound";
 import { PrayerData, PrayerHandler } from "../../../content/PrayerHandler";
 import { CombatFactory } from "../../../content/combat/CombatFactory";
+import { HitQueue } from "../../../content/combat/hit/HitQueue";
 import { CombatSpecial } from "../../../content/combat/CombatSpecial";
 import { CombatType } from "../../../content/combat/CombatType";
 import { FightType } from "../../../content/combat/FightType";
@@ -11,6 +13,8 @@ import { WeaponInterfaceManager } from "../../../content/combat/WeaponInterfaceM
 import { WeaponProfiles } from "../../../content/combat/WeaponProfile";
 import { PendingHit } from "../../../content/combat/hit/PendingHit";
 import { Autocasting } from "../../../content/combat/magic/Autocasting";
+import { ArceuusSpells } from "../../../content/combat/magic/ArceuusSpells";
+import { LunarSpells } from "../../../content/combat/magic/LunarSpells";
 import { SkillManager } from "../../../content/skill/SkillManager";
 import { ItemDefinition } from "../../../definition/ItemDefinition";
 import type { Item } from "../../../model/Item";
@@ -19,6 +23,7 @@ import { NPC } from "../npc/NPC";
 import { NpcAggression } from "../npc/NpcAggression";
 import { AggressionTolerance } from "../npc/AggressionTolerance";
 import { Animation } from "../../../model/Animation";
+import { Graphic } from "../../../model/Graphic";
 import { Appearance } from "../../../model/Appearance";
 import { EnteredAmountAction } from "../../../model/EnteredAmountAction";
 import { EnteredSyntaxAction } from "../../../model/EnteredSyntaxAction";
@@ -100,8 +105,16 @@ export class Player extends Mobile {
     private static readonly RESTORE_UP_TIMER_SCRIPT = 4517;
     /** The overlay's timers are resent every quarter of the restore cycle. */
     private static readonly RESTORE_TIMER_SEND_TICKS = 25;
+    /**
+     * The restore timer's ticks left, saved at each 25-tick send: a relog resumes it from there, as
+     * live does (its first send after login reads 50 or 25, rsprox_transcripts/239/04288.txt,
+     * 231/02990.txt), instead of starting a fresh minute.
+     */
+    public static readonly STAT_RESTORE_LEFT_ATTRIBUTE = "stats:restore-ticks-left";
     /** Cycle the next drained-stat restore is due on (-1: not started). */
     private statRestoreDue = -1;
+    /** Until this world cycle the player is delayed (delayFor). */
+    private delayedUntil = -1;
     /** Cycle Rapid Restore's own restore is due on; it starts when the prayer is switched on. */
     private rapidRestoreDue = -1;
     /** Cycle the Hitpoints countdown started on; switching Rapid Heal on or off restarts it. */
@@ -134,6 +147,8 @@ export class Player extends Mobile {
     private disconnectSource: string | null = null;
     /** Cycle a removal in combat started waiting, -1 when not waiting. */
     private logoutHoldCycle = -1;
+    /** True from the start of onLogout: a task stopped by a logout sweep can tell it apart from a cancel. */
+    private loggingOut = false;
     // Trading
     private trading = new Trading(this);
     // Owned boats and where they are
@@ -153,6 +168,9 @@ export class Player extends Mobile {
     private session: PlayerSession;
     public status: PlayerStatus = PlayerStatus.NONE;
     public interfaceId: number = -1
+    /** Counts modal opens (a change to a mounted id), so a held id can be told from the same id mounted again. */
+    private interfaceOpens = 0
+    private teleportStarts = 0;
     /** The process cycle of the player's last click or key press (0 before any since login). */
     public lastInputCycle = 0;
     private multiIcon: number;
@@ -188,6 +206,7 @@ export class Player extends Mobile {
     private renderAnimations: number[] | null = null;
     /** Equipment slot -> item id shown in the appearance instead of the worn item (-1 shows the slot empty). */
     private displayedEquipment: Map<number, number> | null = null;
+    private displayedKits: Map<number, number> | null = null;
     private drainingPrayer = false;
     private prayerPointDrain = 0;
     /**
@@ -209,7 +228,7 @@ export class Player extends Mobile {
     // Time the account was created
     private creationDate = new Date();
     // Combat
-    private static readonly PREFERRED_VIEW_DISTANCE = 15;
+    private static readonly PREFERRED_VIEW_DISTANCE = 32;
     private static readonly PREFERRED_LOCAL_PLAYERS = 250;
     private static readonly VIEW_DISTANCE_REGROW_CYCLES = 10;
     public skullType: SkullType;
@@ -230,6 +249,42 @@ export class Player extends Mobile {
     public weapon: WeaponInterfaces = WeaponInterfaces.UNARMED;
     private autoRetaliate = true;
     private audioSettings: Record<number, number> = { ...DEFAULT_AUDIO_SETTINGS };
+    /** Traversal for this exact ordinary movement, shared by every observer in the cycle. */
+    private temporaryMovementType?: {
+        type: 1 | 2; cycle: number; location: Location; x: number; y: number; z: number;
+        walk: number; run: number; teleportSerial: number; privateArea: object | null;
+    };
+
+    public setTemporaryMovementType(type: 1 | 2 | undefined): void {
+        if (type === undefined) { this.temporaryMovementType = undefined; return; }
+        if (type !== 1 && type !== 2) throw new RangeError("Invalid temporary movement type");
+        const location = this.getLocation();
+        this.temporaryMovementType = {
+            type, cycle: World.getProcessCycle(), location,
+            x: location.getX(), y: location.getY(), z: location.getZ(),
+            walk: this.getWalkingDirection().getId(), run: this.getRunningDirection().getId(),
+            teleportSerial: this.getTeleportSerial(), privateArea: this.getPrivateArea(),
+        };
+    }
+
+    public getTemporaryMovementType(): 1 | 2 | undefined {
+        const movement = this.temporaryMovementType, location = this.getLocation();
+        if (!movement || movement.cycle !== World.getProcessCycle()
+            || movement.location !== location || movement.x !== location.getX()
+            || movement.y !== location.getY() || movement.z !== location.getZ()
+            || movement.walk !== this.getWalkingDirection().getId()
+            || movement.run !== this.getRunningDirection().getId()
+            || movement.teleportSerial !== this.getTeleportSerial()
+            || movement.privateArea !== this.getPrivateArea()
+            || (movement.walk < 0 && movement.run < 0)
+            || this.isNeedsPlacement() || this.getForceMovement() != null) return undefined;
+        return movement.type;
+    }
+
+    public resetUpdating(): void {
+        super.resetUpdating();
+        this.temporaryMovementType = undefined;
+    }
 
     // Rights
     public rights = PlayerRights.NONE;
@@ -279,6 +334,8 @@ export class Player extends Mobile {
         WeaponInterfaceManager.assign(this);
         BonusManager.update(this);
         PrayerHandler.deactivatePrayers(this);
+        ArceuusSpells.clearStatuses(this);
+        LunarSpells.clearStatuses(this);
         this.getEquipment().refreshItems();
         this.getInventory().refreshItems();
         // Every level back to where it rests: the base, raised by a plugin's permanent boost
@@ -301,22 +358,32 @@ export class Player extends Mobile {
      * Actions that should be done when this character is removed from the world.
      */
     public onRemove() {
-        this.onLogout();
+        try {
+            this.onLogout();
+        } finally {
+            // The NPCs and players it fought forget it, so they don't keep it in memory after it leaves,
+            // even when a logout step fails.
+            this.getCombat().forgetFights();
+        }
     }
 
     public appendDeath() {
         if (!this.isDying) {
-            const beforeDeath = { player: this, preventDeath: false, announce: true };
+            const beforeDeath: { player: Player; preventDeath: boolean; announce: boolean; message?: string } =
+                { player: this, preventDeath: false, announce: true };
             if (PluginManager.emitPlayerBeforeDeath(beforeDeath)) {
                 return;
             }
             // A respawn is the same Player object; drop rolls cached against the state it died in.
             CombatFactory.clearHitRollCache(this);
+            // Hits still in the air belong to this life too.
+            HitQueue.dropHitsFrom(this);
             // Kill credit is per life: damage this player dealt stops counting once they die.
             World.getPlayers().forEach((other) => {
                 if (other !== this) other.getCombat().removeDamager(this);
             });
-            TaskManager.submit(new PlayerDeathTask(this, beforeDeath.announce !== false));
+            TaskManager.submit(new PlayerDeathTask(this, beforeDeath.announce !== false,
+                typeof beforeDeath.message === "string" ? beforeDeath.message : undefined));
             this.isDying = true;
         }
     }
@@ -331,9 +398,10 @@ export class Player extends Mobile {
         return WeaponProfiles.attackAnimation(this, fightType.getAnimationAgainst(againstNpc), againstNpc);
     }
 
-    public getAttackSound(): Sound {
+    public getAttackSound(): Sound | null {
         const fightType = FightType.resolve(this.getFightType()) ?? FightType.UNARMED_PUNCH;
-        return WeaponProfiles.get(this)?.attackSound ?? fightType.getAttackSound();
+        const profileSound = WeaponProfiles.get(this)?.attackSound;
+        return profileSound !== undefined ? profileSound : fightType.getAttackSound();
     }
 
     public getBlockAnim(): number {
@@ -447,12 +515,13 @@ export class Player extends Mobile {
             return;
         }
         this.arrivalAnimation = null;
+        const previousGeneration = this.getAnimationGeneration();
         super.performAnimation(animation);
         // Wiki: Animation stall. A swing's animation is measured here, the one place every
-        // source of one (styles, specials, spells) arrives. A seq turned away by priority was
-        // never started, so it must not be measured.
-        if (animation != null && this.getAnimation() === animation) {
-            this.getCombat().onAnimationStarted(animation.getId());
+        // source of one (styles, specials, spells) arrives. Measure the accepted sequence,
+        // including any presentation replacement.
+        if (this.getAnimationGeneration() !== previousGeneration) {
+            this.getCombat().onAnimationStarted(this.getAnimation().getId());
         }
     }
 
@@ -551,7 +620,8 @@ export class Player extends Mobile {
         this.processSkullTimer();
 
         // Increase run energy every tick not spent running (Wiki: Recovery).
-        if (!isBot && this.runEnergy < GameConstants.RUN_ENERGY_MAX_UNITS
+        const delayed = this.isDelayed();
+        if (!isBot && !delayed && this.runEnergy < GameConstants.RUN_ENERGY_MAX_UNITS
             && !this.getMovementQueue().didRunThisCycle()) {
             const restored = MovementQueue.runEnergyRestoreUnits(this);
             if (restored > 0) {
@@ -572,6 +642,25 @@ export class Player extends Mobile {
     }
 
     /**
+     * Delays the player for `ticks` ticks from now (isDelayed): run energy does not recover (an
+     * inference from Wiki: Energy and osrs-docs: Delays), and poison, venom and disease halt at 0
+     * (osrs-docs: Timers).
+     * Content that delays a player also holds their clicks and hits itself.
+     */
+    public delayFor(ticks: number): void {
+        this.delayedUntil = World.getProcessCycle() + Math.max(0, ticks | 0);
+    }
+
+    /** Ends a delay from delayFor early. */
+    public endDelay(): void {
+        this.delayedUntil = -1;
+    }
+
+    public isDelayed(): boolean {
+        return World.getProcessCycle() < this.delayedUntil;
+    }
+
+    /**
      * Natural restoration on cycle deadlines (bots take turns on a stride, so they catch up):
      * - lowered stats other than Hitpoints and Prayer gain a point every minute, and Rapid Restore
      *   adds a point every minute on its own timer from when it is switched on (Wiki: Rapid Restore);
@@ -582,7 +671,7 @@ export class Player extends Mobile {
      */
     public processStatRestoration(cycle: number): void {
         const skills = this.getSkillManager();
-        if (this.statRestoreDue < 0) this.statRestoreDue = cycle + Player.STAT_RESTORE_TICKS;
+        if (this.statRestoreDue < 0) this.statRestoreDue = cycle + this.savedRestoreTicksLeft();
         const restoreDue = cycle >= this.statRestoreDue;
         if (restoreDue) this.statRestoreDue = cycle + Player.STAT_RESTORE_TICKS;
 
@@ -643,14 +732,22 @@ export class Player extends Mobile {
     private sendRestoreTimers(cycle: number, rapidRestoreRestarted: boolean, rapidRestoreStopped: boolean): void {
         const remaining = this.statRestoreDue - cycle;
         if (remaining % Player.RESTORE_TIMER_SEND_TICKS === 0) {
+            this.setAttribute(Player.STAT_RESTORE_LEFT_ATTRIBUTE, remaining);
             this.getPacketSender().sendClientScript(Player.RESTORE_UP_TIMER_SCRIPT, 0, Player.STAT_RESTORE_TICKS, remaining);
-            PluginManager.emitCustomEvent("stats:restore-timer-sent", { player: this });
+            PluginManager.emitCustomEvent("stats:restore-timer-sent", { player: this, remaining });
         }
         if (rapidRestoreRestarted) {
             this.getPacketSender().sendClientScript(Player.RESTORE_UP_TIMER_SCRIPT, 1, Player.STAT_RESTORE_TICKS, Player.STAT_RESTORE_TICKS);
         } else if (rapidRestoreStopped) {
             this.getPacketSender().sendClientScript(Player.RESTORE_UP_TIMER_SCRIPT, 1, 0, 0);
         }
+    }
+
+    /** The restore timer a save left (a whole 25-tick segment), or a full cycle. */
+    private savedRestoreTicksLeft(): number {
+        const left = Number(this.getAttribute(Player.STAT_RESTORE_LEFT_ATTRIBUTE));
+        return Number.isInteger(left) && left > 0 && left <= Player.STAT_RESTORE_TICKS
+            && left % Player.RESTORE_TIMER_SEND_TICKS === 0 ? left : Player.STAT_RESTORE_TICKS;
     }
 
     /** Worn items changed: the next Hitpoints regen asks gear again, keeping the countdown. */
@@ -717,7 +814,13 @@ export class Player extends Mobile {
         }
     }
 
+    /** Whether onLogout is running (its hooks and task sweeps), so a stopped task can finish rather than abort. */
+    public isLoggingOut(): boolean {
+        return this.loggingOut;
+    }
+
     onLogout() {
+        this.loggingOut = true;
         // Notify us
         if (!this.isPlayerBot()) {
             console.log("[World] Deregistering player - [username, host] : [" + this.getUsername() + ", " + this.getHostAddress() + "]");
@@ -733,11 +836,12 @@ export class Player extends Mobile {
             .Sailing.onLogout(this);
         this.getPacketSender().sendInterfaceRemoval();
 
-        // Leave area. An area's leave code that throws must not stop the rest of the logout: the logout hooks, the
-        // task cancel and the save below (a plugin's postLeave error left the player's tasks running and unsaved).
+        // Leave area, through callArea like every other leave: it runs as the area's plugin (tasks and objects
+        // it makes are that plugin's) and an area's leave code that throws is logged there and must not stop the
+        // rest of the logout: the logout hooks, the task cancel and the save below.
         if (this.getArea() != null) {
             try {
-                this.getArea().leave(this, true);
+                PluginManager.callArea(this.getArea(), "leave", this, true);
             } catch (err) {
                 console.error(`[World] area leave failed on logout (${this.getUsername()})`, err);
             }
@@ -751,8 +855,12 @@ export class Player extends Mobile {
         this.getRelations().updateLists(false);
         CombatPoisonEffect.suspend(this);
         TaskManager.cancelTasks(this);
+        // Logout hooks may fast-forward an obstacle and create a final movement receipt.
+        this.temporaryMovementType = undefined;
         this.setHasVengeance(false);
         this.getVengeanceTimer().stop();
+        ArceuusSpells.clearStatuses(this);
+        LunarSpells.clearStatuses(this);
         if (this.getAttribute?.(ATTR_SKIP_PERSISTENCE) !== true) {
             GameConstants.PLAYER_PERSISTENCE.cancelRequestedSave(this);
             GameConstants.PLAYER_PERSISTENCE.save(this, "logout");
@@ -794,6 +902,9 @@ export class Player extends Mobile {
             Autocasting.setAutocast(this, autocastSpell);
         }
         CombatPoisonEffect.resume(this);
+        ArceuusSpells.syncDeathCharge(this);
+        // 3109 also holds All Settings row 316 (bit 31), which this copy may hold stale: the Settings
+        // plugin's login restore sends the row after this, so nothing may resend 3109 from here later.
         for (const [varpId, value] of Object.entries(this.audioSettings)) {
             const id = Number(varpId);
             // The music settings share varp 19 with bits the server owns.
@@ -811,14 +922,39 @@ export class Player extends Mobile {
             (this.status !== PlayerStatus.NONE || this.interfaceId >= 0 || this.dialogueManager.isActive() ||
                 this.packetSender.hasInterruptibleInterface() || this.packetSender.hasInputPrompt())
         ) {
-            this.packetSender.closeInterruptibleInterfaces();
+            this.packetSender.closeInterruptibleInterfaces(true);
         }
     }
 
+    /**
+     * Held by a teleport (its cast, until the move) or an agility obstacle (the agility runner's "agility.obstacle"
+     * attribute). Other holds (a spell freeze, a boss's stun or knockback, a cutscene, a ride) are not counted.
+     */
+    isLocked(): boolean {
+        return this.isTeleportingReturn() || this.getAttribute("agility.obstacle") != null;
+    }
+
+    /** A busy main modal is open (PacketSender.setBusyModal): repeating gathering actions wait. */
+    inBusyModal(): boolean {
+        return this.packetSender.isBusyModal();
+    }
+
+    private mainInterfaceAllowsGameplay(groupId: number): boolean {
+        const { CustomInterfaceRegistry } = require("../../../interfaces/CustomInterfaceRegistry") as typeof import("../../../interfaces/CustomInterfaceRegistry");
+        return CustomInterfaceRegistry.get(groupId)?.lifecycle?.blocksGameplay === false;
+    }
+
+    /** Whether a main modal, dialogue or side modal is blocking gameplay. */
+    hasBlockingInterface(): boolean {
+        const groupId = this.getInterfaceId();
+        if (this.dialogueManager.isActive()) return true;
+        if (groupId <= 0) return this.packetSender.hasInterruptibleInterface();
+        if (!this.mainInterfaceAllowsGameplay(groupId)) return true;
+        return this.packetSender.hasModalInterface(groupId);
+    }
+
     busy(): boolean {
-        if (this.interfaceId > 0) {
-            return true;
-        }
+        if (this.interfaceId > 0 && !this.mainInterfaceAllowsGameplay(this.interfaceId)) return true;
         if (this.getHitpoints() <= 0) {
             return true;
         }
@@ -854,7 +990,41 @@ export class Player extends Mobile {
             if (this.getInteractingMobile() === following) this.setMobileInteraction(null);
             if (this.getPositionToFace()?.equals(following.getLocation())) this.setPositionToFace(null);
         }
-        PluginManager.emitCustomEvent("player:interaction-cleared", { player: this });
+        this.interactionCleared("item");
+    }
+
+    /**
+     * A full stop, as an interface button that halts the player does on live (View equipment
+     * stats): on the click's tick the walk is cleared (it does not resume when the interface
+     * closes), a pending object/NPC route and the combat interaction end, the face target and the
+     * animation reset, and a repeating skilling action stops (tsps also ends a make-X loop, which
+     * live leaves unrecorded). rsprox captures 227/1000433 t11626,
+     * 227/01751 t3614-3620 (walk), 227/1000561 t12352 (route), 227/1000296 t5356 (face cleared),
+     * 227/1000507 t226 (mining animation reset). docs/interface-interruption.md.
+     */
+    stopAction(): void {
+        this.getCombat().clearInteraction();
+        // As a walk click (MovementQueue.walkToReset): every task keyed to the player ends, the
+        // walk-to route and a make-X loop (fletching, herblore) with it.
+        TaskManager.cancelTasks(this.getIndex());
+        this.getMovementQueue().reset();
+        this.getMovementQueue().resetFollow();
+        this.getSkillManager().stopSkillable();
+        this.performAnimation(Animation.DEFAULT_RESET_ANIMATION);
+        // Live clears the spotanim with the sequence (rsprox 227/01885 t20821: spotanim -1).
+        this.performGraphic(new Graphic(-1));
+        this.interactionCleared("interface");
+    }
+
+    /**
+     * `player:interaction-cleared` { player, reason }: the player's interaction was replaced, so a
+     * repeating action held outside the task keys (a chop, a fire, a smelt) ends. `reason` is "item"
+     * (an inventory or equipment action), "attack" (an Attack click, a spell on a target, or
+     * auto-retaliate) or "interface" (a full stop from an interface button, `stopAction`).
+     * osrs-docs: Entity Interactions - Interruptions.
+     */
+    interactionCleared(reason: "item" | "attack" | "interface"): void {
+        PluginManager.emitCustomEvent("player:interaction-cleared", { player: this, reason });
     }
 
     isStaff(): boolean {
@@ -896,7 +1066,13 @@ export class Player extends Mobile {
             this.audioSettings[varpId] = Math.trunc(value) & Music.SETTINGS_MASK;
             return true;
         }
-        const maximum = varpId === 18 ? 2 : PACKED_AUDIO_VARPS.has(varpId) ? 0x7fffffff : 100;
+        if (PACKED_AUDIO_VARPS.has(varpId)) {
+            // Every bit is a setting (live sends 3109 with bits 30 and 31 set, so negative): keep the whole 32-bit
+            // value, as the client holds it, rather than clamp it to 0 and wipe the saved levels.
+            this.audioSettings[varpId] = Math.trunc(value) | 0;
+            return true;
+        }
+        const maximum = varpId === 18 ? 2 : 100;
         this.audioSettings[varpId] = Math.max(0, Math.min(maximum, Math.trunc(value)));
         return true;
     }
@@ -1036,6 +1212,17 @@ export class Player extends Mobile {
         return this.fixedViewDistance ?? this.viewDistance;
     }
 
+    public getFixedViewDistance(): number | null { return this.fixedViewDistance; }
+
+    /** Ephemeral appearance visibility; never changes participation or combat policy. */
+    private appearanceHidden = false;
+    public isAppearanceHidden(): boolean { return this.appearanceHidden; }
+    public setAppearanceHidden(hidden: boolean): void {
+        if (this.appearanceHidden === hidden) return;
+        this.appearanceHidden = hidden;
+        this.getUpdateFlag().flag(Flag.APPEARANCE);
+    }
+
     /** A view distance kept regardless of the crowd (a spectator watching a room), or null. */
     private fixedViewDistance: number | null = null;
 
@@ -1044,11 +1231,11 @@ export class Player extends Mobile {
         this.fixedViewDistance = distance == null ? null : Math.max(1, Math.min(64, Math.trunc(distance)));
     }
 
-    /** How far away NPCs (and their projectiles) are seen; 15 unless an area widens it. */
-    private npcViewDistance = Player.NPC_VIEW_DISTANCE;
-    private static readonly NPC_VIEW_DISTANCE = 15;
-    /** NPC positions are sent as signed 8-bit offsets from the player. */
-    private static readonly MAX_NPC_VIEW_DISTANCE = 127;
+    /**
+     * How far away NPCs (and their projectiles) are seen: the world's distance (world.json
+     * `npcViewDistance`, 15 as in OSRS) unless an area widens it.
+     */
+    private npcViewDistance = getNpcViewDistance();
 
     public getNpcViewDistance(): number {
         return this.npcViewDistance;
@@ -1056,12 +1243,12 @@ export class Player extends Mobile {
 
     /**
      * Widens how far NPCs are seen, as OSRS does in some large arenas (the Doom of Mokhaiotl's
-     * fight uses the large NPC update throughout). null puts it back to 15.
+     * fight uses the large NPC update throughout). null puts it back to the world's distance.
      */
     public setNpcViewDistance(distance: number | null): void {
         this.npcViewDistance = distance == null
-            ? Player.NPC_VIEW_DISTANCE
-            : Math.max(1, Math.min(Player.MAX_NPC_VIEW_DISTANCE, Math.trunc(distance)));
+            ? getNpcViewDistance()
+            : Math.max(1, Math.min(MAX_NPC_VIEW_DISTANCE, Math.trunc(distance)));
     }
 
     public resizeViewDistance(localPlayerCount: number): void {
@@ -1107,12 +1294,27 @@ export class Player extends Mobile {
         return this.interfaceId;
     }
 
+    /** How many modals have opened so far; a new open, even of the same id after a close, moves it. */
+    public getInterfaceOpens(): number {
+        return this.interfaceOpens;
+    }
+
+    public getTeleportStarts(): number {
+        return this.teleportStarts;
+    }
+
+    public override setTeleporting(teleporting: boolean): void {
+        if (teleporting && !this.isTeleportingReturn()) this.teleportStarts++;
+        super.setTeleporting(teleporting);
+    }
+
     public setInterfaceId(interfaceId: number): this {
         const previousId = this.interfaceId;
         if (this.interfaceId >= 0 && interfaceId >= 0 && this.interfaceId !== interfaceId) {
             PluginManager.emitCustomEvent("interface:closed", { player: this, interfaceId: this.interfaceId });
         }
         this.interfaceId = interfaceId;
+        if (previousId !== interfaceId && interfaceId >= 0) this.interfaceOpens++;
         if (previousId !== interfaceId) {
             PluginManager.emitCustomEvent("interface:changed", { player: this, previousId, interfaceId });
         }
@@ -1130,6 +1332,24 @@ export class Player extends Mobile {
     public setRunning(isRunning: boolean): this {
         this.isRunning = isRunning;
         return this;
+    }
+
+    /** Content that makes the player walk, by its own key (not saved: content sets it again on login). */
+    private readonly walkOnlySources = new Set<string>();
+
+    /**
+     * Walk only while any source holds it: every step is a walk, but the run setting (the orb,
+     * varp 173) stays as the player left it, as live does with the bedsheet worn (rsprox
+     * captures, 20261112T092603-5ab63b4 ticks 1503-1504).
+     */
+    public setWalkOnly(source: string, walkOnly: boolean): this {
+        if (walkOnly) this.walkOnlySources.add(source);
+        else this.walkOnlySources.delete(source);
+        return this;
+    }
+
+    public isWalkOnly(): boolean {
+        return this.walkOnlySources.size > 0;
     }
 
     /** A transformed appearance carries no items, so the equipment tab gets the worn inventory. */
@@ -1214,7 +1434,31 @@ export class Player extends Mobile {
             ? new Map(Object.entries(overrides).map(([slot, itemId]) => [Number(slot), itemId]))
             : null;
         this.getUpdateFlag().flag(Flag.APPEARANCE);
+        // The worn tab keeps showing what is really worn: the client takes it from this, not the appearance.
+        if (this.displayedEquipment) this.getEquipment()?.sendWornInventory();
         return this;
+    }
+
+    /**
+     * Shows other identity kits in some look slots (Appearance.HEAD ... Appearance.FEET) without touching the
+     * player's saved look, as live shows a minecart (kit 82, female 83) in the feet slot for a Keldagrim cart
+     * ride; null shows the player's own again.
+     */
+    public setDisplayedKits(overrides: Record<number, number> | null): Player {
+        this.displayedKits = overrides
+            ? new Map(Object.entries(overrides).map(([slot, kit]) => [Number(slot), kit]))
+            : null;
+        this.getUpdateFlag().flag(Flag.APPEARANCE);
+        return this;
+    }
+
+    /** The look the appearance shows: the saved one with any displayed kits over it. */
+    public getAppearanceLook(): number[] {
+        const look = this.getAppearance().getLook();
+        if (!this.displayedKits) return look;
+        const shown = look.slice();
+        for (const [slot, kit] of this.displayedKits) shown[slot] = kit;
+        return shown;
     }
 
     /** The item id each equipment slot shows in the appearance. */
@@ -1357,9 +1601,11 @@ export class Player extends Mobile {
             return;
         }
         // Wiki (Skull (status), 9 December 2021): a skull "cannot disappear during PvP combat". Its last tick waits
-        // while a player is this player's target or attacker (the attacker clears six seconds after the last hit).
+        // while a player is this player's target or attacker (the attacker clears six seconds after the last hit),
+        // or a player's first hit is still on its way (the attacker is only set when it lands).
         const combat = this.getCombat();
-        const inPvpCombat = combat.getTarget?.()?.isPlayer?.() === true || combat.getAttacker?.()?.isPlayer?.() === true;
+        const inPvpCombat = combat.getTarget?.()?.isPlayer?.() === true || combat.getAttacker?.()?.isPlayer?.() === true
+            || combat.getHitQueue?.()?.hasIncomingPlayerHit?.() === true;
         if (this.skullTimer <= 1 && inPvpCombat) {
             return;
         }

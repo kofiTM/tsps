@@ -37,6 +37,8 @@ const FIRST_PRODUCT_COMPONENT = 9;
 const LAST_PRODUCT_COMPONENT = 38;
 // The rusted anvil in Lumbridge can only be used to smith bronze.
 const RUSTED_ANVIL_BRONZE_ONLY_MESSAGE = "You can only use bronze bars to smith on this anvil.";
+// Wiki (Rusted anvil): selecting Smith without any bronze bars.
+const RUSTED_ANVIL_NO_BRONZE_MESSAGE = "You need a bronze bar to smith equipment on this anvil.";
 
 /** player -> the bar the open interface shows. */
 const OPEN_MENUS = new Map();
@@ -142,7 +144,8 @@ function smithOnce(player, product, provenance) {
     ...(provenance ? { stationObjectId: provenance.stationObjectId, location: provenance.location } : {}),
   };
   Core.api.emitCustomEvent("smithing:success", {
-    player, skill: Core.Skill.SMITHING, itemId: product.itemId, amount: product.amount, ...action,
+    // `metal`: the bar's metal, "runite"; `label`: the anvil slot's ("Dart tips") (a league's "Smith a Runite Item").
+    player, skill: Core.Skill.SMITHING, itemId: product.itemId, amount: product.amount, metal: product.metal, label: product.label, ...action,
     ...(provenance ? { source: "anvil", objectId: provenance.stationObjectId } : {}),
   });
   Core.api.emitCustomEvent("skills:produced", { player, skill: Core.Skill.SMITHING, itemId: product.itemId, amount: product.amount, xp: product.xp, kind: "smith", ...action });
@@ -286,17 +289,31 @@ function anvilAccess(event) {
 }
 
 /** Smith: godsword pieces or a visage and anti-dragon shield go first, then the interface. */
+/**
+ * Smith on an anvil. Content that makes something of its own there takes the click first through
+ * "smithing:anvil-smith" { player, object, handled, proceed } (Between a Rock's golden helmet, whose
+ * live Smith click with gold bars asks "Would you like to make a golden helmet?"). A handler that
+ * sets handled and then turns its own offer down calls proceed() for the usual Smith click.
+ */
 function smith(event) {
   if (!anvilAccess(event)) return;
   const { player } = event;
+  const proceed = () => smithNormally(player, event.object);
+  const request = { player, object: event.object, handled: false, proceed };
+  Core.api.emitCustomEvent("smithing:anvil-smith", request);
+  if (request.handled) return;
+  proceed();
+}
+
+function smithNormally(player, object) {
   if (Godswords.smithAtAnvil(player) || DragonShields.smithAtAnvil(player)) return;
-  openInterface(player, null, event.object);
+  openInterface(player, null, object);
 }
 
 function smithRustedAnvil(event) {
   if (!anvilAccess(event)) return;
   if (!event.player.getInventory().contains(Core.ItemIdentifiers.BRONZE_BAR)) {
-    event.player.sendMessage(RUSTED_ANVIL_BRONZE_ONLY_MESSAGE);
+    event.player.sendMessage(RUSTED_ANVIL_NO_BRONZE_MESSAGE);
     return;
   }
   openInterface(event.player, Core.ItemIdentifiers.BRONZE_BAR, event.object);

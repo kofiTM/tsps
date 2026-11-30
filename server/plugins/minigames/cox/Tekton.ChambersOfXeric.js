@@ -68,6 +68,8 @@ const TIMING = { PULSE: 4, RISE: 2, FIRST_SWING: 3, FIRST_SWING_ENRAGED: 2, SWIN
 /** His size in tiles, and how near someone must be on a pulse to wake him. */
 const SIZE = 4;
 const WAKE_RANGE = 4;
+/** Wiki (Tekton): magic does a fifth of its damage. */
+const MAGIC_FACTOR = 0.2;
 /** Wiki (Tekton): his stats recover 1 per 15 ticks. */
 const STAT_RESTORE_TICKS = 15;
 /** How long he repairs: 12, 15, 18 or 21 ticks. */
@@ -121,6 +123,8 @@ class TektonRoom extends Raid.Room {
     const anvil = ANVIL_TILES[variant];
     this.tekton = this.spawnNpc(FORM.IDLE, this.tile(anvil.x, anvil.y, SIZE));
     this.tekton?.setStatRestoreTicks(STAT_RESTORE_TICKS);
+    // Wiki: "He is also immune to binding effects, should the spell somehow land on him."
+    this.tekton?.setFlag?.("combat:unfreezable");
     this.home = this.tekton?.getLocation().clone();
     this.safeTile = this.tile(SAFE_TILES[variant].x, SAFE_TILES[variant].y);
     this.sparkTiles = SPARK_TILES[variant].map((spot) => this.tile(spot.x, spot.y));
@@ -326,11 +330,23 @@ class TektonRoom extends Raid.Room {
 
   returnHome() {
     if (this.wait > 0 && --this.wait === 0) Shared.core().PathFinder.calculateWalkRoute(this.tekton, this.home.getX(), this.home.getY());
-    if (this.wait > 0 || this.tekton.getMovementQueue().isMovings()) return;
+    if (this.wait > 0) return;
+    if (this.tekton.getMovementQueue().isMovings()) {
+      this.blockedHome = 0;
+      return;
+    }
     if (!this.tekton.getLocation().equals(this.home)) {
+      // Blocked on the way (players in his path - kofi 00:24: "stops moving, i dont think he can walk over targets"):
+      // after a few ticks stuck he's set down at his anvil rather than standing frozen for good.
+      if ((this.blockedHome = (this.blockedHome ?? 0) + 1) > 6) {
+        this.tekton.moveTo(this.home.clone());
+        this.blockedHome = 0;
+        return;
+      }
       Shared.walkStraight(this.tekton, this.home);
       return;
     }
+    this.blockedHome = 0;
     this.state = "anvil";
     this.anvilVisits++;
     Monsters.restat(this.tekton, FORM.FIGHTING, this.raid.scaling);
@@ -394,15 +410,20 @@ class TektonRoom extends Raid.Room {
     const type = hit.getCombatType?.();
     const fighter = hit.getAttacker?.();
     if (fighter?.isPlayer?.()) this.fought.add(fighter.getAsPlayer());
-    let factor = type === CombatType.RANGED ? 0 : type === CombatType.MAGIC ? 0.2 : 1;
+    let factor = type === CombatType.RANGED ? 0 : type === CombatType.MAGIC && !hit.rolledResistance ? MAGIC_FACTOR : 1;
     if (npc.getNpcTransformationId() === FORM.ANVIL) {
       factor = 0;
       const attacker = hit.getAttacker?.();
       if (attacker?.isPlayer?.()) attacker.getAsPlayer().sendMessage("Tekton's anvil protects him from your attacks.");
     }
     if (factor === 1) return;
-    for (const part of hit.getHits()) part.setDamage(Math.floor(part.getDamage() * factor));
+    for (const part of hit.getHits()) part.setDamage(Shared.reducedDamage(npc, part.getDamage(), factor));
     hit.updateTotalDamage();
+  }
+
+  /** Magic's fifth, on the rolled hitsplats (Room.resistance); ranged and the anvil stay with modifyHit. */
+  resistance(npc, hit) {
+    return npc === this.tekton && hit.getCombatType?.() === Shared.core().CombatType.MAGIC ? MAGIC_FACTOR : 1;
   }
 
   /** He is gone: the supplies' message and the room's Combat Achievements. */

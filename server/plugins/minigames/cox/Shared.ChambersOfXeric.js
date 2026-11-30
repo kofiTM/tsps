@@ -435,7 +435,19 @@ function graphicAt(viewers, id, location, options) {
 function damage(target, amount) {
   const { HitDamage, HitMask } = core();
   if (!target || amount <= 0 || target.getHitpoints() <= 0) return;
+  if (target.isPlayer?.() && target.getAsPlayer().getAttribute?.("admin:invisible") === true) return; // ::invis (kofi 22:01)
   target.getCombat().getHitQueue().addPendingDamage([new HitDamage(Math.trunc(amount), HitMask.RED)]);
+}
+
+/**
+ * A hit's damage after a monster's reduction (a third, a fifth...), rounded down as OSRS does - but a hit that was cut
+ * to the monster's last hitpoints still does at least 1 (kofi 22:28: the Ice Demon stuck on 1 hp - the hit capped to
+ * 1 before the third was taken, so every hit became 0).
+ */
+function reducedDamage(npc, damage, factor) {
+  const reduced = Math.floor(damage * factor);
+  if (factor > 0 && damage > 0 && reduced <= 0 && damage >= (npc?.getHitpoints?.() ?? Infinity)) return 1;
+  return reduced;
 }
 
 function isProtected(player, style) {
@@ -594,6 +606,7 @@ function displayName(player) {
 }
 
 module.exports = {
+  reducedDamage,
   bind, core, api,
   OUTSIDE, MOUNT_QUIDAMORTEM, OBJECT, NPC, INTERFACE, VARBIT, VARP, SCRIPT, BOARD_ROWS, MAX_RAIDERS,
   MAX_POINTS, PARTY_SKILLS, ATTR, OVERLAY_UID, MAIN_MODAL_UID, EVENT,

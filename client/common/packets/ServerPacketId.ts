@@ -93,6 +93,7 @@ export const enum ServerPacketId {
     WIDGET_SET_MODEL = 117,
     WIDGET_SET_POSITION = 118,
     WIDGET_SET_COLOUR = 119,
+    WIDGET_SET_ACTIONS = 171, // uid(4), count(1), native operation labels
 
     // ========================================
     // CHAT/MESSAGES (120-129)
@@ -173,6 +174,7 @@ export const enum ServerPacketId {
     // SYSTEM (220-249)
     // ========================================
     SYSTEM_UPDATE = 220,
+    URL_OPEN = 221, // OSRS url_open: open a web page in the player's browser
 
     // ========================================
     // DEBUG (250-255)
@@ -243,6 +245,7 @@ export const SERVER_PACKET_LENGTHS: Record<ServerPacketId, number> = {
     [ServerPacketId.WIDGET_OPEN_SUB]: -2,
     [ServerPacketId.WIDGET_CLOSE_SUB]: 4, // targetUid(4)
     [ServerPacketId.WIDGET_SET_TEXT]: -2,
+    [ServerPacketId.WIDGET_SET_ACTIONS]: -2,
     [ServerPacketId.WIDGET_SET_MODEL]: 8, // uid(4) + raw modelId(4)
     [ServerPacketId.WIDGET_SET_POSITION]: 8, // uid(4) + x(2) + y(2)
     [ServerPacketId.WIDGET_SET_ANGLE]: 10, // uid(4) + angleX(2) + angleY(2) + zoom(2)
@@ -312,6 +315,7 @@ export const SERVER_PACKET_LENGTHS: Record<ServerPacketId, number> = {
     [ServerPacketId.GAMEMODE_DATA]: -2,
 
     [ServerPacketId.SYSTEM_UPDATE]: 4, // remainingCentis(4, big-endian)
+    [ServerPacketId.URL_OPEN]: -2, // url(string)
 
     [ServerPacketId.DEBUG]: -2,
 };

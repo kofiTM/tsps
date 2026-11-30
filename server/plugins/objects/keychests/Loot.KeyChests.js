@@ -1,8 +1,9 @@
 "use strict";
 
 /**
- * Rolling a chest's loot (Data.KeyChests.js): a pre-roll that hits is the whole reward;
- * otherwise the always items and one main roll. Fish (the Slayer chests) depend on the
+ * Rolling a chest's loot (Data.KeyChests.js): a pre-roll that hits is the whole reward (with
+ * the always items when the chest has `alwaysWithPreRolls`); otherwise the always items and one
+ * main roll. Fish (the Slayer chests) depend on the
  * player's Fishing level, as the Wiki's fish table does.
  */
 const Data = require("./Data.KeyChests");
@@ -58,14 +59,29 @@ function rollMain({ outOf, main }, fishingLevel, random) {
   return drops;
 }
 
-/** A chest's reward: [{ itemId, amount, noted }]; a tertiary hit is flagged `bonus`. */
-function roll(chest, fishingLevel, random = Math.random) {
+/** How much more likely the chance `rules` ("drops:chance", a league's boosted drops) make a pre-roll's items. */
+function boost(entries, rules) {
+  const names = entries.map((entry) => core.ItemDefinition.forId(entry.itemId)?.getName?.() ?? "");
+  return rules.reduce((value, rule) => (names.some((name) => rule.pattern.test(name)) ? value * rule.multiplier : value), 1);
+}
+
+/**
+ * A chest's reward: [{ itemId, amount, noted }]; a pre-roll hit is flagged `preRoll`, a tertiary
+ * hit `bonus`. `rules` raise the pre-rolls' chances.
+ */
+function roll(chest, fishingLevel, random = Math.random, rules = []) {
   const { loot } = chest;
+  // The moon key chest's always item comes with a pre-roll too (Wiki: "Always", every opening).
+  const always = () => loot.always.map((entry) => drop(entry, random));
   for (const preRoll of loot.preRolls) {
     const [chance, outOf] = preRoll.chance;
-    if (Math.floor(random() * outOf) < chance) return [drop(pick(preRoll.oneOf, random), random)];
+    const hits = rules.length ? chance * boost(preRoll.oneOf, rules) : chance;
+    if (random() * outOf < hits) {
+      const hit = { ...drop(pick(preRoll.oneOf, random), random), preRoll: true };
+      return chest.alwaysWithPreRolls ? [...always(), hit] : [hit];
+    }
   }
-  const drops = loot.always.map((entry) => drop(entry, random));
+  const drops = always();
   if (loot.outOf != null) drops.push(...rollMain(loot, fishingLevel, random));
   for (const table of loot.tables) for (let i = 0; i < table.times; i++) drops.push(...rollMain(table, fishingLevel, random));
   for (const { chance: [hits, outOf], item } of loot.tertiary) if (Math.floor(random() * outOf) < hits) drops.push({ ...drop(item, random), bonus: true });

@@ -17,7 +17,7 @@ import { Bank } from "../../../../model/container/impl/Bank";
 import { DonatorRights } from "../../../../model/rights/DonatorRights";
 import { PlayerRights } from "../../../../model/rights/PlayerRights";
 import { ItemContainer } from "../../../../model/container/ItemContainer";
-import { StackType } from "../../../../model/container/StackType";
+import { MAX_STACK_AMOUNT, StackType } from "../../../../model/container/StackType";
 import { Inventory } from "../../../../model/container/impl/Inventory";
 import { Appearance } from "../../../../model/Appearance";
 import { CacheDefinitions } from "../../../../cache/CacheDefinitions";
@@ -54,12 +54,14 @@ export class PlayerSave {
         AggressionTolerance.ATTRIBUTE,
         CREATION_MENU_LAST_ITEM_ATTRIBUTE,
         LOGIN_TOKENS_ATTRIBUTE,
+        Player.STAT_RESTORE_LEFT_ATTRIBUTE,
     ]);
 
     /** JSON of each attribute's default: a value equal to it isn't saved, and a save without the key loads it. */
     private static readonly attributeDefaults = new Map<string, string>([
         ["ring-of-recoil:damage", "0"],
         [LOGIN_TOKENS_ATTRIBUTE, "[]"],
+        [Player.STAT_RESTORE_LEFT_ATTRIBUTE, String(Player.STAT_RESTORE_TICKS)],
     ]);
 
     public static persistAttribute(key: string, defaultValue?: unknown): void {
@@ -659,7 +661,8 @@ export class PlayerSave {
 
         player.getCombat().getPoisonClock().restore(this.poisonClock, this.poisonImmunityTimer);
         player.getCombat().getFireImmunityTimer().start(this.fireImmunityTimer);
-        player.getCombat().getTeleblockTimer().start(this.teleblockTimer);
+        // Tele Block is not restored: it ends on logging out (Wiki, Teleport Block: the 23 August 2018
+        // update "The effects of Tele Block now expire upon logging out."). Older saves may still hold seconds.
         // The special attack restore timer is not saved: logging out restarts it, so the
         // first 10% after login takes the full 50 ticks.
 
@@ -728,8 +731,16 @@ export class PlayerSave {
             }
             let bankItems = this.banks.get(i);
             if (bankItems != null) {
-                // A save holding more than the player's space still loads whole.
-                Bank.withoutLimit(player, () => player.setBank(i, new Bank(player)).getBank(i).addItems(bankItems, false));
+                // Restore slots, not deposits: a live family variant must not refill a saved
+                // placeholder or merge separate stacks. Saves above the current space still load whole.
+                const bank = new Bank(player);
+                bankItems.forEach((item, slot) => {
+                    // Keep addItems' invalid-row rejection and add's quantity ceiling, without shifting saved slots.
+                    const restored = item.getId() >= 0 && item.getAmount() >= 0
+                        ? item.clone().setAmount(Math.min(item.getAmount(), MAX_STACK_AMOUNT)) : new Item(-1, 0);
+                    bank.setItem(slot, restored);
+                });
+                player.setBank(i, bank);
             }
         }
     }
@@ -747,9 +758,12 @@ export class PlayerSave {
         playerSave.rights = player.getRights();
         playerSave.donatorRights = player.getDonatorRights();
         playerSave.position = player.getLocation()?.clone?.() ?? new Location(3089, 3524, 0);
-        playerSave.spellBook = player.getSpellbook();
+        // A Spellbook Swap is never saved, so a save taken during one stores the Lunar book it returns to
+        // (changing back also clears the autocast), not the swapped book with no swap left to end it.
+        const swapping = !!player.getAttribute("lunar:spellbook-swap");
+        playerSave.spellBook = swapping ? MagicSpellbook.LUNAR : player.getSpellbook();
         playerSave.fightType = player.getFightType();
-        playerSave.autocastSpellId = player.getCombat().getAutocastSpell()?.spellId?.() ?? -1;
+        playerSave.autocastSpellId = swapping ? -1 : player.getCombat().getAutocastSpell()?.spellId?.() ?? -1;
         playerSave.autoRetaliate = player.autoRetaliateReturn();
         playerSave.audioSettings = { ...player.getAudioSettings() };
         playerSave.hasVengeance = player.hasVengeanceReturn();
@@ -767,7 +781,8 @@ export class PlayerSave {
             ? poisonClock.snapshot() : undefined;
         playerSave.fireImmunityTimer = player.getCombat().getFireImmunityTimer().secondsRemaining();
 
-        playerSave.teleblockTimer = player.getCombat().getTeleblockTimer().secondsRemaining();
+        // Logging out ends a Tele Block (see applyToPlayer), so the save never carries one.
+        playerSave.teleblockTimer = 0;
 
         playerSave.skullTimer = player.getSkullTimer();
         playerSave.skullType = player.getSkullType();

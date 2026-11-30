@@ -4,6 +4,7 @@ import { RegionManager } from "../../../collision/RegionManager";
 import { Location } from "../../Location";
 import { PluginManager } from "../../../../plugins/PluginManager";
 import { RsmodRouteFinding } from "./RsmodRouteFinding";
+import { isNoclip } from "../Noclip";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -24,6 +25,20 @@ export class PathFinder {
         lastEmittedAtMs: number;
     }>();
     private static readonly rsmodRouteFinding = new RsmodRouteFinding();
+    // Preserve native reach/shape rules without collision detours for noclip
+    // interaction routes as well as explicit ground walk clicks.
+    private static readonly unclippedRouteFinding = new RsmodRouteFinding(() => 0);
+    private static routeFinder(entity: Mobile): RsmodRouteFinding {
+        return isNoclip(entity) ? PathFinder.unclippedRouteFinding : PathFinder.rsmodRouteFinding;
+    }
+
+    /**
+     * The area an entity's routes read clipping from. Content checks a tile with a stand-in (a ladder's
+     * landing tile in ClimbLinks) that has only a private area, not a Mobile's walk clip area.
+     */
+    private static clipAreaOf(entity: Mobile): any {
+        return typeof entity.getWalkClipArea === "function" ? entity.getWalkClipArea() : entity.getPrivateArea?.() ?? null;
+    }
 
     private static log(line: string) {
         if (!PathFinder.LOG_ENABLED) {
@@ -125,6 +140,34 @@ export class PathFinder {
         }
     }
 
+    /**
+     * A noclip walk (#5630): ONE checkpoint at the destination, however far the click is. The movement queue steps towards
+     * it tile by tile (diagonal, then straight), and canWalkTo lets a flagged player's steps through collision. The route
+     * finder's 25-checkpoint cap (corners) does not apply here, so a click of any distance walks to its end.
+     */
+    private static applyStraightRoute(entity: Mobile, destX: number, destY: number): number {
+        entity.getMovementQueue().reset(false);
+        entity.getMovementQueue().lastDestX = destX;
+        entity.getMovementQueue().lastDestY = destY;
+
+        const height = entity.getLocation().getZ();
+        const regionBaseX = entity.getLocation().getRegionX() << 3;
+        const regionBaseY = entity.getLocation().getRegionY() << 3;
+        const here = entity.getLocation();
+        const arrived = here.getX() === destX && here.getY() === destY;
+
+        entity.getMovementQueue().setRoute(true, false);
+        entity
+            .getMovementQueue()
+            .setPathX(destX - regionBaseX)
+            .setPathY(destY - regionBaseY);
+        // One checkpoint at the destination: the movement queue steps towards it tile by tile (diagonal, then straight),
+        // and with noclip canWalkTo lets every one of those steps through, however far the click is.
+        if (!arrived) entity.getMovementQueue().addCheckpoint(new Location(destX, destY, height));
+        entity.getMovementQueue().syncDestinationFlagToRoute();
+        return arrived ? 0 : 1;
+    }
+
     private static applyRsmodRoute(
         entity: Mobile,
         destX: number,
@@ -137,6 +180,7 @@ export class PathFinder {
             moveNear?: boolean;
             blockAccessFlags?: number;
             maxWaypoints?: number;
+            allowPartialRoute?: boolean;
             requestedSize?: number;
             xLength?: number;
             yLength?: number;
@@ -154,7 +198,7 @@ export class PathFinder {
         const srcY = entity.getLocation().getY();
         const regionBaseX = entity.getLocation().getRegionX() << 3;
         const regionBaseY = entity.getLocation().getRegionY() << 3;
-        const route = PathFinder.rsmodRouteFinding.findRoute({
+        const route = PathFinder.routeFinder(entity).findRoute({
             level: height,
             srcX,
             srcY,
@@ -169,7 +213,8 @@ export class PathFinder {
             blockAccessFlags: options.blockAccessFlags ?? 0,
             // Matches OSRS's 25-checkpoint path cap (see RsmodRouteFinding's default).
             maxWaypoints: options.maxWaypoints ?? 25,
-            privateArea: entity.getPrivateArea(),
+            allowPartialRoute: options.allowPartialRoute ?? false,
+            privateArea: PathFinder.clipAreaOf(entity),
         });
 
         if (!route.success) {
@@ -212,7 +257,7 @@ export class PathFinder {
     }
 
     public static reachedEntity(entity: Mobile, target: Mobile): boolean {
-        return PathFinder.rsmodRouteFinding.reachedAbsolute({
+        return PathFinder.routeFinder(entity).reachedAbsolute({
             level: entity.getLocation().getZ(),
             srcX: entity.getLocation().getX(),
             srcY: entity.getLocation().getY(),
@@ -222,7 +267,7 @@ export class PathFinder {
             destWidth: Math.max(target.getSize(), 1),
             destLength: Math.max(target.getSize(), 1),
             locShape: -2,
-            privateArea: entity.getPrivateArea(),
+            privateArea: PathFinder.clipAreaOf(entity),
         });
     }
 
@@ -236,7 +281,7 @@ export class PathFinder {
         locShape: number,
         blockAccessFlags: number
     ): boolean {
-        return PathFinder.rsmodRouteFinding.reachedAbsolute({
+        return PathFinder.routeFinder(entity).reachedAbsolute({
             level: entity.getLocation().getZ(),
             srcX: entity.getLocation().getX(),
             srcY: entity.getLocation().getY(),
@@ -248,7 +293,7 @@ export class PathFinder {
             locAngle,
             locShape,
             blockAccessFlags,
-            privateArea: entity.getPrivateArea(),
+            privateArea: PathFinder.clipAreaOf(entity),
         });
     }
 
@@ -263,14 +308,11 @@ export class PathFinder {
     }
 
     static calculateEntityRoute(player: Mobile, target: Mobile, range = 1) {
-        const targetSize = Math.max(target.getSize(), 1);
-        const interactionRange = Math.max(1, Math.floor(range));
-        const extraReach = interactionRange - 1;
-        const destinationSize = interactionRange === 1 ? targetSize : interactionRange * 2 - 1;
+        const { destX, destY, destinationSize } = PathFinder.entityRouteArea(target, range);
         return PathFinder.applyRsmodRoute(
             player,
-            target.getLocation().getX() - extraReach,
-            target.getLocation().getY() - extraReach,
+            destX,
+            destY,
             {
                 // Widen the destination area for plugin-approved long-range interactions. The
                 // route finder still walks only across collision-valid tiles; this lets an
@@ -283,6 +325,43 @@ export class PathFinder {
         );
     }
 
+    /**
+     * Whether calculateEntityRoute would find a route with no step: the actor already stands on the
+     * nearest tile to `target` it can reach. Queues nothing and sends no flag.
+     */
+    static isOnEntityRouteEnd(player: Mobile, target: Mobile, range = 1): boolean {
+        const { destX, destY, destinationSize } = PathFinder.entityRouteArea(target, range);
+        const location = player.getLocation();
+        const route = PathFinder.routeFinder(player).findRoute({
+            level: location.getZ(),
+            srcX: location.getX(),
+            srcY: location.getY(),
+            srcSize: Math.max(player.getSize(), 1),
+            destX,
+            destY,
+            destWidth: destinationSize,
+            destLength: destinationSize,
+            locAngle: 0,
+            locShape: -2,
+            moveNear: true,
+            blockAccessFlags: 0,
+            maxWaypoints: 25,
+            privateArea: PathFinder.clipAreaOf(player),
+        });
+        return route.success && route.waypoints.length === 0;
+    }
+
+    private static entityRouteArea(target: Mobile, range: number) {
+        const targetSize = Math.max(target.getSize(), 1);
+        const interactionRange = Math.max(1, Math.floor(range));
+        const extraReach = interactionRange - 1;
+        return {
+            destX: target.getLocation().getX() - extraReach,
+            destY: target.getLocation().getY() - extraReach,
+            destinationSize: interactionRange === 1 ? targetSize : interactionRange * 2 - 1,
+        };
+    }
+
     /** Route to the least-cost reachable exact tile in a small set of valid interaction positions. */
     static calculateRouteToAny(player: Mobile, destinations: Location[]): number {
         const location = player.getLocation();
@@ -293,7 +372,7 @@ export class PathFinder {
 
         for (const destination of destinations) {
             if (destination.getZ() !== level) continue;
-            const route = PathFinder.rsmodRouteFinding.findRoute({
+            const route = PathFinder.routeFinder(player).findRoute({
                 level,
                 srcX,
                 srcY,
@@ -304,7 +383,7 @@ export class PathFinder {
                 destLength: 1,
                 locShape: -1,
                 moveNear: false,
-                privateArea: player.getPrivateArea(),
+                privateArea: PathFinder.clipAreaOf(player),
             });
             if (!route.success) continue;
 
@@ -375,15 +454,18 @@ export class PathFinder {
         );
     }
 
-    static calculateWalkRoute(player: Mobile, destX: number, destY: number) {
+    static calculateWalkRoute(player: Mobile, destX: number, destY: number, allowPartialRoute = false) {
         if (player.isPlayer()) {
             PathFinder.log(
                 `calculateWalkRoute entity=player:${player.getAsPlayer().getUsername()} from=${player.getLocation().getX()},${player.getLocation().getY()},${player.getLocation().getZ()} to=${destX},${destY}`
             );
         }
+        // Owner noclip (#5630): this player's walk ignores collision; everyone else takes the route below.
+        if (isNoclip(player)) return PathFinder.applyStraightRoute(player, destX, destY);
         return PathFinder.applyRsmodRoute(player, destX, destY, {
             locShape: -1,
             moveNear: true,
+            allowPartialRoute,
         });
     }
 
@@ -410,7 +492,7 @@ export class PathFinder {
         if (PathFinder.reachedTile(entity, destination)) {
             return true;
         }
-        return PathFinder.rsmodRouteFinding.reachedAbsolute({
+        return PathFinder.routeFinder(entity).reachedAbsolute({
             level: entity.getLocation().getZ(),
             srcX: entity.getLocation().getX(),
             srcY: entity.getLocation().getY(),
@@ -420,7 +502,7 @@ export class PathFinder {
             destWidth: 1,
             destLength: 1,
             locShape: -2,
-            privateArea: entity.getPrivateArea(),
+            privateArea: PathFinder.clipAreaOf(entity),
         });
     }
 

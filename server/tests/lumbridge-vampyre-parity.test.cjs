@@ -16,13 +16,15 @@ test('canonical Brutus rows load the Wiki respawn without losing cache combat an
   const { NpcDefinition } = require('../dist/game/definition/NpcDefinition');
   await CachePipeline.initialize(require('node:path').resolve(__dirname, '..'));
   new NpcDefinitionLoader().load();
-  for (const id of [15626, 15627]) {
+  // The Wiki's Brutus infobox: 15626 is the post-quest version, 15627 the Charging one (60 Hitpoints, 15 Attack,
+  // 30 Strength, 0 Magic).
+  for (const [id, hitpoints, levels] of [[15626, 58, [12, 25, 10, 1, 8]], [15627, 60, [15, 30, 10, 1, 0]]]) {
     const definition = NpcDefinition.forId(id);
     assert.equal(definition.getRespawn(), 36);
-    assert.equal(definition.getHitpoints(), 58);
+    assert.equal(definition.getHitpoints(), hitpoints);
     assert.equal(definition.getAttackSpeed(), 5);
     assert.equal(definition.getMaxHit(), 3);
-    assert.deepEqual(definition.getStats().slice(0, 5), [12, 25, 10, 1, 8]);
+    assert.deepEqual(definition.getStats().slice(0, 5), levels);
     assert.deepEqual([definition.getAttackAnim(), definition.getDefenceAnim(), definition.getDeathAnim()], [13783, 13787, 13784]);
   }
   assert.equal(NpcDefinition.forId(1).getRespawn(), 25, 'unconfigured NPCs keep the standard respawn');
@@ -304,7 +306,7 @@ test("Cook's special range enforces the quest unlock and applies its food-specif
   p.getInventory = () => inv; p.items.set(I.BREAD_DOUGH, 1);
   const skills = p.getSkillManager(); skills.getCurrentLevel = () => 34; p.getSkillManager = () => skills;
   const range = { getId: () => O.COOKING_RANGE, getDefinition: () => ({ getName: () => 'Cooking range' }),
-    getLocation: () => new core.Location(3212, 3215, 0), getPrivateArea: () => null };
+    getLocation: () => new core.Location(3212, 3215, 0), getPrivateArea: () => null, getType: () => 10, getFace: () => 0 };
   const bread = Cooking.COOKABLE_BY_RAW.get(I.BREAD_DOUGH);
   assert.equal(Cooking._test.startCooking(p, range, bread, sessions), false);
   assert.equal(p.items.get(I.BREAD_DOUGH), 1);
@@ -313,9 +315,11 @@ test("Cook's special range enforces the quest unlock and applies its food-specif
   assert.equal(Cooking._test.stopBurnLevel(p, bread, O.COOKING_RANGE), 34);
   assert.equal(Cooking._test.isSuccess(p, bread, O.COOKING_RANGE), true);
   for (const recipe of Cooking.COOKABLE_BY_RAW.values()) {
-    if (recipe.lumbridgeStopBurn !== undefined) assert.ok(recipe.lumbridgeStopBurn <= recipe.stopBurn, `the special range must improve ${recipe.name}`);
+    if (recipe.chance?.lumbridge) {
+      assert.ok(Cooking._test.stopBurnLevel(p, recipe, O.COOKING_RANGE) <= Cooking._test.stopBurnLevel(p, recipe), `the special range must improve ${recipe.name}`);
+    }
   }
   const shark = Cooking.COOKABLE_BY_RAW.get(I.RAW_SHARK);
-  assert.equal(Cooking._test.stopBurnLevel(p, shark, O.COOKING_RANGE), shark.stopBurn);
+  assert.equal(Cooking._test.stopBurnLevel(p, shark, O.COOKING_RANGE), Cooking._test.stopBurnLevel(p, shark));
   assert.ok(objectHooks['Cooking range'].Cook);
 });

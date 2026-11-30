@@ -1,17 +1,36 @@
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const fs = require("node:fs");
 const http = require("node:http");
+const https = require("node:https");
 const os = require("node:os");
 const path = require("node:path");
+const tls = require("node:tls");
 const { test } = require("node:test");
 const AdmZip = require("adm-zip");
 
 const PLUGIN = path.join(__dirname, "../plugins/tools/WorldAdmin.plugin.js");
 const ENV_KEYS = [
-  "WORLD_ADMIN_PORT", "WORLD_ADMIN_TOKEN", "WORLD_ADMIN_BIND", "BROWSER_HOST",
-  "TSPS_SUPERVISED", "npm_lifecycle_event", "TSPS_RESTARTER", "WT_SLOT",
+  "WORLD_ADMIN_PORT", "WORLD_ADMIN_TOKEN", "WORLD_ADMIN_BIND", "WORLD_ADMIN_TLS_CERT", "WORLD_ADMIN_TLS_KEY", "TSPS_WORLD_ADMIN_SOCKET", "BROWSER_HOST",
+  "TSPS_SUPERVISED", "npm_lifecycle_event", "TSPS_RESTARTER", "WT_SLOT", "PORT",
 ];
 const TOKEN = "test-token-abcdefghijklmnop";
+
+test("item searches retain every matching installed set member beyond the first fifty results", () => {
+  const { searchItems } = require("../plugins/tools/PlayerTools");
+  const names = new Map(Array.from({ length: 49 }, (_, id) => [id, `Ancient artifact ${String(id).padStart(2, "0")}`]));
+  const members = [[60003, "Ancient Faceguard"], [60004, "Ancient Chestplate"], [60005, "Ancient Platelegs"], [60006, "Cape of Ancients"]];
+  for (const [id, name] of members) names.set(id, name);
+  const core = {
+    CacheDefinitions: { getBaseCounts: () => ({ items: 49 }), getCustomItems: () => members.map(([id]) => ({ id })),
+      getCustomDefinitions: () => [], hasItem: id => names.has(id), getItem: () => ({ placeholderTemplate: -1 }) },
+    ItemDefinition: { forId: id => ({ getName: () => names.get(id), isNoted: () => false, isStackable: () => false }) },
+  };
+  const results = searchItems(core, "ancient");
+  assert.equal(results.length, 53, "matching items must not disappear behind an undisclosed result limit");
+  for (const [id] of members) assert.ok(results.some(row => row.id === id));
+  assert.deepEqual(searchItems(core, "60006").map(row => row.id), [60006]);
+});
 
 function freshPlugin(pluginFile = PLUGIN) {
   for (const key of Object.keys(require.cache)) {
@@ -75,13 +94,17 @@ async function start(t, env = {}, opts = {}) {
     },
     World: { getPlayers: () => ({ sizeReturn: () => state.online }) },
   };
+  Object.assign(core, opts.core);
   const hooks = {};
   const api = {
     core,
+    getPlayerPunishment: () => opts.playerPunishment,
+    getPluginConfig: (_key, fallback) => opts.playerTools ?? fallback,
     onServerStartup: (h) => { hooks.startup = h; },
     onServerShutdown: (h) => { hooks.shutdown = h; },
     emitCustomEvent: (name, payload) => {
       state.events.push({ name, payload });
+      opts.onCustomEvent?.(name, payload);
       if (!state.gameUpdateLoaded) return;
       if (name === "GameUpdate:start") {
         if (state.scheduled) { payload.error = "already scheduled"; return; }
@@ -118,7 +141,7 @@ async function start(t, env = {}, opts = {}) {
     process.chdir(savedCwd);
   }
   // The log never carries the token: it is WORLD_ADMIN_TOKEN or sits in the token file.
-  const link = capture.logs.join("\n").match(/world config page: http:\/\/localhost:(\d+)\//);
+  const link = capture.logs.join("\n").match(/world config page: https?:\/\/localhost:(\d+)\//);
   if (link) port = Number(link[1]);
   let token = process.env.WORLD_ADMIN_TOKEN;
   if (link && !token) {
@@ -139,11 +162,12 @@ async function start(t, env = {}, opts = {}) {
   return { plugin, state, hooks, logs: capture.logs, port, token };
 }
 
-function request(port, { method = "GET", path: urlPath = "/", headers = {}, body } = {}) {
+/** `ca`: the test certificate, to make the request over https. */
+function request(port, { method = "GET", path: urlPath = "/", headers = {}, body, ca } = {}) {
   return new Promise((resolve, reject) => {
     const data = body === undefined || typeof body === "string" || Buffer.isBuffer(body) ? body : JSON.stringify(body);
-    const req = http.request({
-      host: "127.0.0.1", port, method, path: urlPath, agent: false,
+    const req = (ca ? https : http).request({
+      host: "127.0.0.1", port, method, path: urlPath, agent: false, ...(ca ? { ca, servername: "localhost" } : {}),
       headers: {
         Host: `localhost:${port}`,
         ...(data !== undefined ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } : {}),
@@ -246,6 +270,8 @@ test("GET /?token= sets an HttpOnly SameSite=Strict cookie and redirects to /; t
   assert.ok(cookie.startsWith(`wa_token_${port}=`), cookie);
   assert.match(cookie, /HttpOnly/);
   assert.match(cookie, /SameSite=Strict/);
+  // Over http a Secure cookie would never be sent back.
+  assert.doesNotMatch(cookie, /Secure/);
   const pair = cookie.split(";")[0];
   assert.equal((await request(port, { path: "/api/catalog", headers: { Cookie: pair } })).status, 200);
   // Another worktree's cookie (same host, other port) is not this listener's.
@@ -254,12 +280,72 @@ test("GET /?token= sets an HttpOnly SameSite=Strict cookie and redirects to /; t
   assert.equal((await request(port, { path: "/api/catalog", headers: { Cookie: `wa_token=${TOKEN}` } })).status, 401);
 });
 
+test("the panel links to the map and cache editors on this worktree's client port", async (t) => {
+  const { port } = await start(t, { PORT: "3103" });
+  const catalog = await request(port, { path: "/api/catalog", headers: auth });
+  assert.equal(catalog.status, 200);
+  assert.equal(catalog.json.mapEditorUrl, "http://localhost:3103/?edit=1");
+  assert.equal(catalog.json.cacheEditorUrl, "http://localhost:3103/?cache=1");
+  assert.deepEqual(catalog.json.toolLinks, [], "no plugin means no extra shortcuts");
+
+  const page = await request(port, { path: "/", headers: auth });
+  assert.equal(page.status, 200);
+  assert.match(page.text, /id="map-editor-link" class="tool-link"/);
+  assert.match(page.text, /id="cache-editor-link" class="tool-link"/);
+  // Hidden until the catalog says which links work here.
+  assert.match(page.text, /<nav id="tool-group" class="tool-group" aria-label="Tools" hidden>/);
+  assert.match(page.text, /<div class="tool-group-label">Tools<\/div>/);
+  assert.match(page.text, /\.tool-link:hover \{ background: #2a2c30; color: #fff; \}/);
+  assert.match(page.text, /function updateToolLink\(id, href, flag\)/);
+});
+
+test("retired editor links open the Bots panel behind authentication", async (t) => {
+  const { port } = await start(t);
+  for (const path of ["/bot-editor", "/bot-graph", "/bot-workflows"]) {
+    assert.equal((await request(port, { path })).status, 401);
+    const result = await request(port, { path, headers: auth });
+    assert.equal(result.status, 302);
+    assert.equal(result.headers.location, "/?view=bots");
+  }
+  const page = await request(port, { path: "/", headers: auth });
+  assert.match(page.text, /id="tab-bots" aria-controls="panel-bots"/);
+  assert.doesNotMatch(page.text, /id="bot-editor-link"/);
+});
+
+test("the editor links show only where the page is open on this machine, not on a hosted world's domain", () => {
+  const vm = require("node:vm");
+  const page = fs.readFileSync(path.join(__dirname, "../plugins/tools/worldadmin/panel/page.html"), "utf8");
+  const source = /function localToolHref\([\s\S]*?\r?\n  \}\r?\n/.exec(page)?.[0];
+  assert.ok(source, "page.html decides with localToolHref");
+  const localToolHref = vm.runInNewContext(`(${source})`, { URL });
+
+  for (const host of ["localhost", "127.0.0.1", "[::1]"]) {
+    assert.equal(localToolHref("http://localhost:3000/?edit=1", "edit", host), "http://localhost:3000/?edit=1", host);
+    assert.equal(localToolHref("http://localhost:3000/?cache=1", "cache", host), "http://localhost:3000/?cache=1", host);
+  }
+  // A hosted world's page: localhost there would be the visitor's own computer.
+  for (const host of ["amp.example.com", "203.0.113.7", "localhost.example.com"]) {
+    assert.equal(localToolHref("http://localhost:3000/?edit=1", "edit", host), null, host);
+    assert.equal(localToolHref("http://localhost:3000/?cache=1", "cache", host), null, host);
+  }
+  // The server only ever sends http://localhost links for the flag asked for.
+  assert.equal(localToolHref("https://evil.example/?edit=1", "edit", "localhost"), null);
+  assert.equal(localToolHref("http://localhost:3000/?cache=1", "edit", "localhost"), null);
+  assert.throws(() => localToolHref("not a url", "edit", "localhost"));
+  // With neither link usable the whole Tools group is hidden, not just its links.
+  assert.match(page, /document\.getElementById\("tool-group"\)\.hidden = !mapEditorShown && !cacheEditorShown && !pluginToolsShown;/);
+});
+
 test("the panel serves its bundled assets with authentication", async (t) => {
   const { port } = await start(t);
   for (const [file, type] of [
     ["panel.js", "application/javascript"],
     ["panel.css", "text/css"],
+    ["PlayerTools.WorldAdmin.js", "application/javascript"],
+    ["PlayerTools.WorldAdmin.css", "text/css"],
     ["skill-icons.json", "application/json"],
+    ["favicon.svg", "image/svg+xml"],
+    ["favicon-96x96.png", "image/png"],
     ...[400, 500, 600].map(weight => [`fonts/plex-sans-${weight}.woff2`, "font/woff2"]),
   ]) {
     const asset = `/panel/${file}`;
@@ -269,8 +355,37 @@ test("the panel serves its bundled assets with authentication", async (t) => {
     assert.ok(result.headers["content-type"].startsWith(type));
     assert.ok(result.bytes.length > 0);
   }
+  // Binary assets arrive byte for byte.
+  const png = await request(port, { path: "/panel/favicon-96x96.png", headers: auth });
+  assert.ok(png.bytes.equals(fs.readFileSync(path.join(__dirname, "../plugins/tools/worldadmin/panel/favicon-96x96.png"))));
   assert.equal((await request(port, { path: "/plugins", headers: auth })).status, 404);
   assert.equal((await request(port, { path: "/panel/Access.WorldAdmin.js", headers: auth })).status, 404);
+});
+
+test("the page links the game's favicons and names the world in its tab title", () => {
+  const vm = require("node:vm");
+  const panel = path.join(__dirname, "../plugins/tools/worldadmin/panel");
+  const page = fs.readFileSync(path.join(panel, "page.html"), "utf8");
+  assert.match(page, /<title>World config<\/title>/);
+  assert.match(page, /<link rel="icon" type="image\/svg\+xml" href="\/panel\/favicon\.svg">/);
+  assert.match(page, /<link rel="icon" type="image\/png" href="\/panel\/favicon-96x96\.png" sizes="96x96">/);
+  // The same icons as the game client's tab.
+  const client = path.join(__dirname, "../../client/public/favicon");
+  // Line endings aside: a Windows checkout may give the SVG copies different ones.
+  const read = (dir, file) => (file.endsWith(".svg") ? Buffer.from(fs.readFileSync(path.join(dir, file), "utf8").replace(/\r\n/g, "\n")) : fs.readFileSync(path.join(dir, file)));
+  for (const file of ["favicon.svg", "favicon-96x96.png"]) {
+    assert.ok(read(panel, file).equals(read(client, file)), file);
+  }
+
+  const source = /function worldTabTitle\([\s\S]*?\r?\n  \}\r?\n/.exec(page)?.[0];
+  assert.ok(source, "page.html builds the title with worldTabTitle");
+  const worldTabTitle = vm.runInNewContext(`(${source})`);
+  const name = (values) => [{ key: "experienceMultiplier", local: 2 }, { key: "name", decl: { default: "Default" }, ...values }];
+  assert.equal(worldTabTitle(name({ local: "  TSPS Staging ", shipped: "Shipped" })), "TSPS Staging · World config");
+  assert.equal(worldTabTitle(name({ shipped: "Shipped" })), "Shipped · World config");
+  assert.equal(worldTabTitle(name({ local: "", shipped: "  " })), "Default · World config");
+  assert.equal(worldTabTitle([{ key: "name", decl: {} }]), "World config");
+  assert.equal(worldTabTitle(undefined), "World config");
 });
 
 test("plugin ZIPs can be deleted and re-imported, with access and package checks", async (t) => {
@@ -285,7 +400,10 @@ test("plugin ZIPs can be deleted and re-imported, with access and package checks
   const upload = (body, headers = {}) => request(port, {
     method: "POST", path: "/api/plugins/import", headers: { "Content-Type": "application/zip", ...headers }, body,
   });
-  const manifest = { format: 1, id: "welcome", name: "Welcome", version: "1.0.0", description: "Greets players" };
+  const manifest = {
+    format: 1, id: "welcome", name: "Welcome", version: "1.0.0", description: "Greets players",
+    config: { "Welcome:message": { type: "string", label: "Message", help: "Shown at login.", default: "Welcome!" } },
+  };
   const makeZip = (source, filename = "Welcome.plugin.js") => {
     const zip = new AdmZip();
     zip.addFile("plugin.json", Buffer.from(JSON.stringify(manifest)));
@@ -409,6 +527,152 @@ test("the Players panel reads saved characters and keeps login credentials priva
   assert.equal(details.json.save.skills.maxLevel[3], 10);
   assert.doesNotMatch(details.text, /private-hash|private-token/);
   assert.equal((await request(port, { path: "/api/players/save?name=..", headers: auth })).status, 400);
+});
+
+function playerToolsFixture(t) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "world-admin-tools-"));
+  const originalDatabase = process.env.PLAYER_SAVE_DATABASE_PATH;
+  process.env.PLAYER_SAVE_DATABASE_PATH = path.join(directory, "players.sqlite");
+  const db = new (require("node:sqlite").DatabaseSync)(process.env.PLAYER_SAVE_DATABASE_PATH);
+  db.exec("CREATE TABLE player_saves (username TEXT PRIMARY KEY, save_json TEXT)");
+  db.close();
+  t.after(() => {
+    if (originalDatabase === undefined) delete process.env.PLAYER_SAVE_DATABASE_PATH;
+    else process.env.PLAYER_SAVE_DATABASE_PATH = originalDatabase;
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  const attack = { getName: () => "Attack", getIndex: () => 0 };
+  const hp = { getName: () => "Hitpoints", getIndex: () => 1 };
+  class Location {
+    constructor(x, y, z) { Object.assign(this, { x, y, z }); }
+    getX() { return this.x; } getY() { return this.y; } getZ() { return this.z; }
+  }
+  const state = { level: 1, xp: 0, items: 0, room: 3, position: new Location(3200, 3200, 0), saves: [], flushes: 0 };
+  const manager = {
+    getMaxLevel: skill => skill === hp ? 10 : state.level,
+    getCurrentLevel: skill => skill === hp ? 10 : state.level,
+    getExperience: () => state.xp,
+    getCombatLevel: () => 3, getTotalLevel: () => 11,
+    setCurrentLevels() { return this; },
+    setMaxLevels(_skill, level) { state.level = level; return this; },
+    setExperience(_skill, xp) { state.xp = xp; return this; },
+  };
+  const player = {
+    getUsername: () => "Alice", getRights: () => ({ getId: () => 0 }), getProfile: () => "main",
+    isRegistered: () => true, isDyingReturn: () => state.dying, getHitpoints: () => 10,
+    isTeleportingReturn: () => false, getPrivateArea: () => state.instance,
+    getSkillManager: () => manager, getLocation: () => state.position,
+    moveTo: location => { state.position = location; },
+    getInventory: () => ({ getAddableAmount: () => state.room, getAmount: () => state.items, adds: (_id, amount) => { state.items += amount; } }),
+    getUpdateFlag: () => ({ flag() {} }), sendMessage() {}, setRunEnergy() {},
+  };
+  const item = { getName: () => "Bronze arrow", isNoted: () => false, isStackable: () => true };
+  const core = {
+    Location, Skill: { values: () => [attack, hp], HITPOINTS: hp },
+    SkillManager: { getMaxAchievingLevel: () => 99, getExperienceForLevel: level => level * 100 },
+    SpellTeleports: { getTeleportDestinations: () => [{ name: "varrock teleport", destination: new Location(3213, 3424, 0) }] },
+    GameConstants: { WORLD_PROFILE: "main", DEFAULT_LOCATION: new Location(3221, 3218, 0), PLAYER_PERSISTENCE: {
+      exists: () => true, save: (_player, reason) => { state.saves.push(reason); }, flush: async () => { state.flushes++; },
+    } },
+    World: { getPlayers: () => ({ stream: () => [player], sizeReturn: () => 1 }), getPlayerByName: name => name.toLowerCase() === "alice" ? player : null },
+    CacheDefinitions: { getCounts: () => ({ items: 3 }), getCustomItems: () => [], getCustomDefinitions: () => [],
+      hasItem: id => id === 2, getItem: () => ({ placeholderTemplate: -1, boughtTemplate: -1 }) },
+    ItemDefinition: { forId: () => item }, Item: class { constructor(id, amount) { Object.assign(this, { id, amount }); } },
+    TeleportHandler: { onTeleporting() {} }, WeaponInterfaceManager: { assign() {} }, Flag: { APPEARANCE: 1 },
+  };
+  return { state, core, player };
+}
+
+test("player tools require the panel token and same-origin writes; GET never mutates", async t => {
+  const fixture = playerToolsFixture(t);
+  const { port } = await start(t, {}, { core: fixture.core });
+  for (const path of ["/api/players/tools", "/api/players/items?q=arrow", "/api/players/action?name=Alice"]) {
+    assert.equal((await request(port, { path })).status, 401);
+  }
+  assert.equal((await request(port, { path: "/api/players/action?name=Alice", headers: auth })).status, 405);
+  assert.equal((await request(port, { path: "/api/players/action?name=Alice", method: "POST",
+    headers: { ...auth, Origin: "https://untrusted.invalid" }, body: { action: "give", itemId: 2, quantity: 5 } })).status, 403);
+  const search = await request(port, { path: "/api/players/items?q=arrow", headers: auth });
+  assert.equal(search.json.items[0].name, "Bronze arrow");
+  assert.equal((await request(port, { path: "/api/players/tools", headers: auth })).json.destinations[1].name, "varrock teleport");
+  assert.deepEqual(fixture.state.saves, []);
+  assert.equal(fixture.state.items, 0);
+});
+
+test("live tools persist the selected player, return partial give counts and validate before changing", async t => {
+  const { state, core } = playerToolsFixture(t);
+  const { port } = await start(t, {}, { core });
+  const action = body => request(port, { path: "/api/players/action?name=Alice", method: "POST", headers: auth, body });
+  for (const body of [
+    { action: "give", itemId: 999, quantity: 1 }, { action: "give", itemId: 2, quantity: 0 },
+    { action: "give", itemId: 2, quantity: 1.5 }, { action: "give", itemId: 2, quantity: 2147483648 },
+    { action: "skill", skill: "Hitpoints", level: 9 }, { action: "skill", skill: "Attack", level: 100 },
+    { action: "skill", skill: "Bogus", level: 50 }, { action: "teleport", x: -1, y: 5, z: 0 },
+    { action: "teleport", x: 1, y: 5, z: 4 }, { action: "teleport", destination: "invented" },
+    { action: "teleport", x: "3213", y: 3424, z: 0 },
+  ]) assert.equal((await action(body)).status, 400, JSON.stringify(body));
+  assert.equal(state.saves.length, 0);
+  const given = await action({ action: "give", itemId: 2, quantity: 10 });
+  assert.equal(given.status, 200);
+  assert.match(given.json.message, /Only 3 of 10 fit/);
+  assert.equal(state.items, 3);
+  assert.equal((await action({ action: "skill", skill: "Attack", level: 60 })).status, 200);
+  assert.equal(state.level, 60);
+  assert.equal(state.xp, 6000);
+  assert.equal((await action({ action: "teleport", destination: "varrock teleport" })).status, 200);
+  assert.equal(state.position.x, 3213);
+  assert.equal((await action({ action: "teleport", x: 3000, y: 3300, z: 2 })).status, 200);
+  assert.equal(state.position.z, 2);
+  const preview = await request(port, { path: "/api/players/save?name=Alice", headers: auth });
+  assert.equal(preview.json.save.skills.maxLevel[0], 60);
+  assert.equal(preview.json.tools.skills[0].name, "Attack");
+  assert.equal(preview.json.save.position.z, 2);
+  assert.equal(state.flushes, 4);
+  state.room = 0;
+  assert.equal((await action({ action: "give", itemId: 2, quantity: 1 })).status, 409);
+  state.instance = {};
+  assert.equal((await action({ action: "teleport", destination: "World spawn" })).status, 409);
+  state.dying = true;
+  assert.equal((await action({ action: "skill", skill: "Attack", level: 50 })).status, 409);
+  assert.equal(state.saves.length, 4);
+  assert.equal((await request(port, { path: "/api/players/action?name=Offline", method: "POST", headers: auth,
+    body: { action: "give", itemId: 2, quantity: 1 } })).status, 409);
+});
+
+test("player tools can be switched off without removing moderation", async t => {
+  const fixture = playerToolsFixture(t);
+  const { port } = await start(t, {}, { core: fixture.core, playerTools: false });
+  assert.equal((await request(port, { path: "/api/players/tools", headers: auth })).json.enabled, false);
+  assert.equal((await request(port, { path: "/api/players/action?name=Alice", method: "POST", headers: auth,
+    body: { action: "give", itemId: 2, quantity: 1 } })).status, 409);
+  assert.equal((await request(port, { path: "/api/players", headers: auth })).status, 200);
+});
+
+test("a bot with a saved player's name leaves offline moderation available", async t => {
+  const { core, player, state } = playerToolsFixture(t);
+  player.isPlayerBot = () => true;
+  const bans = [];
+  const { port } = await start(t, {}, { core, playerPunishment: {
+    ban: name => bans.push(name), flush: async () => {},
+  } });
+  const action = body => request(port, { path: "/api/players/action?name=Alice", method: "POST", headers: auth, body });
+  assert.equal((await action({ action: "ban", enabled: true })).status, 200);
+  assert.deepEqual(bans, ["Alice"]);
+  const give = await action({ action: "give", itemId: 2, quantity: 1 });
+  assert.equal(give.status, 409);
+  assert.match(give.json.error, /offline/);
+  assert.equal(state.items, 0);
+});
+
+test("a failed save reports the already-applied live change instead of claiming success", async t => {
+  const { core, state } = playerToolsFixture(t);
+  core.GameConstants.PLAYER_PERSISTENCE.flush = async () => { throw new Error("fixture disk full"); };
+  const { port } = await start(t, {}, { core });
+  const result = await request(port, { path: "/api/players/action?name=Alice", method: "POST", headers: auth,
+    body: { action: "give", itemId: 2, quantity: 1 } });
+  assert.equal(result.status, 500);
+  assert.equal(state.items, 1);
+  assert.match(result.json.error, /live change happened.*saving failed.*Do not repeat/);
 });
 
 test("restart mode: nodemon.json's TSPS_RESTARTER=nodemon means dev, with or without npm_lifecycle_event", async (t) => {
@@ -806,4 +1070,158 @@ test("every pluginPanel method page.html calls is one the bundle's createPluginP
   // A minified method is `name(){` or `name:` in the returned object.
   const missing = called.filter((name) => !new RegExp("[,{]" + name + "(\\(|:)").test(bundle));
   assert.deepEqual(missing, [], "a missing method throws in enterReconnect before the reconnect overlay starts (#4501)");
+});
+
+// Throwaway self-signed certificates for localhost and 127.0.0.1 (see fixtures/world-admin-tls).
+const TLS_FIXTURES = path.join(__dirname, "fixtures", "world-admin-tls");
+const tlsFixture = (name) => path.join(TLS_FIXTURES, name);
+const fingerprint = (file) => new crypto.X509Certificate(fs.readFileSync(file)).fingerprint256;
+
+/** The fingerprint of the certificate the listener on `port` presents now. */
+function servedFingerprint(port) {
+  return new Promise((resolve, reject) => {
+    const socket = tls.connect({ host: "127.0.0.1", port, servername: "localhost", rejectUnauthorized: false }, () => {
+      const served = socket.getPeerCertificate().fingerprint256;
+      socket.end();
+      resolve(served);
+    });
+    socket.on("error", reject);
+  });
+}
+
+test("WORLD_ADMIN_TLS_CERT and _KEY serve the page over https, with a Secure cookie and its https origin", async (t) => {
+  const ca = fs.readFileSync(tlsFixture("cert-a.pem"));
+  const { port, logs } = await start(t, {
+    WORLD_ADMIN_TLS_CERT: tlsFixture("cert-a.pem"), WORLD_ADMIN_TLS_KEY: tlsFixture("key-a.pem"),
+  });
+  assert.ok(port, "startup prints the https link");
+  const text = logs.join("\n");
+  assert.match(text, /listening on 127\.0\.0\.1:\d+ \(https\)/);
+  assert.match(text, /world config page: https:\/\/localhost:\d+\/\?token=<WORLD_ADMIN_TOKEN>/);
+
+  const login = await request(port, { path: `/?token=${TOKEN}`, ca });
+  assert.equal(login.status, 302);
+  const cookie = login.headers["set-cookie"][0];
+  assert.match(cookie, /HttpOnly; SameSite=Strict; Path=\/; Secure$/);
+  assert.equal((await request(port, { path: "/api/catalog", ca, headers: { Cookie: cookie.split(";")[0] } })).status, 200);
+
+  const preview = (origin) => request(port, {
+    method: "POST", path: "/api/preview", ca, headers: { ...auth, Origin: origin }, body: { changes: {}, localHash: "hash-1" },
+  });
+  assert.equal((await preview(`https://localhost:${port}`)).status, 200);
+  // The http origin of the same host is another origin once the page is on https.
+  assert.equal((await preview(`http://localhost:${port}`)).status, 403);
+  // Plain http gets no answer from the https listener.
+  await assert.rejects(request(port, { path: "/api/catalog", headers: auth }));
+});
+
+test("TLS settings that can't be used keep the page closed and say why, rather than serving http", async (t) => {
+  const { createPageServer } = require("../plugins/tools/worldadmin/Tls.WorldAdmin");
+  const handler = () => {};
+  const error = (files) => createPageServer(files, handler).error ?? "";
+  assert.match(error({ certFile: tlsFixture("cert-a.pem"), keyFile: "" }), /WORLD_ADMIN_TLS_CERT and WORLD_ADMIN_TLS_KEY must both be set/);
+  assert.match(error({ certFile: "", keyFile: tlsFixture("key-a.pem") }), /must both be set/);
+  assert.match(error({ certFile: tlsFixture("missing.pem"), keyFile: tlsFixture("key-a.pem") }), /could not read WORLD_ADMIN_TLS_CERT .*missing\.pem/);
+  assert.match(error({ certFile: tlsFixture("cert-a.pem"), keyFile: tlsFixture("key-b.pem") }), /can't be used together/);
+  assert.equal(createPageServer({ certFile: tlsFixture("cert-a.pem"), keyFile: tlsFixture("key-a.pem") }, handler).secure, true);
+  assert.equal(createPageServer(null, handler).secure, false);
+
+  const { port, logs } = await start(t, { WORLD_ADMIN_TLS_CERT: tlsFixture("cert-a.pem") });
+  assert.equal(port, null);
+  const text = logs.join("\n");
+  assert.match(text, /\[world-admin\] not listening: WORLD_ADMIN_TLS_CERT and WORLD_ADMIN_TLS_KEY must both be set/);
+  assert.doesNotMatch(text, /listening on/);
+});
+
+test("a renewed certificate is served without a restart; one that can't be used keeps the current", async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "world-admin-tls-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const certFile = path.join(dir, "fullchain.pem");
+  const keyFile = path.join(dir, "privkey.pem");
+  const install = (name) => {
+    fs.copyFileSync(tlsFixture(`cert-${name}.pem`), certFile);
+    fs.copyFileSync(tlsFixture(`key-${name}.pem`), keyFile);
+  };
+  install("a");
+  const { port, plugin, logs } = await start(t, { WORLD_ADMIN_TLS_CERT: certFile, WORLD_ADMIN_TLS_KEY: keyFile });
+  assert.equal(await servedFingerprint(port), fingerprint(tlsFixture("cert-a.pem")));
+
+  install("b");
+  assert.equal(plugin._test.reloadCertificate(), true);
+  assert.equal(await servedFingerprint(port), fingerprint(tlsFixture("cert-b.pem")));
+
+  fs.writeFileSync(certFile, "not a certificate");
+  assert.equal(plugin._test.reloadCertificate(), false);
+  assert.equal(await servedFingerprint(port), fingerprint(tlsFixture("cert-b.pem")));
+  assert.match(logs.join("\n"), /keeping the current TLS certificate/);
+});
+
+test("the certificate watch reloads when certbot replaces the files", async (t) => {
+  const { createPageServer, watchCertificate } = require("../plugins/tools/worldadmin/Tls.WorldAdmin");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "world-admin-tls-"));
+  const files = { certFile: path.join(dir, "fullchain.pem"), keyFile: path.join(dir, "privkey.pem") };
+  fs.copyFileSync(tlsFixture("cert-a.pem"), files.certFile);
+  fs.copyFileSync(tlsFixture("key-a.pem"), files.keyFile);
+  const { server } = createPageServer(files, (request, response) => response.end());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const capture = captureLogs();
+  const stop = watchCertificate(server, files, 20);
+  t.after(() => {
+    stop();
+    capture.restore();
+    server.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { port } = server.address();
+
+  // Certbot writes new files, so their modification times change.
+  const later = new Date(Date.now() + 60_000);
+  fs.copyFileSync(tlsFixture("cert-b.pem"), files.certFile);
+  fs.copyFileSync(tlsFixture("key-b.pem"), files.keyFile);
+  fs.utimesSync(files.certFile, later, later);
+  fs.utimesSync(files.keyFile, later, later);
+  const expected = fingerprint(tlsFixture("cert-b.pem"));
+  for (let tries = 0; tries < 100 && (await servedFingerprint(port)) !== expected; tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.equal(await servedFingerprint(port), expected);
+  assert.match(capture.logs.join("\n"), /TLS certificate reloaded/);
+});
+
+test("behind the local panel's pipe the game's page stays http, even with the TLS settings", async (t) => {
+  // As local-panel.cjs makes it.
+  const socket = process.platform === "win32"
+    ? `\\\\.\\pipe\\tsps-world-admin-test-${process.pid}`
+    : path.join(tempServerDir(t).dir, "game.sock");
+  const { logs } = await start(t, {
+    TSPS_WORLD_ADMIN_SOCKET: socket, WORLD_ADMIN_TLS_CERT: tlsFixture("cert-a.pem"), WORLD_ADMIN_TLS_KEY: tlsFixture("key-a.pem"),
+  });
+  assert.doesNotMatch(logs.join("\n"), /not listening/);
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: socket, path: "/api/catalog", headers: { Host: "localhost:0", ...auth } }, (res) => {
+      res.resume();
+      resolve(res.statusCode);
+    });
+    req.on("error", reject);
+    req.end();
+  });
+  assert.equal(status, 200);
+});
+
+
+test("active plugins contribute local editor shortcuts without hard-coded Creator links", async t => {
+  const { port } = await start(t, { PORT: "3101" }, { onCustomEvent(name, payload) {
+    if (name !== "WorldAdmin:tools") return;
+    payload.tools.push(
+      { id: "npc-editor", label: "NPC editor", params: { cache: "1", tool: "content-builders", "tool-view": "npc" } },
+      { id: "gear-editor", label: "Gear editor", params: { cache: "1", tool: "content-builders", "tool-view": "gear" } },
+      { id: "npc-editor", label: "Duplicate", params: {} },
+      { id: "bad", label: "Invalid", params: { cache: 1 } },
+    );
+  } });
+  const response = await request(port, { path: "/api/catalog", headers: auth });
+  assert.deepEqual(response.json.toolLinks, [
+    { id: "npc-editor", label: "NPC editor", url: "http://localhost:3101/?cache=1&tool=content-builders&tool-view=npc" },
+    { id: "gear-editor", label: "Gear editor", url: "http://localhost:3101/?cache=1&tool=content-builders&tool-view=gear" },
+  ]);
 });

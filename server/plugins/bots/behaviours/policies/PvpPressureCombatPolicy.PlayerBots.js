@@ -7,6 +7,12 @@ const { Skill } = require("../../../../src/main/typescript/elvarg/game/model/Ski
 const { EquipPacketListener } = require("../../../../src/main/typescript/elvarg/net/packet/impl/EquipPacketListener");
 const { TimerKey } = require("../../../../src/main/typescript/elvarg/util/timers/TimerKey");
 const { Inventory } = require("../../../../src/main/typescript/elvarg/game/model/container/impl/Inventory");
+const { Equipment } = require("../../../../src/main/typescript/elvarg/game/model/container/impl/Equipment");
+const { ItemDefinition } = require("../../../../src/main/typescript/elvarg/game/definition/ItemDefinition");
+const { DamageFormulas } = require("../../../../src/main/typescript/elvarg/game/content/combat/formula/DamageFormulas");
+const { AccuracyFormulasDpsCalc } = require("../../../../src/main/typescript/elvarg/game/content/combat/formula/AccuracyFormulasDpsCalc");
+const { WeaponProfiles } = require("../../../../src/main/typescript/elvarg/game/content/combat/WeaponProfile");
+const { COMBAT_STYLE_BY_CATEGORY_ATTRIBUTE } = require("../../../../src/main/typescript/elvarg/game/content/combat/FightType");
 const {
   equipStyleGear,
   resolveOffensiveSpell,
@@ -20,10 +26,17 @@ const {
   resolveInventorySlotByItemId,
   isStaffInterface,
   resolveCurrentCombatType,
+  classifyWeaponInterface,
+  useRapidAttackStyle,
+  usesPvpStyles, // CUSTOM(population)
+  PLAIN_KO_WEAPON_IDS,
 } = require("./PvpCombatRuntimeCache.PlayerBots");
 
 const PRESSURE_WINDOW_TICKS = 1;
 const MELEE_DISTANCE_TILES = 1;
+const PLAUSIBLE_FINISHER_ROLL = 0.75;
+const MIN_FINISHER_ACCURACY = 0.25;
+const MIN_DEDICATED_KO_CHANCE = 0.05;
 const PRESSURE_RETRY_COOLDOWN_MS = 450;
 const PRESSURE_FAILURE_COOLDOWN_MS = 300;
 const FREEZE_SPELLS = Object.freeze({
@@ -70,7 +83,7 @@ function getDistance(player, target) {
 function getTargetHpRatio(target) {
   const current = Math.max(
     0,
-    Number(target?.getHitpointsAfterPendingDamage?.() ?? target?.getHitpoints?.() ?? 0)
+    Number(target?.getHitpoints?.() ?? 0)
   );
   let max = current;
   if (target?.isPlayer?.() === true) {
@@ -81,6 +94,79 @@ function getTargetHpRatio(target) {
 
 function isAttackWindowOpen(player) {
   return player?.getCombat?.()?.willAttackBeReadyIn?.(PRESSURE_WINDOW_TICKS) === true;
+}
+
+// Query native reach and speed with the prospective weapon, before changing equipment.
+function weaponView(candidate, definition) {
+  const items = [];
+  items[Equipment.WEAPON_SLOT] = { getId: () => candidate.weaponId, getDefinition: () => definition };
+  return {
+    getEquipment: () => ({ getItems: () => items }),
+    getWeapon: () => candidate.weaponInterface,
+    getFightType: () => null,
+  };
+}
+
+function needsExternalAmmo(candidate) {
+  return BOW_INTERFACES.has(candidate.weaponInterface) || CROSSBOW_INTERFACES.has(candidate.weaponInterface);
+}
+
+function selectRangedPressureWeapon(candidates, distance) {
+  let fastestInRange = null;
+  let longestReach = null;
+  for (const candidate of candidates.values()) {
+    if (needsExternalAmmo(candidate) && !candidate.ammo) continue;
+    const view = weaponView(candidate, ItemDefinition.forId(candidate.weaponId));
+    const range = WeaponProfiles.attackDistance(view, 6);
+    if (!longestReach || range > longestReach.range) longestReach = { candidate, range };
+    if (range < distance) continue;
+    const speed = WeaponProfiles.attackSpeed(view, candidate.weaponInterface.getSpeed());
+    if (!fastestInRange || speed < fastestInRange.speed) fastestInRange = { candidate, speed };
+  }
+  return fastestInRange?.candidate ?? longestReach?.candidate;
+}
+
+/** A plain melee KO is a reachable, plausible hit, not just an opponent below 45% HP. */
+function isReachableMeleeFinisher(player, target, candidate, context, primaryType) {
+  if (!candidate || context.targetPrayers[protectingPrayerFor(CombatType.MELEE)] === true) return false;
+  const definition = ItemDefinition.forId(candidate.weaponId);
+  const weaponInterface = candidate.weaponInterface;
+  const view = weaponView(candidate, definition);
+  if (context.distance > WeaponProfiles.meleeAttackDistance(view, MELEE_DISTANCE_TILES)) return false;
+  const hp = Number(target.getHitpoints?.() ?? 0);
+  if (!(hp > 0)) return false;
+
+  const currentId = getWeaponId(player);
+  const bonusFor = (id, index) => id > 0 ? Number(ItemDefinition.forId(id)?.getBonuses?.()?.[index] ?? 0) : 0;
+  const offhand = currentId !== candidate.weaponId && definition.isDoubleHanded()
+    ? player.getEquipment().get(Equipment.SHIELD_SLOT)?.getId?.() ?? -1 : -1;
+  const projectBonus = (current, index) => currentId === candidate.weaponId ? current
+    : current + bonusFor(candidate.weaponId, index) - bonusFor(currentId, index) - bonusFor(offhand, index);
+  const strength = Number(player.getBonusManager().getOtherBonus()[0] ?? 0);
+  const projectedStrength = projectBonus(strength, 10);
+  // Same switched-strength projection as the native special-finisher policy. It is deliberately
+  // a plausible ceiling, not an incoming roll; full-set effects and switched armour can differ.
+  const base = DamageFormulas.calculateMaxMeleeHit(player, false);
+  const maximum = Math.max(0, (base - 0.5) * Math.max(0, projectedStrength + 64) / Math.max(1, strength + 64) + 0.5);
+  if (hp > Math.floor(maximum * PLAUSIBLE_FINISHER_ROLL)) return false;
+
+  // Use the style that the normal equip path will restore, and the opponent's actual defence.
+  // A nominal KO with almost no chance of landing is not a reason to abandon ranged pressure.
+  const styles = weaponInterface.getFightType();
+  const remembered = player.getAttribute(COMBAT_STYLE_BY_CATEGORY_ATTRIBUTE)?.[weaponInterface.getCategory()];
+  const style = styles.find(type => type.getChildId() === remembered)
+    ?? styles.find(type => remembered === undefined && type === player.getFightType())
+    ?? styles.reduce((first, type) => type.getChildId() < first.getChildId() ? type : first);
+  const index = style.getBonusType();
+  if (index < 0 || index > 2) return false;
+  const attackBonus = projectBonus(Number(player.getBonusManager().getAttackBonus()[index] ?? 0), index);
+  const attackRoll = Math.floor(AccuracyFormulasDpsCalc.effectiveAttackLevel(player) * Math.max(0, attackBonus + 64));
+  const accuracy = AccuracyFormulasDpsCalc.hitChance(attackRoll, AccuracyFormulasDpsCalc.defenseMeleeRoll(target, index));
+  // A melee kit's dedicated KO weapon can take the higher-variance swing. A ranged
+  // kit still needs the usual accuracy before giving up reliable pressure.
+  if (primaryType !== CombatType.MELEE || !PLAIN_KO_WEAPON_IDS.has(candidate.weaponId)) return accuracy >= MIN_FINISHER_ACCURACY;
+  const maxHit = Math.floor(maximum);
+  return accuracy * (maxHit - hp + 1) / (maxHit + 1) >= MIN_DEDICATED_KO_CHANCE;
 }
 
 function equipInventoryItem(player, slot, itemId) {
@@ -191,7 +277,6 @@ function scoreCandidate(candidate, state, profile, pressureContext) {
     return Number.NEGATIVE_INFINITY;
   }
   const targetPrayers = pressureContext?.targetPrayers ?? [];
-  const targetHpRatio = Number(pressureContext?.targetHpRatio ?? 1);
   const distance = Number(pressureContext?.distance ?? 99);
   const preferredStyle = pressureContext?.preferredStyle ?? state?.pvp?.preferredCombatStyle;
   let score = candidate.current ? 0.45 : 0.2;
@@ -225,8 +310,7 @@ function scoreCandidate(candidate, state, profile, pressureContext) {
     } else {
       score -= 1.1;
     }
-    if (targetHpRatio <= Number(profile?.nextHitMeleeFinisherHpRatio ?? 0.45) &&
-        targetPrayers[protectingPrayerFor(CombatType.MELEE)] !== true) {
+    if (pressureContext?.meleeFinisher === candidate) {
       score += 0.95;
     }
     if (pressureContext?.targetFrozen) {
@@ -239,7 +323,7 @@ function scoreCandidate(candidate, state, profile, pressureContext) {
     if (pressureContext?.targetFrozen) {
       score += 0.55;
     }
-    if (!candidate.ammo && (BOW_INTERFACES.has(candidate.weaponInterface) || CROSSBOW_INTERFACES.has(candidate.weaponInterface))) {
+    if (!candidate.ammo && needsExternalAmmo(candidate)) {
       score -= 2;
     }
   } else if (candidate.combatType === CombatType.MAGIC) {
@@ -331,6 +415,7 @@ function executePressureStyle(player, target, candidate, state) {
     }
     combat.castSpellOn(target, spell);
   } else {
+    if (candidate.combatType === CombatType.RANGED && usesPvpStyles(player)) useRapidAttackStyle(player); // CUSTOM(population): our bots' only
     combat.setCastSpell(null);
     combat.setAutocastSpell(null);
     combat.attack(target);
@@ -408,13 +493,31 @@ function maybeRunPressureCombatScript(context) {
     buildPressureContext(player, target, state)
   );
   if (!pressureContext.magicPressureAvailable) candidates.delete(CombatType.MAGIC);
+  const primaryId = Number(pvp.generatedPrimaryWeaponId ?? -1);
+  const primaryType = primaryId > 0 ? classifyWeaponInterface(ItemDefinition.forId(primaryId)?.getWeaponInterface?.()) : null;
+  const meleeFinisher = pressureContext.targetHpRatio <= Number(profile.nextHitMeleeFinisherHpRatio ?? 0.45)
+    ? [combatSnapshot?.meleeKoCandidate, candidates.get(CombatType.MELEE)].find((candidate) =>
+      isReachableMeleeFinisher(player, target, candidate, pressureContext, primaryType)) ?? null
+    : null;
+  pressureContext.meleeFinisher = meleeFinisher;
+  const rangedAlternates = primaryType === CombatType.MELEE && combatSnapshot?.rangedCandidates?.size > 1;
+  if (rangedAlternates) {
+    const ranged = selectRangedPressureWeapon(combatSnapshot.rangedCandidates, pressureContext.distance);
+    if (ranged) candidates.set(CombatType.RANGED, ranged);
+  }
+  const primaryCandidate = candidates.get(primaryType);
+  const primaryNeedsAmmo = primaryCandidate && needsExternalAmmo(primaryCandidate);
+  const primaryAvailable = primaryCandidate && (!primaryNeedsAmmo || primaryCandidate.ammo);
+  const primaryProtected = pressureContext.targetPrayers[protectingPrayerFor(primaryType)] === true;
+  const hybrid = pvp.preferredCombatStyle === "hybrid";
+  // A plain KO weapon can substitute for a depleted or prayer-blocked ordinary attack.
+  if (combatSnapshot?.meleeKoCandidate && !candidates.has(CombatType.MELEE) &&
+      (!primaryAvailable || (hybrid && primaryProtected))) {
+    candidates.set(CombatType.MELEE, combatSnapshot.meleeKoCandidate);
+  }
+  if (!meleeFinisher && !hybrid && primaryAvailable &&
+      (primaryType === CombatType.RANGED || primaryType === CombatType.MAGIC)) candidates.delete(CombatType.MELEE);
   if (candidates.size > 1) pressureContext.preferredStyle = "hybrid";
-  const meleeFinisher =
-    pressureContext.targetHpRatio <= Number(profile.nextHitMeleeFinisherHpRatio ?? 0.45) &&
-    (pressureContext.distance <= MELEE_DISTANCE_TILES || !player.getTimers().has(TimerKey.FREEZE)) &&
-    pressureContext.targetPrayers[PrayerHandler.getProtectingPrayer(CombatType.MELEE)] !== true
-      ? candidates.get(CombatType.MELEE)
-      : null;
   if (
     !meleeFinisher &&
     candidates.size < 2 &&
@@ -457,10 +560,9 @@ function maybeRunPressureCombatScript(context) {
     meleeFinisher ?? chooseBestCandidate(candidates, state, profile, pressureContext)
   );
   const currentCandidate = [...candidates.values()].find((candidate) => candidate.current);
-  if (currentCandidate && bestCandidate && bestCandidate !== currentCandidate &&
-      (!canSwitchStyle || (!meleeFinisher &&
-        scoreCandidate(bestCandidate, state, profile, pressureContext) <
-        scoreCandidate(currentCandidate, state, profile, pressureContext) + 0.6))) {
+  if (currentCandidate && bestCandidate && bestCandidate !== currentCandidate && !meleeFinisher &&
+      (!canSwitchStyle || scoreCandidate(bestCandidate, state, profile, pressureContext) <
+        scoreCandidate(currentCandidate, state, profile, pressureContext) + 0.6)) {
     bestCandidate = currentCandidate;
   }
   if (!bestCandidate) {

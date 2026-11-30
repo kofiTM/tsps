@@ -1,0 +1,19 @@
+{
+  "_about": "Server custom (kofi, 2026-11-24): Slayer gear the progressive bots work towards for a task (Slayer.PlayerBots.js gearFor), from the OSRS Wiki (Slayer equipment, each monster's weakness). `match`: a case-insensitive regex on the task's monster names. `items`: ItemIdentifiers keys, best first; the bot buys the best it can afford (GE) or keeps it as a goal (ironmen, Group Ironman teams: enough copies for the team, EarnedGear.ownsEnough). `required`: the task is swapped when it has none (dragonfire, icy breath). `style`: only worn for that style (melee weapons); none = any style. Protection the game itself enforces (earmuffs, nose peg, facemask, mirror shield vs basilisks, spiny helmet, bug lantern, leaf-bladed) stays in plugins/skills/data/slayer-gear.json.",
+  "gear": [
+    { "label": "an anti-dragon shield", "required": true, "match": "^(green|blue|red|black|bronze|iron|steel|mithril|adamant|rune|lava|brutal (green|blue|red|black)) dragon$", "items": ["DRAGONFIRE_SHIELD", "ANTI_DRAGON_SHIELD"] },
+    { "label": "a wyvern shield", "required": true, "match": "wyvern", "items": ["ANCIENT_WYVERN_SHIELD", "DRAGONFIRE_SHIELD", "ELEMENTAL_SHIELD", "MIND_SHIELD"] },
+    { "label": "a dragon hunter lance", "style": "melee", "match": "dragon|wyvern|drake|wyrm|hydra", "items": ["DRAGON_HUNTER_LANCE"] },
+    { "label": "a demonbane weapon", "style": "melee", "match": "demon", "items": ["EMBERLIGHT", "ARCLIGHT", "DARKLIGHT", "SILVERLIGHT"] },
+    { "label": "a salve amulet", "match": "skeleton|zombie|ghost|ghoul|ankou|shade|revenant|undead|mummy|skogre|zogre|crawling hand|vorkath", "items": ["SALVE_AMULET_EI_", "SALVE_AMULET_I_", "SALVE_AMULET_E_", "SALVE_AMULET"] },
+    { "label": "a keris", "style": "melee", "match": "kalphite|scarab|locust", "items": ["KERIS_PARTISAN", "KERIS"] },
+    { "label": "a crush weapon", "style": "melee", "match": "gargoyle|golem", "items": ["ABYSSAL_BLUDGEON", "ELDER_MAUL", "DRAGON_WARHAMMER", "BARRONITE_MACE"] },
+    { "label": "a vampyre flail", "style": "melee", "match": "vampyre|vyre", "items": ["BLISTERWOOD_FLAIL", "IVANDIS_FLAIL"] },
+    { "label": "a mirror shield", "match": "cockatrice|cockathrice", "items": ["MIRROR_SHIELD"] },
+    { "label": "a witchwood icon", "match": "cave horror|cave abomination", "items": ["WITCHWOOD_ICON"] },
+    { "label": "insulated boots", "match": "killerwatt", "items": ["INSULATED_BOOTS"] },
+    { "label": "boots of stone", "match": "^(wyrm|drake|alchemical hydra|hydra|sulphur lizard)$", "items": ["BOOTS_OF_BRIMSTONE", "GRANITE_BOOTS", "BOOTS_OF_STONE"] },
+    { "label": "a leaf-bladed weapon (best)", "style": "melee", "match": "kurask|turoth", "items": ["LEAF_BLADED_BATTLEAXE", "LEAF_BLADED_SWORD", "LEAF_BLADED_SPEAR"] },
+    { "label": "a Slayer helmet or black mask", "match": ".", "items": ["TZKAL_SLAYER_HELMET_I_", "TZKAL_SLAYER_HELMET", "SLAYER_HELMET_I_", "SLAYER_HELMET_I__2", "SLAYER_HELMET_I__3", "SLAYER_HELMET_I__4", "SLAYER_HELMET", "SLAYER_HELMET_2", "BLACK_MASK_I_", "BLACK_MASK"] }
+  ]
+}

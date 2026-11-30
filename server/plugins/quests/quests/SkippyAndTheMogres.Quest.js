@@ -25,8 +25,8 @@
  * The reward (Wiki: "The ability to slay mogres at 32 Slayer") is the Slayer task:
  * `slayer-masters.json` gated the Mogres task on this key once it existed.
  *
- * Nettle tea and the hangover cure are made by GhostsAhoy.Quest.js and
- * PlagueCity.Quest.js, which own those recipes.
+ * Nettle tea is made by the Cooking skill (skills/cooking/NettleTea.Cooking.js and cooking.json),
+ * the hangover cure by PlagueCity.Quest.js, which owns that recipe.
  *
  * Gaps:
  * - The transcript only documents Sober-Up before the quest (without a bucket)
@@ -38,7 +38,7 @@
  */
 module.exports = function registerSkippyAndTheMogresQuest(api) {
   const { ItemIdentifiers: Items, NpcIdentifiers: Npcs, NpcDefinition } = api.core;
-  const { registerQuest, startTranscript } = require("../QuestRuntime");
+  const { registerQuest, startTranscript, questStartMessage } = require("../QuestRuntime");
 
   const VARP_SKIPPY_STATE = 597;
   const VARBIT_SKIPPY_STATE = 1344;
@@ -54,6 +54,7 @@ module.exports = function registerSkippyAndTheMogresQuest(api) {
   const BUCKET_OF_WATER = Items.BUCKET_OF_WATER; // 1929
   const NETTLE_TEA = Items.NETTLE_TEA; // 4239
   const HANGOVER_CURE = Items.HANGOVER_CURE; // 1504
+  const BOTTOMLESS_MILK_BUCKET = Items.BOTTOMLESS_MILK_BUCKET; // 33089
 
   const PAGE = "Skippy";
   const VARIANT_BEFORE = "before-skippy-and-the-mogres";
@@ -72,8 +73,7 @@ module.exports = function registerSkippyAndTheMogresQuest(api) {
   const MESSAGE_TEA_DRUNK = "skippy:tea-drunk";
   const MESSAGE_CURE_DRUNK = "skippy:cure-drunk";
 
-  const START_MESSAGE =
-    "You've started a new miniquest: <col=081190>Skippy and the Mogres</col>";
+  const startMessage = (player) => questStartMessage(player, "Skippy and the Mogres", "miniquest");
   const MOVING_MESSAGE =
     "He seems to be moving too fast, try again when he has strumbled to a halt.";
 
@@ -81,6 +81,13 @@ module.exports = function registerSkippyAndTheMogresQuest(api) {
 
   const inventory = (player) => player.getInventory();
   const has = (player, itemId) => inventory(player).getAmount(itemId) > 0;
+
+  /** Wiki (Bottomless milk bucket): one filled with hangover cure gives Skippy a single use. */
+  function bottomlessCure(player) {
+    const request = { player, type: HANGOVER_CURE, holds: false };
+    api.emitCustomEvent?.("bottomless-milk:holds", request);
+    return request.holds;
+  }
 
   /** Plays raw transcript-format steps through the shared NPC dialogue runtime. */
   function play(player, steps, npc = null) {
@@ -368,7 +375,7 @@ module.exports = function registerSkippyAndTheMogresQuest(api) {
       play(player, [...TEA_TALK, ...teaRecipeSteps(player)], target);
       return;
     }
-    if (itemId === HANGOVER_CURE && stage === STAGE_HANGOVER) {
+    if ((itemId === HANGOVER_CURE || (itemId === BOTTOMLESS_MILK_BUCKET && bottomlessCure(player))) && stage === STAGE_HANGOVER) {
       event.handled = true;
       play(player, CURE_TALK, target);
     }
@@ -393,7 +400,7 @@ module.exports = function registerSkippyAndTheMogresQuest(api) {
       inventory(player).deleteNumber(BUCKET_OF_WATER, 1);
       inventory(player).adds(BUCKET, 1);
       quest.setStage(player, STAGE_STARTED);
-      player.sendMessage(START_MESSAGE);
+      player.sendMessage(startMessage(player));
       return;
     }
     if (stepId === MESSAGE_TEA_DRUNK) {
@@ -408,12 +415,13 @@ module.exports = function registerSkippyAndTheMogresQuest(api) {
       return;
     }
     if (stepId === MESSAGE_CURE_DRUNK) {
-      if (quest.getStage(player) !== STAGE_HANGOVER || !has(player, HANGOVER_CURE)) {
+      if (quest.getStage(player) !== STAGE_HANGOVER || (!has(player, HANGOVER_CURE) && !bottomlessCure(player))) {
         event.handled = true;
         event.end = true;
         return;
       }
-      inventory(player).deleteNumber(HANGOVER_CURE, 1);
+      if (has(player, HANGOVER_CURE)) inventory(player).deleteNumber(HANGOVER_CURE, 1);
+      else api.emitCustomEvent?.("bottomless-milk:spend", { player, type: HANGOVER_CURE, spent: false });
       quest.complete(player);
     }
   }

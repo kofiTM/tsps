@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { Server } = require('../dist/Server');
+const { Dialogue } = require('../dist/game/model/dialogues/entries/Dialogue');
 Server.installProductionPathResolver();
 
 const { Sounds } = require('../dist/game/Sounds');
@@ -26,14 +27,17 @@ const WIKI_CHART = {
     man: [180, 240], farmer: [150, 240], ham: [135, 239], warrior: [100, 240], rogue: [75, 240],
     master_farmer: [90, 240], guard: [50, 240], wealthy_citizen: [35, 200], desert_bandit: [50, 240],
     knight: [50, 240], menaphite_thug: [50, 160], watchman: [15, 160],
-    // Both cite Mod Ash: "LOW: 35 HIGH: 160" (Paladin) and "LOW: 33 HIGH: 140" (Gnome).
-    paladin: [35, 160], gnome: [33, 140], hero: [39, 160], vyre: [8, 128],
+    // The charts both pages render (Normal: low1/high1). Each page also keeps a commented-out
+    // chart citing Mod Ash ("LOW: 35 HIGH: 160", "LOW: 33 HIGH: 140"), which the Wiki doesn't show.
+    paladin: [40, 170], gnome: [43, 175], hero: [39, 160], vyre: [8, 128],
     elf_lletya: [6, 100], elf_prifddinas: [6, 100], tzhaar_hur: [-200, 200],
 };
 /** The Wiki has no chart for these: each uses the one its `estimatedFrom` names. */
 const ESTIMATED_CHART = {
     digsite_workman: 'warrior', cave_goblin: 'rogue', fremennik_citizen: 'guard',
     knight_of_varlamore: 'knight', pirate: 'knight',
+    // The Desert Phoenix page is in Category:Needs skilling success chart; level 25 like the warrior.
+    desert_phoenix: 'warrior',
     pollnivnian_bearded_bandit: 'menaphite_thug', pollnivnian_bandit: 'menaphite_thug',
 };
 
@@ -49,10 +53,15 @@ const combat = {
     stunTicks: (_player, ticks, _force, options) => log.push(`stun ${ticks} ticks, graphic ${options?.graphic?.id}/${options?.graphic?.height}, message ${options?.message}`),
 };
 const { PluginManager } = require("../dist/plugins/PluginManager");
+let runePouchAnswer = null;
+/** The client loot tracker entries content asked for ("loot-tracker:add-npc"). */
+const tracked = [];
+const failures = [];
 Thieving.register({
     core: { ...PluginManager.getCoreApi(), CombatFactory: combat, TaskManager: { submit: (task) => { task.setRunning(true); submitted.push(task); } } },
     onCustomEvent: () => {},
-    persistAttribute() {}, onPlayerLogin() {}, onPlayerLogout() {},
+    persistAttribute() {}, onPlayerLogin() {}, onPlayerLogout() {}, onServerStartup() {},
+    onNpcDialogueVariant() {}, onNpcDialogueCondition() {}, onItemOnNpc() {},
     onNpcsInteraction: (names, actions) => names.forEach((name) => Object.keys(actions).forEach((action) => interactions.push([name, action]))),
     onNpcInteraction: (name, actions) => interactions.push([name, Object.keys(actions)[0]]),
     onObjectInteraction: () => {},
@@ -60,8 +69,11 @@ Thieving.register({
     onItemAction: () => {},
     emitCustomEvent: (name, request) => {
         if (name === 'thieving:success') log.push(name);
+        if (name === 'thieving:failure') failures.push(request);
+        if (name === 'loot-tracker:add-npc') tracked.push({ npcId: request.npcId, items: request.items, at: log.length });
         if (name === 'thieving:done' && repeatAgain) request.again = true;
         if (name === 'thieving:pickpocket-target') pickpocketTargetAnswer?.(request);
+        if (name === 'rune-pouch:gather') runePouchAnswer?.(request);
         // The Skillcapes plugin answers this; a worn Thieving cape is all these tests need.
         if (name === 'skillcape:has-perk' && request.skill === 'THIEVING') {
             request.result = request.player.getEquipment().get(Equipment.CAPE_SLOT)?.getId() === I.THIEVING_CAPE;
@@ -80,6 +92,8 @@ test('a failed H.A.M. trapdoor pick numbs the fingers: the recorded line and 1 T
         getSkillManager: () => ({
             getCurrentLevel: () => level,
             setCurrentLevels: (skill, value) => { assert.equal(skill, core.Skill.THIEVING); level = value; },
+            addExperiences() {},
+            getSkills: () => ({ experience: [] }),
             updateSkill() {},
         }),
     };
@@ -87,9 +101,64 @@ test('a failed H.A.M. trapdoor pick numbs the fingers: the recorded line and 1 T
     // rsprox 227/01723.txt:186365-186387: spam line, then Thieving 16 -> 15.
     assert.deepEqual(typed, [[core.ChatType.SPAM, 'You fail to pick the lock - your fingers get numb from fumbling with the lock.']]);
     assert.equal(level, 15);
-    level = 0;
+    level = 1;
     HamTrapdoor._test.fumbled(player);
-    assert.equal(level, 0, 'never below 0');
+    assert.equal(level, 1, 'never below 1, so picking can go on');
+});
+
+/** Three failed H.A.M. trapdoor picks through the trapdoor's own task; `setup` runs on the player first. */
+function failThreeTrapdoorPicks(t, setup = () => {}) {
+    const core = PluginManager.getCoreApi();
+    const { Player } = require('../dist/game/entity/impl/player/Player');
+    const player = new Player(null);
+    t.mock.method(player, 'getSession', () => ({ sendClientPacket: () => true, write: () => true }));
+    t.mock.method(player, 'isRegistered', () => true);
+    // The trapdoor's open varbit, which this file's cache-free setup cannot read.
+    t.mock.method(player.getPacketSender(), 'getVarbit', () => 0);
+    const skills = player.getSkillManager();
+    skills.setCurrentLevels(core.Skill.THIEVING, 16, false);
+    setup(player);
+    const before = skills.getExperience(core.Skill.THIEVING);
+    const updates = [];
+    t.mock.method(skills, 'updateSkill', (skill) => { updates.push(skill); return skills; });
+    // The whole pick through the trapdoor's own task, with every roll failing.
+    t.mock.method(Math, 'random', () => 0.999999);
+    const at = submitted.length;
+    HamTrapdoor._test.pickLock(player);
+    const task = submitted[at];
+    assert.ok(task, 'the pick runs as a task');
+    const perTick = [];
+    for (let tick = 0; tick < 3 * 9; tick++) {
+        const sent = updates.length;
+        task.execute();
+        perTick.push(updates.length - sent);
+    }
+    task.stop();
+    assert.equal(skills.getCurrentLevel(core.Skill.THIEVING), 13, 'three failures, 1 off each');
+    assert.ok(perTick.every((count) => count <= 1), `at most one stat send a tick: ${perTick}`);
+    assert.equal(perTick.filter((count) => count === 1).length, 3, 'one for each failure');
+    return { gained: skills.getExperience(core.Skill.THIEVING) - before };
+}
+
+test('a failed H.A.M. trapdoor pick sends the Thieving stat once a failed tick, drain and XP together (rsprox 227/01723.txt tick 8605)', (t) => {
+    const { gained } = failThreeTrapdoorPicks(t);
+    assert.ok(gained > 0, 'the failure XP still lands');
+});
+
+test('a failed H.A.M. trapdoor pick still sends the drain when the failure XP does not land', async (t) => {
+    const core = PluginManager.getCoreApi();
+    await t.test('XP locked', (t) => {
+        const { gained } = failThreeTrapdoorPicks(t, (player) => player.setAttribute('skills:xp-locked', true));
+        assert.equal(gained, 0);
+    });
+    await t.test('Thieving at the 200M cap', (t) => {
+        const { gained } = failThreeTrapdoorPicks(t, (player) => {
+            const skills = player.getSkillManager();
+            skills.setExperiences(core.Skill.THIEVING, 200_000_000, false);
+            skills.setCurrentLevels(core.Skill.THIEVING, 16, false);
+        });
+        assert.equal(gained, 0);
+    });
 });
 
 test('the H.A.M. entrance uses its own published curve without repeat-failure scaling', () => {
@@ -159,8 +228,10 @@ function player({ level = 99, farming = 99, stunLeft = 0, worn = {}, inventory =
         performAnimation: (animation) => log.push(`anim ${animation.getId()}`),
         getBlockAnim: () => 420,
         sendMessage: (message) => log.push(message),
+        // The box logs its own chat line as it opens, as the real one does.
+        getDialogueManager() { const self = this; return { startDialogues: (chain) => { Dialogue.sendBoxChatLine(self, chain.dialogues.get(0).getText()); log.push(`statement: ${chain.dialogues.get(0).getText()}`); } }; },
         getPacketSender: () => ({
-            sendTypedMessage: (_type, message) => log.push(`spam: ${message}`),
+            sendTypedMessage: (type, message) => log.push(`${type === PluginManager.getCoreApi().ChatType.MESBOX ? 'mesbox' : 'spam'}: ${message}`),
             sendSound: (id) => log.push(`sound ${id}`),
         }),
         getAttribute: (key) => attrs.get(key),
@@ -192,6 +263,7 @@ function attempt(t, { name = 'Man', npcId = 0, random = 0, who = player({ level:
     t.after(() => { Math.random = original; });
     log.length = 0;
     submitted.length = 0;
+    tracked.length = 0;
     const event = { player: who, npc: npc(), npcId, definition: { getName: () => name } };
     const result = Thieving._test.pickpocket(event);
     const click = [...log];
@@ -274,18 +346,51 @@ test('the interpolation rounds as the Wiki module does, at a level where the sum
     // Flooring without the module's +0.5 would give 156/256 (61.0% instead of 61.3%).
     const warrior = DATA.targets.find((t) => t.key === 'warrior');
     assert.equal(successChance(player({ level: 40 }), warrior), 157 / 256);
-    // The two charts that had been transcribed stale (see WIKI_CHART above).
+    // Paladin and Gnome: the charts the Wiki pages render (see WIKI_CHART above).
     const at = (key, level) => successChance(player({ level }), DATA.targets.find((t) => t.key === key));
-    assert.equal(at('paladin', 70), 124 / 256, '48.4%, not the 51.9% of a 40/170 chart');
-    assert.equal(at('paladin', 99), 161 / 256);
-    assert.equal(at('gnome', 75), 115 / 256, '44.9%, not the 56.3% of a 43/175 chart');
-    assert.equal(at('gnome', 99), 141 / 256);
+    assert.equal(at('paladin', 70), 133 / 256, '51.9%, the rendered 40/170 chart');
+    assert.equal(at('paladin', 99), 171 / 256);
+    assert.equal(at('gnome', 75), 144 / 256, '56.3%, the rendered 43/175 chart');
+    assert.equal(at('gnome', 99), 176 / 256);
 });
 
 test('a success announces the pickpocket before adding loot so RuneLite can snapshot the old inventory', (t) => {
     const { click, ticks } = attempt(t);
     assert.deepEqual(click, ["spam: You attempt to pick the man's pocket."]);
     assert.deepEqual(ticks, [['anim 881', "spam: You pick the man's pocket.", 'add Coin pouch x1', 'xp 8', 'thieving:success'], [], []]);
+});
+
+test('a success reports its loot to the client loot tracker after the loot lands, before the xp', (t) => {
+    const { ticks } = attempt(t, { npcId: N.MAN });
+    assert.deepEqual(ticks[0], ['anim 881', "spam: You pick the man's pocket.", 'add Coin pouch x1', 'xp 8', 'thieving:success']);
+    const pouch = DATA.targets.find((target) => target.key === 'man').coinPouch.id;
+    assert.deepEqual(tracked, [{ npcId: N.MAN, items: [[pouch, 1]], at: 3 }], 'the coin pouch, as it landed');
+});
+
+test('a Master Farmer success reports each seed it gave; a failure reports nothing', (t) => {
+    attempt(t, { name: 'Master Farmer', npcId: N.MASTER_FARMER, who: player() });
+    assert.equal(tracked.length, 1);
+    assert.equal(tracked[0].npcId, N.MASTER_FARMER);
+    assert.ok(tracked[0].items.length >= 1 && tracked[0].items.every(([id, amount]) => NAMES.get(id)?.endsWith('seed') && amount >= 1), JSON.stringify(tracked[0].items));
+    attempt(t, { random: 0.99 });
+    assert.deepEqual(tracked, []);
+});
+
+test('too low a Thieving level opens a message box naming the target, with its mesbox chat line', (t) => {
+    const { click, ticks } = attempt(t, { name: 'Guard', who: player({ level: 39 }) });
+    const line = "You need level 40 thieving to pick the guard's pocket.";
+    assert.deepEqual(click, [`mesbox: ${line}`, `statement: ${line}`]);
+    assert.deepEqual(ticks, [[], [], []], 'no attempt');
+});
+
+test("the Varlamore and Kastori Master Farmers shout the default catch line; the others keep theirs", (t) => {
+    const farmer = DATA.targets.find((target) => target.key === 'master_farmer');
+    for (const npcId of [N.MASTER_FARMER_11, N.MASTER_FARMER_15]) {
+        const { next } = attempt(t, { name: 'Master Farmer', npcId, random: 0.99, who: player() });
+        assert.equal(next[1], "npc: What do you think you're doing?", `npc ${npcId}`);
+    }
+    const { next } = attempt(t, { name: 'Master Farmer', npcId: N.MASTER_FARMER, random: 0.99, who: player() });
+    assert.equal(next[1], `npc: ${farmer.catchLine}`);
 });
 
 test('Master Farmer loot also follows the success message', (t) => {
@@ -295,7 +400,9 @@ test('Master Farmer loot also follows the success message', (t) => {
 });
 
 test('a failure, as captured on a hero: the message and line, then the strike and stun, then the stun message and damage', (t) => {
+    failures.length = 0;
     const { click, ticks } = attempt(t, { random: 0.99 });
+    assert.deepEqual(failures.map((event) => [event.method, event.target]), [['pickpocket', 'man']], 'thieving:failure, for a league streak');
     assert.deepEqual(click, ["spam: You attempt to pick the man's pocket."]);
     assert.deepEqual(ticks, [
         ["spam: You fail to pick the man's pocket.", "npc: What do you think you're doing?"],
@@ -481,7 +588,7 @@ test('NPC ids pick between targets that share a name; anything else falls throug
     assert.equal(targetFor('Bandit', N.BANDIT_10).key, 'pollnivnian_bearded_bandit');
     const result = attempt(t, { name: 'Bandit', npcId: N.BANDIT_10 });
     assert.equal(result.handled, true);
-    assert.ok(result.click.some((line) => line.includes('level of at least 45')));
+    assert.ok(result.click.some((line) => line.startsWith('mesbox: You need level 45 thieving to pick ')), result.click.join(' | '));
 });
 
 test('loot: Master Farmer herb seeds follow Farming level; the workman pays coins after The Dig Site', () => {
@@ -600,6 +707,31 @@ test('names as the rsprox captures show them: the Master Farmer, Martin, the H.A
     assert.equal(name('Bandit', N.BANDIT_8), "spam: You attempt to pick the bandit's pocket.");
 });
 
+// rsprox captures 237/1098 (varlamore_citizen_rich_m_4, _rich_f_2, varlamore_tourist_m_1) and 237/1102
+// (varlamore_citizen_normal_f_4, aldarin_citizen_normal_m_2): Varlamore's citizens and tourists are "the man" / "the
+// woman", never "the citizen". Wiki (Tourist, Salvager): both pickpocket as a man, level 1, 8 xp, 3 coins.
+test('Varlamore citizens, tourists and salvagers: pickpocketed as a man, named the man or the woman', async (t) => {
+    const { CachePipeline } = require('../dist/game/cache/CachePipeline');
+    await CachePipeline.initialize(require('node:path').resolve(__dirname, '..'));
+    const { CacheDefinitions } = require('../dist/game/cache/CacheDefinitions');
+    const id = (gameval) => CacheDefinitions.getNpcId(gameval);
+    for (const npcName of ['Tourist', 'Salvager']) assert.ok(interactions.some(([n, o]) => n === npcName && o === 'Pickpocket'), npcName);
+    const name = (npcName, gameval) => attempt(t, { name: npcName, npcId: id(gameval), who: player() }).click.at(-1);
+    assert.equal(name('Citizen', 'varlamore_citizen_rich_m_4'), "spam: You attempt to pick the man's pocket.");
+    assert.equal(name('Citizen', 'varlamore_citizen_rich_f_2'), "spam: You attempt to pick the woman's pocket.");
+    assert.equal(name('Citizen', 'aldarin_citizen_normal_m_2'), "spam: You attempt to pick the man's pocket.");
+    assert.equal(name('Tourist', 'varlamore_tourist_m_1'), "spam: You attempt to pick the man's pocket.");
+    assert.equal(name('Tourist', 'varlamore_tourist_f_3'), "spam: You attempt to pick the woman's pocket.");
+    assert.equal(name('Salvager', 'varlamore_salvager_m_1'), "spam: You attempt to pick the man's pocket.");
+    assert.equal(name('Salvager', 'varlamore_salvager_f_1'), "spam: You attempt to pick the woman's pocket.");
+    assert.equal(name('Man', 'man3'), "spam: You attempt to pick the man's pocket.", 'a man keeps his own name');
+    for (const [npcName, gameval] of [['Tourist', 'varlamore_tourist_f_2'], ['Salvager', 'varlamore_salvager_m_3']]) {
+        const { ticks } = attempt(t, { name: npcName, npcId: id(gameval) });
+        assert.deepEqual(ticks[0], ['anim 881', "spam: You pick the " + (gameval.includes('_f_') ? 'woman' : 'man') + "'s pocket.",
+            'add Coin pouch x1', 'xp 8', 'thieving:success'], npcName);
+    }
+});
+
 test('loot lines: seeds are counted, H.A.M. items named, a clue announced; the workman keeps the game channel', () => {
     const { lootLine } = Pickpocket._test;
     const target = (key) => DATA.targets.find((t) => t.key === key);
@@ -704,4 +836,72 @@ test('a delayed workman repeat respects a changed interaction', (t) => {
     const repeated = submitted[0];
     repeated.execute(); repeated.execute(); repeated.execute();
     assert.equal(submitted.length, 2, 'unchanged interaction schedules the requested repeat');
+});
+
+test('stolen runes go to the rune pouch first; what it does not take goes to the inventory (Wiki: Rune pouch)', () => {
+    const { giveLoot } = Pickpocket._test;
+    const rogue = DATA.targets.find((t) => t.key === 'rogue');
+    const asked = [];
+    runePouchAnswer = (request) => { asked.push({ ...request }); if (request.itemId === I.AIR_RUNE) request.stored = request.amount; };
+    try {
+        const who = player();
+        giveLoot(who, rogue, [{ id: I.AIR_RUNE, amount: 8 }], () => 0);
+        assert.equal(who.inv.getAmount(I.AIR_RUNE), 0, 'all eight in the pouch');
+        assert.deepEqual(asked.map(({ itemId, amount, runePicking }) => [itemId, amount, runePicking]), [[I.AIR_RUNE, 8, undefined]],
+            'asked for the whole stack, whatever the Rune-picking setting');
+        runePouchAnswer = () => {};
+        giveLoot(who, rogue, [{ id: I.AIR_RUNE, amount: 8 }], () => 0);
+        assert.equal(who.inv.getAmount(I.AIR_RUNE), 8, 'no pouch room: the inventory');
+    } finally {
+        runePouchAnswer = null;
+    }
+});
+
+const PHOENIX_FEATHER = 4621;
+
+test('the Desert Phoenix is a pickpocket under Grab-feather (Wiki: Desert Phoenix)', () => {
+    assert.ok(interactions.some(([name, option]) => name === 'Desert Phoenix' && option === 'Grab-feather'));
+    const phoenix = DATA.targets.find((t) => t.key === 'desert_phoenix');
+    assert.equal(phoenix.level, 25);
+    assert.equal(phoenix.xp, 26);
+});
+
+test('a Desert Phoenix grab, as captured (rsprox rec 1001607 tick 16731, rec 3168 tick 212): game lines, the feather and 26 XP, no loot tracker', (t) => {
+    const { click, ticks } = attempt(t, { name: 'Desert Phoenix', npcId: 5137, who: player({ level: 25 }) });
+    assert.deepEqual(click, ["You attempt to grab the phoenix's tail-feather."]);
+    assert.deepEqual(ticks, [['anim 881', 'You grab a tail-feather.', 'add Phoenix feather x1', 'xp 26', 'thieving:success'], [], []]);
+    assert.deepEqual(tracked, [], 'no script 7192 in either capture');
+});
+
+test('a failed Desert Phoenix grab, as captured (rsprox rec 3168 tick 524): line, sound and Squawk!, then strike, stun, message and damage together', (t) => {
+    const sounds = [];
+    const original = Sounds.sendSound;
+    Sounds.sendSound = (_player, sound) => { sounds.push([log.length, sound.getId?.() ?? sound.id]); };
+    t.after(() => { Sounds.sendSound = original; });
+    const { click, ticks } = attempt(t, { name: 'Desert Phoenix', npcId: 5137, random: 0.99, who: player() });
+    assert.deepEqual(click, ["You attempt to grab the phoenix's tail-feather."]);
+    assert.deepEqual(ticks, [
+        ['You fail to grab the feather.', 'npc: Squawk!'],
+        ['npc anim 6811', 'anim 420', 'stun 9 ticks, graphic 245/124, message false', "spam: You've been stunned!", 'hit 1'],
+        [],
+    ]);
+    assert.ok(sounds.some(([, id]) => id === 832), `the catch sound: ${JSON.stringify(sounds)}`);
+});
+
+test('one phoenix feather at a time: carried or banked, the grab is refused with the captured line (rsprox rec 3168 tick 435)', (t) => {
+    const carried = attempt(t, { name: 'Desert Phoenix', npcId: 5137, who: player({ inventory: { [PHOENIX_FEATHER]: 1 } }) });
+    assert.deepEqual(carried.click, ['You already have a phoenix tail-feather.']);
+    assert.deepEqual(carried.ticks, [[], [], []]);
+    const who = player();
+    who.getBank = () => container({ [PHOENIX_FEATHER]: 1 });
+    const banked = attempt(t, { name: 'Desert Phoenix', npcId: 5137, who });
+    assert.deepEqual(banked.click, ['You already have a phoenix tail-feather.']);
+});
+
+test('the rogue outfit never doubles the phoenix feather', () => {
+    const phoenix = DATA.targets.find((t) => t.key === 'desert_phoenix');
+    const who = player({ worn: { [Equipment.HEAD_SLOT]: I.ROGUE_MASK, [Equipment.BODY_SLOT]: I.ROGUE_TOP, [Equipment.LEG_SLOT]: I.ROGUE_TROUSERS, [Equipment.HANDS_SLOT]: I.ROGUE_GLOVES, [Equipment.FEET_SLOT]: I.ROGUE_BOOTS } });
+    const given = Pickpocket._test.giveLoot(who, phoenix, [{ id: PHOENIX_FEATHER, amount: 1 }], () => 0, 2);
+    assert.deepEqual(given.map((g) => g.amount), [1]);
+    assert.equal(who.inv.getAmount(PHOENIX_FEATHER), 1);
 });

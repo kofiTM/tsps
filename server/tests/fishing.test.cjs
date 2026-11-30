@@ -25,6 +25,11 @@ test("fishing spots, catch chances and the catch cascade follow OSRS", async () 
   assert.equal(tool(N.FISHING_SPOT_43, "Net"), TOOLS.NET, "Tutorial Island pond");
   assert.equal(tool(N.FISHING_SPOT_30, "Net"), TOOLS.NET, "Lumbridge Swamp");
   assert.equal(tool(N.FISHING_SPOT_30, "Bait"), TOOLS.FISHING_ROD, "Lumbridge Swamp");
+  // The Isle of Souls' spots (0_33_43_saltfish) offer the same "Net/Bait" as Lumbridge Swamp.
+  assert.equal(tool(N.FISHING_SPOT_45, "Net"), TOOLS.NET, "Isle of Souls small net");
+  assert.equal(tool(N.FISHING_SPOT_45, "Bait"), TOOLS.FISHING_ROD, "Isle of Souls bait");
+  // The cave "Net/Bait" spots stay frog spawn and cave eels.
+  assert.equal(tool(N.FISHING_SPOT_4, "Bait"), TOOLS.CAVE_EEL_ROD);
   assert.equal(tool(N.ROD_FISHING_SPOT_10, "Lure"), TOOLS.FLY_FISHING_ROD);
   assert.equal(tool(N.ROD_FISHING_SPOT_10, "Bait"), TOOLS.PIKE_ROD);
   assert.equal(tool(N.FISHING_SPOT_10, "Cage"), TOOLS.LOBSTER_POT);
@@ -143,7 +148,8 @@ test("fishing spots, catch chances and the catch cascade follow OSRS", async () 
   const tooWeak = player({ fishing: 99, levels: { Strength: 14 }, inventory: [I.BARBARIAN_ROD, I.FEATHER] });
   assert.equal(hasToolRequirements(tooWeak, TOOLS.BARBARIAN_ROD), null);
   assert.match(tooWeak.messages[0], /Strength level of at least 15/);
-  assert.ok(hasToolRequirements(player({ inventory: [I.BARBARIAN_ROD, I.FISH_OFFCUTS] }), TOOLS.BARBARIAN_ROD));
+  assert.equal(hasToolRequirements(player({ inventory: [I.BARBARIAN_ROD, I.FISH_OFFCUTS] }), TOOLS.BARBARIAN_ROD), null,
+    "rod permission fails closed without its training owner, including on free worlds");
   assert.deepEqual(FISH.LEAPING_STURGEON.extraXp, [[Skill.STRENGTH, 7], [Skill.AGILITY, 7]]);
 
   // Infernal eels need ice gloves worn; dark crabs need dark fishing bait.
@@ -258,7 +264,8 @@ test("the infernal harpoon cooks a third of its catch, runs on 5,000 charges and
 
   const check = player({ inventory: [I.INFERNAL_HARPOON] });
   itemActions.get("Infernal harpoon").Check({ player: check, item: check.items[0] });
-  assert.equal(check.messages[0], "Your infernal harpoon has 5,000 charges left.");
+  // Wiki: "displayed as a percentage", in the infernal axe and pickaxe's recorded form.
+  assert.equal(check.messages[0], "Infernal harpoon: 100.0% remaining.");
 
   // Crystal harpoon: one charge per catch, 10,000 start, elven signet saves 10%.
   const CrystalHarpoon = require("../plugins/skills/fishing/CrystalHarpoon.Fishing");
@@ -607,8 +614,12 @@ test("minnow fishing: Wiki catch rates, rotating spots, flying fish and Kylie's 
   assert.equal(trader.getInventory().getAmount(ItemDefinition.forId(I.RAW_SHARK).getNoteId()), 3);
 });
 
-/** The real fishing loop against stub players, spots and a hand-driven task. */
-async function fishingLoop() {
+/**
+ * The real fishing loop against stub players, spots and a hand-driven task. Barehanded fishing is
+ * taught (Barbarian Training's "fishing:barehand-unlocked") unless `emitCustomEvent` answers.
+ */
+const TAUGHT_BAREHAND = (name, request) => { if (name === "fishing:barehand-unlocked") request.allowed = true; };
+async function fishingLoop({ emitCustomEvent = TAUGHT_BAREHAND } = {}) {
   const { CachePipeline } = require("../dist/game/cache/CachePipeline");
   const { PluginManager } = require("../dist/plugins/PluginManager");
   await CachePipeline.initialize(path.resolve(__dirname, ".."));
@@ -624,6 +635,7 @@ async function fishingLoop() {
     getTaskManager: () => ({ submit: (task) => tasks.push(task) }),
     getWorld: () => ({ getNpcs: () => npcs }),
     onNpcInteraction: (name, actions) => handlers.set(name, actions),
+    emitCustomEvent,
   }, { get: (target, name) => target[name] ?? (() => {}) });
   Fishing.register(api);
   const task = tasks.find((submitted) => submitted.constructor.name === "FishingTask");
@@ -792,6 +804,58 @@ test("a one-step walk stops fishing even after the route has drained", async () 
   });
 });
 
+test("a spot that moves ends the session with no message or animation reset (rsprox captures)", async () => {
+  const { core, Fishing, fisher, amount, spot, start, ticks } = await fishingLoop();
+  const { ItemIdentifiers: I, NpcIdentifiers: N, Location } = core;
+  await withRandom(0.02, async () => {
+    const netter = fisher({ items: [[I.SMALL_FISHING_NET]] });
+    const swamp = spot(N.FISHING_SPOT_30, 40);
+    let at = new Location(3240, 3146, 0);
+    swamp.getLocation = () => at;
+    netter.at = new Location(3241, 3146, 0);
+    start(netter, swamp, "Net");
+    ticks(6);
+    const caught = amount(netter, I.RAW_SHRIMPS) + amount(netter, I.RAW_ANCHOVIES);
+    assert.ok(caught >= 1, "fishing before the move");
+    const messages = netter.messages.length;
+    const animations = netter.animations.length;
+    at = new Location(3241, 3148, 0);
+    ticks(1);
+    assert.equal(Fishing.isFishingActive(netter), false);
+    assert.equal(netter.messages.length, messages, "no message when the spot moves");
+    assert.equal(netter.animations.length, animations, "no animation reset when the spot moves");
+    ticks(12);
+    assert.equal(amount(netter, I.RAW_SHRIMPS) + amount(netter, I.RAW_ANCHOVIES), caught);
+  });
+});
+
+test("only spots on no captured site still stop sessions at random", async () => {
+  const { core, Fishing, fisher, amount, spot, start, ticks } = await fishingLoop();
+  const { ItemIdentifiers: I, NpcIdentifiers: N, Location, NpcDefinition } = core;
+  const Relocation = require("../plugins/skills/fishing/Relocation.Fishing");
+  Relocation.reset();
+  // Math.random 0: every roll lands, and Misc.getRandom(90) is 0, the random stop's number.
+  await withRandom(0, async () => {
+    for (const captured of [false, true]) {
+      const netter = fisher({ items: [[I.SMALL_FISHING_NET]] });
+      const npc = spot(N.FISHING_SPOT_30, captured ? 51 : 50);
+      const at = captured ? new Location(3240, 3147, 0) : new Location(2900, 3120, 0);
+      npc.getLocation = () => at;
+      netter.at = new Location(at.getX() + 1, at.getY(), 0);
+      npc.getDefinition = () => NpcDefinition.forId(N.FISHING_SPOT_30);
+      npc.getPrivateArea = () => null;
+      Relocation.track(npc, Fishing.FISHING_SPOT_NAMES);
+      assert.equal(Relocation.isRelocating(npc), captured);
+      start(netter, npc, "Net");
+      ticks(30);
+      const caught = amount(netter, I.RAW_SHRIMPS) + amount(netter, I.RAW_ANCHOVIES);
+      if (captured) assert.ok(caught > 2, `a spot that moves isn't stopped at random (${caught})`);
+      else assert.equal(caught, 1, "an uncaptured spot still stops at random after a catch");
+    }
+  });
+  Relocation.reset();
+});
+
 test("a used karambwan vessel refills even when another vessel is baited", async () => {
   const { core, fisher, amount, spot, start, ticks } = await fishingLoop();
   const { ItemIdentifiers: I, NpcIdentifiers: N } = core;
@@ -905,7 +969,23 @@ test("barehand shark plays the cache start, ready and shark-finish sequences", a
     assert.equal(amount(p, I.RAW_SHARK), 0, "the harpoon first roll is 4 ticks");
     ticks(1);
     assert.equal(amount(p, I.RAW_SHARK), 1);
-    assert.deepEqual(p.animations, [6703, 6704, 6706], "the catch plays the ready loop then the finish");
+    // rsprox 231/00381 t11716-11727: the ready loop on every tick between rolls, only the finish on the catch tick.
+    assert.deepEqual(p.animations, [6703, 6704, 6704, 6704, 6706], "ready loop each tick, then only the finish");
+    ticks(1);
+    assert.equal(p.animations.at(-1), 6704, "the loop is back the tick after the catch");
+  });
+  await withRandom(0.99, async () => {
+    const p = fisher();
+    p.getSkillManager = () => ({
+      getCurrentLevel: (skill) => (skill === Skill.STRENGTH ? 76 : 96),
+      getMaxLevel: () => 99,
+      addExperiences: () => {},
+    });
+    start(p, spot(N.FISHING_SPOT_11, 32), "Harpoon");
+    ticks(5);
+    assert.equal(amount(p, I.RAW_SHARK), 0);
+    // rsprox 231/00381 t11720: a missed roll plays brut_player_hand_fishing_end_blank, not the loop.
+    assert.deepEqual(p.animations, [6703, 6704, 6704, 6704, 6709, 6704], "a miss plays the blank finish");
   });
 });
 
@@ -994,6 +1074,38 @@ test("barehand tuna and swordfish: the Harpoon option without a harpoon (Wiki: B
   assert.equal(amount(low, I.RAW_TUNA), 0);
   const cage = core.NpcDefinition.forId(N.FISHING_SPOT_10);
   assert.equal(Fishing.getSpotTool(N.FISHING_SPOT_10, cage, cage.getActions().indexOf("Harpoon") + 1, low), Fishing.TOOLS.BAREHAND_HARPOON);
+});
+
+test("barehanded fishing needs Otto's harpoon lesson: untaught, Harpoon without a harpoon is refused", async () => {
+  // `null` is no answer: a free world, where the members-only Barbarian Training isn't loaded.
+  let taught = null;
+  const emitCustomEvent = (name, request) => { if (name === "fishing:barehand-unlocked" && taught !== null) request.allowed = taught; };
+  const { core, Fishing, fisher, amount, spot, start, ticks } = await fishingLoop({ emitCustomEvent });
+  const { ItemIdentifiers: I, NpcIdentifiers: N } = core;
+  const cage = core.NpcDefinition.forId(N.FISHING_SPOT_10);
+  const harpoon = cage.getActions().indexOf("Harpoon") + 1;
+  await withRandom(0.02, async () => {
+    const untaught = fisher({ level: 99 });
+    assert.equal(Fishing.getSpotTool(N.FISHING_SPOT_10, cage, harpoon, untaught), Fishing.TOOLS.HARPOON);
+    start(untaught, spot(N.FISHING_SPOT_10, 51), "Harpoon");
+    ticks(4);
+    assert.ok(!untaught.messages.includes("You start to lure the fish."), "no barehand start");
+    assert.equal(amount(untaught, I.RAW_TUNA) + amount(untaught, I.RAW_SWORDFISH), 0);
+    taught = false;
+    assert.equal(Fishing.getSpotTool(N.FISHING_SPOT_10, cage, harpoon, untaught), Fishing.TOOLS.HARPOON, "not yet taught");
+    assert.equal(Fishing.getSpotTool(N.FISHING_SPOT_11, core.NpcDefinition.forId(N.FISHING_SPOT_11),
+      core.NpcDefinition.forId(N.FISHING_SPOT_11).getActions().indexOf("Harpoon") + 1, untaught), Fishing.TOOLS.SHARK_HARPOON, "sharks too");
+
+    taught = true;
+    const pupil = fisher({ level: 99 });
+    assert.equal(Fishing.getSpotTool(N.FISHING_SPOT_10, cage, harpoon, pupil), Fishing.TOOLS.BAREHAND_HARPOON);
+    start(pupil, spot(N.FISHING_SPOT_10, 52), "Harpoon");
+    assert.equal(pupil.messages[0], "You start to lure the fish.");
+  });
+  // A harpoon carried fishes as ever, taught or not.
+  taught = false;
+  const harpooner = fisher({ level: 99, items: [[I.HARPOON]] });
+  assert.equal(Fishing.getSpotTool(N.FISHING_SPOT_10, cage, harpoon, harpooner), Fishing.TOOLS.HARPOON);
 });
 
 test("Holy Lake karambwanji: floor(level / 5) + 1 a catch, shrimps only with room", async () => {

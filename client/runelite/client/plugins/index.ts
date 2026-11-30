@@ -1,3 +1,5 @@
+import { PingGrapherPlugin } from "../../../game/plugins/pinggrapher/PingGrapherPlugin";
+import { DistantWorldPlugin } from "../../../game/plugins/distantworld/DistantWorldPlugin";
 import { CharactersPlugin } from "../../../game/plugins/characters/CharactersPlugin";
 import { AnimationSmoothingConfig } from "../../../game/plugins/animationsmoothing/AnimationSmoothingConfig";
 import { BugReportPlugin } from "../../../game/plugins/bugreport/BugReportPlugin";
@@ -9,6 +11,7 @@ import { ClueScrollPlugin } from "../../../game/plugins/cluescrolls/ClueScrollPl
 import { BoostsPlugin } from "../../../game/plugins/boosts/BoostsPlugin";
 import { ChatNotificationsPlugin } from "../../../game/plugins/chatnotifications/ChatNotificationsPlugin";
 import { ChatPastePlugin } from "../../../game/plugins/chatpaste/ChatPastePlugin";
+import { ExitGuardPlugin } from "../../../game/plugins/exitguard/ExitGuardPlugin";
 import { ChatFilterPlugin } from "../../../game/plugins/chatfilter/ChatFilterPlugin";
 import { MouseHighlightPlugin } from "../../../game/plugins/mousehighlight/MouseHighlightPlugin";
 import { RegenMeterPlugin } from "../../../game/plugins/regenmeter/RegenMeterPlugin";
@@ -26,6 +29,7 @@ import { TouchControlsPlugin } from "../../../game/plugins/touchcontrols/TouchCo
 import { GameFrame317Plugin } from "../../../game/plugins/gameframe317/GameFrame317Plugin";
 import { PortraitModePlugin } from "../../../game/plugins/portraitmode/PortraitModePlugin";
 import { GpuPlugin } from "../../../game/plugins/gpu/GpuPlugin";
+import { PerformancePlugin } from "../../../game/performance/PerformancePlugin";
 import { ShaderFxPlugin } from "../../../game/plugins/shaderfx/ShaderFxPlugin";
 import { GroundItemsConfig } from "../../../game/plugins/grounditems/GroundItemsConfig";
 import { GroundItemsPlugin } from "../../../game/plugins/grounditems/GroundItemsPlugin";
@@ -37,16 +41,19 @@ import { ImplingsPlugin } from "../../../game/plugins/implings/ImplingsPlugin";
 import { InteractHighlightConfig } from "../../../game/plugins/interacthighlight/InteractHighlightConfig";
 import { InteractHighlightPlugin } from "../../../game/plugins/interacthighlight/InteractHighlightPlugin";
 import { InventoryTagsPlugin } from "../../../game/plugins/inventorytags/InventoryTagsPlugin";
+import { RunePouchPlugin } from "../../../game/plugins/runepouch/RunePouchPlugin";
 import { ItemStatsPlugin } from "../../../game/plugins/itemstats/ItemStatsPlugin";
 import { ItemPricesPlugin } from "../../../game/plugins/itemprices/ItemPricesPlugin";
 import { ItemRarityPlugin } from "../../../game/plugins/itemrarity/ItemRarityPlugin";
 import { MenuSwapperPlugin } from "../../../game/plugins/menuswapper/MenuSwapperPlugin";
 import { DoorKickerPlugin } from "../../../game/plugins/doorkicker/DoorKickerPlugin";
+import { MonsterExaminePlugin } from "../../../game/plugins/monsterexamine/MonsterExaminePlugin";
 import { InventorySetupsPlugin } from "../../../game/plugins/inventorysetups/InventorySetupsPlugin";
 import { LootTrackerPlugin } from "../../../game/plugins/loottracker/LootTrackerPlugin";
 import { NotesConfig } from "../../../game/plugins/notes/NotesPlugin";
 import { ObjectIndicatorsPlugin } from "../../../game/plugins/objectindicators/ObjectIndicatorsPlugin";
 import { NpcIndicatorsPlugin } from "../../../game/plugins/npcindicators/NpcIndicatorsPlugin";
+import { PlayerIndicatorsPlugin } from "../../../game/plugins/playerindicators/PlayerIndicatorsPlugin";
 import { NotesPlugin } from "../../../game/plugins/notes/NotesPlugin";
 import { StatusBarsPlugin } from "../../../game/plugins/statusbars/StatusBarsPlugin";
 import { StretchedModePlugin } from "../../../game/plugins/stretchedmode/StretchedModePlugin";
@@ -55,12 +62,13 @@ import { PrayerPlugin } from "../../../game/plugins/tabreorder/PrayerPlugin";
 import { FairyRingPlugin } from "../../../game/plugins/fairyring/FairyRingPlugin";
 import { PuzzleSolverPlugin } from "../../../game/plugins/puzzlesolver/PuzzleSolverPlugin";
 import { PestControlPlugin } from "../../../game/plugins/pestcontrol/PestControlPlugin";
+import { BotLookupPlugin } from "../../../game/plugins/botlookup/BotLookupPlugin";
+import { AdminPanelPlugin } from "../../../game/plugins/adminpanel/AdminPanelPlugin";
 import { SpellbookPlugin } from "../../../game/plugins/tabreorder/SpellbookPlugin";
 import { TimersPlugin } from "../../../game/plugins/statustimer/TimersPlugin";
 import { LegacyTileMarkersConfig } from "../../../game/plugins/tilemarkers/migrateTileMarkers";
 import { TileMarkersPlugin } from "../../../game/plugins/tilemarkers/TileMarkersPlugin";
 import { TilePacksPlugin } from "../../../game/plugins/tilepacks/TilePacksPlugin";
-import { LowEndDevicePlugin } from "../../../game/plugins/lowenddevice/LowEndDevicePlugin";
 import { XpTrackerPlugin } from "../../../game/plugins/xptracker/XpTrackerPlugin";
 import { XpGlobesPlugin } from "../../../game/plugins/xpglobes/XpGlobesPlugin";
 import { CustomXpDropsPlugin } from "../../../game/plugins/customxpdrops/CustomXpDropsPlugin";
@@ -100,18 +108,23 @@ export const CORE_PLUGINS: ReadonlyArray<PluginClass> = [
     ItemStatsPlugin,
     ItemPricesPlugin,
     ItemRarityPlugin,
+    RunePouchPlugin,
     BankTagsPlugin,
     // After Bank Tags: its tag tab title is set before the value joins it.
     BankPlugin,
     // After Bank Tags: it registers its "clue" tags with Bank Tags' TagManager.
     ClueScrollPlugin,
     CombatLevelPlugin,
+    MonsterExaminePlugin,
     NotesPlugin,
     NpcIndicatorsPlugin,
+    PlayerIndicatorsPlugin,
     ImplingsPlugin,
     ObjectIndicatorsPlugin,
     ChatNotificationsPlugin,
     ChatPastePlugin,
+    // Not order-sensitive; it only ever intercepts the browser's own navigation.
+    ExitGuardPlugin,
     TimestampPlugin,
     ChatFilterPlugin,
     // Rewrites drawn text only; after the chat plugins, whose chatbox callbacks it shares.
@@ -121,6 +134,7 @@ export const CORE_PLUGINS: ReadonlyArray<PluginClass> = [
     StatusBarsPlugin,
     BoostsPlugin,
     RegenMeterPlugin,
+    PingGrapherPlugin,
     RunEnergyPlugin,
     TickCounterPlugin,
     IdleNotifierPlugin,
@@ -128,13 +142,18 @@ export const CORE_PLUGINS: ReadonlyArray<PluginClass> = [
     SpellbookPlugin,
     PrayerPlugin,
     PestControlPlugin,
+    // Server custom (kofi, 2026-11-22): right-click Lookup on players and progressive bots.
+    BotLookupPlugin,
+    // Server custom (kofi, 2026-11-23): the ::admin tools window.
+    AdminPanelPlugin,
     CharactersPlugin,
     FairyRingPlugin,
     PuzzleSolverPlugin,
     StretchedModePlugin,
     GpuPlugin,
+    PerformancePlugin,
+    DistantWorldPlugin,
     ShaderFxPlugin,
-    LowEndDevicePlugin,
     CameraPlugin,
     IsometricCameraPlugin,
     WasdCameraPlugin,

@@ -1,5 +1,6 @@
 "use strict";
 
+const Saws = require("../../items/Saws");
 const H = { api: null, core: null, data: null, tick: 0, players: new Set(), traps: new Set(), actions: new Map(), reserved: new Map(), hidden: new Map() };
 const ANIM = Object.freeze({ SET: 5208, TAKE: 5207, SMALL: 5212, NET: 6605, OLD_NET: 6606, BUTTERFLY: 5209, HANDS: 782, IMPLING_HANDS: 7171, IMPLING_CAUGHT: 6615, FALCON: 5162, NOOSE: 5255, TEASE: 5236, JUMP: 3067, BIRDHOUSE: 7057, BIRDHOUSE_IMCANDO: 8916, KICK: 423, PICKUP: 827, HERBI_APPEAR: 7687, HERBI_STUN: 7688, HERBI_BURROW: 7690, CAT_FALL: 5234, ANTELOPE_FALL: 10928 });
 
@@ -15,7 +16,9 @@ function requireLevel(player, required, skill = H.core.Skill.HUNTER) {
 
 function hasTool(player, id) {
   const I = H.core.ItemIdentifiers;
-  const ids = id === I.HAMMER ? [I.HAMMER, I.IMCANDO_HAMMER, I.IMCANDO_HAMMER_OFF_HAND_] : id === I.KNIFE ? [I.KNIFE, I.FLETCHING_KNIFE] : [id];
+  // A saw: Saws.js's saws (Amy's saw in either hand), carried or worn like the rest.
+  const ids = id === I.HAMMER ? [I.HAMMER, I.IMCANDO_HAMMER, I.IMCANDO_HAMMER_OFF_HAND_] : id === I.KNIFE ? [I.KNIFE, I.FLETCHING_KNIFE]
+    : id === I.SAW ? Saws.sawIds(H.core) : [id];
   return ids.some(tool => Number.isInteger(tool) && (player.getInventory().contains(tool) || player.getEquipment().getItems().some(item => item?.getId() === tool)));
 }
 
@@ -51,6 +54,18 @@ function available(npc) {
 
 function roll(min, max = min) {
   return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+/**
+ * How many times likelier content makes `itemId` from `source`: "drops:chance" { player, source,
+ * rules } (a league's boosted drops) answers rules { pattern, multiplier } on the item's name. A
+ * 1-in-n roll hits on `roll(1, n) <= dropMultiplier(...)`.
+ */
+function dropMultiplier(player, source, itemId) {
+  const rules = [];
+  H.api?.emitCustomEvent?.("drops:chance", { player, source, rules });
+  const name = String(H.core.ItemDefinition.forId(itemId)?.getName?.() ?? "");
+  return rules.reduce((value, rule) => (rule.pattern.test(name) ? value * rule.multiplier : value), 1);
 }
 
 function rewardItems(loot) {
@@ -163,6 +178,14 @@ function outfit(player) {
     .every(id => player.getEquipment().getItems().some(item => item?.getId() === id));
 }
 
+/** The full outfit in the equipment effects panel (enum 3047). */
+const OUTFIT_SET_TEXT = 47;
+
+function addOutfitSetText(request) {
+  const player = request?.player;
+  if (H.core && player?.getEquipment && outfit(player)) request.setTexts?.push(OUTFIT_SET_TEXT);
+}
+
 /**
  * Wiki (Guild hunter outfit): each worn piece raises the catch rate, headwear 0.2%, top 0.8%, legs 0.6%, boots 0.4%,
  * and the whole set worn another 0.5% (2.5% in all).
@@ -206,11 +229,13 @@ function cancel(player) {
  * live leaves the deadfall's setting-up, dismantling and baiting animation to play out (rsprox
  * captures pyre-fur-and-smallpouch-1, rev 242; rsprox.net 1105, 1108, 1757: no reset after 5212).
  */
-function begin(player, ticks, animation, finish, onCancel, { reset = true } = {}) {
+function begin(player, ticks, animation, finish, onCancel, { reset = true, step = null } = {}) {
   if (!active(player) || player.busy() || H.actions.has(player)) return false;
   player.getSkillManager().stopSkillable();
   H.players.add(player);
-  H.actions.set(player, { due: H.tick + ticks, location: player.getLocation().clone(), area: player.getPrivateArea(), finish, cancel: onCancel, reset });
+  // step: { ticks, run } runs once, that many ticks in, if the action is still going.
+  H.actions.set(player, { due: H.tick + ticks, location: player.getLocation().clone(), area: player.getPrivateArea(), finish, cancel: onCancel, reset,
+    step: step ? { due: H.tick + step.ticks, run: step.run } : null });
   if (animation != null) player.performAnimation(new H.core.Animation(animation));
   return true;
 }
@@ -220,6 +245,10 @@ function processActions() {
     if (!active(player) || player.getPrivateArea() !== action.area || !player.getLocation().equals(action.location)
       || player.getCombat().getTarget() || player.getCombat().getAttacker()) {
       cancel(player);
+    } else if (action.step && H.tick >= action.step.due && H.tick < action.due) {
+      const { run } = action.step;
+      action.step = null;
+      run();
     } else if (H.tick >= action.due) {
       H.actions.delete(player);
       if (action.reset !== false) player.performAnimation(H.core.Animation.DEFAULT_RESET_ANIMATION);
@@ -287,5 +316,5 @@ function questStage(player, key) {
   return Number.isFinite(value) ? value : 0;
 }
 
-module.exports = { H, ANIM, level, requireLevel, hasTool, distance, nearby, active, available, roll, rewardItems,
-  footprintDistance, exchange, catchExchange, catchRefusal, drop, xp, probability, outfit, outfitCatchBonus, chance, choose, cancel, begin, processActions, hide, reveal, processHidden, removeObject, questComplete, questStage, ownsClue };
+module.exports = { H, ANIM, level, requireLevel, hasTool, distance, nearby, active, available, roll, dropMultiplier, rewardItems,
+  footprintDistance, exchange, catchExchange, catchRefusal, drop, xp, probability, outfit, addOutfitSetText, outfitCatchBonus, chance, choose, cancel, begin, processActions, hide, reveal, processHidden, removeObject, questComplete, questStage, ownsClue };

@@ -22,14 +22,17 @@ const ELSEWHERE = new Set([
     'revenant cave teleport',   // Revenant caves
     'target teleport',          // Bounty Hunter target
     'deadman teleport tablet',  // Deadman mode
-    'volcanic mine teleport',   // not yet: no landing tile from a capture or RuneLite
     'guthixian temple teleport', // not yet: no landing tile from a capture or RuneLite
 ]);
 
 let useTablet;
 let castAlternate;
+/** Stand-ins for the Group Ironman plugin and Construction on the house's Group options. */
+let groupHouse = null;
+let constructionGroupHouse = null;
 let prompt;
 let diaries;
+let unfinished = new Set();
 const casts = [];
 const teleports = [];
 const tabletIds = new Map();
@@ -48,6 +51,9 @@ before(async () => {
         sendMultiChatboxPrompt: (player, title, ...pairs) => { prompt = { title, pairs }; return true; },
         emitCustomEvent: (name, request) => {
             if (name === 'diary:is-complete') request.complete = diaries.has(`${request.diary} ${request.tier}`);
+            else if (name === 'teleports:group-house') groupHouse?.(request);
+            else if (name === 'construction:group-house') constructionGroupHouse?.(request);
+            if (name === 'quest:is-complete') request.complete = !unfinished.has(request.key);
         },
     });
     TeleportHandler.checkReqs = () => true;
@@ -113,11 +119,52 @@ test('every teleport tablet and scroll in the cache has a destination', () => {
     assert.deepEqual(missing, []);
 });
 
+// Wiki (each tablet's page): using it requires the quest. Recorded: rsprox_transcripts/242/900268.txt (Ardougne),
+// 242/900261.txt (Civitas illa Fortis), tablet kept; Kourend's line follows the same pattern.
+test('the Ardougne, Kourend Castle and Civitas tablets need their quests; Trollheim needs none', (t) => {
+    unfinished = new Set(['plague_city', 'client_of_kourend', 'twilights_promise', 'eadgars_ruse']);
+    t.after(() => { unfinished = new Set(); });
+    for (const [name, quest] of [['ardougne teleport', 'Plague City'], ['kourend castle teleport', 'Client of Kourend'],
+        ['civitas illa fortis teleport', "Twilight's Promise"]]) {
+        const refused = use(name, 'break');
+        assert.equal(refused.teleport, undefined, name);
+        assert.deepEqual(refused.player.messages, [`You need to have completed the ${quest} quest to use this spell.`]);
+        assert.equal(refused.player.inventory.get(tabletIds.get(name).id), 1, 'the tablet is kept');
+    }
+    assert.ok(use('trollheim teleport', 'break').teleport, 'Trollheim tablet has no quest requirement (Wiki)');
+});
+
 test('Arceuus and Lunar tablets land where their spells do; Ape Atoll is the Arceuus tablet', () => {
     diaries = new Set();
     assertLanding(use('barrows teleport', 'break').tile, [3565, 3315, 0]);
     assertLanding(use('moonclan teleport', 'break').tile, [2113, 3917, 0]);
     assertLanding(use('ape atoll teleport', 'break').tile, [2770, 9100, 0]);
+});
+
+// Wiki maps (each a 2-tile square): Key master teleport 1310,1250 (next to the Key Master in Cerberus' Lair),
+// Wilderness crabs teleport 3352,3782, Nardah teleport 3419,2917.
+test('the Key master, Wilderness crabs and Nardah scrolls land where the Wiki maps them', () => {
+    diaries = new Set();
+    assertLanding(use('key master teleport', 'teleport').tile, [1310, 1250, 0]);
+    assertLanding(use('wilderness crabs teleport', tabletIds.get('wilderness crabs teleport').op).tile, [3352, 3782, 0]);
+    assertLanding(use('nardah teleport', 'teleport').tile, [3419, 2917, 0]);
+});
+
+// Wiki (Volcanic mine teleport): the tablet lands in the 3x3 area at x 3810-3812, y 3812-3814 (map polygon
+// 3810,3812-3813,3815, corners as Spider cave's polygon 3657,3402-3660,3405 against its recorded landings
+// x 3657-3659, y 3402-3404), and needs Bone Voyage.
+test('the Volcanic mine tablet lands at the Volcanic Mine entrance and needs Bone Voyage', (t) => {
+    const landed = use('volcanic mine teleport', 'break');
+    assert.equal(landed.teleport?.type, TeleportType.TELE_TAB);
+    assert.deepEqual(landed.tile, [3811, 3813, 0]);
+
+    unfinished = new Set(['bone_voyage']);
+    t.after(() => { unfinished = new Set(); });
+    const refused = use('volcanic mine teleport', 'break');
+    assert.equal(refused.event.handled, true);
+    assert.equal(refused.teleport, undefined);
+    assert.deepEqual(refused.player.messages, ['You need to have completed the Bone Voyage Quest to use this spell.']);
+    assert.equal(refused.player.inventory.get(tabletIds.get('volcanic mine teleport').id), 1, 'the tablet is kept');
 });
 
 test('a scroll is used up on the click, a tablet as it is absorbed', () => {
@@ -175,6 +222,31 @@ test('the house tablet Group option refuses as live does, and keeps the tablet (
     assert.deepEqual(CacheDefinitions.getItem(Items.TELEPORT_TO_HOUSE).inventoryActions.slice(0, 4), ['Break', 'Inside', 'Outside', 'Group']);
 });
 
+test("the house's Group options go to the group mate content picks, at the house Construction names", () => {
+    const { Location, MagicSpellbook } = PluginManager.getCoreApi();
+    const owner = { name: 'bob' };
+    const asked = [];
+    groupHouse = (request) => { request.handled = true; asked.push(request.previous); request.pick(owner); };
+    constructionGroupHouse = (request) => {
+        if (request.owner === owner) request.destination = new Location(2954, 3224, 0);
+    };
+    try {
+        const tablet = use('teleport to house', 'group');
+        assert.equal(tablet.event.handled, true);
+        assert.deepEqual(tablet.tile, [2954, 3224, 0]);
+        assert.equal(tablet.teleport.type, TeleportType.TELE_TAB);
+
+        const player = playerWith(-1);
+        player.getSpellbook = () => MagicSpellbook.NORMAL;
+        assert.deepEqual(cast('Teleport to House', 4, player).cast, { name: 'teleport to house', tile: [2954, 3224, 0] }, 'Group: Choose');
+        cast('Teleport to House', 5, player);
+        assert.deepEqual(asked, [false, false, true], 'Group: Previous asks for the last house');
+    } finally {
+        groupHouse = null;
+        constructionGroupHouse = null;
+    }
+});
+
 /** Clicks an option on a spell, as NetworkBuilder emits it; unhandled means the usual cast. */
 function cast(spell, opId, player) {
     player ??= playerWith(-1);
@@ -199,7 +271,7 @@ test('the spell alternate option needs the diary; Cast still goes to the town', 
     assertLanding(cast('Varrock Teleport', 2).cast.tile, [3163, 3478, 0]);
     assertLanding(cast('Camelot Teleport', 2).cast.tile, [2726, 3484, 0]);
     assertLanding(cast('Watchtower Teleport', 2).cast.tile, [2584, 3098, 0]);
-    assertLanding(cast('Watchtower Teleport', 3).cast.tile, [2549, 3112, 2]);
+    assertLanding(cast('Watchtower Teleport', 3).cast.tile, [2933, 4712, 2]);
 });
 
 test('Configure asks as in the capture, and the choice is shared with the tablets', () => {

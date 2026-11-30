@@ -11,7 +11,8 @@
  *   up to 350, 1 in 50 above.
  * - Monsters with a Slayer level requirement: the chance is 20% higher. Larran's key: another
  *   15% inside the Wilderness Slayer Cave.
- * - A superior Slayer monster on such a task always drops the key.
+ * - A superior Slayer monster on a Konar task always drops a brimstone key. On a Krystilia
+ *   task it guarantees a Larran's key only inside the Wilderness Slayer Cave.
  *
  * The key lands with the kill's loot, on "slayer:task-kill" (Tasks.Slayer.js), which is only
  * sent for kills that count: Konar's in her area, Krystilia's in the Wilderness.
@@ -64,7 +65,9 @@ function inSlayerCave(location) {
 
 /** The chance (0-1) that this kill drops the key. */
 function chance(key, npc) {
-  if (Superiors.isSuperior(npc)) return 1;
+  // Wiki (Superior slayer monster): a guaranteed brimstone key on a Konar task, but a guaranteed Larran's key only
+  // "on-task in the Wilderness Slayer Cave"; elsewhere a Krystilia superior rolls like any other kill.
+  if (Superiors.isSuperior(npc) && (!key.caveBoost || inSlayerCave(npc.getLocation()))) return 1;
   const type = definition(npc);
   const level = Math.max(1, type?.getCombatLevel?.() ?? 1);
   let result = 1 / key.denominator(level);

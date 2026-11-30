@@ -1,3 +1,4 @@
+import { SampledAnimationRegistry } from "../../custom/animations/SampledAnimationRegistry";
 import { WorkerInputUpdates } from "./WorkerInputUpdates";
 import { BuildSteps } from "../../common/utils/BuildSteps";
 import JSZip from "jszip";
@@ -9,11 +10,13 @@ import {
     isCacheable,
     readSquare,
     recordVarReads,
+    setMapSquareCacheLimit,
     shouldStore,
     trackVarReads,
     varReadsMatch,
     writeSquare,
 } from "./MapSquareCache";
+import { setSceneChunkCacheLimits } from "../../render/loader/SceneChunkCache";
 import { isDefinitionDataset, loadFromPayload } from "../../common/gamemode/GamemodeContentStore";
 import { getDefinitionArchiveKey, replaceDefinitionArchives } from "../../custom/archives/ArchivedDefinitionStore";
 import type { ArchivedDefinitionBundle } from "../../rs/config/ArchivedDefinitionRegistry";
@@ -159,7 +162,7 @@ function registerInstanceModelOverrides(instances: NpcInstance[] | undefined): v
         const override = instance?.modelOverride;
         if (override) {
             console.info("[npc-models] worker registers", instance.typeId, "models", override.models.length);
-            registerNpcModelOverrideWithId(instance.typeId | 0, override.baseId | 0, override.models);
+            registerNpcModelOverrideWithId(instance.typeId | 0, override.baseId | 0, override.models, override.type);
         }
     }
 }
@@ -340,6 +343,14 @@ const mapBuilds = new Map<number, AbortController>();
 const inputUpdates = new WorkerInputUpdates();
 
 const worker = {
+    setPerformancePolicy(policy: {
+        mapSquareCacheLimit: number;
+        sceneChunkMaxSquares: number;
+        sceneChunkMaxBytes: number;
+    }): void {
+        setMapSquareCacheLimit(policy.mapSquareCacheLimit);
+        setSceneChunkCacheLimits(policy.sceneChunkMaxSquares, policy.sceneChunkMaxBytes);
+    },
     cancelLoad(id: number): void { mapBuilds.get(id)?.abort(); },
     addCacheChunk(index: number, chunk: ArrayBuffer): void {
         if (!sparseDat2) {
@@ -356,8 +367,11 @@ const worker = {
         // Payloads can update different datasets: preserve them all, in arrival order.
         return inputUpdates.update(Symbol(), () => {
             if (statePromise !== workerStatePromise) return;
+            const sampledRevision = SampledAnimationRegistry.revision;
             loadFromPayload(payload);
-            state?.objTypeLoader.clearCache();
+            if (payload.datasets.some(dataset => dataset.key !== "customSampledAnimations")) {
+                state?.objTypeLoader.clearCache();
+            }
             if (state && payload.datasets.some(isDefinitionDataset)) {
                 state.locTypeLoader.clearCache();
                 state.npcTypeLoader.clearCache();
@@ -365,6 +379,16 @@ const worker = {
                 state.locModelLoader.clearCache();
                 state.npcModelLoader.clearCache();
                 state.worldMapTiles?.invalidate();
+                state.npcPoses?.invalidate();
+            }
+            if (state && payload.datasets.some(dataset => dataset.key === "customAnimations")) {
+                state.seqTypeLoader.clearCache();
+                state.seqFrameLoader.clearCache();
+                state.npcPoses?.invalidate();
+            }
+            if (state && SampledAnimationRegistry.revision !== sampledRevision) {
+                state.seqTypeLoader.clearCache();
+                state.npcModelLoader.clearCache();
                 state.npcPoses?.invalidate();
             }
         });
@@ -449,7 +473,10 @@ const worker = {
                     );
                 } finally {
                     workerState.sceneJobs--;
-                    if (dataLoader.shouldClearWorkerCacheAfterLoad?.(input) ?? true) clearCache(workerState);
+                    // A loc-only rebuild repeats the models of the square it changes: its decoded
+                    // models stay for the next one. The next whole build clears them again.
+                    const repeatsSquare = sdInput.locOnly === true && !sdInput.instance;
+                    if (!repeatsSquare && (dataLoader.shouldClearWorkerCacheAfterLoad?.(input) ?? true)) clearCache(workerState);
                 }
             };
             const { result: built, reads } = cacheable
@@ -548,6 +575,23 @@ const worker = {
         const pixels = workerState.textureLoader.getPixelsArgb(id, size, flipH, brightness);
 
         return Transfer(pixels, [pixels.buffer]);
+    },
+    async preloadWorldTextures(ids: number[], size: number): Promise<TransferDescriptor<Map<number, Int32Array>>> {
+        const state = await workerStatePromise;
+        if (!state) throw new Error("Worker not initialized");
+
+        const { game, revision } = state.cache.info;
+        const preloadIds = game === "runescape" && revision >= 508 ? ids.slice(0, 64) : ids;
+        const textures = new Map<number, Int32Array>();
+        for (const id of preloadIds) {
+            try {
+                const pixels = state.textureLoader.getPixelsArgb(id, size, true, 1.0);
+                if (pixels.length > 0) textures.set(id, pixels);
+            } catch (error) {
+                console.debug("World texture will load with its map", id, error);
+            }
+        }
+        return Transfer(textures, Array.from(textures.values(), (pixels) => pixels.buffer));
     },
     async setNpcInstances(instances: NpcInstance[]): Promise<void> {
         const statePromise = workerStatePromise;

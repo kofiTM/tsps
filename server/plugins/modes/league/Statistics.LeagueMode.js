@@ -2,10 +2,11 @@
  * The League Summary's statistics (data.statistics): the tracking varps its rows read, counted
  * from what the server's hooks see for a league character and sent at login and as they change.
  * Kills (NPCs; bosses by the cache's boss param, as NpcDrops reads it), deaths, players killed,
- * damage dealt to and taken from NPCs, the highest hit, food, potions and fish. Rows the server
- * has no source for stay 0 (data.statistics._comment). The logs and ore rows read varps the skills
- * own (data.statistics.skillCounters): Woodcutting and Mining count and send them on every world, so
- * this unit only reads them back for its answer and never writes them. Other plugins ask
+ * damage dealt to and taken from NPCs, the highest hit, food and fish. Rows the server has no
+ * source for stay 0 (data.statistics._comment). The logs, ore and potions rows read varps other
+ * plugins own (data.statistics.skillCounters): Woodcutting, Mining and Potions count and send them
+ * on every world, so this unit only reads them back for its answer and never writes them.
+ * Other plugins ask
  *
  *   api.emitCustomEvent("league:statistics", { player })  -> counters (name -> value)
  */
@@ -56,11 +57,22 @@ function isBoss(npcId) {
   return Number.isInteger(Common.core.CacheDefinitions.getNpc(npcId)?.params?.get?.(statistics().bossParam));
 }
 
-function npcDeath({ killer, npcId }) {
+function npcDeath({ killer, npcId, npc }) {
+  if (npc?.getAttribute?.("echo-boss:encounter")) return;
   if (!killer?.isPlayer?.()) return;
   const player = killer.getAsPlayer?.() ?? killer;
   add(player, "npcsKilled");
   if (isBoss(npcId)) add(player, "bossesKilled");
+}
+
+/** An Echo encounter contributes once, regardless of how many phased/paired NPCs died. */
+function echoStatistics({ player, total }) {
+  if (!Common.isLeagueProfile(player) || !Number.isSafeInteger(total) || total < 0) return;
+  const previous = Number(counters(player).echoBossesKilled) || 0;
+  if (total < previous) return;
+  add(player,"npcsKilled",total-previous);
+  add(player,"bossesKilled",total-previous);
+  set(player,"echoBossesKilled",total);
 }
 
 /** Damage dealt to an NPC and the highest hit, from what each hitsplat took off it once it landed. */
@@ -132,12 +144,12 @@ module.exports = function attach(api) {
   api.persistAttribute(STATISTICS_ATTRIBUTE, {});
   api.onCustomEvent("league:login", login);
   api.onCustomEvent("league:statistics", answer);
+  api.onCustomEvent("league:echo-statistics", echoStatistics);
   api.onNpcDeath(npcDeath);
   api.onCombatHitResolved(hitResolved);
   api.onPlayerDeath(playerDeath);
   api.onPlayerDefeated(playerDefeated);
   api.onCustomEvent("food:eaten", counted("foodEaten"));
-  api.onCustomEvent("potions:drunk", counted("potionsSipped"));
   api.onCustomEvent("fishing:success", fishCaught);
 };
 

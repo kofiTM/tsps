@@ -270,6 +270,36 @@ test("Captain Harlan sells the Defence cape to a player with 99 Defence", () => 
   assert.equal(sellerVariant({ player: player({ ninetyNines: ["WOODCUTTING"] }), definition: { getName: () => "Wilfred" } }), "99-woodcutting");
 });
 
+test("skillcapes:buy and skillcapes:hood sell the Defence cape for Captain Harlan's own menu", () => {
+  const { buyCape, reissueHood } = Sellers._test;
+  const novice = player({ coins: 99000 });
+  const refused = { player: novice, skill: "DEFENCE" };
+  buyCape(refused);
+  assert.equal(novice.getInventory().getAmount(core.ItemIdentifiers.COINS), 99000, "no sale below 99 Defence");
+  assert.equal(novice.getInventory().contains(obj("skillcape_defence")), false);
+
+  const poor = player({ ninetyNines: ["DEFENCE"], coins: 98999 });
+  const short = { player: poor, skill: "DEFENCE" };
+  buyCape(short);
+  assert.equal(short.sold, false);
+  assert.equal(poor.getInventory().getAmount(core.ItemIdentifiers.COINS), 98999);
+
+  const buyer = player({ ninetyNines: ["DEFENCE"], coins: 99000 });
+  const sale = { player: buyer, skill: "DEFENCE" };
+  buyCape(sale);
+  assert.equal(sale.sold, true);
+  assert.equal(buyer.getInventory().getAmount(core.ItemIdentifiers.COINS), 0);
+  assert.equal(buyer.getInventory().contains(obj("skillcape_defence")), true);
+  assert.equal(buyer.getInventory().contains(obj("skillcape_defence_hood")), true);
+
+  const hoodless = player({ ninetyNines: ["DEFENCE"] });
+  reissueHood({ player: hoodless, skill: "DEFENCE" });
+  assert.equal(hoodless.getInventory().contains(obj("skillcape_defence_hood")), false, "no hood without the cape");
+  hoodless.getInventory().adds(obj("skillcape_defence"), 1);
+  reissueHood({ player: hoodless, skill: "DEFENCE" });
+  assert.equal(hoodless.getInventory().contains(obj("skillcape_defence_hood")), true);
+});
+
 test("shop masters get a copy of their shop with the cape, and the hood needs a second slot", () => {
   const { shopCopies, limitCapePurchase, SHOP_MASTERS, SHOP_CAPES } = Sellers._test;
   const copies = shopCopies();
@@ -339,12 +369,58 @@ test("the Magic cape menu leaves out the current spellbook and counts what is le
   assert.deepEqual(prompts[0].options, ["Ancient", "Lunar", "Arceuus", "Cancel"]);
 });
 
+// After the fifth change of the day the max cape's Spellbook
+// option opens the message box, not the menu; its Check sub-option still gives the 5/5 line.
+test("with five changes used, the Spellbook option (max or Magic cape) shows the limit box, no menu", (t) => {
+  const boxes = [];
+  t.mock.method(Capes, "messageBox", (_player, text) => boxes.push(text));
+  for (const capeItem of [obj("skillcape_max"), obj("skillcape_magic")]) {
+    prompts.length = 0;
+    boxes.length = 0;
+    const p = player({ ninetyNines: ["ALL"], inventory: [capeItem] });
+    p.getSpellbook = () => core.MagicSpellbook.NORMAL;
+    for (let i = 0; i < 5; i++) Capes.useDaily(p, "spellbook");
+    const event = { player: p, itemId: capeItem, option: "Spellbook", clickType: 3 };
+    if (capeItem === obj("skillcape_max")) MaxCape._test.maxCapeOption(event);
+    else Options._test.capeOption(event);
+    assert.equal(event.handled, true);
+    assert.deepEqual(prompts, []);
+    assert.deepEqual(boxes, ["You may only switch spellbooks five times per day. Try again tomorrow."]);
+  }
+  const p = player({ ninetyNines: ["ALL"] });
+  for (let i = 0; i < 5; i++) Capes.useDaily(p, "spellbook");
+  Options.checkSpellbook(p);
+  assert.deepEqual(p.messages, ["<col=ef1020>You have changed your spellbook 5/5 times today.</col>"]);
+});
+
+// A player without every 99 picking a Teleports entry gets the box.
+test("the max cape's Teleports need every skill at 99", (t) => {
+  const boxes = [];
+  t.mock.method(Capes, "messageBox", (_player, text) => boxes.push(text));
+  const goTo = t.mock.method(Teleports, "goTo", () => {});
+  const openMenu = t.mock.method(Teleports, "openMenu", () => {});
+  const p = player({ ninetyNines: ["MAGIC"], inventory: [obj("skillcape_max")] });
+  for (const event of [
+    { player: p, itemId: obj("skillcape_max"), option: "Teleports", clickType: 3 },
+    { player: p, itemId: obj("skillcape_max"), option: "Teleports", clickType: 3, subOpId: 1 },
+  ]) MaxCape._test.maxCapeOption(event);
+  assert.deepEqual(boxes, Array(2).fill("You need to have level 99 in all of the skills to use this."));
+  assert.equal(goTo.mock.callCount() + openMenu.mock.callCount(), 0);
+  const maxed = player({ ninetyNines: ["ALL"], inventory: [obj("skillcape_max")] });
+  MaxCape._test.maxCapeOption({ player: maxed, itemId: obj("skillcape_max"), option: "Teleports", clickType: 3 });
+  assert.equal(openMenu.mock.callCount(), 1);
+});
+
 test("the max cape and Agility cape swap to their worn ids and back", () => {
   const { normalise } = WornVariants._test;
   const p = player({ cape: obj("skillcape_max"), inventory: [obj("skillcape_agility_worn")] });
   normalise({ player: p });
   assert.equal(p.getEquipment().getItems()[core.Equipment.CAPE_SLOT].getId(), obj("skillcape_max_worn"));
   assert.equal(p.getInventory().contains(obj("skillcape_agility")), true);
+  // Deposit worn banks the inventory cape, so it fills its placeholder rather than landing as a new item.
+  const worn = p.getEquipment().getItems()[core.Equipment.CAPE_SLOT];
+  WornVariants._test.bankAsItem({ player: p, item: worn });
+  assert.equal(worn.getId(), obj("skillcape_max"));
 });
 
 test("combining needs the max hood, and makes the combined cape and hood", () => {

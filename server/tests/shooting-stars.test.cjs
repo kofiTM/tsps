@@ -11,6 +11,7 @@ const { PluginManager } = require("../dist/plugins/PluginManager");
 const { Player } = require("../dist/game/entity/impl/player/Player");
 const { ShopDefinition } = require("../dist/game/definition/ShopDefinition");
 const { ShopManager } = require("../dist/game/model/container/shop/ShopManager");
+const { decodeShopOpen } = require("./helpers/shop-open-packet.cjs");
 
 const Common = require("../plugins/skills/shootingstars/Common.ShootingStars");
 const Star = require("../plugins/skills/shootingstars/Star.ShootingStars");
@@ -277,6 +278,9 @@ test("mining: swing message, dust each success, 32 xp (16 on free-to-play), bonu
   assert.equal(p.getSkillManager().getExperience(core.Skill.MINING) - before, 16);
   const success = emitted.find((entry) => entry.name === "mining:success");
   assert.equal(success.payload.petBase, 521550);
+  // The league's "Mine a Shooting Star" / "size 8 or 9": each dust names the star's size.
+  const mined = emitted.filter((entry) => entry.name === "shooting-stars:mined");
+  assert.ok(mined.length >= 4 && mined.every((entry) => entry.payload.player === p && entry.payload.size === 9), JSON.stringify(mined.map((entry) => entry.payload.size)));
 });
 
 test("the full prospector kit raises a stardust's 32 Mining XP to 32.8 (Wiki Shooting_Stars)", () => {
@@ -448,14 +452,15 @@ test("Dusuri: displayed refunds, value messages and actual sales pay 80% for all
   p.getSession = () => ({ sendClientPacket: (packet) => packets.push(packet) });
   p.getInventory().adds(core.ItemIdentifiers.STARDUST, 10000);
   ShopManager.open(p, data.id);
-  const stockPacket = packets.at(-1).subarray(-20 * data.originalStock.length);
+  const { stock: shown } = decodeShopOpen(packets.at(-1));
+  assert.equal(shown.length, data.originalStock.length);
   const refunds = [1600, 2400, 240, 120];
   for (let index = 0; index < data.originalStock.length; index++) {
     const { id } = data.originalStock[index];
     const price = data.prices[id];
     const refund = refunds[index];
-    assert.equal(stockPacket.readInt32BE(index * 20 + 12), price);
-    assert.equal(stockPacket.readInt32BE(index * 20 + 16), refund);
+    assert.equal(shown[index].priceEach, price);
+    assert.equal(shown[index].sellPrice, refund);
     const before = p.getInventory().getAmount(core.ItemIdentifiers.STARDUST);
     ShopManager.handleWidgetAction(p, {
       groupId: ShopManager.MAIN_INTERFACE_ID, childId: 16, buttonNum: 0, option: "Buy 1", slot: index + 1, itemId: id,
@@ -623,4 +628,32 @@ test("a reward-currency shop buys nothing back; a tokkul shop still does", (t) =
   const tokkul = sellCoal(90002, core.ItemIdentifiers.TOKKUL);
   assert.equal(tokkul.coal, 0, "the tokkul shop buys it");
   assert.ok(tokkul.paid > 0, "for tokkul");
+});
+
+test("a busy modal holds star mining; after it closes the swing comes again, then the rolls", () => {
+  // rsprox 227/00562: no dust while the modal is open (t154-177), a fresh swing two ticks after
+  // the close and dust three ticks after that (docs/busy-modals.md).
+  const star = landedStar(9);
+  star.discoveredBy = "someone";
+  const p = miner();
+  let busy = false;
+  p.inBusyModal = () => busy;
+  click(p, star, "Mine");
+  runTicks(4, () => 0.1);
+  const dust = () => p.getInventory().getAmount(core.ItemIdentifiers.STARDUST);
+  const before = dust();
+  assert.ok(before > 0, "mining gives dust before the modal");
+  busy = true;
+  p.log.length = 0;
+  runTicks(12, () => 0.1);
+  assert.equal(dust(), before, "no dust while the modal is open");
+  assert.deepEqual(p.log, [], "no swing while it is open");
+  busy = false;
+  runTicks(1, () => 0.1);
+  assert.equal(dust(), before, "no roll on the first tick after the close");
+  runTicks(1, () => 0.1);
+  assert.ok(p.log.some((line) => /^anim \d+$/.test(line) && line !== "anim 65535"), "the swing animation comes again, without a re-click");
+  assert.equal(p.log.includes(Mining.SWING_MESSAGE), false, "without the swing line (live 227/00562 t179)");
+  runTicks(6, () => 0.1);
+  assert.ok(dust() > before, "dust resumes");
 });

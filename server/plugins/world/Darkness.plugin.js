@@ -65,6 +65,19 @@ const EQUIPPED_LIGHT_SOURCE_IDS = new Set([
 // Lumbridge Swamp Caves, excluding the light-optional Chasm of Tears to the north (Juna and
 // the light creatures sit at y~9516) and Dorgesh-Kaan to the south.
 const LUMBRIDGE_SWAMP_CAVES_BOUNDS = [new Boundary(3136, 3264, 9536, 9600, 0)];
+// The Mole Hole under Falador Park (Wiki, Light source: "Light source required"; Mole Hole: a
+// light source is not required after the player has built a Fire of Eternal Light there,
+// my2arm_fire_mole). The bounds are GiantMole's Look-inside lair.
+const MOLE_HOLE_BOUNDS = [new Boundary(1720, 1795, 5120, 5250, 0)];
+
+/**
+ * Each dark area, with the varbit of a Fire of Eternal Light that lights it for good, if any (Wiki: Fire of
+ * Eternal Light, an inextinguishable light source in its area; FireOfEternalLight builds them).
+ */
+const DARK_AREAS = [
+  { name: "Lumbridge Swamp Caves", bounds: LUMBRIDGE_SWAMP_CAVES_BOUNDS, fireVarbit: "my2arm_fire_lumb" },
+  { name: "Mole Hole", bounds: MOLE_HOLE_BOUNDS, fireVarbit: "my2arm_fire_mole" },
+];
 
 let pluginApi;
 
@@ -78,14 +91,14 @@ function containerHasLightSource(container, ids, excludedItem) {
   return false;
 }
 
-function carriesFiremakingCape(player) {
-  const request = { player, skill: "FIREMAKING", inventory: true, result: false };
+function firemakingPerk(player, inventory) {
+  const request = { player, skill: "FIREMAKING", inventory, result: false };
   pluginApi?.emitCustomEvent("skillcape:has-perk", request);
-  return request.result === true;
+  return request;
 }
 
 function hasLightSource(player, excludedInventoryItem) {
-  if (containerHasLightSource(player?.getInventory?.(), CARRIED_LIGHT_SOURCE_IDS, excludedInventoryItem) || carriesFiremakingCape(player)) {
+  if (containerHasLightSource(player?.getInventory?.(), CARRIED_LIGHT_SOURCE_IDS, excludedInventoryItem) || firemakingPerk(player, true).result === true) {
     return true;
   }
   const equipment = player?.getEquipment?.();
@@ -93,6 +106,60 @@ function hasLightSource(player, excludedInventoryItem) {
     containerHasLightSource(equipment, CARRIED_LIGHT_SOURCE_IDS) ||
     containerHasLightSource(equipment, EQUIPPED_LIGHT_SOURCE_IDS)
   );
+}
+
+/** The dark area at `location`, or null where it is not dark. */
+function darkAreaAt(location) {
+  if (!location) return null;
+  return DARK_AREAS.find((area) => area.bounds.some((bounds) => bounds.inside(location))) ?? null;
+}
+
+/** Whether the player has built the Fire of Eternal Light that lights `area` for good. */
+function fireLit(player, area) {
+  if (!area?.fireVarbit || !pluginApi) return false;
+  const id = pluginApi.core.CacheDefinitions.getVarbitId(area.fireVarbit);
+  return id != null && Number(player?.getPacketSender?.()?.getVarbit?.(id) ?? 0) === 1;
+}
+
+/** Whether the player can see in `area`: a light source of their own, or its fire built. */
+function canSee(player, area, excludedInventoryItem) {
+  return hasLightSource(player, excludedInventoryItem) || fireLit(player, area);
+}
+
+/** Whether the player can see at `location`; anywhere not dark always. */
+function canSeeAt(player, location, excludedInventoryItem) {
+  const area = darkAreaAt(location);
+  return area == null || canSee(player, area, excludedInventoryItem);
+}
+
+/**
+ * Whether giving up `item` (putting it out or dropping it) would leave the player unable to see where they stand:
+ * they can see now, and could not without it.
+ */
+function wouldLeaveInDark(player, item) {
+  const location = player?.getLocation?.();
+  return canSeeAt(player, location) && !canSeeAt(player, location, item);
+}
+
+/**
+ * Refuses giving up the last light in a dark area with `message`, as a game message (rsprox captures, local 1000134
+ * ticks 341 and 370 in Lumbridge Swamp Caves: "Extinguishing the lantern/candle would leave you without a light
+ * source."). Returns whether it refused.
+ */
+function refuseLastLight(player, item, message) {
+  if (!wouldLeaveInDark(player, item)) return false;
+  player.sendMessage(message);
+  return true;
+}
+
+// rsprox captures, local 1000134 tick 372: Drop on the only lit candle in Lumbridge Swamp Caves keeps it, with this game
+// message and no drop sound.
+const LAST_LIGHT_DROP_MESSAGE = "Dropping that would leave you without a light source.";
+
+/** Drop policy: the last carried light in a dark area stays in the inventory. */
+function dropLastLight(event) {
+  if (!CARRIED_LIGHT_SOURCE_IDS.has(event.itemId)) return;
+  if (refuseLastLight(event.player, event.item, LAST_LIGHT_DROP_MESSAGE)) event.handled = true;
 }
 
 function darknessTickMessage(ticks) {
@@ -115,8 +182,8 @@ function clearDarknessTimer(player) {
   }
 }
 
-function processDarkness(player) {
-  if (hasLightSource(player)) {
+function processDarkness(player, area) {
+  if (canSee(player, area)) {
     clearDarknessTimer(player);
     return;
   }
@@ -137,18 +204,61 @@ function processDarkness(player) {
 }
 
 // OSRS Wiki: players cannot attack without a light source in a dark area, but can be attacked.
-function canAttackInDarkness(attacker) {
-  if (!attacker?.isPlayer?.() || hasLightSource(attacker)) {
+function canAttackInDarkness(attacker, area) {
+  if (!attacker?.isPlayer?.() || canSee(attacker, area)) {
     return null;
   }
   return false;
 }
 
-function createDarkArea(api) {
+// CUSTOM(autoskill): tell a combat run which items keep the destination lit.
+function describeCombatKit(request) {
+  const { player, at, items } = request;
+  const area = darkAreaAt(at);
+  if (!area) return;
+  const inventory = player.getInventory();
+  const { TINDERBOX, GOLDEN_TINDERBOX } = pluginApi.core.ItemIdentifiers;
+  const tinderbox = [TINDERBOX, GOLDEN_TINDERBOX].find((id) => inventory.contains(id));
+  if (tinderbox != null) items.set(tinderbox, "Auto · relight");
+  if (fireLit(player, area)) return;
+  const equipment = player.getEquipment?.();
+  if (containerHasLightSource(equipment, CARRIED_LIGHT_SOURCE_IDS)
+    || containerHasLightSource(equipment, EQUIPPED_LIGHT_SOURCE_IDS) || firemakingPerk(player, false).result) return;
+  const lamp = inventory.getItems().find((item) => item && CARRIED_LIGHT_SOURCE_IDS.has(item.getId()));
+  const light = lamp?.getId() ?? firemakingPerk(player, true).itemId;
+  if (light != null) items.set(light, "Auto · light");
+  else request.reason = "Bring a lit light source";
+}
+
+/**
+ * The dark-area tick and attack rule for a private copy of a dark area (an instance is a
+ * PrivateArea over the same tiles, so the registered dark area never sees its players).
+ */
+function processDarknessAt(player) {
+  const area = darkAreaAt(player.getLocation());
+  if (area) processDarkness(player, area);
+  else clearDarknessTimer(player);
+}
+
+function canAttackInDarknessAt(attacker) {
+  const area = darkAreaAt(attacker?.getLocation?.());
+  return area ? canAttackInDarkness(attacker, area) : null;
+}
+
+function createDarkArea(api, dark) {
   class DarkArea extends api.core.Area {
+    constructor() {
+      super(dark.bounds);
+      this.dark = dark;
+    }
+
+    getName() {
+      return dark.name;
+    }
+
     process(mobile) {
       if (mobile.isPlayer()) {
-        processDarkness(mobile.getAsPlayer());
+        processDarkness(mobile.getAsPlayer(), dark);
       }
     }
 
@@ -159,29 +269,41 @@ function createDarkArea(api) {
     }
 
     canAttack(attacker) {
-      return canAttackInDarkness(attacker);
+      return canAttackInDarkness(attacker, dark);
     }
   }
 
-  return new DarkArea(LUMBRIDGE_SWAMP_CAVES_BOUNDS);
+  return new DarkArea();
 }
 
 module.exports = {
   name: "Darkness",
-  description: "Makes Lumbridge Swamp Caves dark: without a lit light source you are warned, then bitten by insects every tick, and cannot attack.",
+  description: "Makes Lumbridge Swamp Caves and the Mole Hole dark: without a lit light source you are warned, then bitten by insects every tick, and cannot attack; your last light cannot be dropped there.",
   hasLightSource,
+  darkAreaAt,
+  canSee,
+  canSeeAt,
+  wouldLeaveInDark,
+  refuseLastLight,
+  LAST_LIGHT_DROP_MESSAGE,
+  processDarknessAt,
+  canAttackInDarknessAt,
+  clearDarknessTimer,
   darknessTickMessage,
   takesDarknessDamage,
   DARKNESS_WARNING_TICKS,
   DARKNESS_SWARM_TICKS,
   LUMBRIDGE_SWAMP_CAVES_BOUNDS,
+  MOLE_HOLE_BOUNDS,
   register(api) {
     pluginApi = api;
-    api.registerArea(createDarkArea(api));
+    api.onCustomEvent?.("autoskill:combat-kit", describeCombatKit); // optional: test harnesses have no event bus
+    for (const dark of DARK_AREAS) api.registerArea(createDarkArea(api, dark));
+    api.onItemDropPolicy(dropLastLight);
     api.log("registered", {
       carriedLightSources: CARRIED_LIGHT_SOURCE_IDS.size,
       equippedLightSources: EQUIPPED_LIGHT_SOURCE_IDS.size,
-      darkAreas: ["Lumbridge Swamp Caves"],
+      darkAreas: DARK_AREAS.map((dark) => dark.name),
     });
   },
 };

@@ -7,26 +7,68 @@ import { AreaManager } from "../../../model/areas/AreaManager";
 import { PrivateArea } from "../../../model/areas/impl/PrivateArea";
 import { NPC } from "./NPC";
 import { PluginManager } from "../../../../plugins/PluginManager";
+import { World } from "../../../World";
+
+/** Wiki (PJ timer): a monster attacking the player holds them for 8 ticks in single-way combat. */
+const SINGLE_WAY_HOLD_TICKS = 8;
 
 export class NpcAggression {
+    /**
+     * The index of the player each hunter took, and the cycle it took them on. An index, not the player, so a
+     * world NPC doesn't keep a logged-out player alive; getTarget() === player says which player it is.
+     */
+    private static readonly huntedAt = new WeakMap<NPC, { playerIndex: number; cycle: number }>();
 
     public static process(player: Player) {
-        // Make sure we can attack the player
+        // Wiki (PJ timer): 8 ticks of single-way protection while a monster is attacking,
+        // ended early when that monster dies, so a kill lets the next hunter engage.
         if (CombatFactory.inCombat(player) && !AreaManager.inMulti(player)) {
             return;
         }
 
-        NpcAggression.runAggression(player, player.getLocalNpcs());
+        const localNpcs = player.getLocalNpcs();
+        const instanceNpcs = player.getArea() instanceof PrivateArea ? (player.getArea() as PrivateArea).getNpcs() : null;
+        // A hunter that took the player on an earlier tick holds them while it walks in, before its first hit
+        // starts the PJ timer above (#6922: on main, three chaos druids took the player within 4 ticks and stood
+        // around them refused). Ours: the Wiki's single-way rule, one monster at a time, read as holding from the
+        // moment it takes the player, for the PJ timer's 8 ticks, so one that never reaches them lets go.
+        const held = NpcAggression.heldBySingleHunter(player, localNpcs)
+            || (instanceNpcs != null && NpcAggression.heldBySingleHunter(player, instanceNpcs));
 
-        if (player.getArea() instanceof PrivateArea) {
-            NpcAggression.runAggression(player, (player.getArea() as PrivateArea).getNpcs());
+        // Both passes share one tick, so a single-combat hunter taken in the first blocks the second's.
+        const engaged = NpcAggression.runAggression(player, localNpcs, held);
+
+        if (instanceNpcs != null) {
+            NpcAggression.runAggression(player, instanceNpcs, engaged);
         }
     }
 
-    private static runAggression(player: Player, npcs: NPC[]) {
+    /**
+     * Whether a living, ordinary NPC that took the player by aggression in the last 8 ticks still has them as
+     * its target. Setting a target does not mark the player as under attack until a hit lands, so without this
+     * the next hunter would take the player on the following tick and stand beside them, refused (#6922).
+     * Always-multi NPCs (summoned minions) never hold anyone.
+     */
+    private static heldBySingleHunter(player: Player, npcs: NPC[]): boolean {
+        const cycle = World.getProcessCycle();
+        for (const npc of npcs) {
+            if (npc == null || npc.getHitpoints() <= 0 || npc.isMultiCombat() || npc.getCombat().getTarget() !== player) {
+                continue;
+            }
+            const hunted = NpcAggression.huntedAt.get(npc);
+            if (hunted != null && hunted.playerIndex === player.getIndex() && cycle - hunted.cycle < SINGLE_WAY_HOLD_TICKS) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Returns whether a single-combat hunter holds the player (`engaged`: one did before this pass,
+     * on an earlier tick or in the local pass).
+     */
+    private static runAggression(player: Player, npcs: NPC[], engaged = false): boolean {
         const area = player.getArea();
         // Set once a single-combat hunter has taken the player this tick.
-        let singleCombatEngaged = false;
+        let singleCombatEngaged = engaged;
         for (let npc of npcs) {
             if (npc == null) {
                 continue;
@@ -42,7 +84,12 @@ export class NpcAggression {
             }
 
             const rule = area ? PluginManager.callArea(area, "npcAggression", player, npc) : null;
-            if (rule === false || (rule !== true && !npcDefinition.isAggressive())) {
+            // An area may flag a definition-passive NPC as aggressive (Ape Atoll natives in human form). Only the
+            // flag and, when asked, the combat-level gate are lifted; the time tolerance and the range still apply.
+            const override = area && rule !== false ? PluginManager.callArea(area, "npcAggressionOverride", player, npc) : null;
+            const flagged = override?.aggressive === true;
+            const liftsCombatLevel = flagged && override?.ignoreCombatLevel === true;
+            if (rule === false || (rule !== true && !flagged && !npcDefinition.isAggressive())) {
                 continue;
             }
 
@@ -62,7 +109,7 @@ export class NpcAggression {
                 continue;
             }
 
-            if (rule !== true && !npc.isAggressiveTo(player)) {
+            if (rule !== true && !liftsCombatLevel && !npc.isAggressiveTo(player)) {
                 // Ensure the NPC can be aggressive to this player.
                 continue;
             }
@@ -99,6 +146,7 @@ export class NpcAggression {
                         continue;
                     }
                     npc.getCombat().attack(player);
+                    NpcAggression.huntedAt.set(npc, { playerIndex: player.getIndex(), cycle: World.getProcessCycle() });
                     // Any ordinary NPC that engages counts, even under multi rules: a hunter on
                     // a single tile next to the multi area must not join it this tick.
                     if (!npc.isMultiCombat()) {
@@ -107,5 +155,6 @@ export class NpcAggression {
                 }
             }
         }
+        return singleCombatEngaged;
     }
 }

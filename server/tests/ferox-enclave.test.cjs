@@ -31,7 +31,7 @@ before(async () => {
   RegionManager.init();
   RegionManager.loadMapFiles(3123, 3629);
   barrier = (MapObjects.mapObjects.get(MapObjects.getHash(3123, 3629, 0)) ?? []).find((o) => o.getId() === 39652);
-  Ferox.init({ core: PluginManager.getCoreApi(), sendMultiChatboxPrompt: recordPrompt });
+  Ferox.init({ core: PluginManager.getCoreApi(), sendMultiChatboxPrompt: recordPrompt, emitCustomEvent: () => {} });
 });
 
 function recordPrompt(player, title, ...pairs) {
@@ -173,12 +173,12 @@ test("coming back in needs no warning; a teleblocked player is turned away", () 
 
 test("the Pool of Refreshment: drink, restore everything (prayers off) and the captured message", () => {
   const core = PluginManager.getCoreApi();
-  Ferox.init({ core: { ...core, PrayerHandler: { deactivatePrayers: (who) => who.sendMessage("(prayers off)") } }, sendMultiChatboxPrompt: recordPrompt });
+  Ferox.init({ core: { ...core, PrayerHandler: { deactivatePrayers: (who) => who.sendMessage("(prayers off)") } }, sendMultiChatboxPrompt: recordPrompt, emitCustomEvent: () => {} });
   const p = player({ at: new Location(3129, 3635, 0) });
   try {
     Pool.drink({ player: p });
   } finally {
-    Ferox.init({ core, sendMultiChatboxPrompt: recordPrompt });
+    Ferox.init({ core, sendMultiChatboxPrompt: recordPrompt, emitCustomEvent: () => {} });
   }
   assert.deepEqual(p.ticks[0].filter((x) => !x.startsWith("poison") && !x.startsWith("run")), [
     "anim 7305", "varp 456=-1", "(prayers off)", "You feel reinvigorated after drinking from the pool.",
@@ -226,7 +226,7 @@ function enclaveWorld(t) {
   });
   const custom = new Map(), startup = [], global = { attack: [], process: [] };
   const apiFor = (name) => new Proxy({
-    core, sendMultiChatboxPrompt: recordPrompt,
+    core, sendMultiChatboxPrompt: recordPrompt, getTaskManager: () => TaskManager,
     registerArea(area) { area.pluginName = name; AreaManager.areas.push(area); },
     onCustomEvent(name, handler) { custom.set(name, [...(custom.get(name) ?? []), handler]); },
     emitCustomEvent(name, event) { for (const handler of custom.get(name) ?? []) handler(event); },
@@ -250,7 +250,8 @@ function enclaveWorld(t) {
     AreaManager.process(p);
     return p;
   }
-  return { core, actor, global, area: AreaManager.areas.find((area) => area.getName() === 'FeroxEnclaveArea') };
+  const on = (name, handler) => custom.set(name, [...(custom.get(name) ?? []), handler]);
+  return { core, actor, global, on, area: AreaManager.areas.find((area) => area.getName() === 'FeroxEnclaveArea') };
 }
 
 test('Ferox has no global combat/process hooks and does no work for distant players', (t) => {
@@ -391,6 +392,26 @@ test("free-for-all: in a tick after the click, restored; the arena shows Attack 
   assert.deepEqual([p.display.get(43), p.display.get(47), p.varbits.get(8121)], [false, false, 0]);
   assert.ok(p.ticks.flat().includes("option 1 (none)"));
   assert.equal(restores(p), 2, "leaving restores again");
+});
+
+// Wiki (Imbued heart): going through the free-for-all portal resets its cooldown ("free-for-all-portal:used").
+test("free-for-all: the portal both ways announces itself for the imbued heart's reset", () => {
+  const Common = require("../plugins/areas/ferox/Common.FeroxEnclave");
+  const used = [];
+  const original = Common.api;
+  const stub = new Proxy({ core: Common.core, emitCustomEvent: (name, event) => { if (name === "free-for-all-portal:used") used.push(event.player); } }, { get: (t, k) => k in t ? t[k] : original?.[k] });
+  Common.init(stub);
+  try {
+    const { enter, FreeForAllArena } = ffaHarness();
+    const p = arenaPlayer(new Location(3127, 3627, 0));
+    enter({ player: p });
+    p.nextTick();
+    runTicks(p, 1);
+    new FreeForAllArena([]).postLeave(p, false);
+    assert.deepEqual(used, [p, p]);
+  } finally {
+    if (original) Common.init(original);
+  }
 });
 
 test("free-for-all: anyone may attack anyone past the line (8875, y 4759-4760); not from the safe zone", () => {
@@ -618,4 +639,159 @@ describe('Castle Wars lobby return (native dispatch)', () => {
       } finally { resetDoor(); }
     });
   }
+});
+
+// ------------------------------------------------------------------ busy and the chatbox closing
+
+/**
+ * A real player with the real dialogue manager and multi prompt; only the network is stubbed.
+ * Live clears busy as the chatbox closes by any route (rsprox_transcripts/238/04168.txt: a walk
+ * click, busy 1 to 0, then the chatbox's if_closesub).
+ */
+function realBusyPlayer(t, at = new Location(3123, 3629, 0)) {
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const core = PluginManager.getCoreApi();
+  const p = new Player(null);
+  p.getSession = () => ({ sendClientPacket: () => true });
+  p.setRegistered(true);
+  p.setLocation(at);
+  const busy = [];
+  const sender = p.getPacketSender();
+  const sendVarbit = sender.sendVarbit.bind(sender);
+  sender.sendVarbit = (id, value) => {
+    if (id === Ferox.BUSY_VARBIT) busy.push(value);
+    return sendVarbit(id, value);
+  };
+  const emit = PluginManager.emitCustomEvent;
+  PluginManager.emitCustomEvent = function (name, payload) {
+    if (name === "interface:closed") Ferox.chatboxClosed(payload);
+    return emit.call(this, name, payload);
+  };
+  Ferox.init({ core, sendMultiChatboxPrompt: (player, title, ...pairs) => core.MultiChatboxPrompt.showPrompt("FeroxEnclave", player, title, pairs) });
+  t.after(() => {
+    PluginManager.emitCustomEvent = emit;
+    Ferox.init({ core, sendMultiChatboxPrompt: recordPrompt, emitCustomEvent: () => {} });
+    TaskManager.cancelTasks(p);
+    p.setRegistered(false);
+  });
+  const choose = (text) => {
+    const pending = core.MultiChatboxPrompt.getPending(p);
+    assert.ok(pending, "the menu is up");
+    core.MultiChatboxPrompt.handleInterfaceActionClick({ player: p, groupId: core.MultiChatboxPrompt.INTERFACE_ID,
+      buttonId: core.MultiChatboxPrompt.OPTIONS_WIDGET_ID, slot: pending.options.indexOf(text) + 1, action: 0 });
+  };
+  return { p, busy, choose, tick: () => TaskManager.process() };
+}
+
+test("busy: walking away from the barrier's menu clears it", (t) => {
+  const { p, busy, tick } = realBusyPlayer(t);
+  Barriers.passThrough({ player: p, object: barrier });
+  p.getDialogueManager().advance();
+  assert.equal(p.getDialogueManager().isActive(), false, "the multi prompt owns the chatbox");
+  tick();
+  assert.deepEqual(busy, [1], "held across the warning and the menu");
+  p.getPacketSender().closeInterruptibleInterfaces();
+  tick();
+  assert.deepEqual(busy, [1, 0]);
+});
+
+test("busy: closing the barrier's warning before the menu clears it", (t) => {
+  const { p, busy, tick } = realBusyPlayer(t);
+  Barriers.passThrough({ player: p, object: barrier });
+  p.getPacketSender().sendInterfaceRemoval();
+  tick();
+  assert.deepEqual(busy, [1, 0]);
+});
+
+test("busy: 'Yes.' still holds it through the drag, and 'No.' clears it once", (t) => {
+  const yes = realBusyPlayer(t);
+  Barriers.passThrough({ player: yes.p, object: barrier });
+  yes.p.getDialogueManager().advance();
+  yes.choose("Yes.");
+  yes.tick();
+  assert.deepEqual(yes.busy, [1, 1, 0], "the drag's own 1, then 0 as it steps through");
+  assert.equal(yes.p.getLocation().getX(), 3122);
+  yes.tick();
+  assert.deepEqual(yes.busy, [1, 1, 0]);
+
+  const no = realBusyPlayer(t);
+  Barriers.passThrough({ player: no.p, object: barrier });
+  no.p.getDialogueManager().advance();
+  no.choose("No.");
+  no.tick();
+  no.tick();
+  assert.deepEqual(no.busy, [1, 0]);
+});
+
+test("busy: the Castle Wars portal and the free-for-all questions clear it when walked away from", (t) => {
+  const portal = realBusyPlayer(t, new Location(3146, 3637, 0));
+  Portal.enter({ player: portal.p, object: { id: 30386 } });
+  portal.p.getDialogueManager().advance();
+  portal.tick();
+  portal.p.getPacketSender().closeInterruptibleInterfaces();
+  portal.tick();
+  assert.deepEqual(portal.busy, [1, 0]);
+
+  const xp = realBusyPlayer(t, new Location(3327, 4760, 0));
+  FFA.toggleXp({ player: xp.p });
+  xp.choose("Yes.");
+  xp.tick();
+  assert.deepEqual(xp.busy, [1], "held while the reply is up");
+  xp.p.getPacketSender().closeInterruptibleInterfaces();
+  xp.tick();
+  assert.deepEqual(xp.busy, [1, 0]);
+});
+
+test('"wilderness:left" fires once on leaving Wilderness ground: into Ferox, by teleport, not on logout', (t) => {
+  const { core, actor, on } = enclaveWorld(t);
+  const left = [];
+  on('wilderness:left', ({ player }) => left.push(player));
+  const p = actor(new Location(3109, 3629, 0));
+  // The Wilderness rules run for real players only.
+  let wildernessLevel = 0;
+  const sender = new Proxy({}, { get: () => () => sender });
+  Object.assign(p, {
+    getPacketSender: () => sender,
+    isPlayerBot: () => false, getWildernessLevel: () => wildernessLevel, setWildernessLevel: (level) => { wildernessLevel = level; },
+    getSkillManager: () => ({ getCombatLevel: () => 100, getMaxLevel: () => 99 }), getUpdateFlag: () => ({ flag() {} }),
+  });
+  const step = (x, y) => { p.moveTo(new Location(x, y, 0)); core.AreaManager.process(p); };
+  step(3109, 3630);
+  step(3110, 3630);
+  assert.deepEqual(left, [], 'walking in the Wilderness');
+  step(3123, 3629);
+  assert.deepEqual(left, [p], 'into Ferox Enclave');
+  step(3109, 3629);
+  step(3222, 3218);
+  assert.deepEqual(left, [p, p], 'teleported to Lumbridge');
+  step(3109, 3629);
+  p.getArea().postLeave(p, true);
+  assert.deepEqual(left, [p, p], 'logging out');
+});
+
+test('"wilderness:left" for an instance that claims the player before moving them: judged once moved', (t) => {
+  const { core, actor, on } = enclaveWorld(t);
+  const left = [];
+  on('wilderness:left', ({ player }) => left.push(player));
+  const p = actor(new Location(3109, 3629, 0));
+  const sender = new Proxy({}, { get: () => () => sender });
+  Object.assign(p, {
+    isPlayerBot: () => false, getWildernessLevel: () => 0, setWildernessLevel() {}, getPacketSender: () => sender,
+    getSkillManager: () => ({ getCombatLevel: () => 100, getMaxLevel: () => 99 }), getUpdateFlag: () => ({ flag() {} }),
+  });
+  p.moveTo(new Location(3109, 3630, 0));
+  core.AreaManager.process(p);
+  const claim = (instance) => { instance.enter(p); p.setArea(instance); };
+  // A cave on Wilderness ground: claimed, and still in the Wilderness a tick later.
+  claim(new (class Cave extends core.Area {})([]));
+  TaskManager.process();
+  assert.deepEqual(left, [], 'still on Wilderness ground');
+  // Back out, then an instance off Wilderness ground that claims first and moves after.
+  core.AreaManager.process(p);
+  assert.equal(p.getArea().getName(), 'WildernessArea');
+  claim(new (class Lair extends core.Area {})([]));
+  p.moveTo(new Location(2271, 4698, 0));
+  assert.deepEqual(left, [], 'not before the move is done');
+  TaskManager.process();
+  assert.deepEqual(left, [p], 'once off Wilderness ground');
 });

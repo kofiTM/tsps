@@ -1,5 +1,5 @@
 {
-  "//": "Every Fletching recipe (docs/fletching.md). Items are ItemIdentifiers names, animations seq gamevals, sounds Sound constants. Levels, XP (per action), ticks and amounts from each product's OSRS Wiki recipe; menus, messages, animations and sounds from rsprox captures where they exist. materials: [item, amount], '@feathers' takes any feather. tool: the tool used on materials[0] (the menu opens from that pair); otherwise materials[0] is used on materials[1]. held: tools that only need to be carried. ticks: one action every n ticks, the first firstTick (default 1) ticks after the choice; ticks 0 makes it at once with no menu. startTick: the tick the opening animation plays (default 0, the choice's own tick; null: none, the first action animates); startSound plays the sound with it. Menu titles and messages fill {amount} with the recipe's amount. Messages are spam lines. knifeBonus: a carried or worn fletching knife takes a tick off every action after the first. plainKnife: the wooden blowpipes need a plain knife (Wiki: Fletching knife 'cannot fletch wooden blowpipes'), the fletching knife only speeds them up. instantVarbit: one set per click while that setting varbit is 0, otherwise a Make-X menu of up to maxSets sets.",
+  "//": "Every Fletching recipe (docs/fletching.md). Items are ItemIdentifiers names, animations seq gamevals, sounds Sound constants. Levels, XP (per action), ticks and amounts from each product's OSRS Wiki recipe; menus, messages, animations and sounds from rsprox captures where they exist. materials: [item, amount], '@feathers' takes any feather. tool: the tool used on materials[0] (the menu opens from that pair); otherwise materials[0] is used on materials[1]. held: tools that only need to be carried. ticks: one action every n ticks, the first firstTick (default 1) ticks after the choice; ticks 0 makes it at once with no menu. animation: false plays none. startTick: the tick the opening animation plays (default 0, the choice's own tick; null: none, the first action animates); startSound plays the sound with it. Menu titles and messages fill {amount} with the recipe's amount. Messages are spam lines. knifeBonus: a carried or worn fletching knife takes a tick off every action after the first. plainKnife: the wooden blowpipes need a plain knife (Wiki: Fletching knife 'cannot fletch wooden blowpipes'), the fletching knife only speeds them up. instantVarbit: one set per click while that setting varbit is 0, otherwise a Make-X menu of up to maxSets sets.",
   "tools": {
     "knife": ["KNIFE", "FLETCHING_KNIFE"],
     "plainKnife": ["KNIFE"],
@@ -11,6 +11,7 @@
   },
   "menus": {
     "make": { "title": "What would you like to make?" },
+    "acheyLogs": { "title": "How many logs do you wish to fletch?" },
     "string": { "title": "How many would you like to string?", "mode": 10 },
     "feather": { "title": "How many sets of 15 do you wish to feather?", "mode": 3 },
     "complete": { "title": "How many sets of 15 do you wish to complete?", "mode": 3 },
@@ -38,7 +39,7 @@
     { "diary": "western", "task": "fletch-an-oak-shortbow-in-the-gnome-stronghold", "items": ["OAK_SHORTBOW"], "areas": [[2370, 2500, 3380, 3520]] },
     { "diary": "western", "task": "fletch-a-magic-longbow-in-tirannwn", "items": ["MAGIC_LONGBOW"], "areas": [[2140, 2370, 3060, 3330], [3200, 3330, 5950, 6150]] },
     { "diary": "desert", "task": "fletch-some-dragon-darts-at-the-bedabin-camp", "items": ["DRAGON_DART"], "areas": [[3160, 3190, 3020, 3055]] },
-    { "diary": "kandarin", "task": "string-a-maple-shortbow-in-seers-village-bank", "items": ["MAPLE_SHORTBOW"], "areas": [[2718, 2734, 3487, 3495]] }
+    { "diary": "kandarin", "task": "string-a-maple-shortbow-in-seers-village-bank", "items": ["MAPLE_SHORTBOW"], "areas": [[2721, 2730, 3490, 3496, 0], [2725, 2726, 3487, 3489, 0]] }
   ],
   "recipes": [
     { "group": "logs", "output": "ARROW_SHAFT", "amount": 15, "level": 1, "xp": 5, "message": "You carefully cut the wood into {amount} arrow shafts.", "materials": [["LOGS", 1]] },
@@ -86,8 +87,8 @@
     { "group": "shields", "output": "REDWOOD_SHIELD", "level": 92, "xp": 216, "materials": [["REDWOOD_LOGS", 2]] },
     { "group": "logs", "output": "REDWOOD_HIKING_STAFF", "level": 90, "xp": 10.5, "firstTick": 1, "materials": [["REDWOOD_LOGS", 1]] },
 
-    { "group": "logs", "output": "OGRE_ARROW_SHAFT", "amount": 2, "amountMax": 6, "level": 5, "xp": 6.4, "xpEach": 1.6, "firstTick": 1, "quest": ["big_chompy_bird_hunting", "started"], "materials": [["ACHEY_TREE_LOGS", 1]] },
-    { "group": "logs", "output": "UNSTRUNG_COMP_BOW", "level": 30, "xp": 45, "firstTick": 1, "quest": ["zogre_flesh_eaters", "complete"], "materials": [["ACHEY_TREE_LOGS", 1], ["WOLF_BONES", 1]] },
+    { "group": "logs", "output": "OGRE_ARROW_SHAFT", "amount": 2, "amountMax": 6, "level": 5, "xp": 6.4, "xpEach": 1.6, "firstTick": 1, "menu": "acheyLogs", "label": "Ogre arrow shafts", "quest": ["big_chompy_bird_hunting", "started"], "materials": [["ACHEY_TREE_LOGS", 1]] },
+    { "group": "logs", "output": "UNSTRUNG_COMP_BOW", "level": 30, "xp": 45, "menu": "acheyLogs", "label": "Unstrung composite bow", "message": "You carefully cut the wood into a composite ogre bow.", "missingMessage": "You need wolf bones and achey tree logs to make the composite ogre bow.", "missingItems": ["ACHEY_TREE_LOGS", "WOLF_BONES"], "quest": ["zogre_flesh_eaters", "started"], "taught": "comp_ogre_bow", "materials": [["ACHEY_TREE_LOGS", 1], ["WOLF_BONES", 1]] },
     { "group": "logs", "output": "BATTLESTAFF", "level": 40, "xp": 80, "ticks": 4, "firstTick": 1, "materials": [["CELASTRUS_BARK", 1]] },
     { "group": "logs", "output": "ATLATL_DART_SHAFT", "amount": 100, "level": 74, "xp": 30, "firstTick": 1, "materials": [["ENT_BRANCH", 1]] },
     { "group": "logs", "output": "GREENMAN_STATUE", "level": 53, "xp": 55, "ticks": 4, "firstTick": 1, "materials": [["ENT_BRANCH", 5], ["GREENMAN_MASK", 1], ["MAPLE_LOGS", 1]] },
@@ -210,8 +211,8 @@
 
     { "group": "parts", "output": "HUNTERS_SUNLIGHT_CROSSBOW", "level": 74, "xp": 0, "ticks": 0, "held": ["chisel"], "materials": [["SUNLIGHT_ANTELOPE_ANTLER", 1], ["HUNTERS_CROSSBOW", 1]] },
     { "group": "parts", "output": "WEBWEAVER_BOW_U_", "level": 85, "xp": 0, "ticks": 1, "materials": [["CRAWS_BOW_U_", 1], ["FANGS_OF_VENENATIS", 1]] },
-    { "group": "parts", "output": "MITH_GRAPPLE", "level": 59, "xp": 11, "materials": [["MITH_GRAPPLE_TIP", 1], ["MITHRIL_BOLTS", 1]] },
-    { "group": "parts", "output": "MITH_GRAPPLE_2", "level": 59, "xp": 0, "ticks": 1, "materials": [["MITH_GRAPPLE", 1], ["ROPE", 1]] },
+    { "group": "parts", "output": "MITH_GRAPPLE", "level": 59, "xp": 11, "startTick": null, "animation": "human_fletching_add_bolt_tips_mithril", "sound": "CUTTING", "message": "You add a grapple tip to a mithril bolt.", "materials": [["MITH_GRAPPLE_TIP", 1], ["MITHRIL_BOLTS", 1]] },
+    { "group": "parts", "output": "MITH_GRAPPLE_2", "level": 59, "xp": 0, "ticks": 1, "startTick": null, "animation": false, "sound": "CUTTING", "message": "You attach a rope to the mithril grapple.", "materials": [["MITH_GRAPPLE", 1], ["ROPE", 1]] },
     { "group": "parts", "output": "INCOMPLETE_LIGHT_BALLISTA", "level": 47, "xp": 15, "materials": [["LIGHT_FRAME", 1], ["BALLISTA_LIMBS", 1]] },
     { "group": "parts", "output": "UNSTRUNG_LIGHT_BALLISTA", "level": 47, "xp": 15, "materials": [["INCOMPLETE_LIGHT_BALLISTA", 1], ["BALLISTA_SPRING", 1]] },
     { "group": "parts", "output": "LIGHT_BALLISTA", "level": 47, "xp": 300, "materials": [["UNSTRUNG_LIGHT_BALLISTA", 1], ["MONKEY_TAIL", 1]] },
@@ -221,13 +222,13 @@
 
     { "group": "ogre", "output": "FLIGHTED_OGRE_ARROW", "amount": 6, "level": 5, "xp": 5.4, "quest": ["big_chompy_bird_hunting", "started"], "materials": [["OGRE_ARROW_SHAFT", 6], ["@feathers", 24]] },
     { "group": "ogre", "output": "OGRE_ARROW", "amount": 6, "level": 5, "xp": 6, "quest": ["big_chompy_bird_hunting", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["WOLFBONE_ARROWTIPS", 6]] },
-    { "group": "ogre", "output": "BRONZE_BRUTAL", "amount": 6, "level": 7, "xp": 8.4, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["BRONZE_NAILS", 6]] },
-    { "group": "ogre", "output": "IRON_BRUTAL", "amount": 6, "level": 18, "xp": 15.6, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["IRON_NAILS", 6]] },
-    { "group": "ogre", "output": "STEEL_BRUTAL", "amount": 6, "level": 33, "xp": 30.6, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["STEEL_NAILS", 6]] },
-    { "group": "ogre", "output": "BLACK_BRUTAL", "amount": 6, "level": 38, "xp": 39, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["BLACK_NAILS", 6]] },
-    { "group": "ogre", "output": "MITHRIL_BRUTAL", "amount": 6, "level": 49, "xp": 45, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["MITHRIL_NAILS", 6]] },
-    { "group": "ogre", "output": "ADAMANT_BRUTAL", "amount": 6, "level": 62, "xp": 61.2, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["ADAMANTITE_NAILS", 6]] },
-    { "group": "ogre", "output": "RUNE_BRUTAL", "amount": 6, "level": 77, "xp": 75, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "materials": [["FLIGHTED_OGRE_ARROW", 6], ["RUNE_NAILS", 6]] },
+    { "group": "ogre", "output": "BRONZE_BRUTAL", "amount": 6, "level": 7, "xp": 8.4, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["BRONZE_NAILS", 6]] },
+    { "group": "ogre", "output": "IRON_BRUTAL", "amount": 6, "level": 18, "xp": 15.6, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["IRON_NAILS", 6]] },
+    { "group": "ogre", "output": "STEEL_BRUTAL", "amount": 6, "level": 33, "xp": 30.6, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["STEEL_NAILS", 6]] },
+    { "group": "ogre", "output": "BLACK_BRUTAL", "amount": 6, "level": 38, "xp": 39, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["BLACK_NAILS", 6]] },
+    { "group": "ogre", "output": "MITHRIL_BRUTAL", "amount": 6, "level": 49, "xp": 45, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["MITHRIL_NAILS", 6]] },
+    { "group": "ogre", "output": "ADAMANT_BRUTAL", "amount": 6, "level": 62, "xp": 61.2, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["ADAMANTITE_NAILS", 6]] },
+    { "group": "ogre", "output": "RUNE_BRUTAL", "amount": 6, "level": 77, "xp": 75, "held": ["hammer"], "quest": ["zogre_flesh_eaters", "started"], "taught": "brutal_arrows", "materials": [["FLIGHTED_OGRE_ARROW", 6], ["RUNE_NAILS", 6]] },
 
     { "group": "javelins", "output": "HEADLESS_ATLATL_DART", "amount": 20, "level": 74, "xp": 20, "ticks": 2, "animation": "human_fletching_add_feather", "materials": [["ATLATL_DART_SHAFT", 20], ["@feathers", 20]] },
     { "group": "javelins", "output": "ATLATL_DART", "amount": 20, "level": 74, "xp": 30, "ticks": 2, "materials": [["HEADLESS_ATLATL_DART", 20], ["ATLATL_DART_TIPS", 20]] }

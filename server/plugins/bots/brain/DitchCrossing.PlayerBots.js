@@ -7,6 +7,8 @@
  * before resuming the original request from the far side.
  */
 
+const { allowedAt } = require("./AreaLimit.PlayerBots");
+
 const ATTEMPT_TIMEOUT_MS = 5000;
 const DEFAULT_ATTEMPT_COOLDOWN_MS = 1200;
 const DEFAULT_POST_CROSS_DELAY_MS = 0;
@@ -132,6 +134,13 @@ function maybeCrossDitch({ player, state, world, request }) {
   const axis = crossAxis(object);
   const objectY = along(axis, object.getLocation());
   if (!isBetween(along(axis, from), along(axis, to), objectY) || isRetreatBlocked(player, state, objectY, axis)) {
+    return false;
+  }
+  // Server custom (kofi, 2026-11-23): never hop onto land the bot may not use (its area limit; progressive
+  // bots: no Wilderness). The walk follows the route planner's land route instead.
+  const beyond = along(axis, to) > objectY ? objectY + 2 : objectY - 2;
+  const landing = axis === "x" ? { x: beyond, y: from.getY() } : { x: from.getX(), y: beyond };
+  if (!allowedAt(player, landing.x, landing.y, from.getZ())) {
     return false;
   }
   return startCross({ player, state, world, object, objectY, axis, request, nowMs: now });

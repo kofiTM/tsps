@@ -74,7 +74,9 @@ function fakeNpc(id, x, y) {
     setArea: () => {},
     isNpc: () => true,
     getAsNpc: () => npc,
-    getLocation: () => loc(x, y),
+    getLocation: () => npc.tile,
+    moveTo: (to) => { npc.tile = to; },
+    getMovementQueue: () => ({ reset() { npc.stops = (npc.stops ?? 0) + 1; } }),
     getSize: () => definition.getSize?.() ?? 1,
     getDefinition: () => definition,
     getHitpoints: () => npc.hp,
@@ -88,9 +90,11 @@ function fakeNpc(id, x, y) {
     getCombat: () => ({
       setAttackDelay: (t) => { npc.attackDelay = t; },
       attack: (t) => { npc.target = t; },
+      getLastAttack: () => ({ reset: () => { npc.lastAttackResets = (npc.lastAttackResets ?? 0) + 1; } }),
       getTarget: () => npc.fighting ?? npc.target,
     }),
   };
+  npc.tile = loc(x, y);
   return npc;
 }
 
@@ -231,7 +235,7 @@ test('"Challenge interface opens." opens the menu next tick; a pick starts that 
   const [, , title, labels] = player.scripts.at(-1);
   assert.equal(title, 'Which challenge would you like?');
   assert.deepEqual(labels.split('|').slice(0, 2), ["TzHaar-Ket-Rak's First Challenge", "TzHaar-Ket-Rak's Second Challenge"]);
-  assert.equal(labels.split('|').length, 7, 'six and Cancel');
+  assert.equal(labels.split('|').length, 7, 'six and Cancel: no Infinite Challenge before the Sixth (rsprox 237/01161)');
   assert.equal(labels.split('|')[6], '(Cancel)', 'as recorded');
   const pick = { player, groupId: Common.ids.menu, childId: 3, slot: 0, handled: false };
   Dialogue.chooseOption(pick);
@@ -303,15 +307,16 @@ test('the gates: the challenge before it first, then TzKal-Zuk for the third and
   assert.deepEqual(message.box, { statement: true });
 });
 
-test("a challenge's Jads: as many as its number, on its recorded tiles and facing, first attacks staggered", () => {
+const tileAndFace = (entries) => entries.map(([x, y, face]) => [x, y, face]);
+
+test("a challenge's Jads: as many as its number, on its recorded tiles and facing", () => {
   const player = fakePlayer();
   setCompleted(player, 1, 2, 3, 4, 5);
   player.attributes['inferno:completions'] = 1;
   const challenge = begin(player, 6);
   assert.equal(challenge.jads.length, 6);
   assert.ok(spawned.every((npc) => npc.getId() === Common.ids.npcs.jad && npc.target === player));
-  assert.deepEqual(spawned.map((npc) => npc.attackDelay), [4, 7, 10, 13, 16, 19]);
-  assert.deepEqual(spawned.map((npc) => [npc.getLocation().getX(), npc.getLocation().getY(), npc.face]), Common.data.arena.layouts[5]);
+  assert.deepEqual(spawned.map((npc) => [npc.getLocation().getX(), npc.getLocation().getY(), npc.face]), tileAndFace(Common.data.arena.layouts[5]));
   assert.deepEqual(Common.data.arena.layouts.map((layout) => layout.length), [1, 2, 3, 4, 5, 6]);
   assert.ok(Common.inBox(player.getLocation(), [2257, 2285, 5329, 5358]), 'on the arena floor');
   for (const npc of spawned) {
@@ -326,7 +331,7 @@ test("a challenge's Jads: as many as its number, on its recorded tiles and facin
   Challenge.end(player);
 });
 
-test('Yt-HurKot: five at half health, once; they walk over and heal 15-24 every 4 ticks in reach', () => {
+test('Yt-HurKot: five at half health, once; scattered round it, they walk beside it and heal about 10 every 4 ticks each, until drawn off', () => {
   const player = fakePlayer();
   const challenge = begin(player, 1);
   const jad = spawned[0];
@@ -337,26 +342,70 @@ test('Yt-HurKot: five at half health, once; they walk over and heal 15-24 every 
   assert.equal(spawned.length, 6);
   const healers = spawned.slice(1);
   assert.ok(healers.every((npc) => npc.getId() === Common.ids.npcs.healer));
-  assert.ok(walks.length >= 5, 'out of reach, they walk to it');
-  healers.forEach((healer) => { healer.distance = 1; });
+  const base = jad.getLocation();
+  const [west, south, east, north] = [base.getX() - 1, base.getY() - 1, base.getX() + 5, base.getY() + 5];
+  const beside = (x, y) => ((x === west || x === east) && y > south && y < north) || ((y === south || y === north) && x > west && x < east);
+  for (const healer of healers) {
+    const at = healer.getLocation();
+    const out = Math.max(base.getX() - at.getX(), at.getX() - base.getX() - 4, base.getY() - at.getY(), at.getY() - base.getY() - 4);
+    assert.ok(out >= 2 && out <= 4, `scattered 2-4 tiles out (${out})`);
+    const walk = walks.find(([npc]) => npc === healer);
+    assert.ok(walk && beside(walk[1], walk[2]), 'each walks to a tile beside it, not a corner');
+  }
+  assert.equal(new Set(healers.map((healer) => `${healer.getLocation().getX()},${healer.getLocation().getY()}`)).size, 5, 'each on its own tile');
+  const sides = [[west, base.getY() + 1], [west, base.getY() + 3], [base.getX() + 1, south], [base.getX() + 3, north], [east, base.getY() + 2]];
+  healers.forEach((healer, index) => healer.moveTo(loc(...sides[index])));
   const original = core.World.getProcessCycle;
   let cycle = 400;
   core.World.getProcessCycle = () => cycle;
+  const at = (now, hp = 100) => { cycle = now; jad.hp = hp; tick(challenge); };
   try {
-    tick(challenge);
-    assert.equal(jad.heals.length, 5);
-    assert.ok(jad.heals.every((amount) => amount >= 15 && amount <= 24));
-    cycle = 401;
-    tick(challenge);
+    at(400);
+    assert.equal(jad.heals.length, 5, 'each heals as it gets there');
+    assert.ok(jad.heals.every((amount) => amount >= 5 && amount <= 15));
+    assert.ok(healers.every((healer) => healer.stops === 1), 'and stops there');
+    at(401);
     assert.equal(jad.heals.length, 5, 'every 4 ticks');
-    jad.hp = 350;
-    cycle = 404;
-    tick(challenge);
-    assert.equal(jad.heals.length, 5, 'no healing at full');
-    jad.hp = 100;
+    at(404, 350);
+    assert.equal(jad.heals.length, 5, 'nothing to heal at full');
+    assert.ok(healers.every((healer) => healer.anims.filter((id) => id === 2639).length === 2), 'but they go through the motion');
+    // One arriving late keeps its own count.
+    const late = fakeNpc(Common.ids.npcs.healer, west, south);
+    challenge.jads[0].healers.push(late);
+    at(405);
+    assert.equal(jad.heals.length, 5, 'from a corner it steps to a side first');
+    assert.deepEqual(walks.at(-1).slice(1), [west, base.getY()]);
+    late.moveTo(loc(west, base.getY()));
+    at(406);
+    assert.equal(jad.heals.length, 6);
+    at(408);
+    assert.equal(jad.heals.length, 11);
+    at(410);
+    assert.equal(jad.heals.length, 12, 'the late one 4 ticks on from its own arrival');
+    // Drawn off: never heals again, even with the fight over.
+    healers[0].fighting = { player };
+    at(412);
+    assert.equal(jad.heals.length, 16);
+    healers[0].fighting = null;
+    healers[0].target = null;
+    at(416);
+    assert.equal(jad.heals.length, 21, 'the drawn healer stays out (the late one due again too)');
+    assert.equal(healers[0].target, player, 'and goes back for the player when its combat lets go');
+    // A hit on a healer draws it off as it lands, even with no target of its own.
+    cycle = 419;
+    Challenge.dealt({ player, target: healers[1], hit: { getCombatType: () => core.CombatType.RANGED, getDelay: () => 2 } });
+    at(420);
+    assert.equal(jad.heals.length, 26, 'it heals while the hit is in flight');
+    assert.equal(healers[1].target, null);
+    at(421);
+    assert.equal(healers[1].target, null, 'still in flight: a hit on an NPC lands a tick after its delay');
+    at(422);
+    assert.equal(healers[1].target, player, 'the hit landed: it goes for the player');
+    at(424);
+    assert.equal(jad.heals.length, 30, 'and heals no more');
     healers.forEach((healer) => { healer.hp = 0; });
-    cycle = 408;
-    tick(challenge);
+    late.hp = 0;
+    at(418);
     assert.equal(spawned.length, 6, 'they do not come again');
   } finally {
     core.World.getProcessCycle = original;
@@ -386,6 +435,8 @@ test('killing every Jad completes it: the lines at once, then outside with the T
       "You've unlocked TzHaar-Ket-Rak's Second Challenge.",
     ]);
     assert.equal(Common.completions(player, 1), 1, 'counted as the last Jad falls');
+    assert.deepEqual(events.filter(([name, e]) => name === 'tzhaar-ket-rak:challenge-completed' && e.player === player).map(([, e]) => e.number), [1],
+      "tzhaar-ket-rak:challenge-completed with the challenge's number (a league's TzHaar-Ket-Rak tasks)");
     assert.equal(player.getInventory().amount(core.ItemIdentifiers.TOKKUL), 0, 'paid outside');
     cycle += Common.data.endTicks;
     tick(challenge);
@@ -503,6 +554,9 @@ test('dying, the cave exit and logging out fail it: nothing lost, the copy gone,
   flush();
   player.messages = [];
   const deathsBefore = Scoreboard.worldRecords().deaths[1];
+  const before = { player, preventDeath: false, announce: true };
+  Challenge.defeatedLine(before);
+  assert.equal(before.message, 'You have been defeated!', 'not "Oh dear, you are dead!" (rsprox 227/04308, 237/01141)');
   const death = { player, handled: false };
   Challenge.onDeath(death);
   assert.equal(death.handled, true);
@@ -645,4 +699,135 @@ test('dying to a last hit after every Jad is down still completes it; while dyin
   assert.equal(Scoreboard.worldRecords().completions[1], completionsBefore, 'its completion was counted when the last Jad fell');
   flush();
   assert.deepEqual(said(), [Dialogue.VARIANT.completed]);
+});
+
+/** Runs `action` with the world's process cycle at `cycle` (the respawns are timed by it). */
+function atCycle(cycle, action) {
+  const real = core.World.getProcessCycle;
+  core.World.getProcessCycle = () => cycle;
+  try { return action(); } finally { core.World.getProcessCycle = real; }
+}
+
+test('the Infinite Challenge: listed as option 7 only once the Sixth is completed (Wiki transcript, rsprox 237/01161)', () => {
+  const player = fakePlayer({ zuk: true });
+  setCompleted(player, 1, 2, 3, 4, 5);
+  player.interface = -1;
+  Dialogue.openMenu(player);
+  const before = player.scripts.at(-1)[3].split('|');
+  assert.equal(before.length, 7);
+  assert.equal(before.includes("TzHarr-Ket-Rak's Infinite Challenge"), false, 'not listed before the Sixth');
+  const cancelPick = { player, groupId: Common.ids.menu, childId: 3, slot: 6, handled: false };
+  Dialogue.chooseOption(cancelPick);
+  assert.equal(cancelPick.handled, true);
+  assert.equal(Challenge.challengeOf(player), null, 'option 7 is (Cancel) here');
+  assert.deepEqual(said(), [], 'Cancel says nothing');
+  // The challenge's own gate still names the Sixth for anything starting it directly.
+  assert.equal(Challenge.start(player, Common.INFINITE), null);
+  assert.deepEqual(said(), [Dialogue.VARIANT.needPrevious]);
+  const message = { player, definition: { getName: () => 'TzHaar-Ket-Rak' }, kind: 'message', stepId: Dialogue.STEP.needPrevious,
+    text: "You need to complete TzHaar-Ket-Rak's [Previous number] Challenge before taking on TzHaar-Ket-Rak's [Number] Challenge." };
+  Dialogue.onAction(message);
+  assert.equal(message.text, "You need to complete TzHaar-Ket-Rak's Sixth Challenge before taking on TzHaar-Ket-Rak's Infinite Challenge.");
+
+  setCompleted(player, 6);
+  Dialogue.openMenu(player);
+  const after = player.scripts.at(-1)[3].split('|');
+  assert.equal(after.length, 8, 'six, the Infinite Challenge and Cancel');
+  assert.equal(after[6], "TzHarr-Ket-Rak's Infinite Challenge", 'as recorded (rsprox 227/00190, 235/03886)');
+  assert.equal(after[7], '(Cancel)', 'as recorded');
+  Dialogue.chooseOption({ player, groupId: Common.ids.menu, childId: 3, slot: 6, handled: false });
+  const challenge = Challenge.challengeOf(player);
+  assert.equal(challenge?.number, Common.INFINITE);
+  assert.equal(player.messages.at(-1), "You enter the Inferno for TzHaar-Ket-Rak's Infinite Challenge.", 'rsprox 227/00227');
+  Challenge.end(player);
+});
+
+// rsprox (126 challenge starts in 21 recordings, rev 227 and 237, all alike): the Jads first
+// attack clockwise round the arena from the northernmost, each on its own tick after their arrival.
+const RECORDED_FIRST_ATTACKS = [
+  [[2269, 5349, 4]],
+  [[2269, 5349, 4], [2269, 5334, 8]],
+  [[2269, 5349, 4], [2276, 5338, 7], [2262, 5338, 10]],
+  [[2264, 5347, 4], [2274, 5347, 6], [2274, 5336, 8], [2264, 5336, 10]],
+  [[2269, 5349, 4], [2276, 5343, 6], [2273, 5336, 7], [2265, 5336, 9], [2262, 5343, 11]],
+  [[2269, 5349, 4], [2276, 5345, 5], [2276, 5338, 6], [2269, 5334, 7], [2262, 5338, 8], [2262, 5345, 9]],
+];
+
+test('every challenge: its Jads first attack clockwise from the northernmost, on their recorded ticks (#6696)', () => {
+  const centre = [2271.5, 5341.5];
+  for (let number = 1; number <= Common.SIX; number++) {
+    spawned = [];
+    const player = fakePlayer({ zuk: true });
+    for (let previous = 1; previous < number; previous++) setCompleted(player, previous);
+    begin(player, number);
+    const firsts = spawned
+      .map((npc) => [npc.getLocation().getX(), npc.getLocation().getY(), npc.attackDelay])
+      .sort((a, b) => a[2] - b[2]);
+    assert.deepEqual(firsts, RECORDED_FIRST_ATTACKS[number - 1], `challenge ${number}`);
+    assert.equal(new Set(firsts.map(([, , tick]) => tick % 8)).size, number, `challenge ${number}: each on its own tick of the 8-tick cycle`);
+    // Clockwise: the bearing from the arena's middle (north 0, east 90) only grows.
+    const bearings = firsts.map(([x, y]) => (Math.atan2(x + 2 - centre[0], y + 2 - centre[1]) * 180 / Math.PI + 360) % 360);
+    const fromFirst = bearings.map((bearing) => (bearing - bearings[0] + 360) % 360);
+    assert.deepEqual([...fromFirst].sort((a, b) => a - b), fromFirst, `challenge ${number}: clockwise`);
+    Challenge.end(player);
+  }
+});
+
+test('the Infinite Challenge: the Sixth six Jads, each killed one back on its tile 11 ticks later, until death', () => {
+  const player = fakePlayer({ zuk: true });
+  setCompleted(player, 1, 2, 3, 4, 5, 6);
+  const deathsBefore = Scoreboard.worldRecords().deaths[Common.INFINITE];
+  const challenge = atCycle(1000, () => begin(player, Common.INFINITE));
+  assert.deepEqual(spawned.map((npc) => [npc.getLocation().getX(), npc.getLocation().getY(), npc.face]), tileAndFace(Common.data.arena.layouts[5]));
+  const fallen = spawned[3];
+  fallen.hp = 0;
+  atCycle(1020, () => tick(challenge));
+  assert.equal(challenge.kills, 1);
+  assert.equal(spawned.length, 6, 'not at once');
+  atCycle(1030, () => tick(challenge));
+  assert.equal(spawned.length, 6, 'ten ticks on, still not');
+  atCycle(1031, () => tick(challenge));
+  assert.equal(spawned.length, 7, 'eleven ticks after it fell (rsprox 227/00227)');
+  const back = spawned[6];
+  assert.deepEqual([back.getLocation().getX(), back.getLocation().getY(), back.face], tileAndFace(Common.data.arena.layouts[5])[3], 'on its tile');
+  assert.equal(back.target, player);
+  assert.equal(back.attackDelay, 6, "its first attack 6 ticks after it appears (rsprox 227/00229)");
+
+  // Every Jad down at once is no completion.
+  for (const npc of spawned) npc.hp = 0;
+  atCycle(1040, () => tick(challenge, 10));
+  assert.equal(challenge.endAt, -1);
+  assert.equal(Common.completions(player, Common.INFINITE), 0);
+  assert.equal(challenge.kills, 7);
+  atCycle(1051, () => tick(challenge));
+  assert.equal(challenge.jads.length, 6, 'all six back');
+
+  player.messages = [];
+  atCycle(1038, () => Challenge.onDeath({ player, handled: false }));
+  assert.equal(player.messages.at(-1), 'Challenge time: <col=ff0000>0:22.80</col>. JalTok-Jads killed: <col=ff0000>7</col> (new personal best)', 'from the Jads to the death (rsprox 227/00227)');
+  assert.equal(player.getInventory().amount(core.ItemIdentifiers.TOKKUL), 7430, "past six, the Sixth's TokKul");
+  assert.deepEqual(said(), [Dialogue.VARIANT.completed]);
+  const line = { player, definition: { getName: () => 'TzHaar-Ket-Rak' }, text: 'Challenge complete. Have some TokKul. Now, a new challenge awaits.' };
+  Dialogue.fillLine(line);
+  assert.equal(line.text, 'Good attempt. Have some TokKul.', 'rsprox 227/00227');
+  assert.equal(Scoreboard.worldRecords().deaths[Common.INFINITE], deathsBefore + 1);
+  assert.ok(Scoreboard.worldRecords().infiniteBestKills >= 7);
+  assert.deepEqual([player.getLocation().getX(), player.getLocation().getY()], Common.data.outside);
+  assert.equal(Challenge.challengeOf(player), null);
+
+  // A run without kills: the best stands, and the failure line.
+  events = [];
+  const second = atCycle(2000, () => begin(player, Common.INFINITE));
+  second.startTick = 2000;
+  atCycle(2037, () => Challenge.onDeath({ player, handled: false }));
+  assert.equal(player.messages.at(-1), 'Challenge time: <col=ff0000>0:22.20</col>. JalTok-Jads killed: <col=ff0000>0</col>. Personal best: <col=ff0000>7</col>', 'rsprox 227/00232');
+  assert.deepEqual(said(), [Dialogue.VARIANT.failed]);
+
+  // A whole-second run prints no hundredths (rsprox 227/910572: "0:30").
+  events = [];
+  atCycle(3000, () => begin(player, Common.INFINITE));
+  atCycle(3050, () => Challenge.onDeath({ player, handled: false }));
+  assert.equal(player.messages.at(-1), 'Challenge time: <col=ff0000>0:30</col>. JalTok-Jads killed: <col=ff0000>0</col>. Personal best: <col=ff0000>7</col>');
+  const board = Scoreboard.text(player);
+  assert.match(board, /TzHaar-Ket-Rak's Infinite Challenge<br><br>Personal Best Kills: 7<br>Global Best Kills: [\d,]+<br><br>Personal Deaths: 3<br>Global Deaths: [\d,]+$/);
 });

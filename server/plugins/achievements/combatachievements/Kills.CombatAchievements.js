@@ -13,10 +13,12 @@
  * it. "combat-achievements:count" { player, monster } comes back with `total` and changes
  * nothing. At login, plugins
  * that keep a count answer
- *   "combat-achievements:kill-count" { player, counts }  -> counts["Zulrah"] = 41
+ *   "combat-achievements:kill-count" { player, counts, exact }  -> counts["Zulrah"] = 41
  * so kills from before Combat Achievements still finish their tasks (as the Wiki says kill-count
- * tasks were completed retroactively). The boss pages show the count through the monster's
- * kill-count varp (data/bosses.json).
+ * tasks were completed retroactively). A saved count only rises to a plugin's, unless the plugin
+ * marks its count as the count (`exact["Zulrah"] = true`): then a higher saved count comes down to
+ * it (Zulrah's, which counted each kill twice before #3577). The boss pages show the count through
+ * the monster's kill-count varp (data/bosses.json).
  *
  * Counts are saved by monster name: the cache's monster keys (enum 3970) are alphabetical and move
  * when a monster is added. Saves keyed by number are from before, and read through the keys of
@@ -24,6 +26,7 @@
  */
 const Data = require("./Data.CombatAchievements");
 const Progress = require("./Progress.CombatAchievements");
+const Wilderness = require("../../bosses/wildernessbosses/Common.WildernessBosses");
 const LEGACY_KEYS = require("./data/legacy-monster-keys.json").names;
 
 const KILLS_ATTRIBUTE = "combat-achievements:kills";
@@ -81,6 +84,7 @@ function npcName(npc) {
 }
 
 function onNpcDeath(event) {
+  if (event?.npc?.getAttribute?.("echo-boss:encounter")) return;
   if (event?.npc?.getMaxHitpoints?.() === 1) return;
   const player = event?.killer;
   if (!player?.isPlayer?.() && !player?.getPacketSender) return;
@@ -107,14 +111,125 @@ function onCount(request) {
   request.total = killCount(request.player, monster);
 }
 
+/** A category's name as its monster keys compare: "Nightmare, The" and "The Nightmare" are one. */
+function logKey(name) {
+  return String(name)
+    .toLowerCase()
+    .replace(/, the$/, "")
+    .replace(/^the /, "")
+    .replace(/'/g, "")
+    .trim();
+}
+
+let logCategories = null;
+
+/**
+ * Collection log category key -> the monsters whose kills its page counts. A category named after
+ * one monster answers with that monster; shared pages are laid out by PAGE_COUNTERS below, and
+ * data/monsters.json's collectionLog names name the pages whose names differ.
+ */
+function collectionLogCategories() {
+  if (logCategories) return logCategories;
+  logCategories = new Map();
+  const add = (category, monster) => {
+    const key = logKey(category);
+    if (!key) return;
+    if (!logCategories.has(key)) logCategories.set(key, new Set());
+    logCategories.get(key).add(monster);
+  };
+  const monsters = [...Data.monsters().values()];
+  for (const monster of monsters) add(monster.name, monster.name);
+  // data/monsters.json's names are hand-written: compare them without the article or apostrophes.
+  const byKey = new Map(monsters.map((monster) => [logKey(monster.name), monster.name]));
+  for (const [name, page] of Object.entries(Data.collectionLogPages())) {
+    const canonical = byKey.get(logKey(name));
+    if (canonical) add(page, canonical);
+  }
+  return logCategories;
+}
+
+/**
+ * Pages with more than one count line, in cache script 2735's order: the first monster fills
+ * `count`, the rest `extraCounts`. The script labels them itself (Dagannoth Supreme/Prime/Rex,
+ * Corrupted/Normal Gauntlet, Nightmare/Phosani's Nightmare).
+ */
+const PAGE_COUNTERS = {
+  "Dagannoth Kings": ["DK: Supreme", "DK: Prime", "DK: Rex"],
+  "The Gauntlet": ["Corrupted Hunllef", "Crystalline Hunllef"],
+  "The Nightmare": ["Nightmare, The", "Phosani's Nightmare"],
+};
+
+/**
+ * The Wilderness pairs: cache script 2735 puts the singles boss on the first line and the main
+ * boss on the second. The singles' kills live in the Wilderness bosses plugin, not Combat
+ * Achievements.
+ */
+const WILDERNESS_PAIRS = {
+  "Callisto and Artio": "Callisto",
+  "Venenatis and Spindel": "Venenatis",
+  "Vet'ion and Calvar'ion": "Vet'ion",
+};
+
+let pageCounters = null;
+let wildernessPairs = null;
+
+function countedPages() {
+  pageCounters ??= new Map(Object.entries(PAGE_COUNTERS).map(([page, monsters]) => [logKey(page), monsters]));
+  return pageCounters;
+}
+
+function wildernessPairMain(key) {
+  wildernessPairs ??= new Map(Object.entries(WILDERNESS_PAIRS).map(([page, monster]) => [logKey(page), monster]));
+  return wildernessPairs.get(key);
+}
+
+/** A page named after one monster answers with it; a shared page must be in PAGE_COUNTERS. */
+function singlePageMonster(key) {
+  const names = collectionLogCategories().get(key);
+  return names && names.size === 1 ? [...names] : null;
+}
+
+/**
+ * "collection-log:category-count" { player, category }: the log's boss page shows the monster's
+ * kill count. Content that keeps its own count answers first; only a page nobody else answered
+ * is filled here, from the Combat Achievements count the boss page already shows. A shared page
+ * fills each of its lines in the order cache script 2735 reads them.
+ */
+function onCollectionLogCount(request) {
+  if (!request?.player || typeof request.category !== "string" || Number.isFinite(request.count)) return;
+  const key = logKey(request.category);
+  const mainName = wildernessPairMain(key);
+  if (mainName) {
+    const main = Data.monsterNamed(mainName);
+    const single = Wilderness.LAIRS.find((lair) => lair.killVarp && lair.monster === mainName);
+    if (!main || !single) return;
+    const kills = request.player.getAttribute(Wilderness.KILLS_ATTRIBUTE) ?? {};
+    request.count = Number(kills[single.key]) || 0;
+    request.extraCounts = [killCount(request.player, main)];
+    return;
+  }
+  const monsters = countedPages().get(key) ?? singlePageMonster(key);
+  if (!monsters) return;
+  const [first, ...extra] = monsters;
+  const monster = Data.monsterNamed(first);
+  if (!monster) return;
+  request.count = killCount(request.player, monster);
+  request.extraCounts = extra.map((name) => {
+    const other = Data.monsterNamed(name);
+    return other ? killCount(request.player, other) : 0;
+  });
+}
+
 /** At login: catch up with the counts plugins keep, send every count, finish what they reach. */
 function restore(player) {
-  const request = { player, counts: {} };
+  const request = { player, counts: {}, exact: {} };
   pluginApi?.emitCustomEvent("combat-achievements:kill-count", request);
   const all = counts(player);
   for (const [name, value] of Object.entries(request.counts)) {
     const monster = Data.monsterNamed(name);
-    if (monster && Number(value) > (Number(all[monster.name]) || 0)) all[monster.name] = Math.floor(Number(value));
+    const count = Math.floor(Number(value));
+    if (!monster || !(count >= 0)) continue;
+    if (count > (Number(all[monster.name]) || 0) || request.exact[name] === true) all[monster.name] = count;
   }
   player.setAttribute(KILLS_ATTRIBUTE, all);
   for (const monster of Data.monsters().values()) {
@@ -140,6 +255,7 @@ module.exports = function attachKills(api) {
   api.onNpcDeath(onNpcDeath);
   api.onCustomEvent("combat-achievements:kill", onKill);
   api.onCustomEvent("combat-achievements:count", onCount);
+  api.onCustomEvent("collection-log:category-count", onCollectionLogCount);
 };
 
-Object.assign(module.exports, { KILLS_ATTRIBUTE, counts, killCount, setCount, addKill, checkTasks, onNpcDeath, onKill, onCount, restore, reset });
+Object.assign(module.exports, { KILLS_ATTRIBUTE, counts, killCount, setCount, addKill, checkTasks, onNpcDeath, onKill, onCount, onCollectionLogCount, collectionLogCategories, logKey, restore, reset });

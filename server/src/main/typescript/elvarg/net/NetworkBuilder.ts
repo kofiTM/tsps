@@ -2,6 +2,7 @@ import { createServer } from "http";
 import { WebSocketServer } from "ws";
 import { GameConstants } from "../game/GameConstants";
 import { World } from "../game/World";
+import { CrossFloor } from "../game/CrossFloor";
 import { Player } from "../game/entity/impl/player/Player";
 import { PlayerSave } from "../game/entity/impl/player/persistence/PlayerSave";
 import { DisplayNames } from "../game/entity/impl/player/DisplayNames";
@@ -13,6 +14,7 @@ import { PlayerRights } from "../game/model/rights/PlayerRights";
 import { isMembersWorld } from "../game/definition/WorldDefinition";
 import { PluginManager } from "../plugins/PluginManager";
 import { NetworkConstants } from "./NetworkConstants";
+import { WIRE_PROTOCOL_VERSION } from "./protocol/WireProtocolVersion";
 import { Misc } from "../util/Misc";
 import { PlayerPunishment } from "../util/PlayerPunishment";
 import { BinaryChannel, HeadlessBinaryChannel, MAX_GAME_MESSAGE_BYTES, WebSocketBinaryChannel } from "./BinaryChannel";
@@ -28,6 +30,7 @@ import {
   CREATION_MENU_FIRST_ITEM_COMPONENT,
   CREATION_MENU_MAX_QUANTITY,
   CREATION_MENU_LAST_ITEM_ATTRIBUTE,
+  creationMenuRemembersLastItem,
 } from "./packet/PacketSender";
 import { Equipment } from "../game/model/container/impl/Equipment";
 import { MapRegionReplacementManager } from "../game/collision/MapRegionReplacementManager";
@@ -48,9 +51,11 @@ import {
   PlayerAppearance,
   resolveGameframeRoot,
   encodePluginMessage,
+  ChatType,
 } from "./protocol/ClientProtocol";
 import {
   WORLD_MAP_CLOSE_WIDGET_ID,
+  WORLD_MAP_KEYBOARD_CLOSE_WIDGET_ID,
   isWorldMapOrbWidget,
 } from "./protocol/WorldMapProtocol";
 import { ObjectActionPacketListener } from "./packet/impl/ObjectActionPacketListener";
@@ -95,6 +100,7 @@ import type { PluginLoginExtension, PluginLoginPending } from "../plugins/Plugin
 import {
   LOGIN_FLAG_REMEMBER,
   LOGIN_FLAG_TOKEN,
+  LOGIN_FLAG_NPC_TRANSFORM,
   LOGIN_TOKENS_ATTRIBUTE,
   checkLoginToken,
   issueLoginToken,
@@ -107,19 +113,54 @@ const OBJECT_ACTIONS = new ObjectActionPacketListener();
 const NPC_ACTIONS = new NPCOptionPacketListener();
 const MAGIC_ITEMS = new MagicOnItemPacketListener();
 type ClientMessages = ReturnType<typeof decodeClientPackets>;
+type InventoryTarget = Extract<ClientMessages[number], { type: "widget_target" }>;
+
+function inventoryTargetContext(player: Player, packet: InventoryTarget) {
+  return {
+    teleportStarts: player.getTeleportStarts(),
+    teleportSerial: player.getTeleportSerial(),
+    location: player.getLocation().clone(),
+    privateArea: player.getPrivateArea(),
+    interfaceOpens: player.getInterfaceOpens(),
+    interruptibleOpens: player.getPacketSender().getInterruptibleInterfaceOpens(),
+    item: player.getInventory().getItems()[packet.targetSlot],
+  };
+}
+
+function canTargetInventory(player: Player): boolean {
+  return !player.isDyingReturn() && player.getHitpoints() > 0 && !player.isTeleportingReturn();
+}
 const CONNECTIONS = new WeakMap<Player, ClientConnection>();
+
+/**
+ * Server custom (kofi, 2026-11-24): input for a bot with no client (a BotPlayerSession: the AI bots, progressive bots),
+ * so plugins can drive it with clicks as for a player (Auto-skill's runs). A connection with no socket and none of a
+ * login's setup, bound to the bot without touching its session; what it's sent runs on the bot's own turns, as a
+ * client's input does. Kept apart from CONNECTIONS, so nothing takes the bot for one with a real client attached.
+ */
+const BOT_INPUT = new WeakMap<Player, { session: BotPlayerSession; connection: ClientConnection }>();
+function botInput(player: Player): ClientConnection | undefined {
+  const session = player.getSession();
+  if (!(session instanceof BotPlayerSession)) return undefined;
+  const known = BOT_INPUT.get(player);
+  if (known?.session === session) return known.connection;
+  const connection = ClientConnection.forBot(player);
+  session.setTurnPacketProcessor(() => connection.processTurnPackets());
+  BOT_INPUT.set(player, { session, connection });
+  return connection;
+}
 
 /** Runs already-decoded messages through a logged-in player's own dispatch, as if their client sent them. */
 export function dispatchClientMessages(player: Player, messages: ClientMessages): boolean {
-  const connection = CONNECTIONS.get(player);
+  const connection = CONNECTIONS.get(player) ?? botInput(player);
   if (!connection) return false;
   connection.inject(messages);
   return true;
 }
 
 /** Temporarily routes one client's input/output to an existing headless character. */
-export function controlPlayer(owner: Player, target: Player, released: () => void): boolean {
-  return CONNECTIONS.get(owner)?.controlPlayer(target, released) ?? false;
+export function controlPlayer(owner: Player, target: Player, released: () => void, options: { readOnly?: boolean } = {}): boolean {
+  return CONNECTIONS.get(owner)?.controlPlayer(target, released, options) ?? false;
 }
 
 export function releasePlayerControl(player: Player): boolean {
@@ -313,7 +354,10 @@ const NON_INPUT_PACKETS = new Set([
   "local_trigger",
 ]);
 
-type PendingLogin = PluginLoginPending;
+type PendingLogin = PluginLoginPending & {
+  /** The client reads the npc transformation block (LOGIN_FLAG_NPC_TRANSFORM). */
+  npcTransform?: boolean;
+};
 
 class LoginRejection extends Error {
   constructor(public readonly code: number, message: string) { super(message); }
@@ -404,14 +448,15 @@ export class NetworkBuilder {
       response.setHeader("Content-Length", pack.length);
       response.end(pack);
     });
-    // Browser-host clients arrive through the HTTP bridge above, never a WebSocket.
-    // Only dedicated/desktop deployments need the game WebSocket listener.
-    const server = browserHost ? undefined : new WebSocketServer({
+    const server = new WebSocketServer({
       server: http,
       perMessageDeflate: false,
-      maxPayload: MAX_GAME_MESSAGE_BYTES,
+      maxPayload: MAX_GAME_MESSAGE_BYTES + (browserHost ? 8 : 0),
     });
-    server?.on("connection", (socket, request) => new ClientConnection(new WebSocketBinaryChannel(socket, request)));
+    server.on("connection", (socket, request) => {
+      if (browserHostBridge) browserHostBridge.attachStream(socket, request);
+      else new ClientConnection(new WebSocketBinaryChannel(socket, request));
+    });
     server?.on("listening", () => console.info(`[network] client websocket listening on ${port}`));
     server?.on("error", (error) => console.error("[network] websocket error", error));
     http.listen(port);
@@ -458,15 +503,19 @@ export class ClientConnection {
   /** The pendingNames keys this connection holds: its account and the character it will enter. */
   private reservedNames: string[] = [];
   private player?: Player;
-  private control?: { owner: Player; target: Player; targetSession: PlayerSession; targetConnection?: ClientConnection; released: () => void };
+  private control?: { owner: Player; target: Player; targetSession: PlayerSession; targetConnection?: ClientConnection; released: () => void; readOnly: boolean };
 
-  public controlPlayer(target: Player, released: () => void): boolean {
+  public controlPlayer(target: Player, released: () => void, options: { readOnly?: boolean } = {}): boolean {
     const owner = this.player;
     if (this.closed || this.control || !owner || owner === target || !owner.isRegistered() || !target.isRegistered() ||
         !(target.getSession() instanceof BotPlayerSession || target.getSession().getChannel() instanceof HeadlessBinaryChannel) ||
         World.getRemovePlayerQueue().includes(target) || World.getRemovePlayerQueue().includes(owner) ||
         owner.busy() || target.busy()) return false;
-    this.control = { owner, target, targetSession: target.getSession(), targetConnection: CONNECTIONS.get(target), released };
+    this.control = { owner, target, targetSession: target.getSession(), targetConnection: CONNECTIONS.get(target), released, readOnly: options.readOnly === true };
+    if (this.control.readOnly) {
+      this.turnPackets = [];
+      this.stalledInput = null;
+    }
     owner.getTrading().closeTrade();
     owner.getSession().flushPackets();
     owner.getMovementQueue().reset();
@@ -550,8 +599,35 @@ export class ClientConnection {
    * is kept: the last click made during the lock is the one that runs, on the tick it releases.
    */
   private stalledInput: ClientMessages[number] | null = null;
+  private readonly receivedDuringStall = new WeakMap<ClientMessages[number], "interaction" | "other">();
+  private readonly heldInventoryTargets = new WeakMap<InventoryTarget, ReturnType<typeof inventoryTargetContext>>();
 
-  constructor(private readonly channel: BinaryChannel) {
+  private rememberHeldInventoryTarget(player: Player, packet: InventoryTarget): void {
+    if (!this.heldInventoryTargets.has(packet)) {
+      this.heldInventoryTargets.set(packet, inventoryTargetContext(player, packet));
+    }
+  }
+
+  private heldInventoryTargetIsCurrent(player: Player, packet: InventoryTarget): boolean {
+    const held = this.heldInventoryTargets.get(packet);
+    if (!held) return true;
+    const now = inventoryTargetContext(player, packet);
+    return held.teleportStarts === now.teleportStarts && held.teleportSerial === now.teleportSerial &&
+      held.location.equals(now.location) && held.privateArea === now.privateArea &&
+      held.interfaceOpens === now.interfaceOpens && held.interruptibleOpens === now.interruptibleOpens &&
+      held.item === now.item && now.item?.getId() === packet.targetItemId && now.item.getAmount() > 0;
+  }
+
+  /** Server custom (kofi, 2026-11-24): a bot's input connection (botInput): no socket, no login. */
+  public static forBot(player: Player): ClientConnection {
+    return new ClientConnection(new HeadlessBinaryChannel(), player);
+  }
+
+  constructor(private readonly channel: BinaryChannel, bot?: Player) {
+    if (bot) {
+      this.player = bot;
+      return;
+    }
     channel.onData((frame) => {
       if (this.closed) return;
       this.lastFrameAt = Date.now();
@@ -573,6 +649,9 @@ export class ClientConnection {
       this.cleanup("socket_error");
     });
     channel.onClose(() => this.cleanup("socket_close"));
+    // Existing clients ignore unknown plugin channels. Keep the fixed welcome unchanged,
+    // and announce before extensions or welcome can release the client's queued credentials.
+    this.send(encodePluginMessage("protocol:version", { version: WIRE_PROTOCOL_VERSION }));
     try {
       this.loginExtension = PluginManager.createLoginExtension({
         send: (packet) => this.send(packet),
@@ -642,14 +721,23 @@ export class ClientConnection {
    */
   public processTurnPackets(): void {
     if (this.turnPackets.length === 0 && this.stalledInput == null) return;
-    const packets = this.turnPackets;
-    this.turnPackets = [];
-    // Retry a held click ahead of this turn's input, so it runs on the first tick the player is
-    // free; dispatch() puts it back if the stall has not released yet.
-    if (this.stalledInput != null) {
-      packets.unshift(this.stalledInput);
-      this.stalledInput = null;
+    const packets: ClientMessages = [];
+    let heldClick = this.stalledInput;
+    let replayIndex = 0;
+    // Coalesce clicks received during the lock, even on its final interval. A widget
+    // action received before release can open a newer interface or start a teleport.
+    for (const packet of this.turnPackets) {
+      const arrival = this.receivedDuringStall.get(packet);
+      if (arrival === "interaction") {
+        heldClick = packet;
+      } else {
+        packets.push(packet);
+      }
+      if (arrival) replayIndex = packets.length;
     }
+    this.turnPackets = [];
+    this.stalledInput = null;
+    if (heldClick) packets.splice(replayIndex, 0, heldClick);
     // None of these await, so they all run now, inside the player's turn.
     this.dispatch(packets, true).catch((error) => {
       console.warn("[network] client packet rejected", error);
@@ -664,6 +752,11 @@ export class ClientConnection {
     const dispatchedPlayer = this.player;
     for (const packet of packets) {
       if ((dispatchedPlayer && this.player !== dispatchedPlayer) || (this.closed && !turn)) return;
+      if (this.control?.readOnly && !["ping", "hello", "logout"].includes(packet.type)) continue;
+      // A spell selected on the inventory uses the same action and interface rules as an inventory click.
+      const inventoryTarget = packet.type === "widget_target" && (packet.targetWidgetId >>> 16) === MAIN_INVENTORY_GROUP_ID;
+      const worldInteraction = inventoryTarget || WORLD_INTERACTIONS.has(packet.type);
+      if (this.player && inventoryTarget && !canTargetInventory(this.player)) continue;
       if (!turn && this.player && !IMMEDIATE_PACKETS.has(packet.type)) {
         if (this.turnPackets.length >= NetworkConstants.PACKET_QUEUE_LIMIT) {
           console.warn("[network] client turn packet limit exceeded", { queued: this.turnPackets.length });
@@ -671,17 +764,28 @@ export class ClientConnection {
           this.channel.close(1008, "input limit");
           return;
         }
+        if (this.player.getCombat().isAnimationStalled()) {
+          if (worldInteraction && this.player.getCombat().isHeldStall()) continue;
+          this.receivedDuringStall.set(packet, worldInteraction ? "interaction" : "other");
+          if (inventoryTarget) this.rememberHeldInventoryTarget(this.player, packet);
+        }
         this.turnPackets.push(packet);
         continue;
       }
       if (this.player) LunarSpells.expireSpellbookSwap(this.player);
       if (this.player && !NON_INPUT_PACKETS.has(packet.type)) this.player.lastInputCycle = World.getProcessCycle();
-      if (this.player && WORLD_INTERACTIONS.has(packet.type)) {
+      if (this.player && worldInteraction) {
+        if (inventoryTarget && !this.heldInventoryTargetIsCurrent(this.player, packet)) continue;
         if (this.player.getCombat().isAnimationStalled()) {
           // Wiki: Animation stall. A full stall does not let the player perform actions, so the
           // click is held rather than dropped and runs on the tick the animation ends. The last
           // one made during the lock is the one kept, as the client only ever has one queued.
-          this.stalledInput = packet;
+          // A content-held stall (an agility obstacle) drops it instead, as live does (rsprox
+          // 241/1001438 ticks 19815-19828).
+          if (!this.player.getCombat().isHeldStall()) {
+            if (inventoryTarget) this.rememberHeldInventoryTarget(this.player, packet);
+            this.stalledInput = packet;
+          }
           continue;
         }
         if (this.player.getStatus() === PlayerStatus.TRADING) continue;
@@ -723,6 +827,15 @@ export class ClientConnection {
             this.pluginMessageCount = 0;
           }
           if (++this.pluginMessageCount > 64) continue;
+          if (packet.channel === "entity-examine") {
+            const { type, probeId, kind, id, index } = packet.data;
+            if (type === "probe" && Number.isSafeInteger(probeId)) {
+              this.player.getSession().sendClientPacket(encodePluginMessage(packet.channel, { type: "supported", probeId }));
+            } else if (kind === "npc" && Number.isInteger(id) && Number.isInteger(index)) {
+              this.examineNpc(Number(id), Number(index));
+            }
+            continue;
+          }
           const event = { player: this.player, channel: packet.channel, data: packet.data, handled: false };
           PluginManager.emitCustomEvent("network:plugin-message", event);
           if (!event.handled) this.player.getSession().sendClientPacket(encodePluginMessage(packet.channel, { type: "unavailable" }));
@@ -760,7 +873,7 @@ export class ClientConnection {
           continue;
         case "object_option":
           if (this.player) OBJECT_ACTIONS.executeAction(
-            this.player, packet.id, packet.x, packet.y, packet.clickType, packet.action
+            this.player, packet.id, packet.x, packet.y, packet.clickType, packet.action, packet.subOpId
           );
           continue;
         case "player_option":
@@ -855,6 +968,12 @@ export class ClientConnection {
           }
           continue;
         case "inventory_move":
+          if (this.player) {
+            // "player:inventory-move" { player, packet, handled }: a plugin can refuse the move.
+            const inventoryMove = { player: this.player, packet, handled: false };
+            PluginManager.emitCustomEvent("player:inventory-move", inventoryMove);
+            if (inventoryMove.handled) continue;
+          }
           if (this.player) SwitchItemSlotPacketListener.move(
             this.player, packet.widgetId ?? 3214, packet.from, packet.to
           );
@@ -868,7 +987,7 @@ export class ClientConnection {
         case "bank_move":
           if (this.player && Bank.isOpen(this.player)) {
             const from = Bank.resolveDisplaySlot(this.player, packet.from);
-            const to = Bank.resolveDisplaySlot(this.player, packet.to);
+            const to = Bank.resolveDropSlot(this.player, packet.to);
             if (from && to && from.tab === to.tab) {
               this.player.setInsertMode(packet.mode === "insert");
               Bank.rearrange(this.player, this.player.getBank(from.tab), from.slot, to.slot);
@@ -928,8 +1047,11 @@ export class ClientConnection {
               const amount = Number.isInteger(packet.childIndex) && packet.childIndex > 0
                 ? Math.min(packet.childIndex, Number.isInteger(limit) ? limit : CREATION_MENU_MAX_QUANTITY)
                 : 1;
-              // Remembered for the space key next time (CREATION_MENU_LAST_ITEM_VARP).
-              this.player.setAttribute(CREATION_MENU_LAST_ITEM_ATTRIBUTE, creationChildId - CREATION_MENU_FIRST_ITEM_COMPONENT);
+              // Remembered for the space key next time (CREATION_MENU_LAST_ITEM_VARP), except in
+              // the menus whose space key ignores it (enum 3623: Vale Totems carving).
+              if (creationMenuRemembersLastItem(creationMenu.getOptions?.()?.mode)) {
+                this.player.setAttribute(CREATION_MENU_LAST_ITEM_ATTRIBUTE, creationChildId - CREATION_MENU_FIRST_ITEM_COMPONENT);
+              }
               this.player.getPacketSender().closeCreationMenu();
               creationMenu.execute(itemId, amount);
               continue;
@@ -985,11 +1107,15 @@ export class ClientConnection {
               : EquipPacketListener.resolveEquipmentSlot(actionPacket.groupId, actionPacket.childId);
             if (isWorldMapOrbWidget(actionPacket.widgetId) && actionPacket.buttonNum === 2) {
               this.player.getPacketSender().toggleWorldMap();
-            } else if (actionPacket.widgetId === WORLD_MAP_CLOSE_WIDGET_ID) {
+            } else if (actionPacket.widgetId === WORLD_MAP_CLOSE_WIDGET_ID ||
+              actionPacket.widgetId === WORLD_MAP_KEYBOARD_CLOSE_WIDGET_ID) {
               this.player.getPacketSender().closeWorldMap();
             } else if (equipmentSlot >= 0) {
               const item = this.player.getEquipment().getItems()[equipmentSlot];
-              const itemActionHandled = !!item?.getId &&
+              // A teleport ignores worn options (Remove, Revert, Check...) until it lands, as it does the
+              // inventory's (ItemActionPacketListener.handleAction); Examine (op10) still answers.
+              const stalled = this.player.isTeleportingReturn() && actionPacket.buttonNum !== 10;
+              const itemActionHandled = stalled || !!item?.getId &&
                 PluginManager.emitItemAction({
                   player: this.player,
                   interfaceId: 1688,
@@ -1097,7 +1223,9 @@ export class ClientConnection {
                 }
                 continue;
               }
-              if (actionPacket.subOpId && PluginManager.emitItemAction({
+              // Mid-teleport a submenu entry (Rub > Edgeville, a basket's Empty) falls through to handleAction's
+              // silent refusal, as the item's other options do.
+              if (actionPacket.subOpId && !this.player.isTeleportingReturn() && PluginManager.emitItemAction({
                 player: this.player,
                 interfaceId: actionPacket.widgetId,
                 item: this.player.getInventory().getItems()[actionPacket.slot],
@@ -1122,6 +1250,7 @@ export class ClientConnection {
                 itemId: actionPacket.itemId,
                 slot: actionPacket.slot,
                 option: actionPacket.option,
+                subOpId: actionPacket.subOpId,
               });
               // A prompt callback may start a new dialogue; do not send this same click to it.
               if (handled) continue;
@@ -1167,16 +1296,9 @@ export class ClientConnection {
           if (this.player && packet.action === "close") this.player.getPacketSender().closeInterface(packet.groupId);
           continue;
         case "widget_target": {
-          // A spell cast on an inventory item (High Alchemy, Plank Make) is an inventory interaction: it closes the
-          // dialogue and any amount prompt, as an inventory click does. With the dialogue left open, an item a
-          // dialogue had just checked could be alched before its action ran, and the action still paid.
           // The spell-on-item routes below act on the inventory's slot, whatever the target names, so they only run
           // for a target in the inventory: another group (a bank or dialogue widget) can't alch past an open dialogue.
-          const onInventory = (packet.targetWidgetId >>> 16) === MAIN_INVENTORY_GROUP_ID;
-          if (this.player && onInventory) {
-            this.player.closeInterruptibleInterfaces();
-          }
-          if (this.player && !(onInventory && (LunarSpells.handleItemTarget(
+          if (this.player && !(inventoryTarget && (LunarSpells.handleItemTarget(
             this.player,
             packet.targetItemId,
             packet.targetSlot,
@@ -1224,11 +1346,16 @@ export class ClientConnection {
           if (this.player) {
             const close = { player: this.player, handled: false };
             PluginManager.emitCustomEvent("interface:close", close);
-            if (close.handled) continue;
+            // Capture: close_modal aborts the chatbox prompt whatever closes (rsprox_transcripts/223/00014.txt
+            // cycle 19, 224/01440.txt cycle 26293), so a plugin or overlay taking the close still drops it.
+            if (close.handled) {
+              this.player.getPacketSender().abortInputPrompt();
+              continue;
+            }
             const closeOverlayId = this.player.getAttribute?.(CLOSE_ON_INTERFACE_CLOSE_ATTRIBUTE);
             if (typeof closeOverlayId === "number" && Number.isInteger(closeOverlayId)) {
               this.player.setAttribute(CLOSE_ON_INTERFACE_CLOSE_ATTRIBUTE, null);
-              this.player.getPacketSender().closeInterface(closeOverlayId);
+              this.player.getPacketSender().abortInputPrompt().closeInterface(closeOverlayId);
               continue;
             }
             const hadSomethingOpen =
@@ -1273,10 +1400,7 @@ export class ClientConnection {
         case "item_spawner_search":
           continue;
         case "examine_npc":
-          if (this.player) {
-            const definition = NpcDefinition.forId(packet.id);
-            this.player.sendMessage(definition.getExamine());
-          }
+          this.examineNpc(packet.id);
           continue;
         case "examine_object":
           if (this.player) {
@@ -1290,7 +1414,9 @@ export class ClientConnection {
             // A multi-loc's text can be recorded under the variant this player sees.
             const definition = ObjectDefinition.forId(packet.id);
             const seen = ObjectDefinition.examineText(packet.id) === null ? ObjectDefinition.forPlayer(packet.id, this.player) : null;
-            this.player.sendMessage((seen && ObjectDefinition.examineText(seen.id) ? seen : definition)?.getExamine() ?? "It's nothing special.");
+            // rsprox 237/01098.txt:334474, 237/01104.txt:13832: `type=loc_examine`.
+            this.player.getPacketSender().sendTypedMessage(ChatType.LOC_EXAMINE,
+              (seen && ObjectDefinition.examineText(seen.id) ? seen : definition)?.getExamine() ?? "It's nothing special.");
           }
           continue;
         case "appearance":
@@ -1369,6 +1495,25 @@ export class ClientConnection {
           continue;
       }
     }
+  }
+
+  /** Native examines still work; contextual transport additionally identifies a live NPC. */
+  private examineNpc(id: number, index?: number): void {
+    const player = this.player;
+    if (!player || !Number.isInteger(id) || id < 0 || id >= CacheDefinitions.getCounts().npcs) return;
+    let npc;
+    if (index !== undefined) {
+      if (!player.isRegistered() || !Number.isInteger(index) || index < 0) return;
+      npc = World.getNpcs().get(index);
+      if (!npc || !player.getLocalNpcs().includes(npc) || !npc.isRegistered() || !npc.isVisible()
+        || BoatManager.syncArea(npc) !== BoatManager.syncArea(player) || npc.getContentId(player) !== id
+        || !CrossFloor.visible(BoatManager.rootLocation(player), BoatManager.rootLocation(npc), player.getNpcViewDistance())
+        || !BoatManager.canSeeAboard(player, npc) || (npc.isOwnerOnly() && npc.getOwner() !== player)) return;
+    }
+    const event = { player, npcId: id, npc, handled: false };
+    PluginManager.emitCustomEvent("world:npc-examine", event);
+    if (!event.handled) player.getPacketSender().sendTypedMessage(ChatType.NPC_EXAMINE,
+      (npc?.getCurrentDefinition(player) ?? NpcDefinition.forId(id)).getExamine());
   }
 
   private rejectLoginExtension(error: unknown): void {
@@ -1586,7 +1731,10 @@ export class ClientConnection {
       const altSaved = String(characterSave?.getDisplayName?.() ?? "");
       if (altSaved && Accounts.key(altSaved) === Accounts.key(username)) username = altSaved;
     }
-    const pending: PendingLogin = { username, credentialName: primaryName, profile, passwordHash, save: characterSave, loginTokens };
+    const pending: PendingLogin = {
+      username, credentialName: primaryName, profile, passwordHash, save: characterSave, loginTokens,
+      npcTransform: (flags & LOGIN_FLAG_NPC_TRANSFORM) !== 0,
+    };
     const savedName = String((save ?? credentials)?.getDisplayName?.() ?? "");
     let responseName = savedName && Accounts.key(savedName) === Accounts.key(primaryName) ? savedName : primaryName;
     if (Accounts.key(pending.username) === Accounts.key(primaryName)) pending.username = responseName;
@@ -1638,6 +1786,7 @@ export class ClientConnection {
     }
     const session = new PlayerSession(this.channel);
     session.setTurnPacketProcessor(() => this.processTurnPackets());
+    session.setNpcTransformSupported(pending.npcTransform === true);
     const player = new Player(session, GameConstants.DEFAULT_LOCATION.clone());
     session.setPlayer(player);
     player.setUsername(pending.username);
@@ -1871,10 +2020,11 @@ export class ClientConnection {
   }
 
   private getPlayerAppearance(player: Player): PlayerAppearance {
-    const look = player.getAppearance().getLook();
+    const look = player.getAppearanceLook();
     const displayEquipment = player.getEquipment().getItems();
     return {
       gender: look[Appearance.GENDER] ?? 0,
+      hidden: player.isAppearanceHidden(),
       pronouns: player.getAppearance().getPronouns(),
       colors: [
         look[Appearance.HAIR_COLOUR],

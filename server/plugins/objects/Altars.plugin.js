@@ -23,18 +23,29 @@ const KOUREND_CASTLE_ALTAR_TASK = "pray-at-the-altar-in-kourend-castle";
 // (church) altar at level 38 (OSRS Wiki: Chaos Temple), not the Wilderness hut's.
 const WESTERN_CHAOS_ALTAR = { x: 2947, y: 3820, z: 0 };
 
+// The Darkmeyer chancel's vampyric statue (loc darkm_altar, 39234). The Old School Museum's copy at
+// 2985,9976 shares the id and, per the Wiki, doesn't damage; it is left to fall through.
+const DARKMEYER_STATUE = { x: 3604, y: 3354, z: 0 };
+// rsprox 3050 (rev 231) t61: the pray animation, synth 2674 and the spam line on the click's tick,
+// then the hit with synth 518 (human_hit_1, delay 20) one tick later.
+const DARKMEYER_STATUE_MESSAGE = "The statue takes a blood sacrifice from you as you recharge your Prayer points.";
+const BLOOD_SACRIFICE_SOUND = 518;
+// Wiki (Darkmeyer, Statue (Darkmeyer)): all Prayer for 1-3 Hitpoints, which can kill the player.
+const BLOOD_SACRIFICE_DAMAGE = { min: 1, max: 3 };
+
 let core = null;
 let api = null;
 
-// The client transforms the occult altar to match the active spellbook. Its
-// first "Venerate" option therefore selects the spellbook omitted by the
-// named options on that variant.
-const OCCULT_ALTAR_SPELLBOOKS = new Map([
-  [ObjectIds.ALTAR_OF_THE_OCCULT, MagicSpellbook.NORMAL],
-  [ObjectIds.ALTAR_OF_THE_OCCULT_2, MagicSpellbook.ANCIENT],
-  [ObjectIds.ALTAR_OF_THE_OCCULT_3, MagicSpellbook.LUNAR],
-  [ObjectIds.ALTAR_OF_THE_OCCULT_4, MagicSpellbook.ARCEUUS],
-]);
+// The occult altar shows its variant for the active spellbook, whose named options are the
+// other three books; Venerate offers the same three in a menu.
+const OCCULT_ALTAR_BOOKS = [
+  { name: "Standard", book: () => MagicSpellbook.NORMAL },
+  { name: "Ancient", book: () => MagicSpellbook.ANCIENT },
+  { name: "Lunar", book: () => MagicSpellbook.LUNAR },
+  { name: "Arceuus", book: () => MagicSpellbook.ARCEUUS },
+];
+const OCCULT_SWITCH_SOUND = new Sound(1097, 1, 0, 5);
+const MAGIC_TAB = 6;
 
 /** A switch to `spellbook` the player hasn't unlocked (core SpellbookLocks): refused with the line, and true (handled). */
 function refuseLocked(player, spellbook) {
@@ -81,18 +92,15 @@ function handleJaldraochtAltar(player) {
   // As the Ancient altar: the switch to the Ancients needs Desert Treasure I (core SpellbookLocks); refused first,
   // so the Prayer drain doesn't happen either.
   if (player.getSpellbook() !== MagicSpellbook.ANCIENT && refuseLocked(player, MagicSpellbook.ANCIENT)) return true;
-  player.performAnimation(PRAY_AT_ALTAR_ANIMATION);
-  Sounds.sendSound(player, Sound.PRAYER_RECHARGE);
+  // The pyramid altar plays no animation or sound and sends only its own line.
   const skillManager = player.getSkillManager();
   skillManager.setCurrentLevels(Skill.PRAYER, 0);
   skillManager.updateSkill(Skill.PRAYER);
   if (player.getSpellbook() === MagicSpellbook.ANCIENT) {
-    player.sendMessage("You feel a strange drain upon your memory...");
-    MagicSpellbook.changeSpellbook(player, MagicSpellbook.NORMAL);
+    MagicSpellbook.changeSpellbook(player, MagicSpellbook.NORMAL, false, "You feel a strange drain upon your memory...");
   } else {
-    player.sendMessage("You feel a strange wisdom fill your mind....");
-    MagicSpellbook.changeSpellbook(player, MagicSpellbook.ANCIENT);
-    api.emitCustomEvent("diary:task", {
+    const switched = MagicSpellbook.changeSpellbook(player, MagicSpellbook.ANCIENT, false, "You feel a strange wisdom fill your mind...");
+    if (switched) api.emitCustomEvent("diary:task", {
       player,
       diary: "desert",
       task: JALDRAOCHT_ALTAR_TASK,
@@ -107,6 +115,24 @@ function handleOccultAltar(player, spellbook) {
   player.performAnimation(PRAY_AT_ALTAR_ANIMATION);
   Sounds.sendSound(player, Sound.PRAYER_RECHARGE);
   MagicSpellbook.changeSpellbook(player, spellbook);
+  return true;
+}
+
+/**
+ * The Altar of the Occult's switch: the pray animation, the Magic tab, and its own sound. A named option says
+ * "Your mind fills with knowledge."; a book picked from Venerate's menu says "...new knowledge." in a message box.
+ */
+function switchAtOccultAltar(player, spellbook, fromMenu = false) {
+  if (player.getSpellbook() !== spellbook && refuseLocked(player, spellbook)) return true;
+  const text = fromMenu ? "Your mind fills with new knowledge." : "Your mind fills with knowledge.";
+  if (!MagicSpellbook.changeSpellbook(player, spellbook, false, fromMenu ? null : text)) return true;
+  player.performAnimation(PRAY_AT_ALTAR_ANIMATION);
+  player.getPacketSender().sendTab(MAGIC_TAB);
+  Sounds.sendSound(player, OCCULT_SWITCH_SOUND);
+  if (fromMenu) {
+    const { DialogueChainBuilder, StatementDialogue } = core;
+    player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0, text)));
+  }
   return true;
 }
 
@@ -208,6 +234,8 @@ function prayAtChaosAltar({ player, objectId, location }) {
 
 /** The Nature Grotto's altar: restores Prayer as altars do, and reports the restored points. */
 function natureAltar({ player }) {
+  // Dead or dying (killed on the way): nothing, and answered here so Nature Spirit's own Pray-at hook can't restore.
+  if (player.getHitpoints() <= 0 || player.isDyingReturn?.() === true) return true;
   const skills = player.getSkillManager();
   const before = skills.getCurrentLevel(Skill.PRAYER);
   const max = skills.getMaxLevel(Skill.PRAYER);
@@ -221,35 +249,119 @@ function natureAltar({ player }) {
   return handled;
 }
 
+/**
+ * Each player's accepted sacrifices: rolled on the click, taken the next tick, then cleared the tick
+ * after (tasks run before logouts, so a sacrifice still listed has not reached the hit queue's turn).
+ */
+const pendingSacrifices = new Map();
+
+function removeSacrifice(player, sacrifice) {
+  const list = pendingSacrifices.get(player);
+  if (!list) return;
+  const index = list.indexOf(sacrifice);
+  if (index >= 0) list.splice(index, 1);
+  if (list.length === 0) pendingSacrifices.delete(player);
+}
+
+/**
+ * The Darkmeyer statue: all Prayer for a blood sacrifice of 1-3 Hitpoints, taken the next tick,
+ * which can kill. At full Prayer it only says so, as altars do (rsprox 3050 t43).
+ */
+function prayAtDarkmeyerStatue({ player, objectId, location: at }, random = Math.random) {
+  if (objectId !== core.ObjectIdentifiers.STATUE_114 || !at) return false;
+  if (at.x !== DARKMEYER_STATUE.x || at.y !== DARKMEYER_STATUE.y || at.z !== DARKMEYER_STATUE.z) return false;
+  if (player.getHitpoints() <= 0 || player.isDyingReturn?.() === true) return true;
+  const skills = player.getSkillManager();
+  const before = skills.getCurrentLevel(Skill.PRAYER);
+  const max = skills.getMaxLevel(Skill.PRAYER);
+  if (before >= max) {
+    player.sendMessage("You already have full Prayer points.");
+    return true;
+  }
+  player.performAnimation(PRAY_AT_ALTAR_ANIMATION);
+  Sounds.sendSound(player, Sound.PRAYER_RECHARGE);
+  skills.setCurrentLevels(Skill.PRAYER, max);
+  skills.updateSkill(Skill.PRAYER);
+  player.setPrayerPointDrain(0);
+  player.getPacketSender().sendTypedMessage(ChatType.SPAM, DARKMEYER_STATUE_MESSAGE);
+  api.emitCustomEvent("altars:prayed", { player, location: at, restored: max - before });
+  const { min, max: most } = BLOOD_SACRIFICE_DAMAGE;
+  const sacrifice = { damage: min + Math.floor(random() * (most - min + 1)) };
+  if (!pendingSacrifices.has(player)) pendingSacrifices.set(player, []);
+  pendingSacrifices.get(player).push(sacrifice);
+  // Keyed on the sacrifice, not the player: another system's cancelTasks(player) mustn't strand it.
+  core.TaskManager.submit(new core.CountdownTask(sacrifice, 1, () => {
+    if (player.getHitpoints() <= 0 || player.isDyingReturn?.() === true) {
+      removeSacrifice(player, sacrifice);
+      return;
+    }
+    player.getCombat().getHitQueue().addPendingDamage([new core.HitDamage(sacrifice.damage, core.HitMask.RED)]);
+    player.getPacketSender().sendSound(BLOOD_SACRIFICE_SOUND, 1, 20);
+    core.TaskManager.submit(new core.CountdownTask(sacrifice, 1, () => removeSacrifice(player, sacrifice)));
+  }));
+  return true;
+}
+
+/** The Logout button waits for an accepted sacrifice to land, so it can still kill. */
+function holdLogoutForSacrifice(event) {
+  if (pendingSacrifices.has(event.player)) event.allow = false;
+}
+
+/**
+ * A dropped connection with a sacrifice still to land: take it before the save, since the hit
+ * queue drops an unregistered player's damage. Ours: it leaves at least 1 Hitpoint, as a saved
+ * player can't die.
+ */
+function settleSacrificeOnLogout({ player }) {
+  const list = pendingSacrifices.get(player);
+  if (!list) return;
+  pendingSacrifices.delete(player);
+  for (const sacrifice of list) core.TaskManager.cancelTasks(sacrifice);
+  if (player.getHitpoints() <= 0 || player.isDyingReturn?.() === true) return;
+  const damage = list.reduce((total, sacrifice) => total + sacrifice.damage, 0);
+  const skills = player.getSkillManager();
+  skills.setCurrentLevel(Skill.HITPOINTS, Math.max(1, skills.getCurrentLevel(Skill.HITPOINTS) - damage), true);
+}
+
 /** Shrines restore Prayer as altars do; the Woodcutting Guild's full-Prayer line, as captured. */
 function prayAtShrine({ player }) {
   return handlePrayerAltar(player, "You already have full Prayer Points.");
 }
 
-function venerateOccultAltar({ player, objectId }) {
-  const spellbook = OCCULT_ALTAR_SPELLBOOKS.get(objectId);
-  return spellbook ? handleOccultAltar(player, spellbook) : false;
+/** Venerate: a menu of the three books other than the current one, with the Magic tab opened. */
+function venerateOccultAltar({ player }) {
+  const current = player.getSpellbook();
+  const pairs = OCCULT_ALTAR_BOOKS
+    .filter((entry) => entry.book() !== current)
+    .flatMap((entry) => [entry.name, (who) => {
+      const chooser = who ?? player;
+      // The book in use since the menu opened (another switch meanwhile): nothing to do.
+      if (chooser.getSpellbook() !== entry.book()) switchAtOccultAltar(chooser, entry.book(), true);
+    }]);
+  player.getPacketSender().sendTab(MAGIC_TAB);
+  api.sendMultiChatboxPrompt(player, "Select an option", ...pairs);
+  return true;
 }
 
 function standardSpellbook({ player }) {
-  return handleOccultAltar(player, MagicSpellbook.NORMAL);
+  return switchAtOccultAltar(player, MagicSpellbook.NORMAL);
 }
 
 function ancientSpellbook({ player }) {
-  return handleOccultAltar(player, MagicSpellbook.ANCIENT);
+  return switchAtOccultAltar(player, MagicSpellbook.ANCIENT);
 }
 
 function lunarSpellbook({ player }) {
-  return handleOccultAltar(player, MagicSpellbook.LUNAR);
+  return switchAtOccultAltar(player, MagicSpellbook.LUNAR);
 }
 
 function arceuusSpellbook({ player }) {
-  return handleOccultAltar(player, MagicSpellbook.ARCEUUS);
+  return switchAtOccultAltar(player, MagicSpellbook.ARCEUUS);
 }
 
 module.exports = {
   name: "Altars",
-  description: "Altar actions: pray to restore Prayer points, switch spellbooks at Ancient, Lunar and Dark altars, and the Chaos, Nature, Guthix and Occult altars.",
+  description: "Altar actions: pray to restore Prayer points, switch spellbooks at Ancient, Lunar and Dark altars, the Chaos, Nature, Guthix and Occult altars, and the Darkmeyer statue's blood sacrifice.",
   register: (pluginApi) => {
     api = pluginApi;
     core = pluginApi.core;
@@ -261,6 +373,9 @@ module.exports = {
     pluginApi.onObjectInteraction("Chaos altar", { "Pray-at": prayAtChaosAltar });
     pluginApi.onObjectInteraction("Altar of nature", { "Pray-at": natureAltar });
     pluginApi.onObjectInteraction("Shrine", { "Pray-at": prayAtShrine });
+    pluginApi.onObjectInteraction("Statue", { "Pray-at": prayAtDarkmeyerStatue });
+    pluginApi.onCanLogout(holdLogoutForSacrifice);
+    pluginApi.onPlayerLogout(settleSacrificeOnLogout);
     pluginApi.onObjectInteraction("Shrine of Ralos", { Bask: prayerAltar });
     pluginApi.onObjectInteraction("Altar of the Occult", {
       Venerate: venerateOccultAltar,
@@ -271,4 +386,4 @@ module.exports = {
     });
   },
 };
-module.exports._test = { ancientAltar, lunarAltar, ancientSpellbook, lunarSpellbook, handleJaldraochtAltar };
+module.exports._test = { ancientAltar, lunarAltar, ancientSpellbook, lunarSpellbook, arceuusSpellbook, standardSpellbook, venerateOccultAltar, handleJaldraochtAltar, prayAtDarkmeyerStatue, holdLogoutForSacrifice, settleSacrificeOnLogout };

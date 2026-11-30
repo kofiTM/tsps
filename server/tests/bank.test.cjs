@@ -51,6 +51,7 @@ ItemDefinition.forId = (id) => {
     getPlaceholderId: () => def.placeholder ?? -1,
     isTradeable: () => true,
     isSellable: () => true,
+    getWeight: () => 0,
     getValue: () => 100,
     getGrandExchangeValue: () => 500,
     getEquipmentType: () => ({ getSlot: () => def.equipSlot ?? -1 }),
@@ -505,7 +506,8 @@ test("as captured: withdrawing into a full inventory says there is no space", ()
 
   Bank.withdraw(player, TRIDENT, 0, 1, 0);
 
-  assert.deepEqual(player.messages, ["You don't have enough inventory space."]);
+  // Spam on bank clicks: 224/01463.txt:7863, 231/03063.txt:9533.
+  assert.deepEqual(player.messages, [`${ChatType.SPAM}:You don't have enough inventory space.`]);
   assert.equal(player.getBank(0).getAmount(TRIDENT), 3);
 });
 
@@ -516,7 +518,7 @@ test("as captured: withdrawing more than the free slots takes what fits and says
 
   Bank.withdraw(player, TRIDENT, 0, 5, 0);
 
-  assert.deepEqual(player.messages, ["You don't have enough inventory space to withdraw that many."]);
+  assert.deepEqual(player.messages, [`${ChatType.SPAM}:You don't have enough inventory space to withdraw that many.`]);
   assert.equal(player.getInventory().getAmount(TRIDENT), 2);
   assert.equal(player.getBank(0).getAmount(TRIDENT), 3);
 });
@@ -667,6 +669,21 @@ test("collapsing a tab moves its items and placeholders into the main tab and sh
 
   assert.deepEqual(tabsOf(player), [[1, MYSTIC_LAVA_STAFF, 3], [0, TRIDENT, 1], [0, LAVA_BATTLESTAFF, 0]]);
   assert.deepEqual(player.getBank(0).getValidItems()[0].getMeta(), { charges: 1200 });
+});
+
+test("the old tab-button collapse keeps each stack's own count and metadata, and moves them to the main tab", () => {
+  const player = createPlayer();
+  player.getBank(1).add(new Item(TRIDENT, 1, { charges: 1200 }), false);
+  player.getBank(1).add(new Item(TRIDENT, 1, { charges: 5 }), false);
+  player.getBank(1).add(new Item(995, 300), false);
+
+  // Button 50070 + 4 * tab with action 1 is the old tab-button collapse.
+  assert.equal(Bank.handleButton(player, 50070 + 4, 1), true);
+
+  assert.deepEqual(player.getInventory().getValidItems(), []);
+  assert.deepEqual(player.getBank(0).getValidItems().map((item) => [item.getId(), item.getAmount(), item.getMeta()]),
+    [[TRIDENT, 1, { charges: 1200 }], [TRIDENT, 1, { charges: 5 }], [995, 300, null]]);
+  assert.deepEqual(player.getBank(1).getValidItems(), []);
 });
 
 test("removing placeholders from a tab leaves other tabs' placeholders", () => {
@@ -1023,6 +1040,7 @@ test("as captured: closing the bank by any route ends a bank search; closing any
       const player = recordingPlayer();
       PacketSender.prototype[route].call({
         player,
+        sendInterfaceRemoval: PacketSender.prototype.sendInterfaceRemoval,
         resetInterfaceState: () => interfaceId,
         closeTrackedInterfaces: () => true,
         sendSubInterface: () => {},
@@ -1070,6 +1088,61 @@ test("as captured: closing the bank under an unanswered Enter amount prompt abor
     assert.ok(aborted.indexOf(ServerPacketId.TRIGGER_ONDIALOGABORT) < aborted.indexOf(ServerPacketId.WIDGET_CLOSE_SUB), route);
     assert.ok(!sent(true).includes(ServerPacketId.TRIGGER_ONDIALOGABORT), `${route}: no prompt left to abort`);
   }
+});
+
+test("as captured: another bank op under an unanswered Enter amount prompt runs, then aborts the prompt", async (t) => {
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  await CachePipeline.initialize(process.cwd());
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  // ServerPacketId is a const enum, inlined at build time.
+  const TRIGGER_ONDIALOGABORT = 123;
+  const player = new Player(null);
+  player.setUsername("bankabort");
+  const sent = [];
+  t.mock.method(player, "getSession", () => ({ sendClientPacket: (packet) => sent.push(packet[0]) > 0, write: () => {} }));
+  const world = require("../dist/game/definition/WorldDefinition");
+  t.mock.method(world, "getWorldDefinition", () => ({ name: "Solaris RSPS" }));
+  player.getInventory().add(new Item(995, 100), false);
+  player.getInventory().add(new Item(TRIDENT, 1), false);
+  player.getBank(0).open();
+  const op = (buttonNum, slot, itemId) => Bank.handleWidgetAction(player, {
+    groupId: Bank.SIDE_INTERFACE_ID, childId: Bank.SIDE_ITEMS_CHILD, buttonNum, slot, itemId,
+  });
+
+  op(7, 0, 995);
+  assert.ok(player.getEnteredAmountAction(), "Deposit-X asks for the amount");
+  sent.length = 0;
+  op(8, 1, TRIDENT);
+  assert.equal(player.getBank().getAmount(TRIDENT), 1, "the second op still runs");
+  assert.equal(sent.filter((id) => id === TRIGGER_ONDIALOGABORT).length, 1, "the prompt is aborted once");
+  assert.equal(player.getEnteredAmountAction(), null);
+  assert.equal(player.getBank().getAmount(995), 0, "the dropped Deposit-X never deposits");
+
+  // A drag in the bank inventory aborts it too (237/04064.txt line 15732).
+  op(7, 0, 995);
+  sent.length = 0;
+  const sideItems = (Bank.SIDE_INTERFACE_ID << 16) | Bank.SIDE_ITEMS_CHILD;
+  Bank.handleDrag(player, { sourceWidgetId: sideItems, sourceSlot: 0, sourceItemId: 995, targetWidgetId: sideItems, targetSlot: 5 });
+  assert.equal(player.getInventory().getItems()[5]?.getId(), 995, "the drag still moves the item");
+  assert.equal(sent.filter((id) => id === TRIGGER_ONDIALOGABORT).length, 1);
+  assert.equal(player.getEnteredAmountAction(), null);
+
+  // Search opens the client's own search box over the prompt; an abort would close that box too.
+  op(7, 5, 995);
+  assert.ok(player.getEnteredAmountAction(), "PRE: Deposit-X asks again");
+  sent.length = 0;
+  assert.equal(Bank.handleWidgetAction(player, { groupId: Bank.MAIN_INTERFACE_ID, childId: Bank.SEARCH_CHILD, buttonNum: 1 }), true);
+  assert.ok(!sent.includes(TRIGGER_ONDIALOGABORT), "Search sends no abort");
+  assert.equal(player.getEnteredAmountAction(), null, "but the prompt's answer is dropped");
+
+  // An op that asks again replaces the prompt instead of aborting it.
+  op(7, 5, 995);
+  const first = player.getEnteredAmountAction();
+  sent.length = 0;
+  op(7, 5, 995);
+  assert.notEqual(player.getEnteredAmountAction(), first);
+  assert.ok(player.getEnteredAmountAction());
+  assert.ok(!sent.includes(TRIGGER_ONDIALOGABORT));
 });
 
 const bankTabsSent = (player) => player.varbits.filter(([id]) => id === 4150);
@@ -1365,6 +1438,7 @@ test("price checking quantities and closing returns every item", () => {
   const custom = new Map();
   require('../plugins/interface/PriceChecker.plugin').register({
     onCustomEvent: (name, handler) => custom.set(name, handler),
+    getCombatFactory: () => ({ inLiveCombat: () => false }),
     onInterfaceActionButton: (ids, handler) => {
       for (const id of Array.isArray(ids) ? ids : [ids]) buttons.set(id, handler);
     },
@@ -1413,3 +1487,113 @@ test("price checking quantities and closing returns every item", () => {
   }
 });
 
+
+test("Bank.contains counts the item in every tab, past a placeholder and across metadata stacks", () => {
+  const player = createPlayer();
+  player.getBank(1).add(new Item(LAVA_BATTLESTAFF, 0), false);
+  player.getBank(2).add(new Item(LAVA_BATTLESTAFF, 1, { charges: 5 }), false);
+  player.getBank(3).add(new Item(LAVA_BATTLESTAFF, 1, { charges: 9 }), false);
+
+  assert.equal(Bank.contains(player, new Item(LAVA_BATTLESTAFF, 1)), true);
+  assert.equal(Bank.contains(player, new Item(LAVA_BATTLESTAFF, 2)), true);
+  assert.equal(Bank.contains(player, new Item(LAVA_BATTLESTAFF, 3)), false);
+  assert.equal(Bank.contains(player, new Item(LAVA_BATTLESTAFF_NOTE, 2)), true, "a note asks for the item it notes");
+  // The search tab holds copies of what the other tabs hold; they are not counted again.
+  player.getBank(Bank.BANK_SEARCH_TAB_INDEX).add(new Item(LAVA_BATTLESTAFF, 1, { charges: 5 }), false);
+  assert.equal(Bank.contains(player, new Item(LAVA_BATTLESTAFF, 3)), false);
+});
+
+test("as captured: with placeholders off, a stack withdrawn whole leaves an empty slot the next new deposit fills", () => {
+  const player = createPlayer();
+  player.getBank(0).add(new Item(LAVA_BATTLESTAFF, 1), false);
+  player.getBank(0).add(new Item(TRIDENT, 1), false);
+  player.getBank(0).add(new Item(MYSTIC_LAVA_STAFF, 1), false);
+
+  Bank.withdraw(player, TRIDENT, 1, 1, 0);
+
+  assert.deepEqual(Bank.layout(player).map(({ item }) => Bank.displayItemId(item)), [LAVA_BATTLESTAFF, -1, MYSTIC_LAVA_STAFF]);
+  assert.equal(Bank.resolveDisplaySlot(player, 2).item.getId(), MYSTIC_LAVA_STAFF, "later items keep their slots");
+
+  player.getInventory().add(new Item(UNRELATED, 1), false);
+  Bank.deposit(player, UNRELATED, player.getInventory().getSlotForItemId(UNRELATED), 1, false);
+  assert.deepEqual(Bank.layout(player).map(({ item }) => item.getId()), [LAVA_BATTLESTAFF, UNRELATED, MYSTIC_LAVA_STAFF]);
+});
+
+test("as captured: a tab's size counts its gaps, and emptying its last slot shortens it", () => {
+  const player = createPlayer();
+  for (const id of [LAVA_BATTLESTAFF, TRIDENT, MYSTIC_LAVA_STAFF]) player.getBank(1).add(new Item(id, 1), false);
+  player.getBank(0).add(new Item(UNRELATED, 1), false);
+  const tabSize = () => player.varbits.filter(([id]) => id === 4171).at(-1)?.[1];
+
+  Bank.withdraw(player, TRIDENT, 1, 1, 1);
+  assert.equal(tabSize(), 3);
+  assert.deepEqual(Bank.layout(player).map(({ tab, item }) => [tab, item.getId()]),
+    [[1, LAVA_BATTLESTAFF], [1, -1], [1, MYSTIC_LAVA_STAFF], [0, UNRELATED]]);
+
+  Bank.withdraw(player, MYSTIC_LAVA_STAFF, 2, 1, 1);
+  assert.equal(tabSize(), 1, "the gap before it now ends the tab too");
+  assert.deepEqual(Bank.layout(player).map(({ tab, item }) => [tab, item.getId()]),
+    [[1, LAVA_BATTLESTAFF], [0, UNRELATED]]);
+});
+
+test("an op on an empty bank slot does nothing", () => {
+  const player = createPlayer();
+  player.getBank(0).add(new Item(LAVA_BATTLESTAFF, 1), false);
+  player.getBank(0).add(new Item(TRIDENT, 1), false);
+  Bank.withdraw(player, LAVA_BATTLESTAFF, 0, 1, 0);
+  player.getInventory().resetItems();
+
+  Bank.handleWidgetAction(player, { groupId: Bank.MAIN_INTERFACE_ID, childId: 12, buttonNum: 1, option: "Withdraw-1", slot: 0 });
+
+  assert.equal(player.getInventory().getFreeSlots(), 28);
+  assert.equal(player.getBank(0).getAmount(TRIDENT), 1);
+});
+
+test("as captured: opening the bank again closes the gaps, while a refresh of the open bank keeps them", async (t) => {
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  await CachePipeline.initialize(process.cwd());
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const player = new Player(null);
+  player.setUsername("bankgaps");
+  t.mock.method(player, "getSession", () => ({ sendClientPacket: () => true }));
+  const world = require("../dist/game/definition/WorldDefinition");
+  t.mock.method(world, "getWorldDefinition", () => ({ name: "Test" }));
+  for (const id of [LAVA_BATTLESTAFF, TRIDENT, MYSTIC_LAVA_STAFF]) player.getBank(0).add(new Item(id, 1), false);
+  player.getBank(1).add(new Item(UNRELATED, 1), false);
+  player.getBank(1).add(new Item(FAMILY_CHARGED, 1), false);
+  player.getBank(0).open();
+  const ids = () => Bank.layout(player).map(({ item }) => item.getId());
+
+  Bank.withdraw(player, TRIDENT, 1, 1, 0);
+  player.getBank(1).getItems()[0].setId(-1);
+  player.getBank(0).open();
+  assert.deepEqual(ids(), [-1, FAMILY_CHARGED, LAVA_BATTLESTAFF, -1, MYSTIC_LAVA_STAFF]);
+
+  player.getPacketSender().sendInterfaceRemoval();
+  player.getBank(0).open();
+  assert.deepEqual(ids(), [FAMILY_CHARGED, LAVA_BATTLESTAFF, MYSTIC_LAVA_STAFF]);
+});
+
+test("moving an item to another tab closes only its own slot; a withdrawal's gap stays", () => {
+  const player = createPlayer();
+  for (const id of [LAVA_BATTLESTAFF, TRIDENT, MYSTIC_LAVA_STAFF, UNRELATED]) player.getBank(0).add(new Item(id, 1), false);
+  player.getBank(1).add(new Item(FAMILY_CHARGED, 1), false);
+  Bank.withdraw(player, LAVA_BATTLESTAFF, 0, 1, 0);
+  // Display slots: tab 1's item, then the main tab's gap, Trident, Mystic lava staff, Unrelated.
+  drag(player, BANK_ITEMS, 3, MYSTIC_LAVA_STAFF, BANK_TABS, Bank.TAB_BUTTON_SLOT_OFFSET + 1);
+  assert.deepEqual(Bank.layout(player).map(({ tab, item }) => [tab, item.getId()]),
+    [[1, FAMILY_CHARGED], [1, MYSTIC_LAVA_STAFF], [0, -1], [0, TRIDENT], [0, UNRELATED]]);
+});
+
+test("an item dragged onto a gap moves into it; a drag from a gap moves nothing", () => {
+  const player = createPlayer();
+  bankOf(player, [A, B, C]);
+  Bank.withdraw(player, B, 1, 1, 0);
+
+  drag(player, BANK_ITEMS, 1, -1, BANK_ITEMS, 2);
+  assert.deepEqual(Bank.layout(player).map(({ item }) => item.getId()), [A, -1, C]);
+
+  drag(player, BANK_ITEMS, 2, C, BANK_ITEMS, 1);
+  assert.deepEqual(Bank.layout(player).map(({ item }) => item.getId()), [A, C]);
+  assert.equal(Bank.resolveDisplaySlot(player, 1).item.getId(), C);
+});

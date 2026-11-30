@@ -17,6 +17,7 @@ module.exports = {
     require("./leaguerelics/Interface.LeagueRelics")(api);
     require("./leaguerelics/Commands.LeagueRelics")(api);
     require("./leaguerelics/Collect.LeagueRelics")(api);
+    require("./leaguerelics/Sage.LeagueRelics")(api);
     require("./leaguerelics/SuperiorSorcerer.LeagueRelics")(api);
     require("./leaguerelics/Berserker.LeagueRelics")(api);
     require("./leaguerelics/UndyingRetribution.LeagueRelics")(api);
@@ -73,6 +74,8 @@ module.exports = {
     require("./leaguerelics/Minion.LeagueRelics")(api);
     require("./leaguerelics/EvilEye.LeagueRelics")(api);
     require("./leaguerelics/MapOfAlacrity.LeagueRelics")(api);
+    // The Knapsack hears gathering after Hotfoot's processing (attached above) and before its delivery.
+    require("../items/storage/Knapsack.StorageItems").gathering(api, { product: require("./leaguerelics/Hotfoot.LeagueRelics").product });
     require("./leaguerelics/Hotfoot.LeagueRelics").late(api);
   },
 };

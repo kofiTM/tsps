@@ -5,28 +5,29 @@ import { EquipmentSounds } from "../../../game/definition/EquipmentSounds";
 import { Sounds } from "../../../game/Sounds";
 import { Wilderness } from "../../../game/content/wilderness/Wilderness";
 import { EquipmentRequirements } from "../../../game/model/equipment/EquipmentRequirements";
+import { lazyRequire } from "../../../util/LazyRequire";
 
-const getInventoryCtor = () =>
+const getInventoryCtor = lazyRequire(() =>
   require("../../../game/model/container/impl/Inventory")
-    .Inventory as typeof import("../../../game/model/container/impl/Inventory").Inventory;
-const getEquipmentCtor = () =>
+    .Inventory as typeof import("../../../game/model/container/impl/Inventory").Inventory);
+const getEquipmentCtor = lazyRequire(() =>
   require("../../../game/model/container/impl/Equipment")
-    .Equipment as typeof import("../../../game/model/container/impl/Equipment").Equipment;
-const getItemCtor = () =>
+    .Equipment as typeof import("../../../game/model/container/impl/Equipment").Equipment);
+const getItemCtor = lazyRequire(() =>
   require("../../../game/model/Item")
-    .Item as typeof import("../../../game/model/Item").Item;
-const getFlagEnum = () =>
+    .Item as typeof import("../../../game/model/Item").Item);
+const getFlagEnum = lazyRequire(() =>
   require("../../../game/model/Flag")
-    .Flag as typeof import("../../../game/model/Flag").Flag;
-const getBonusManager = () =>
+    .Flag as typeof import("../../../game/model/Flag").Flag);
+const getBonusManager = lazyRequire(() =>
   require("../../../game/model/equipment/BonusManager")
-    .BonusManager as typeof import("../../../game/model/equipment/BonusManager").BonusManager;
-const getCombatSpecial = () =>
+    .BonusManager as typeof import("../../../game/model/equipment/BonusManager").BonusManager);
+const getCombatSpecial = lazyRequire(() =>
   require("../../../game/content/combat/CombatSpecial")
-    .CombatSpecial as typeof import("../../../game/content/combat/CombatSpecial").CombatSpecial;
-const getAutocasting = () =>
+    .CombatSpecial as typeof import("../../../game/content/combat/CombatSpecial").CombatSpecial);
+const getAutocasting = lazyRequire(() =>
   require("../../../game/content/combat/magic/Autocasting")
-    .Autocasting as typeof import("../../../game/content/combat/magic/Autocasting").Autocasting;
+    .Autocasting as typeof import("../../../game/content/combat/magic/Autocasting").Autocasting);
 
 export class EquipPacketListener {
   private static readonly EQUIPMENT_SLOTS = [0, 1, 2, 3, 4, 5, 7, 9, 10, 12, 13];
@@ -138,7 +139,7 @@ export class EquipPacketListener {
       player.getInterfaceId() !== Equipment.EQUIPMENT_SCREEN_INTERFACE_ID &&
       !EquipPacketListener.preservesInterfaceOnEquip(player)
     ) {
-      player.getPacketSender().sendInterfaceRemoval();
+      player.getPacketSender().sendInterfaceRemoval(true);
     }
 
     player.getSkillManager().stopSkillable();
@@ -240,6 +241,8 @@ export class EquipPacketListener {
     Sounds.sendSound(player, EquipmentSounds.soundFor(item.getDefinition()));
   }
 
+  public static readonly UNEQUIP_NO_SPACE_MESSAGE = "You don't have enough free space to do that.";
+
   public static unequip(player: any, slot: number): boolean {
     if (!player || player.getHitpoints() <= 0) return false;
 
@@ -260,7 +263,8 @@ export class EquipPacketListener {
     if (stackIntoExisting
       ? inventory.getAddableAmount(item) < item.getAmount()
       : inventorySlot === -1) {
-      inventory.full();
+      // Live wording for a worn item with nowhere to go (rsprox_transcripts/226/01685.txt, 238/04147.txt).
+      player.sendMessage(EquipPacketListener.UNEQUIP_NO_SPACE_MESSAGE);
       return false;
     }
 

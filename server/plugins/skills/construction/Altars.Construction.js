@@ -1,6 +1,6 @@
 "use strict";
 
-const { api, Animation, Skill, ItemIdentifiers, World } = require("./Core.Construction");
+const { api, Animation, ChatType, Skill, ItemIdentifiers, World } = require("./Core.Construction");
 const Ids = require("./Ids.Construction");
 const Instance = require("./Instance.Construction");
 const ALTAR_BONUS = { OAK_ALTAR: 1, TEAK_ALTAR: 1.1, CLOTH_ALTAR: 1.25, MAHOGANY_ALTAR: 1.5, LIMESTONE_ALTAR: 1.75, MARBLE_ALTAR: 2, GILDED_ALTAR: 2.5 };
@@ -13,21 +13,40 @@ const OFFERING_MESSAGES = [
   "The gods are very pleased with your offering.",
 ];
 
+// Chapel lamps: the torches and candlesticks need only a tinderbox and stay lit; the burners
+// take one clean marrentill a time and burn out. No Firemaking experience either way (rsprox
+// 2850: a 99 Firemaking player, no stat update). See docs/construction.md, "Chapel lamps".
+const TORCHES = new Set(["WOODEN_TORCHES", "STEEL_TORCHES", "STEEL_CANDLESTICKS", "GOLD_CANDLESTICKS"]);
+const TORCH_SOUND = 2596;
+const BURNER_SOUND = 2066;
+
+/** Light or Re-light (or a tinderbox or marrentill used) on a chapel torch, candlestick or burner. */
 function lightHouseBurner(event) {
   const { player } = event;
   const house = player.getPrivateArea();
   if (!(house instanceof Instance.PlayerHouseInstance)) return false;
   const furniture = house.getFurnitureAt(event.location, event.objectId, event.object?.getType() ?? 10);
-  if (!furniture || !BURNERS.has(furniture.buildableKey)) return false;
-  const level = player.getSkillManager().getCurrentLevel(Skill.FIREMAKING);
-  if (level < 30) { player.sendMessage("You need Firemaking level 30 to light incense."); return true; }
+  const burner = BURNERS.has(furniture?.buildableKey);
+  if (!burner && (!TORCHES.has(furniture?.buildableKey) || event.itemId === ItemIdentifiers.MARRENTILL)) return false;
+  if (house.buildingMode) { player.sendMessage("You can't light that in building mode."); return true; }
+  if (!burner && house.litBurners.has(furniture)) return false;
   const inventory = player.getInventory();
-  if (!inventory.contains(ItemIdentifiers.TINDERBOX) || !inventory.contains(ItemIdentifiers.MARRENTILL)) { player.sendMessage("You need a tinderbox and a clean marrentill herb."); return true; }
+  if (!inventory.contains(ItemIdentifiers.TINDERBOX)) { player.sendMessage("You need a tinderbox to light the fire."); return true; }
+  // Ours: the Wiki's level 30 for burners; not captured, nor which check comes first.
+  const level = player.getSkillManager().getCurrentLevel(Skill.FIREMAKING);
+  if (burner && level < 30) { player.sendMessage("You need Firemaking level 30 to light incense."); return true; }
+  if (burner && !inventory.contains(ItemIdentifiers.MARRENTILL)) { player.sendMessage("Incense burners must be lit with Marrentill."); return true; }
   if (!player.getClickDelay().elapsedTime(1200)) return true;
-  inventory.delete(ItemIdentifiers.MARRENTILL, 1);
-  house.litBurners.set(furniture, World.getProcessCycle() + 200 + level + Math.floor(Math.random() * level));
+  if (burner) {
+    inventory.delete(ItemIdentifiers.MARRENTILL, 1);
+    house.litBurners.set(furniture, World.getProcessCycle() + 200 + level + Math.floor(Math.random() * level));
+    player.getPacketSender().sendTypedMessage(ChatType.SPAM, "You burn some marrentill in the incense burner.");
+  } else {
+    house.litBurners.set(furniture, Infinity);
+    player.sendMessage("You light the torch.");
+  }
   player.performAnimation(new Animation(Ids.seq("human_light_torch")));
-  player.getSkillManager().addExperiences(Skill.FIREMAKING, 50);
+  player.getPacketSender().sendSound(burner ? BURNER_SOUND : TORCH_SOUND, 0, 0);
   player.getClickDelay().reset();
   house.redrawFurniture();
   return true;
@@ -35,6 +54,16 @@ function lightHouseBurner(event) {
 
 function expireHouseBurners(house, now = World.getProcessCycle()) {
   let changed = false;
+  // Server custom (kofi, 2026-11-24): every incense burner built is always lit (no marrentill, never goes out), so
+  // offerings at a house altar always get both burners' bonus.
+  for (const room of house.save?.rooms?.flat?.(2) ?? []) {
+    for (const furniture of Object.values(room?.furnitureByLocation ?? {})) {
+      if (BURNERS.has(furniture?.buildableKey) && house.litBurners.get(furniture) !== Infinity) {
+        house.litBurners.set(furniture, Infinity);
+        changed = true;
+      }
+    }
+  }
   for (const [furniture, until] of house.litBurners) if (until <= now) {
     house.litBurners.delete(furniture);
     changed = true;
@@ -62,7 +91,7 @@ function houseBlessing(player, house, event) {
     const multiplier = furniture && ALTAR_BONUS[furniture.buildableKey];
     if (!multiplier) return null;
     const lit = litBurners(house, event.location);
-    return { experience: bone.xp * (multiplier + lit * 0.5), message: OFFERING_MESSAGES[lit] };
+    return { experience: bone.xp * (multiplier + lit * 0.5), message: OFFERING_MESSAGES[lit], burners: lit, site: furniture.buildableKey };
   };
 }
 
@@ -78,4 +107,35 @@ function offerHouseBones(event) {
   return request.handled;
 }
 
-Object.assign(module.exports, { lightHouseBurner, expireHouseBurners, offerHouseBones });
+// Chapel instruments: Play on the windchimes, bells or organ in the musical space (rsprox.net
+// rec 2849, rev 229, every click in building mode, which doesn't refuse it). The player plays
+// their sequence; the windchimes and bells play their loc anim and a synth, the organ a 25.86 s
+// jingle that each click restarts. No message, interface or delay. The synth is a plain
+// synth_sound, so only the player who plays hears it; the loc anim is shown to everyone in the
+// house, as the Jester's box is (not recorded with a guest). See docs/construction.md.
+const INSTRUMENTS = {
+  WINDCHIMES: { seq: Ids.seq("human_use_windchimes"), locSeq: Ids.seq("windchimes"), sound: 2225 },
+  BELLS: { seq: Ids.seq("human_use_windchimes"), locSeq: Ids.seq("musical_bells"), sound: 932 },
+  ORGAN: { seq: Ids.seq("human_use_chapel_organ"), jingle: 72 },
+};
+
+/** Play on a chapel windchimes, bells or organ. */
+function playHouseInstrument(event) {
+  const { player } = event;
+  const house = player.getPrivateArea();
+  if (!(house instanceof Instance.PlayerHouseInstance)) return false;
+  const furniture = house.getFurnitureAt(event.location, event.objectId, event.object?.getType() ?? 10);
+  const instrument = INSTRUMENTS[furniture?.buildableKey];
+  if (!instrument) return false;
+  player.performAnimation(new Animation(instrument.seq));
+  if (instrument.locSeq != null) {
+    const drawn = house.furnitureObjects.find(object => house.getFurnitureAt(
+      { x: object.getLocation().getX(), y: object.getLocation().getY(), z: object.getLocation().getZ() }, object.getId(), object.getType()) === furniture);
+    if (drawn) for (const occupant of house.getPlayers()) occupant.getPacketSender().sendObjectAnimation(drawn, new Animation(instrument.locSeq));
+  }
+  if (instrument.sound != null) player.getPacketSender().sendSound(instrument.sound, 0, 0);
+  if (instrument.jingle != null) player.getPacketSender().sendJingle(instrument.jingle);
+  return true;
+}
+
+Object.assign(module.exports, { lightHouseBurner, expireHouseBurners, offerHouseBones, playHouseInstrument });

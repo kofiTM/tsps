@@ -6,12 +6,14 @@ module.exports = {
   members: true,
   register(api) {
     require("./DropWarning.Sailing").register(api);
+    require("./Amenities.Sailing").register(api);
     require("./Anchor.Sailing").register(api);
     require("./BarracudaTrials.Sailing").register(api);
     require("./BoatSelection.Sailing").register(api);
     require("./BoatTeleport.Sailing").register(api);
     require("./CargoHold.Sailing").register(api);
     require("./Charting.Sailing").register(api);
+    require("./ClueTurtle.Sailing").register(api);
     require("./Crew.Sailing").register(api);
     require("./CrystalExtractor.Sailing").register(api);
     require("./Gangplank.Sailing").register(api);

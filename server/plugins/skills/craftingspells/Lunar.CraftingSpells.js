@@ -15,6 +15,11 @@ const LUNAR = DATA.lunar;
  * Uncapped, every queued click cast once in the same tick. Superglass Make takes all the sand in one cast, so no gate.
  */
 const CAST_TICKS = { "Spin Flax": 5, "Tan Leather": 3 };
+/**
+ * A cast clicked before the last one has finished waits for it and is cast as soon as it ends (Wiki, Spin Flax: a
+ * second cast "will now queue", "akin to other spells such as High Alchemy or Tan Hides"). One waits at a time.
+ */
+const queuedCasts = new Map();
 
 let core = null;
 let pluginApi = null;
@@ -54,6 +59,18 @@ function lunarSpells() {
 }
 
 /** Converts up to `batch` of the spell's inputs; the number converted. */
+/**
+ * CUSTOM(autoskill): what a spell made, said the way every other making skill says it (skills:produced). These
+ * three turn one item into another or conjure glass out of sand, which is Crafting work and pays Crafting
+ * experience, and they were telling the game nothing -- so nothing counting what a player makes could see it:
+ * the contract pass, and auto-skill's own count of a run.
+ */
+function toldTheGame(player, itemId, amount, xp) {
+  if (!(amount > 0) || !Number.isInteger(itemId)) return;
+  pluginApi?.emitCustomEvent("skills:produced",
+    { player, skill: core.Skill.CRAFTING, itemId, amount, xp, kind: "spell" });
+}
+
 function convert(player, spell) {
   const conversions = new Map(spell.data.conversions.map(([from, to]) => [itemId(core, from), itemId(core, to)]));
   // Content may convert more a cast ("magic:spell-batch", a league fragment's Spin Flax).
@@ -61,12 +78,16 @@ function convert(player, spell) {
   pluginApi?.emitCustomEvent("magic:spell-batch", request);
   const batch = Number.isSafeInteger(request.batch) && request.batch > 0 ? request.batch : spell.data.batch;
   let converted = 0;
+  const made = new Map();
   for (const item of player.getInventory().getValidItems()) {
     const result = conversions.get(item.getId());
     if (result === undefined || converted >= batch) continue;
     item.setId(result);
+    made.set(result, (made.get(result) ?? 0) + 1);
     converted++;
   }
+  // CUSTOM(autoskill): a cast can turn several things, and more than one kind of them; each is said for itself.
+  for (const [result, amount] of made) toldTheGame(player, result, amount, amount * (spell.data.craftingXp ?? 0));
   return converted;
 }
 
@@ -108,6 +129,8 @@ function superglass(player, spell) {
   const glassId = itemId(core, data.glass);
   for (let i = 0; i < glass; i++) inventory.forceAdd(player, new core.Item(glassId, 1));
   player.getSkillManager().addExperiences(core.Skill.CRAFTING, used * data.craftingXp);
+  // CUSTOM(autoskill): the glass itself, which is one or two a sand and so never the count of the sand used.
+  toldTheGame(player, glassId, glass, used * data.craftingXp);
 }
 
 const EFFECTS = {
@@ -126,16 +149,21 @@ function castLunarCraftingSpell(event) {
     return;
   }
   if (spell.name === "Tan Leather") {
-    // Completion is necessary; whether claiming the reward is also required is not established.
+    // The rune check comes first; then, without the hard Fremennik diary, the cast does nothing and
+    // says nothing (no Wiki or recording gives a message). Completion is necessary; whether claiming
+    // the reward is also required is not established.
+    if (!spell.canCast(player, false)) return;
     const diary = { player, diary: "fremennik", tier: "hard", complete: false };
     pluginApi.emitCustomEvent("diary:is-complete", diary);
-    if (diary.complete !== true) {
-      player.sendMessage("You need to complete the hard Fremennik Diary to cast this spell.");
-      return;
-    }
+    if (diary.complete !== true) return;
   }
   if (!spell.effect.has(player, spell)) {
     player.sendMessage(spell.data.noneMessage);
+    return;
+  }
+  const wait = ticksUntilCast(player, spell);
+  if (wait > 0) {
+    if (spell.canCast(player, false)) queueCast(player, spell, wait);
     return;
   }
   if (!spell.canCast(player, false) || !spell.canCast(player, true)) return;
@@ -144,6 +172,40 @@ function castLunarCraftingSpell(event) {
   spell.effect.cast(player, spell);
   player.getInventory().refreshItems();
   player.getSkillManager().addExperiences(core.Skill.MAGIC, spell.baseExperience());
+}
+
+/** Ticks until the spell's casting time from the last cast is over; 0 when it may be cast now. */
+function ticksUntilCast(player, spell) {
+  const cooldown = spell.getCastCooldown();
+  if (!cooldown) return 0;
+  return Math.max(0, Number(player.getAttribute(cooldown.attribute) ?? 0) - core.World.getProcessCycle());
+}
+
+/**
+ * Casts `spell` once its own casting time is over; a later click while one waits replaces it,
+ * and the wait is the new spell's (each spell has its own casting speed), not the replaced one's.
+ */
+function queueCast(player, spell, ticks) {
+  queuedCasts.get(player)?.task.stop();
+  const task = new (class extends core.Task {
+    constructor() { super(ticks, false); }
+    execute() {
+      this.stop();
+      if (queuedCasts.get(player)?.task === this) castQueued(player);
+    }
+  })();
+  queuedCasts.set(player, { spell, task });
+  core.TaskManager.submit(task);
+}
+
+function castQueued(player) {
+  const spell = queuedCasts.get(player)?.spell;
+  queuedCasts.delete(player);
+  if (!spell || !player.isRegistered() || player.getHitpoints() <= 0) return;
+  // A blocking interface or input prompt drops the waiting cast, as with queued alchemy.
+  const sender = player.getPacketSender();
+  if (player.hasBlockingInterface() || sender?.hasInputPrompt?.()) return;
+  castLunarCraftingSpell({ player, spellName: spell.name, handled: false });
 }
 
 module.exports = function attach(api) {

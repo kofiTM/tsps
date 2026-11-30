@@ -65,13 +65,19 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
   const Catching = require("../plugins/skills/hunter/Catching.Hunter");
   const Runtime = require("../plugins/skills/hunter/Runtime.Hunter");
   const originalChoose = C.choose;
-  let startup;
+  const startups = [];
   const hooks = [];
-  const api = new Proxy({ core, emitCustomEvent() {}, spawnNpc() { return null; }, onServerStartup(handler) { startup = handler; } }, {
+  // Eagles' Peak answers whether box traps are unlocked (the ferret lesson, native stage 35).
+  const answerBoxTraps = (name, event) => {
+    if (name !== 'eagles-peak:box-traps') return;
+    const stage = event.player.attrs?.get?.('quest.eagles_peak.stage') ?? event.player.getAttribute?.('quest.eagles_peak.stage');
+    event.unlocked = Number(stage) >= 35;
+  };
+  const api = new Proxy({ core, emitCustomEvent: answerBoxTraps, spawnNpc() { return null; }, onServerStartup(handler) { startups.push(handler); } }, {
     get(target, name) { return target[name] ?? ((...args) => hooks.push([name, ...args])); },
   });
   require("../plugins/skills/Hunter.plugin").register(api);
-  startup();
+  for (const startup of startups) startup();
   assert.equal(H.data.creatures.length, 27);
   assert.equal(H.data.implings.length, 12);
   assert.equal(Houses.bases.size, 4);
@@ -113,14 +119,14 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
       getPrivateArea: () => area, setArea(a) {area=a;}, getWildernessLevel: () => 0,
       getLocation: () => location, moveTo(p) { location = p; },
       getAttribute: key => attrs.get(key), setAttribute: (key, value) => attrs.set(key, value),
-      getPacketSender: () => ({ sendConfig: (id, value) => configs.set(id, value), sendVarbit: (id,value) => configs.set(id,value), sendProjectile() {}, sendGraphic() {}, sendSound() {},
+      getPacketSender: () => ({ sendConfig: (id, value) => configs.set(id, value), sendVarbit: (id,value) => configs.set(id,value), getVarbit: id => configs.get(id) ?? 0, sendProjectile() {}, sendGraphic() {}, sendGlobalGraphic() {}, sendSound() {},
         sendTypedMessage: (type, text) => messages.push(text), sendClientScript() {}, sendObjectAnimation() {} }),
       getCombat: () => ({ getTarget: () => null, getAttacker: () => null, getHitQueue: () => ({ addPendingDamage() {} }) }),
       getPrayerActive: () => ({}),
       getMovementQueue: () => ({ canWalk: () => false, reset() {} }),
       getForceMovement: () => force, setForceMovement(f) {force=f;}, getUpdateFlag: () => ({flag(){}}), getRunEnergy: () => 50, setRunEnergy() {},
-      performAnimation(a) { this.animations.push(a.getId()); }, sendMessage(text) { this.messages.push(text); },
-      animations: [], messages, statements: [],
+      performAnimation(a) { this.animations.push(a.getId()); }, performGraphic(g) { this.graphics.push(g.getId()); }, sendMessage(text) { this.messages.push(text); },
+      animations: [], graphics: [], messages, statements: [],
       getDialogueManager() { const statements = this.statements; return { startDialogues(chain) { statements.push(chain); } }; },
     };
   }
@@ -128,9 +134,9 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
   const objects = new Set(), drops = [], grounds = [];
   let npcs = [];
   H.core = { ...core,
-    ObjectManager: { register(o) { objects.add(o); }, deregister(o) { objects.delete(o); } },
+    ObjectManager: { register(o) { objects.add(o); }, deregister(o) { objects.delete(o); }, objectsAt: () => [...objects] },
     MapObjects: { exists: o => objects.has(o), getType: () => null },
-    RegionManager: { blocked: () => false },
+    RegionManager: { blocked: () => false, canMove: () => true },
     ItemOnGroundManager: {
       registerLocation(...args) {
         drops.push(args);
@@ -199,7 +205,7 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     p.counts.clear(); p.counts.set(I.BOX_TRAP, 1); p.counts.set(I.SPICY_TOMATO, 1); p.counts.set(I.SPICY_MINCED_MEAT, 1);
     Traps.activate({ player: p, itemId: I.BOX_TRAP }); advance(3);
     assert.equal(H.traps.size, 0, "box traps wait for Nickolaus's lesson in Eagles' Peak");
-    p.attrs.set("quest.eagles_peak.stage", 6);
+    p.attrs.set("quest.eagles_peak.stage", 35);
     Traps.activate({ player: p, itemId: I.BOX_TRAP }); advance(3);
     const boxTrap = [...H.traps][0]; assert.ok(boxTrap);
     Traps.bait({ player: p, object: boxTrap.objects[0], itemId: I.RAW_BEEF });
@@ -313,15 +319,16 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     const Rabbits = require("../plugins/skills/hunter/Rabbits.Hunter"), Aerial = require("../plugins/skills/hunter/Aerial.Hunter");
     const Pitfalls = require("../plugins/skills/hunter/Pitfalls.Hunter");
     const successEvents=[];
-    api.emitCustomEvent=(name,event)=>{if(name==='hunter:success'){successEvents.push(event);Rumours.success(event);}};
+    api.emitCustomEvent=(name,event)=>{answerBoxTraps(name,event);if(name==='hunter:success'){successEvents.push(event);Rumours.success(event);}};
     const spawned=[];
     function prey(id,location,privateArea=null) {
-      let visible=true,registered=true,blocked=false,where=location.clone(),area=privateArea;
-      const animations=[];
-      return {animations,getId:()=>id,getDefinition:()=>core.NpcDefinition.forId(id),getPrivateArea:()=>area,setArea(a){area=a;},
+      let visible=true,registered=true,blocked=false,where=location.clone(),area=privateArea,following=null;
+      const animations=[],graphics=[];
+      return {animations,graphics,getId:()=>id,getFollowing:()=>following,setFollowing(m){following=m;},setPositionToFace(){},
+        performGraphic(g){graphics.push(g.getId());},getDefinition:()=>core.NpcDefinition.forId(id),getPrivateArea:()=>area,setArea(a){area=a;},
         isRegistered:()=>registered,unregister(){registered=false;},isVisible:()=>visible,setVisible(v){visible=v;},
-        isDyingFunction:()=>false,getHitpoints:()=>1,getLocation:()=>where,moveTo(l){where=l;},getSpawnPosition:()=>location.clone(),
-        performAnimation(a){animations.push(a);},getMovementQueue:()=>({reset(){},isMovementBlocked:()=>blocked,setBlockMovement(v){blocked=v;}}),
+        isDyingFunction:()=>false,getHitpoints:()=>1,getLocation:()=>where,moveTo(l){where=l;},exactMove(l){where=l;},telejump(l){where=l;},getSize:()=>1,getSpawnPosition:()=>location.clone(),
+        performAnimation(a){animations.push(a);},getMovementQueue:()=>({reset(){},resetFollow(){following=null;},isMovementBlocked:()=>blocked,setBlockMovement(v){blocked=v;}}),
         getCombat:()=>({getTarget:()=>null,getAttacker:()=>null,reset(){}})};
     }
     api.spawnNpc=opts=>{const n=prey(opts.id,new core.Location(opts.x,opts.y,opts.z??0));spawned.push(n);return n;};
@@ -340,24 +347,24 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     for(const task of Rumours.tasks)assert.ok(Number.isInteger(I[task.part]),task.part);
     assert.equal(Crabs.bases.size,20);assert.equal(Drift.bases.size,2);
 
-    // Moths use their published distinct net/barehand curves, with current levels on tick two.
+    // Moths use their published distinct net/barehand curves; a net throw resolves on the click's tick.
     q.levels.set(Skill.HUNTER,75);q.equipment.set(core.Equipment.WEAPON_SLOT,I.MAGIC_BUTTERFLY_NET);
     q.counts.set(I.BUTTERFLY_JAR,1);
     const moth=prey(core.NpcIdentifiers.MOONLIGHT_MOTH,q.getLocation());
     Math.random=()=>0.85;
-    Catching.catchNpc({player:q,npc:moth,npcId:moth.getId()});advance(2);
+    Catching.catchNpc({player:q,npc:moth,npcId:moth.getId()});
     assert.equal(q.counts.get(I.MOONLIGHT_MOTH_2),1,"magic net uses the improved moonlight-moth curve");
     assert.equal(moth.isVisible(),true,"butterflies remain available to other hunters");
-    q.counts.set(I.BUTTERFLY_JAR,1);q.levels.set(Skill.HUNTER,75);
-    Catching.catchNpc({player:q,npc:moth,npcId:moth.getId()});q.levels.set(Skill.HUNTER,74);advance(2);
-    assert.equal(q.counts.get(I.BUTTERFLY_JAR),1,"level drain during the catch preserves the jar");
+    q.counts.set(I.BUTTERFLY_JAR,1);q.levels.set(Skill.HUNTER,74);
+    Catching.catchNpc({player:q,npc:moth,npcId:moth.getId()});
+    assert.equal(q.counts.get(I.BUTTERFLY_JAR),1,"a drained level preserves the jar");
     q.levels.clear();q.equipment.clear();q.counts.clear();Math.random=()=>0.5;
 
     // Implings (rsprox captures 1342/1389/1510/2520 + Leagues; Wiki Implings): the catch lands on the
     // click's tick with live messages, sound 2623 and the caught animation; Puro-Puro spawns return in 7/50.
     const N=core.NpcIdentifiers,said=[],sounds=[],grabs=[];
     const iq=player(),packets=iq.getPacketSender();
-    iq.sendMessage=m=>said.push(m);iq.getPacketSender=()=>({...packets,sendSound:id=>sounds.push(id)});
+    iq.sendMessage=m=>said.push(m);iq.getPacketSender=()=>({...packets,sendSound:id=>sounds.push(id),sendTypedMessage:(type,m)=>said.push(type===core.ChatType.SPAM?`spam:${m}`:m)});
     iq.performAnimation=a=>grabs.push(a.getId());
     const puroTile=new core.Location(2567,4320,0),outsideTile=new core.Location(3000,3000,0);
     iq.moveTo(puroTile);iq.equipment.set(core.Equipment.WEAPON_SLOT,I.BUTTERFLY_NET);iq.counts.set(I.IMPLING_JAR,2);
@@ -366,7 +373,7 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     Catching.catchNpc({player:iq,npc:baby,npcId:baby.getId()});
     assert.equal(iq.counts.get(I.BABY_IMPLING_JAR),1,"the jar is filled on the click's tick, not two ticks later");
     assert.equal(iq.counts.get(I.IMPLING_JAR),1);
-    assert.deepEqual(said,["You manage to catch the impling and squeeze it into a jar."]);
+    assert.deepEqual(said,["spam:You manage to catch the impling and squeeze it into a jar."]);
     assert.deepEqual(sounds,[2623]);assert.deepEqual(grabs,[6606]);
     assert.equal(iq.experience.get(Skill.HUNTER),18,"Puro-Puro XP");
     assert.deepEqual(baby.animations.map(a=>a.getId()),[6615]);
@@ -396,7 +403,7 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     assert.deepEqual(said,["You'll need to clear some space in your pack to catch this impling without a jar."]);
     iq.setSize(28);said.length=0;grabs.length=0;iq.experience.clear();
     Catching.catchNpc({player:iq,npc:wild,npcId:wild.getId()});
-    assert.deepEqual(said,["You manage to catch the impling and acquire some loot."]);
+    assert.deepEqual(said,["spam:You manage to catch the impling and acquire some loot."]);
     assert.deepEqual(grabs,[7171],"barehanded catches play hunting_impling_catch");
     assert.ok(iq.counts.size>0,"barehanded loot arrives on the same tick");
     assert.equal(iq.experience.get(Skill.HUNTER),27,"Gielinor XP");
@@ -413,14 +420,30 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
       if(crushBones)event.drops=event.drops.filter(drop=>drop.itemId!==I.BONES);
     };
     const hunter=()=>{const f=player();f.moveTo(falconTile);f.levels.set(Skill.HUNTER,70);f.equipment.set(core.Equipment.WEAPON_SLOT,I.FALCONERS_GLOVE_2);return f;};
-    const send=f=>{
-      const kebbit=prey(N.DASHING_KEBBIT,falconTile);
-      Math.random=()=>0;Catching.catchNpc({player:f,npc:kebbit,npcId:kebbit.getId()});advance(2);Math.random=()=>0.5;
-      return spawned.at(-1);
+    // The catch resolves a tick after the send here (the kebbit is on the player's tile: 24 cycles of flight), the
+    // falcon_hit graphic (26 cycles) plays on the kebbit, and the falcon shows on its prey one tick later.
+    let sentKebbit;const flights=[],baseFlight=core.Projectile.prototype.sendProjectile;
+    core.Projectile.prototype.sendProjectile=function(){flights.push(this);};
+    const send=(f,reveal=true)=>{
+      const kebbit=sentKebbit=prey(N.DASHING_KEBBIT,falconTile);
+      Math.random=()=>0;Catching.catchNpc({player:f,npc:kebbit,npcId:kebbit.getId()});advance(1);Math.random=()=>0.5;
+      const bird=spawned.at(-1);
+      if(reveal)advance(1);
+      return bird;
     };
     const full=hunter();full.setSize(0);
-    const falcon=send(full);
+    const falcon=send(full,false);
     assert.equal(falcon.getId(),N.GYR_FALCON_3,"the falcon catches the kebbit even with a full inventory");
+    assert.deepEqual(full.graphics,[918],"the falcon launches off the glove (falcon_launch_anim)");
+    assert.equal(flights.length,1);
+    assert.equal(flights[0].projectileId,922,"the falcon flies as falcon_travel_anim");
+    assert.equal(flights[0].lockon,sentKebbit,"locked on to the kebbit, so it follows it if it steps");
+    assert.deepEqual([flights[0].getTiming().startCycleOffset,flights[0].getTiming().endCycleOffset],[24,24],"24 cycles to launch, 8 per tile");
+    assert.equal(falcon.isVisible(),false,"the falcon is hidden while it strikes");
+    Catching.retrieve({player:full,npc:falcon});advance(1);
+    assert.equal(full.experience.has(Skill.HUNTER),false,"it cannot be retrieved before it shows");
+    assert.equal(falcon.isRegistered(),true);
+    assert.equal(falcon.isVisible(),true,"the falcon shows on its prey once the hit has played");
     Catching.retrieve({player:full,npc:falcon});advance(1);
     assert.equal(full.experience.get(Skill.HUNTER),156,"a full inventory still retrieves the falcon for the XP");
     assert.equal(falcon.isRegistered(),false);
@@ -436,11 +459,17 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     assert.equal(crusher.counts.has(I.BONES),false,"a bonecrusher takes the bones");
     assert.equal(crusher.counts.get(I.DASHING_KEBBIT_FUR),1);
     crushBones=false;
+    // A kebbit one tile away lands the falcon 2 cycles after the catch tick: that is a delay, not a Priority.
+    const near=hunter(),nearKebbit=prey(N.DASHING_KEBBIT,falconTile.transform(1,0)),hitGraphics=[],basePerform=nearKebbit.performGraphic;
+    nearKebbit.performGraphic=function(g){hitGraphics.push(g);return basePerform.call(this,g);};
+    Math.random=()=>0;Catching.catchNpc({player:near,npc:nearKebbit,npcId:nearKebbit.getId()});advance(1);Math.random=()=>0.5;
+    assert.deepEqual(hitGraphics.map(g=>[g.id,g.delay,g.priority]),[[923,2,0]],"the hit graphic keeps its 2-cycle delay at one tile");
+    advance(100);
     const slow=hunter();send(slow);advance(100);
     assert.equal(slow.messages.at(-1),"Your falcon has left its prey. You see it heading back toward the falconer.");
     assert.equal(slow.experience.has(Skill.HUNTER),false,"lost prey gives no XP");
     assert.equal(slow.equipment.get(core.Equipment.WEAPON_SLOT),I.FALCONERS_GLOVE_2);
-    api.emitCustomEvent=baseEmit;
+    api.emitCustomEvent=baseEmit;core.Projectile.prototype.sendProjectile=baseFlight;
 
     const crabId=[...Crabs.bases].find(([id])=>Crabs.species(new core.GameObject(id,q.getLocation(),10,0,null)).level===21)[0];
     const crabObject=new core.GameObject(crabId,q.getLocation().clone(),10,0,null);
@@ -465,13 +494,12 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     assert.equal(q.counts.has(I.RAW_PSYKK_BAT_6_),false);
     q.levels.clear();Dungeon.catchBat({player:q,npc:bat,npcId:bat.getId()});advance(2);
     assert.equal(q.counts.get(I.RAW_PSYKK_BAT_6_),1);q.equipment.clear();
-    const rock=new core.GameObject(core.ObjectIdentifiers.ROCK_167,q.getLocation().clone(),10,0,null);
-    const bush=new core.GameObject(core.ObjectIdentifiers.BUSH_63,q.getLocation().clone().add(1,0),10,0,null);
-    q.counts.set(I.ROPE,1);Dungeon.rock({player:q,object:rock});advance(2);
-    Dungeon.rustle({player:q,object:bush});advance(3);
-    assert.equal(q.counts.get(I.ROPE),1);assert.equal(q.counts.get(I.RAW_MOSS_LIZARD),1);
-    const mossXp=q.experience.get(Skill.HUNTER);Dungeon.rustle({player:q,object:bush});advance(3);
-    assert.equal(q.experience.get(Skill.HUNTER),mossXp,"a lizard trap pays out once");
+    // Neypotzli's moss lizard traps (tests/moss-lizard-traps.test.cjs has the catch): a level gate, and the rope stays.
+    q.moveTo(new core.Location(1381,9681));q.setPositionToFace=()=>{};
+    const rock=new core.GameObject(core.ObjectIdentifiers.ROCK_167,new core.Location(1381,9680),10,0,null);
+    q.counts.set(I.ROPE,1);q.levels.set(Skill.HUNTER,19);assert.equal(Dungeon.rock({player:q,object:rock}),true);advance(2);
+    q.levels.clear();Dungeon.rock({player:q,object:rock});advance(2);
+    assert.equal(q.counts.get(I.ROPE),1,"the rope is not used up");
 
     q.counts.clear();q.moveTo(new core.Location(2324,3532));q.counts.set(I.RABBIT_SNARE,1);q.counts.set(I.FERRET,1);
     Traps.activate({player:q,itemId:I.RABBIT_SNARE});advance(3);
@@ -482,45 +510,53 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     Traps.check({player:q,object:snare.objects[0]});advance(2);
     assert.equal(q.counts.get(I.RABBIT_FOOT),1);assert.equal(q.counts.get(I.RABBIT_SNARE),1);assert.equal(q.counts.get(I.FERRET),1);
 
-    // Pitfalls: build from the cache pit base, tease a creature, jump, then collect.
-    q.counts.clear();q.moveTo(new core.Location(3000,3000,0));
+    // Pitfalls: build on the cache pit base, tease a creature, jump, then collect. The base stays on the map and
+    // its varbit draws the state (rsprox captures 1108, 1757, 1858).
+    q.counts.clear();q.moveTo(new core.Location(3000,2999,0));
     q.counts.set(I.KNIFE,1);q.counts.set(I.LOGS,2);q.counts.set(I.TEASING_STICK,1);
     const pitBaseId=[...Array(core.CacheDefinitions.getCounts().objects).keys()].find(id=>{
       const transforms=core.CacheDefinitions.getObject(id).transforms;
       return transforms?.[0]===core.ObjectIdentifiers.PIT_4&&transforms.includes(core.ObjectIdentifiers.COLLAPSED_TRAP_4);});
     assert.ok(pitBaseId,"cache has a spined-larupia pit base");
-    const pitBase=new core.GameObject(pitBaseId,q.getLocation().clone(),10,0,null);
+    const pitVarbit=core.CacheDefinitions.getObject(pitBaseId).transformVarbit;
+    const pitBase=new core.GameObject(pitBaseId,new core.Location(3000,3000,0),10,0,null);
     objects.add(pitBase);
     Pitfalls.build({player:q,object:pitBase});advance(3);
     const pit=[...H.traps].find(t=>t.player===q&&t.kind==='pit');assert.ok(pit);assert.equal(pit.state,'idle');
-    assert.equal(objects.has(pitBase),false,"the mapped pit base is replaced while set");
-    const larupia=prey(core.NpcIdentifiers.SPINED_LARUPIA,new core.Location(3001,3000,0));
+    assert.equal(objects.has(pitBase),true,"the mapped pit base stays while set");
+    assert.equal(pit.objects[0],pitBase);assert.equal(q.configs.get(pitVarbit),1,"the varbit shows the spiked pit");
+    const larupia=prey(core.NpcIdentifiers.SPINED_LARUPIA,new core.Location(3000,2998,0));
     Pitfalls.tease({player:q,npc:larupia,npcId:larupia.getId()});advance(1);
     assert.equal(H.reserved.get(larupia)!=null,true,"a teased creature is reserved");
+    assert.equal(larupia.getFollowing(),q,"a teased creature follows the hunter");
     const prePit=q.experience.get(Skill.HUNTER);Math.random=()=>0;
-    Pitfalls.jump({player:q,object:pit.objects[0]});
+    Pitfalls.jump({player:q,object:pitBase});
     assert.ok(q.getForceMovement(),"jumping forces movement before it resolves");
     advance(1);assert.ok(q.getForceMovement(),"force movement resolves on the second tick");
-    assert.ok(q.getLocation().equals(new core.Location(3000,3000,0)));
-    advance(1);assert.equal(q.getForceMovement(),null);assert.equal(pit.state,'caught');
-    assert.ok(q.getLocation().equals(new core.Location(3000,3003,0)),"the hunter lands across the pit");
-    q.moveTo(pit.location.clone().add(1,0));Traps.check({player:q,object:pit.objects[0]});advance(2);
+    assert.ok(q.getLocation().equals(new core.Location(3000,2999,0)));
+    advance(1);assert.equal(q.getForceMovement(),null);assert.equal(pit.state,'closing',"the creature has not fallen yet");
+    assert.ok(q.getLocation().equals(new core.Location(3000,3002,0)),"the hunter lands across the pit");
+    advance(6);assert.equal(q.configs.get(pitVarbit),2,"the pit collapses 8 ticks after the jump");
+    assert.equal(larupia.animations.at(-1).getId(),5234);
+    advance(3);assert.equal(pit.state,'caught');assert.equal(q.configs.get(pitVarbit),4,"full, the other way from the loc");
+    q.moveTo(new core.Location(3000,3002,0));Traps.dismantle({player:q,object:pitBase});advance(2);
     assert.equal(q.experience.get(Skill.HUNTER)-prePit,180);
     assert.equal(q.counts.get(I.BIG_BONES),1);assert.equal(q.counts.get(I.LARUPIA_FUR),1);assert.equal(q.counts.get(I.RAW_LARUPIA),1);
-    assert.equal(H.traps.has(pit),false);assert.equal(objects.has(pitBase),true,"collecting restores the pit base");
+    assert.equal(H.traps.has(pit),false);assert.equal(objects.has(pitBase),true);assert.equal(q.configs.get(pitVarbit),0);
 
-    // A failed leap hides the creature until it lands on the far side; the pit stays set.
-    q.counts.set(I.LOGS,1);q.counts.set(I.TEASING_STICK,1);q.levels.set(Skill.HUNTER,50);
+    // A failed leap: the creature leaps across in view and lands beyond the pit; the pit stays set.
+    q.counts.set(I.LOGS,1);q.counts.set(I.TEASING_STICK,1);q.levels.set(Skill.HUNTER,50);q.moveTo(new core.Location(3000,2999,0));
     Pitfalls.build({player:q,object:pitBase});advance(3);
     const pit2=[...H.traps].find(t=>t.player===q&&t.kind==='pit');assert.ok(pit2);
-    const larupia2=prey(core.NpcIdentifiers.SPINED_LARUPIA,new core.Location(3001,3000,0));
+    const larupia2=prey(core.NpcIdentifiers.SPINED_LARUPIA,new core.Location(3000,2998,0));
     Pitfalls.tease({player:q,npc:larupia2,npcId:larupia2.getId()});advance(1);
-    Math.random=()=>0.99;Pitfalls.jump({player:q,object:pit2.objects[0]});advance(2);
+    Math.random=()=>0.99;Pitfalls.jump({player:q,object:pitBase});advance(2);
     assert.equal(pit2.state,'idle',"a missed pitfall stays set");
-    assert.equal(larupia2.isVisible(),false,"the creature is hidden mid-leap");
-    advance(3);assert.equal(larupia2.isVisible(),true);
-    assert.ok(larupia2.getLocation().equals(q.getLocation()),"the creature lands beside the hunter");
-    assert.equal(C.distance(larupia2.getLocation(),pit2.location),3);
+    advance(3);assert.equal(larupia2.isVisible(),true,"the creature stays in view mid-leap");
+    assert.equal(larupia2.animations.at(-1).getId(),5231);
+    advance(2);
+    assert.ok(larupia2.getLocation().equals(new core.Location(3000,3002,0)),"the creature lands beyond the pit");
+    assert.ok(q.getLocation().equals(new core.Location(3000,3004,0)),"landing on the hunter knocks them back two tiles");
     Pitfalls.clear({player:q});Math.random=()=>0.5;q.counts.clear();q.levels.delete(Skill.HUNTER);
 
     q.counts.clear();Math.random=()=>0.5;q.attrs.set('quest.bone_voyage.stage',2);
@@ -567,7 +603,7 @@ test("Hunter cache data, trap ownership, transactions, cancellation and persiste
     q.setSize(28);Rumours.success({player:q,npcId:core.NpcIdentifiers.TROPICAL_WAGTAIL,method:'bird'});
     const part=I[Rumours.tasks[taskIndex].part];assert.equal(q.counts.get(part),1);
     const rumourXp=q.experience.get(Skill.HUNTER);Rumours.assign(q,0);
-    assert.equal(q.experience.get(Skill.HUNTER)-rumourXp,5200);assert.equal(q.counts.get(I.HUNTERS_LOOT_SACK_BASIC_),1);
+    assert.equal(Math.round(q.experience.get(Skill.HUNTER)-rumourXp),5200);assert.equal(q.counts.get(I.HUNTERS_LOOT_SACK_BASIC_),1);
     assert.equal(rumour.completed,1);assert.equal(q.counts.has(part),false);
     q.setSize(0);Rumours.open({player:q,itemId:I.HUNTERS_LOOT_SACK_BASIC_});assert.equal(q.counts.get(I.HUNTERS_LOOT_SACK_BASIC_),1);
     let rerolls=0;Math.random=()=>{rerolls++;return 0.9;};q.setSize(28);Rumours.open({player:q,itemId:I.HUNTERS_LOOT_SACK_BASIC_});
@@ -754,7 +790,8 @@ function feedbackPlayer(core) {
     getLocation: () => location, moveTo(value) { location = value; },
     getInventory: () => inventory, getEquipment: () => ({ contains: () => false }), getPacketSender: () => sender,
     getMovementQueue: () => ({ size: () => 0 }), getForceMovement: () => null,
-    isRegistered: () => true, getHitpoints: () => 99,
+    isRegistered: () => true, getHitpoints: () => 99, hasBlockingInterface: () => false,
+    prayerPointDrain: 7, setPrayerPointDrain(drain) { p.prayerPointDrain = drain; },
     getUsername: () => "feedback-test", getDisplayName: () => "feedback-test", getIndex: () => 1, isPlayerBot: () => false,
     performAnimation: a => animations.push(a.getId()), performGraphic: g => graphics.push(g.getId()), sendMessage: m => messages.push(m),
     getClickDelay: () => ({ elapsedTime: () => true, reset() {} }),
@@ -763,7 +800,8 @@ function feedbackPlayer(core) {
     getAttribute: k => attrs.get(k), setAttribute: (k, v) => attrs.set(k, v),
     getSkillManager: () => p.skills, getCombat: () => ({ getTarget: () => p.target ?? null, getAttacker: () => null }),
     statements: [],
-    getDialogueManager() { const statements = this.statements; return { startDialogues(chain) { statements.push(chain); } }; },
+    // Shows the first entry, as the real manager does (a box logs its own chat line).
+    getDialogueManager() { const statements = this.statements; return { startDialogues(chain) { statements.push(chain); chain.getDialogues().get(0).send(p); } }; },
   };
   p.skills = new SkillManager(p);
   return p;
@@ -793,6 +831,33 @@ function registerFeedbackPlugin(name, core, extra = {}) {
   return hooks;
 }
 
+// Recorded pop-up text (rsprox): "Congratulations, you just advanced an Agility level." (10),
+// "...an Attack level." (3), and "Your Hitpoints are now N." (18).
+test("the level-up pop-up says 'an' before a vowel and 'Your Hitpoints are now'", () => {
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  const core = PluginManager.getCoreApi();
+  const hooks = registerFeedbackPlugin("interface/SkillLevelUp", core);
+  const emit = PluginManager.emitPlayerLevelUp;
+  PluginManager.emitPlayerLevelUp = event => hooks.onPlayerLevelUp(event);
+  try {
+    for (const [skill, first, second] of [
+      [Skill.AGILITY, "Congratulations, you just advanced an Agility level.", "Your Agility level is now 2."],
+      [Skill.ATTACK, "Congratulations, you just advanced an Attack level.", "Your Attack level is now 2."],
+      [Skill.HITPOINTS, "Congratulations, you just advanced a Hitpoints level.", "Your Hitpoints are now 2."],
+    ]) {
+      const p = feedbackPlayer(core);
+      p.skills.setCurrentLevels(skill, 1, false).setMaxLevel(skill, 1, false).setExperience(skill, 0);
+      p.sent.length = 0;
+      p.skills.addExperience(skill, SkillManager.getExperienceForLevel(2), false);
+      const strings = p.sent.filter(([type]) => type === "sendString").map(([, text]) => text);
+      assert.ok(strings.includes(`<col=000080>${first}`), strings.join(" | "));
+      assert.ok(strings.includes(second), strings.join(" | "));
+    }
+  } finally {
+    PluginManager.emitPlayerLevelUp = emit;
+  }
+});
+
 test("every skill gets native level-up text, its own model, stats before hooks, and a working Continue", () => {
   const { PluginManager } = require("../dist/plugins/PluginManager");
   const core = PluginManager.getCoreApi();
@@ -814,9 +879,10 @@ test("every skill gets native level-up text, its own model, stats before hooks, 
       assert.equal(p.messages[0], `Congratulations, you've just advanced your ${skill.getName()} level. You are now level 2.`);
       assert.deepEqual(p.graphics, [199]);
       assert.ok(p.sent.some(([type, text, id]) => type === "sendString" && id === ((233 << 16) | 1)
-        && text === `<col=000080>Congratulations, you just advanced a ${skill.getName()} level.`));
+        && text === `<col=000080>Congratulations, you just advanced ${/^[AEIOU]/.test(skill.getName()) ? "an" : "a"} ${skill.getName()} level.`));
+      // As recorded: "an Agility level", "an Attack level"; "Your Hitpoints are now N."
       assert.ok(p.sent.some(([type, text, id]) => type === "sendString" && id === ((233 << 16) | 2)
-        && text === `Your ${skill.getName()} level is now 2.`));
+        && text === (skill.getName() === "Hitpoints" ? "Your Hitpoints are now 2." : `Your ${skill.getName()} level is now 2.`)));
       assert.deepEqual(p.sent.filter(([type, , hidden]) => type === "sendInterfaceDisplayState" && !hidden),
         [["sendInterfaceDisplayState", (233 << 16) | layers[skill.getIndex()], false]]);
       assert.equal(p.sent.filter(([type]) => type === "sendSkill").length, 1, "one stats update for the resolving tick");
@@ -868,7 +934,7 @@ test("as captured: Disabled pop-ups keep the message and graphic, and interrupt 
   assert.deepEqual(p.graphics, [199]);
   assert.equal(p.sent.some(([type]) => type === "chatbox"), false);
   assert.equal(p.stopped, 0);
-  assert.deepEqual(emitted, []);
+  assert.deepEqual(emitted, ["level-up:announced"], "only the announcement (the skill guide's levelup_list)");
   assert.deepEqual(p.animations, []);
 });
 
@@ -892,7 +958,7 @@ test("world config can disable interruption without closing another dialogue or 
   assert.equal(p.getPacketSender().isChatboxInterface(999), true);
   assert.equal(p.sent.some(([type]) => type === "chatbox" || type === "sendInterfaceRemoval"), false);
   assert.equal(p.stopped, 0);
-  assert.deepEqual(emitted, []);
+  assert.deepEqual(emitted, ["level-up:announced"], "only the announcement (the skill guide's levelup_list)");
   assert.deepEqual(p.animations, []);
 });
 
@@ -903,7 +969,20 @@ test("an open pop-up stops skilling and tells the skilling plugins", () => {
   const p = levelledPlayer(core);
   hooks.onPlayerLevelUp({ player: p, skill: Skill.FISHING, oldLevel: 66, newLevel: 67 });
   assert.equal(p.stopped, 1);
-  assert.deepEqual(emitted, [["level-up:popup-opened", Skill.FISHING]]);
+  assert.deepEqual(emitted, [["level-up:announced", Skill.FISHING], ["level-up:popup-opened", Skill.FISHING]]);
+});
+
+test("the announcement says whether the levels gained unlock anything, as the skill guide's list needs", () => {
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  const core = PluginManager.getCoreApi(), unlocks = [];
+  const hooks = registerFeedbackPlugin("interface/SkillLevelUp", core, {
+    emitCustomEvent: (name, event) => { if (name === "level-up:announced") unlocks.push(event.unlocks); },
+  });
+  // rsprox 1001336 (rev 240): Attack 2 sets no levelup_list, Attack 5 (steel weapons) does.
+  for (const [oldLevel, newLevel] of [[1, 2], [4, 5], [1, 5]]) {
+    hooks.onPlayerLevelUp({ player: levelledPlayer(core), skill: Skill.ATTACK, oldLevel, newLevel });
+  }
+  assert.deepEqual(unlocks, [false, true, true]);
 });
 
 test("a level-up mid-fight keeps the attack animation", () => {
@@ -1012,6 +1091,41 @@ test("a level-up says what it unlocked, and only the variant the player's own st
   ]);
 });
 
+test("a Magic level-up says only the player's own spellbook's unlock (rsprox_transcripts/227/00073.txt: one box at 80)", () => {
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  const core = PluginManager.getCoreApi();
+  const hooks = registerFeedbackPlugin("interface/SkillLevelUp", core);
+  const { MagicSpellbook } = core;
+  const unlocked = (book, oldLevel, newLevel) => {
+    const p = levelledPlayer(core);
+    p.getPacketSender().sendVarbit(POPUP_DISABLED, 1);
+    p.getPacketSender().sendVarbit(CHATBOX_LIST, 1);
+    p.skills.getMaxLevel = () => 1;
+    p.getSpellbook = () => book;
+    hooks.onPlayerLevelUp({ player: p, skill: Skill.MAGIC, oldLevel, newLevel });
+    return p.messages.slice(1);
+  };
+  assert.deepEqual(unlocked(MagicSpellbook.LUNAR, 79, 80), ["Members can now cast String Jewellery, wield the Kodai Wand and Elidinis' Ward!"]);
+  assert.deepEqual(unlocked(MagicSpellbook.ANCIENT, 79, 80), ["Members can now cast Blood Blitz and wield the Kodai Wand!"]);
+  assert.deepEqual(unlocked(MagicSpellbook.ARCEUUS, 79, 80), ["Members can now cast Death Charge and wield the Kodai Wand."]);
+  const standard = unlocked(MagicSpellbook.NORMAL, 79, 80);
+  assert.equal(standard.length, 1);
+  assert.match(standard[0], /^Members have unlocked: Soulflame Horn/);
+  // A level only another book unlocks says nothing on this one (Ice Barrage is Ancient's 94).
+  assert.deepEqual(unlocked(MagicSpellbook.NORMAL, 93, 94).filter((line) => /Ice Barrage/.test(line)), []);
+  assert.deepEqual(unlocked(MagicSpellbook.ANCIENT, 93, 94), ["Members can now cast Ice Barrage!"]);
+  // Every Magic entry carries its book, and no other skill's does.
+  const messages = require("../plugins/interface/data/level-up-messages.json");
+  for (const [skill, levels] of Object.entries(messages)) {
+    if (skill === "_source") continue;
+    for (const entries of Object.values(levels)) for (const entry of entries) {
+      const book = typeof entry === "string" ? undefined : entry.spellbook;
+      if (skill === "Magic") assert.ok(["standard", "ancient", "lunar", "arceuus"].includes(book), JSON.stringify(entry));
+      else assert.equal(book, undefined, `${skill}: ${JSON.stringify(entry)}`);
+    }
+  }
+});
+
 test("every level-up message is player-facing text with no wiki markup left", () => {
   // The file is generated by scripts/dump-level-up-messages.cjs; these are the failures that
   // shipped once already: templates ({sic}, {tact}, a nested Tbox), colour spans, and links.
@@ -1024,7 +1138,7 @@ test("every level-up message is player-facing text with no wiki markup left", ()
       for (const entry of entries) {
         total++;
         const text = typeof entry === "string" ? entry : entry.text;
-        if (typeof entry !== "string" && !entry.when && !entry.items) offenders.push(`${skill} ${level}: object entry with neither condition nor items`);
+        if (typeof entry !== "string" && !entry.when && !entry.items && !entry.spellbook) offenders.push(`${skill} ${level}: object entry with neither condition nor items`);
         if (!text || !text.trim()) offenders.push(`${skill} ${level}: empty message`);
         else if (/\{\{|\}\}|\[\[|\]\]|'''?/.test(text)) offenders.push(`${skill} ${level}: ${text}`);
       }
@@ -1142,6 +1256,9 @@ test("as captured: a Sailing unlock box shows the level's pictures beside its te
     hLamp.onInterfaceActionButton({ player: pLamp });
     assert.deepEqual(boxes(pLamp).map((box) => box.getItemId()),
       [objId("sailing_skillguide_cargo_crate"), objId("sailing_skillguide_ports_musa_point")]);
+    // Each box logs its own line as it opens: the first now, the next once the first is continued.
+    assert.deepEqual(mesboxes(pLamp), [[core.ChatType.MESBOX, boxes(pLamp)[0].getText().replace(/<br>/g, " ")]]);
+    boxes(pLamp)[1].send(pLamp);
     assert.equal(mesboxes(pLamp).length, 2);
 
     // The box follows its own skill's pop-up, before a combat level's; opening it in the pop-up's
@@ -1628,7 +1745,6 @@ test("client feedback IDs and per-gem animations exist in the active OSRS cache"
       assert.ok(configs.getFile(ConfigType.DAT2.seqs, animation)?.data.length, `gem sequence ${animation}`);
       const p = feedbackPlayer(core), I = core.ItemIdentifiers;
       p.skills = { getCurrentLevel: () => 99, addExperiences() {} };
-      p.getInterfaceId = () => -1;
       p.counts.set(I.CHISEL, 1); p.counts.set(I[`UNCUT_${uncut}`], 1);
       hooks.onItemOnItem({ player: p, usedItemId: I.CHISEL, usedWithItemId: I[`UNCUT_${uncut}`] });
       // rsprox 1875: the gem is cut on the tick after it is chosen in the skillmulti menu.
@@ -1658,32 +1774,49 @@ test("sound lookup excludes Lost City IDs, altar switches use OSRS audio, and re
   assert.ok(!Sounds.knownSoundNames().includes("PRAYERON"));
 
   const interactions = new Map();
-  require("../plugins/objects/Altars.plugin").register({
+  let menu = null;
+  require("../plugins/objects/Altars.plugin").register({ onCanLogout() {}, onPlayerLogout() {},
     core,
     onObjectInteraction: (name, actions) => interactions.set(name, actions),
+    sendMultiChatboxPrompt: (_player, title, ...pairs) => { menu = { title, pairs }; },
     // The spellbooks' quests (Desert Treasure I, Lunar Diplomacy) are done: this is about the switches' audio.
     emitCustomEvent: (name, query) => { if (name === "quest:is-complete") query.complete = true; },
   });
   const change = core.MagicSpellbook.changeSpellbook;
-  core.MagicSpellbook.changeSpellbook = (p, spellbook) => { p.spellbook = spellbook; };
-  // The books' locks (core SpellbookLocks) ask the quests through PluginManager itself.
+  core.MagicSpellbook.changeSpellbook = (p, spellbook) => { p.spellbook = spellbook; return true; }; // the real one returns true
+  // The books' locks (core SpellbookLocks) ask the quests through PluginManager itself. Tyss unlocks the Arceuus book
+  // (plugins/npcs/Tyss.plugin.js, not loaded here), so the Dark Altar's Arceuus switch is answered as unlocked too.
   const emit = PluginManager.emitCustomEvent;
-  PluginManager.emitCustomEvent = (name, query) => { if (name === "quest:is-complete") query.complete = true; else return emit.call(PluginManager, name, query); };
+  PluginManager.emitCustomEvent = (name, query) => {
+    if (name === "quest:is-complete") query.complete = true;
+    else if (name === core.SpellbookLocks.ARCEUUS_UNLOCK_QUERY_EVENT) query.unlocked = true;
+    else return emit.call(PluginManager, name, query);
+  };
   try {
+    // The Altar of the Occult plays its own recorded switch sound, 1097 (b5c0de7f8; occult-altar-switch.test.cjs).
     const cases = [["Ancient Altar", "Venerate", core.MagicSpellbook.ANCIENT],
       ["Lunar Altar", "Venerate", core.MagicSpellbook.LUNAR],
       ["Dark Altar", "Venerate", core.MagicSpellbook.ARCEUUS],
-      ["Altar of the Occult", "Venerate", core.MagicSpellbook.NORMAL],
       ...["Standard", "Ancient", "Lunar", "Arceuus"].map((action, i) =>
         ["Altar of the Occult", action, [core.MagicSpellbook.NORMAL, core.MagicSpellbook.ANCIENT,
           core.MagicSpellbook.LUNAR, core.MagicSpellbook.ARCEUUS][i]])];
+    const sounds = (p) => p.sent.filter(([type]) => type === "sendSoundEffect").map(([, id]) => id);
     for (const [name, action, expected] of cases) {
       const p = feedbackPlayer(core);
       p.getSpellbook = () => core.MagicSpellbook.NORMAL;
       assert.equal(interactions.get(name)[action]({ player: p, objectId: ObjectIds.ALTAR_OF_THE_OCCULT }), true);
       assert.equal(p.spellbook, expected, `${name}: ${action}`);
-      assert.deepEqual(p.sent.filter(([type]) => type === "sendSoundEffect"), [["sendSoundEffect", 2674, 0, 0, 1]]);
+      assert.deepEqual(sounds(p), [name === "Altar of the Occult" ? 1097 : 2674], `${name}: ${action}`);
     }
+    // Its Venerate offers the other three books; a pick switches with the same sound.
+    const p = feedbackPlayer(core);
+    p.getSpellbook = () => p.spellbook ?? core.MagicSpellbook.NORMAL;
+    assert.equal(interactions.get("Altar of the Occult").Venerate({ player: p, objectId: ObjectIds.ALTAR_OF_THE_OCCULT }), true);
+    assert.deepEqual(menu.pairs.filter((_, i) => i % 2 === 0), ["Ancient", "Lunar", "Arceuus"]);
+    assert.deepEqual(sounds(p), [], "the menu itself is silent");
+    menu.pairs[menu.pairs.indexOf("Lunar") + 1](p);
+    assert.equal(p.spellbook, core.MagicSpellbook.LUNAR);
+    assert.deepEqual(sounds(p), [1097]);
   } finally { core.MagicSpellbook.changeSpellbook = change; PluginManager.emitCustomEvent = emit; }
 
   assert.deepEqual(Music.tracksAt(1310, 10205, 0).map(id => Music.trackNames()[id]), ['Ful to the Brim', 'Kanon of Kahlith', 'Way of the Wyrm']);
@@ -1696,7 +1829,7 @@ test("the cache Shrine of Ralos Bask action restores Prayer without reducing boo
   const { PluginManager } = require("../dist/plugins/PluginManager");
   await CachePipeline.initialize(require("node:path").resolve(__dirname, ".."));
   const core = PluginManager.getCoreApi(), interactions = new Map();
-  require("../plugins/objects/Altars.plugin").register({
+  require("../plugins/objects/Altars.plugin").register({ onCanLogout() {}, onPlayerLogout() {},
     core, onObjectInteraction: (name, actions) => interactions.set(name, actions),
   });
   const shrine = CacheDefinitions.getObject(core.ObjectIdentifiers.SHRINE_OF_RALOS);
@@ -1715,6 +1848,7 @@ test("the cache Shrine of Ralos Bask action restores Prayer without reducing boo
     assert.deepEqual(player.messages, [restored ? "You recharge your Prayer points." : "You already have full Prayer points."]);
     assert.deepEqual(player.animations, restored ? [645] : []);
     assert.equal(player.sent.filter(([type, id]) => type === "sendSoundEffect" && id === 2674).length, restored ? 1 : 0);
+    if (restored) assert.equal(player.prayerPointDrain, 0, "praying clears the drain counter (b0ffb7704)");
   }
 });
 

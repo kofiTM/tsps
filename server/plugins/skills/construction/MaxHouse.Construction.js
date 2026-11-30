@@ -7,6 +7,7 @@ const Instance = require("./Instance.Construction");
 const Portals = require("./Portals.Construction");
 const Nexus = require("./Nexus.Construction");
 const Trophies = require("./Trophies.Construction");
+const StorageState = require("./StorageState.Construction");
 
 // ::maxhouse (developer): replaces the house with one of every room, each with the best piece on
 // every space, for testing. The old house is kept for ::restorehouse. Levels, room counts and the
@@ -59,8 +60,11 @@ function furnished(roomKey) {
   return furniture;
 }
 
-/** Lays out the rooms; doorway masks come from the house style's room templates. */
-function layout(save) {
+/**
+ * Lays out the rooms; doorway masks come from the house style's room templates. Every room by
+ * default; a random house passes its own shuffled picks, which give it a different shape.
+ */
+function layout(save, groundRooms = GROUND_ROOMS, basementRooms = BASEMENT_ROOMS) {
   const doorsOf = (roomKey) => Instance.PlayerHouseInstance.prototype.templateDoorMask.call({ save }, roomKey);
   const rooms = Array.from({ length: 3 }, () => Array.from({ length: GRID }, () => Array(GRID).fill(null)));
   const put = (plane, x, y, roomKey, rotation) => { rooms[plane][x][y] = { roomKey, rotation, furniture: furnished(roomKey) }; };
@@ -85,7 +89,7 @@ function layout(save) {
   };
   put(GROUND, 4, 4, "GARDEN", 0);
   const placed = {};
-  for (const roomKey of GROUND_ROOMS) placed[roomKey] = grow(GROUND, roomKey);
+  for (const roomKey of groundRooms) placed[roomKey] = grow(GROUND, roomKey);
   for (const [below, above] of [["SKILL_HALL_UP", "SKILL_HALL_DOWN"], ["QUEST_HALL_UP", "QUEST_HALL_DOWN"]]) {
     const at = placed[below];
     if (at) put(UPPER, at.x, at.y, above, at.rotation);
@@ -93,8 +97,18 @@ function layout(save) {
   const hall = placed.SKILL_HALL_UP, throne = placed.THRONE_ROOM;
   if (hall) put(BASEMENT, hall.x, hall.y, "DUNGEON_STAIRS", hall.rotation);
   if (throne) put(BASEMENT, throne.x, throne.y, "OUBLIETTE", throne.rotation);
-  for (const roomKey of BASEMENT_ROOMS) grow(BASEMENT, roomKey);
+  for (const roomKey of basementRooms) grow(BASEMENT, roomKey);
   return rooms;
+}
+
+/** A random order of a random number (at least `minimum`) of `rooms`. */
+function randomPick(rooms, minimum, random) {
+  const shuffled = [...rooms];
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled.slice(0, minimum + Math.floor(random() * (shuffled.length - minimum + 1)));
 }
 
 /** Furniture that needs more than building: directed portals, the nexus, the hanger, trophies. */
@@ -128,23 +142,86 @@ function setUp(player, house) {
   house.save.prize = PRIZE;
 }
 
-function maxHouse({ player }) {
+/**
+ * Replaces the player's house with `lay(save)`'s rooms and takes them in, keeping the old house for
+ * ::restorehouse. The room count, or null when the new house couldn't load.
+ */
+function replaceHouse(player, lay) {
   const current = House.houseStateFor(player);
   if (!player.getAttribute(BACKUP_ATTRIBUTE)) player.setAttribute(BACKUP_ATTRIBUTE, JSON.parse(JSON.stringify(current)));
   House.releaseHouse(player, false);
   const save = { ...JSON.parse(JSON.stringify(current)), owned: true, locked: false };
-  save.rooms = layout(save);
+  save.rooms = lay(save);
   delete save.prize;
   delete save.treasure;
   player.setAttribute(HOUSE_ATTRIBUTE, save);
-  if (!House.enterHouse(player, false)) return player.sendMessage("Couldn't load the new house.");
+  if (!House.enterHouse(player, false)) {
+    player.sendMessage("Couldn't load the new house.");
+    return null;
+  }
   const house = House.houseFor(player);
   if (house) {
     setUp(player, house);
     House.rebuildHouse(player, house);
   }
-  const count = save.rooms.flat(2).filter(Boolean).length;
-  player.sendMessage(`Your house now has ${count} rooms, all furnished. ::restorehouse brings the old one back.`);
+  return save.rooms.flat(2).filter(Boolean).length;
+}
+
+function maxHouse({ player }) {
+  const count = replaceHouse(player, (save) => layout(save));
+  if (count !== null) player.sendMessage(`Your house now has ${count} rooms, all furnished. ::restorehouse brings the old one back.`);
+}
+
+/**
+ * "construction:random-house" { player, handled }: the Rotten potato's Setup POH, "a player-owned house
+ * with a random layout" (Wiki: Rotten potato). A random handful of rooms in a random order, furnished
+ * as ::maxhouse furnishes them; ::restorehouse brings the old house back.
+ */
+function randomHouse(request, random = Math.random) {
+  const player = request?.player;
+  if (!player) return;
+  request.handled = true;
+  const count = replaceHouse(player, (save) => layout(save, randomPick(GROUND_ROOMS, 1, random), randomPick(BASEMENT_ROOMS, 0, random)));
+  if (count !== null) player.sendMessage(`Your house has been set up with ${count} rooms. ::restorehouse brings the old one back.`);
+}
+
+// ::furnish (developer): keeps the house's own rooms where they are and puts the best piece on
+// every space in each, set up as ::maxhouse does. The house before it is kept for ::restorehouse.
+function furnish({ player }) {
+  const current = House.houseStateFor(player);
+  if (current.owned === false) return player.sendMessage("You do not own a house. Speak to an Estate agent to buy one.");
+  player.setAttribute(BACKUP_ATTRIBUTE, JSON.parse(JSON.stringify(current)));
+  House.releaseHouse(player, false);
+  const save = JSON.parse(JSON.stringify(current));
+  let count = 0;
+  for (const plane of save.rooms) for (const column of plane) for (const room of column) {
+    if (!room || !Data.ROOM_BY_KEY.has(room.roomKey)) continue;
+    room.furniture = furnished(room.roomKey);
+    count++;
+  }
+  player.setAttribute(HOUSE_ATTRIBUTE, save);
+  if (!House.enterHouse(player, false)) return player.sendMessage("Couldn't load the furnished house.");
+  const house = House.houseFor(player);
+  if (house) {
+    setUp(player, house);
+    House.rebuildHouse(player, house);
+  }
+  player.sendMessage(`Furnished all ${count} of your rooms with the best pieces. ::restorehouse undoes it.`);
+}
+
+// ::resethouse (developer): every room removed, back to the house an Estate agent sells (the garden
+// with its exit portal and an empty parlour). Location and style stay; ::restorehouse undoes it.
+function resetHouse({ player }) {
+  const current = House.houseStateFor(player);
+  if (current.owned === false) return player.sendMessage("You do not own a house. Speak to an Estate agent to buy one.");
+  player.setAttribute(BACKUP_ATTRIBUTE, JSON.parse(JSON.stringify(current)));
+  House.releaseHouse(player, false);
+  const save = { ...JSON.parse(JSON.stringify(current)), rooms: StorageState.createDefaultHouseSave().rooms };
+  delete save.prize;
+  delete save.treasure;
+  player.setAttribute(HOUSE_ATTRIBUTE, save);
+  if (!House.enterHouse(player, false)) return player.sendMessage("Couldn't load the reset house.");
+  player.sendMessage("Your house is back to a garden and an empty parlour. ::restorehouse undoes it.");
 }
 
 function restoreHouse({ player }) {
@@ -157,4 +234,4 @@ function restoreHouse({ player }) {
   player.sendMessage("Your old house is back. Enter it at your house portal.");
 }
 
-Object.assign(module.exports, { maxHouse, restoreHouse, BACKUP_ATTRIBUTE });
+Object.assign(module.exports, { maxHouse, furnish, resetHouse, randomHouse, restoreHouse, BACKUP_ATTRIBUTE });

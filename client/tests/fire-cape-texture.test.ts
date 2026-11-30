@@ -75,25 +75,28 @@ test("WebGPU material reads preserve signed scroll speeds for capes and other an
     }
 });
 
-test("texture preloads leave missing and empty sparse textures available for later uploads", async (t) => {
+test("renderers can use map textures before worker preloads finish", async (t) => {
     t.mock.method(console, "error", () => {});
     t.mock.method(console, "log", () => {});
     (globalThis as any).self = globalThis;
     for (const ext of [".png", ".jpg", ".webp"]) {
         require.extensions[ext] = (module, file) => { module.exports = file; };
     }
+    const pico = require("picogl");
+    pico.PicoGL = pico;
     const { WorldResources } = require("../render/webgpu/WorldResources");
-    const { initTextureArray } = require("../render/render/textures/array");
+    const { initTextureArray, updateTextureArray } = require("../render/render/textures/array");
     const pixels = new Int32Array(128 * 128).fill(0xff123456);
+    const pending: ((textures: Map<number, Int32Array>) => void)[] = [];
     const client = {
-        loadedCache: { info: { game: "oldschool", revision: 235 } },
+        workerPool: { preloadWorldTextures: (ids: number[], size: number) => {
+            assert.deepEqual(ids, [1, 2, 3]);
+            assert.equal(size, 128);
+            return new Promise<Map<number, Int32Array>>((resolve) => pending.push(resolve));
+        } },
         textureLoader: {
             getTextureIds: () => [1, 2, 3], isSd: () => true,
             getMaterial: (id: number) => textureLoader.getMaterial(id === 1 ? 40 : 59),
-            getPixelsArgb: (id: number) => {
-                if (id === 2) throw new Error("sprite still downloading");
-                return id === 3 ? new Int32Array() : pixels;
-            },
         },
         clientPlugins: { createWebGPUSceneExtension: () => undefined },
     };
@@ -111,9 +114,13 @@ test("texture preloads leave missing and empty sparse textures available for lat
     const world = await WorldResources.create(device, client, "rgba8unorm");
     assert.deepEqual(Array.from(materialBytes!.slice(4, 6)), [0, 254], "Fire cape's -2 is uploaded as unsigned byte 254");
     assert.deepEqual(Array.from(materialBytes!.slice(8, 10)), [0, 255], "Infernal cape's -1 is uploaded as unsigned byte 255");
-    assert.deepEqual([...world.loadedTextureIds], [1], "WebGPU only skips textures with real uploaded pixels");
-    world.uploadMapTextures(new Map([[2, pixels], [3, pixels]]));
-    assert.deepEqual([...world.loadedTextureIds], [1, 2, 3], "worker results can fill previously missing layers");
+    assert.equal(world.loadedTextureIds.size, 0);
+    world.uploadMapTextures(new Map([[2, pixels]]));
+    pending.shift()!(new Map([[1, pixels], [2, pixels]]));
+    await Promise.resolve();
+    assert.deepEqual([...world.loadedTextureIds], [2, 1], "missing layers remain available for map uploads");
+    world.uploadMapTextures(new Map([[3, pixels]]));
+    assert.equal(world.loadedTextureIds.size, 3);
     world.destroy();
 
     class MockGL {}
@@ -126,12 +133,18 @@ test("texture preloads leave missing and empty sparse textures available for lat
         textureIdIndexMap: new Map([[1, 1], [2, 2], [3, 3]]),
         app: { gl, state: { textures: [], activeTexture: 0 } }, gl,
         updateTextureFiltering() {},
+        updateTextureArray(textures: Map<number, Int32Array>) { updateTextureArray(this, textures); },
     };
     initTextureArray(host);
-    assert.deepEqual([...host.loadedTextureIds], [1], "WebGL only skips textures with real uploaded pixels");
-    client.textureLoader.getPixelsArgb = () => pixels;
+    assert.equal(host.loadedTextureIds.size, 0);
     initTextureArray(host);
-    assert.deepEqual([...host.loadedTextureIds], [1, 2, 3]);
+    host.updateTextureArray(new Map([[2, pixels]]));
+    pending.shift()!(new Map([[3, pixels]]));
+    pending.shift()!(new Map([[1, pixels], [2, pixels]]));
+    await Promise.resolve();
+    assert.deepEqual([...host.loadedTextureIds], [2, 1], "a replaced atlas ignores the stale preload");
+    host.updateTextureArray(new Map([[3, pixels]]));
+    assert.equal(host.loadedTextureIds.size, 3);
 });
 
 test("quiet mipmap regeneration does not wait for off-screen preload or retry backoff", async () => {
@@ -153,8 +166,88 @@ test("quiet mipmap regeneration does not wait for off-screen preload or retry ba
     maybeRegenerateTextureMipmaps(host, 300);
     assert.equal(generated, 0, "foreground streaming still defers the quiet path");
     ready = true;
+    host.textureFilterMode = TextureFilterMode.DISABLED;
+    maybeRegenerateTextureMipmaps(host, 300);
+    assert.equal(generated, 0);
+    assert.equal(host.textureMipmapsDirty, true, "enabling filtering must still see pending uploads");
+    host.textureFilterMode = TextureFilterMode.BILINEAR;
     maybeRegenerateTextureMipmaps(host, 300);
     assert.equal(generated, 1, "even a single remaining texture gets mipmaps during background work");
     assert.equal(host.textureMipmapsDirty, false);
     assert.equal(host.textureMipmapsDirtyUpdates, 0);
+});
+
+test("visible gear uploads mip levels without rebuilding the world atlas", async (t) => {
+    const { GearTextureLoader } = await import("../custom/items/GearTextureLoader");
+    const { GearVisualRegistry, GEAR_TEXTURE_START } = await import("../custom/items/GearVisualRegistry");
+    const { drawWithRoofPlaneFilter } = await import("../render/render/draw2");
+    const { newTexture } = await import("../custom/items/GearVisualMath.mjs");
+    const { maybeRegenerateTextureMipmaps, updateTextureArray } = await import("../render/render/textures/array");
+    const { TextureFilterMode } = await import("../render/render/constants");
+    const { newDrawRange } = await import("../render/DrawRange");
+
+    const material = { ...newTexture("gear"), id: "flame", faceIndices: [0] };
+    GearVisualRegistry.register(50000, {
+        version: 1,
+        models: [{ modelId: 1000000, vertexCount: 3, faceCount: 1, textures: [material], particles: [], models: [] }],
+    });
+    t.after(() => GearVisualRegistry.clear());
+
+    let time = 0;
+    let regenerations = 0;
+    const uploads: { level: number; width: number; height: number; layer: number }[] = [];
+    t.mock.method(performance, "now", () => time);
+    const host: any = {
+        osrsClient: { textureLoader: new GearTextureLoader(textureLoader) },
+        textureArray: { bind() {} },
+        textureFilterMode: TextureFilterMode.BILINEAR,
+        loadedTextureIds: new Set<number>(),
+        textureIdIndexMap: new Map([[GEAR_TEXTURE_START, 1], [fireTextureId, 2]]),
+        frameRoofFilteredRangeCount: 0,
+        frameRoofTotalRangeCount: 0,
+        roofFilteredDrawIndices: [],
+        draw() {},
+        textureMipmapsDirty: false,
+        textureMipmapsDirtyAtMs: 0,
+        textureMipmapsLastGenAtMs: 0,
+        textureMipmapsDirtyUpdates: 0,
+        mapManager: { isSceneReady: () => true },
+        stats: { frameCount: 0 },
+        gl: {
+            texSubImage3D(_target: number, level: number, _x: number, _y: number, layer: number, width: number, height: number) {
+                uploads.push({ level, width, height, layer });
+            },
+            generateMipmap() { regenerations++; },
+        },
+        updateTextureArray(textures: Map<number, Int32Array>) { updateTextureArray(this, textures); },
+    };
+
+    const texturesByOffset = new Map([[0, [GEAR_TEXTURE_START]]]);
+    const range = [newDrawRange(0, 3, 1)];
+    const planes = Uint8Array.of(1);
+    const draw = (roofPlaneLimit: number) => {
+        GearVisualRegistry.setTime(time);
+        drawWithRoofPlaneFilter(host, {} as any, range, planes, roofPlaneLimit, undefined, false, texturesByOffset);
+    };
+    for (; time < 10000; time += 16) {
+        draw(1);
+        maybeRegenerateTextureMipmaps(host, time);
+    }
+    assert.equal(regenerations, 0);
+    assert.equal(uploads.filter(({ level }) => level === 0).length, 200);
+    assert.deepEqual(uploads.slice(0, 8), Array.from({ length: 8 }, (_, level) => ({
+        level, width: 128 >> level, height: 128 >> level, layer: 1,
+    })));
+    const visibleUploads = uploads.length;
+    for (; time < 20000; time += 16) {
+        draw(0);
+        maybeRegenerateTextureMipmaps(host, time);
+    }
+    assert.equal(uploads.length, visibleUploads);
+    draw(1);
+    assert.equal(uploads.length, visibleUploads + 8);
+
+    host.updateTextureArray(new Map([[fireTextureId, new Int32Array(128 * 128)]]));
+    maybeRegenerateTextureMipmaps(host, time + 300);
+    assert.equal(regenerations, 1, "native texture streaming still rebuilds world mipmaps");
 });

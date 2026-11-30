@@ -39,6 +39,9 @@ before(() => {
       VIEW_CONTAINER_VARBIT: real.Bank.VIEW_CONTAINER_VARBIT,
       VIEW_CONTAINER_OBJ_VARP: real.Bank.VIEW_CONTAINER_OBJ_VARP,
       INVENTORY_OP_EVENT: real.Bank.INVENTORY_OP_EVENT,
+      OPENED_EVENT: real.Bank.OPENED_EVENT,
+      REFRESHED_EVENT: real.Bank.REFRESHED_EVENT,
+      MAIN_INTERFACE_ID: real.Bank.MAIN_INTERFACE_ID,
       BANK_SEARCH_TAB_INDEX: real.Bank.BANK_SEARCH_TAB_INDEX,
       actionAmount: real.Bank.actionAmount,
       isOpen: (player) => player.bankOpen === true,
@@ -69,7 +72,7 @@ before(() => {
     },
   };
   // Food names its supplies once registered.
-  require("../plugins/items/Food.plugin").register({ core: real, persistAttribute() {}, onPlayerLogin() {}, onItemAction() {} });
+  require("../plugins/items/Food.plugin").register({ core: real, persistAttribute() {}, onPlayerLogin() {}, onItemAction() {}, onCustomEvent() {} });
   LootingBag = require("../plugins/items/LootingBag.plugin");
   LootingBag.register(api);
 });
@@ -130,6 +133,7 @@ function player({ at = WILDERNESS, items = [] } = {}) {
   const sender = new Proxy({}, {
     get: (_, name) => {
       if (name === "getVarbit") return (id) => varbits.get(id) ?? 0;
+      if (name === "isSubInterfaceOpen") return (id) => p.packets.some(([packet, , group]) => packet === "sendSubInterface" && group === id);
       return (...args) => {
         p.packets.push([name, ...args]);
         if (name === "sendVarbit") varbits.set(args[0], args[1]);
@@ -319,6 +323,58 @@ test("a full open bag leaves a pickup in the inventory with the captured spam li
   assert.deepEqual(p.spam, ["You don't have space in your looting bag for that."]);
 });
 
+test("one bag per player: a second, carried or banked, stays on the floor (Wiki)", () => {
+  const take = (p) => {
+    const request = { player: p, groundItem: { getItem: () => item(CLOSED_BAG) }, source: "pickup", itemId: CLOSED_BAG, amount: 1, allow: true };
+    hooks.events["ground-items:take"](request);
+    return request;
+  };
+  const owned = (p) => { const request = { player: p, owned: false }; hooks.events["looting-bag:owned"](request); return request.owned; };
+  const none = player();
+  assert.equal(take(none).allow, true, "a first bag is taken");
+  assert.equal(owned(none), false);
+  for (const id of [CLOSED_BAG, OPEN_BAG]) {
+    const carrying = player({ items: [item(id)] });
+    assert.equal(take(carrying).allow, false, `carrying ${id}`);
+    assert.deepEqual(carrying.messages, ["You already have a looting bag."]);
+    assert.equal(owned(carrying), true);
+  }
+  const banked = player();
+  banked.getBanks = () => [inventory([]), inventory([item(CLOSED_BAG)])];
+  assert.equal(take(banked).allow, false, "a banked bag counts");
+  assert.equal(owned(banked), true);
+  // Issue 6601: a bank's getValidItems keeps amount-0 entries, which is what a placeholder is.
+  const placeholder = player();
+  const placeholderTab = bankTab();
+  placeholderTab.setItem(0, item(CLOSED_BAG, 0));
+  assert.equal(placeholderTab.getValidItems().length, 1, "the bank keeps the placeholder as a valid item");
+  placeholder.getBanks = () => [placeholderTab];
+  assert.equal(take(placeholder).allow, true, "a bag's placeholder in the bank does not count");
+  assert.equal(owned(placeholder), false);
+  const searching = player();
+  const tabs = [];
+  tabs[core.Bank.BANK_SEARCH_TAB_INDEX] = inventory([item(CLOSED_BAG)]);
+  searching.getBanks = () => tabs;
+  assert.equal(owned(searching), false, "the search tab only mirrors the real tabs");
+  const other = player({ items: [item(CLOSED_BAG)] });
+  const coins = { player: other, groundItem: { getItem: () => item(COINS, 5) }, source: "pickup", itemId: COINS, amount: 5, allow: true };
+  hooks.events["ground-items:take"](coins);
+  assert.equal(coins.allow, true, "other items are untouched");
+});
+
+test("a looting bag cannot be telegrabbed, even by a player without one (Wiki)", () => {
+  const grab = (p, id) => {
+    const request = { player: p, groundItem: { getItem: () => item(id) }, allow: true };
+    hooks.events["magic:can-telekinetic-grab"](request);
+    return request;
+  };
+  const p = player();
+  assert.equal(grab(p, CLOSED_BAG).allow, false);
+  assert.deepEqual(p.messages, ["You can't telegrab a looting bag."]);
+  assert.equal(grab(p, KARAMBWAN).allow, true);
+  assert.equal(p.messages.length, 1);
+});
+
 test("refusals: outside the Wilderness, untradeables and the bag itself (rsprox 1545)", () => {
   const bag = bagWith(OPEN_BAG);
   const outside = player({ at: LUMBRIDGE, items: [bag, item(KARAMBWAN)] });
@@ -344,6 +400,59 @@ test("Open and Close lines (rsprox 449, 452, 1545)", () => {
   hooks.actions.Close({ player: p, item: bag });
   assert.equal(bag.getId(), CLOSED_BAG);
   assert.equal(p.messages.at(-1), "You close your looting bag.");
+});
+
+// Issue 5583: the bank's inventory panel gives the bag its View op only while the client holds
+// something in inv looting_bag (bankside scripts 296 and 297), so a bag that had not been checked
+// since login offered the Deposit ops alone at a bank, and nothing could be taken out of it.
+test("an open bank is sent the bag's contents: on opening, when they change, and when the bag is gone", () => {
+  bankTabs = bankTab();
+  const contents = (p) => packets(p, "sendInventory").map(([, inv, size, items, owner]) => ({ inv, size, owner, items: items.map(({ id, amount }) => [id, amount]) }));
+  const bag = bagWith(OPEN_BAG, [{ id: KARAMBWAN, amount: 1 }, { id: FIRE_RUNE, amount: 13 }]);
+  const p = player({ at: LUMBRIDGE, items: [bag] });
+
+  // Away from a bank nothing is sent: only the bag's own interfaces send them there.
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  assert.deepEqual(contents(p), []);
+
+  p.bankOpen = true;
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  hooks.events[core.Bank.OPENED_EVENT]({ player: p });
+  const sent = contents(p);
+  assert.ok(sent.length >= 1);
+  assert.deepEqual(sent.at(-1), { inv: BAG_INV, size: 28, owner: core.Bank.MAIN_INTERFACE_ID, items: [[KARAMBWAN, 1], [FIRE_RUNE, 13]] });
+
+  // The bank refreshes on every item moved: the same contents are not sent again.
+  const before = contents(p).length;
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  assert.equal(contents(p).length, before);
+
+  // They changed (a Deposit op took the karambwan out): sent again.
+  const items = bankside("lootingbag_items");
+  hooks.events[core.Bank.INVENTORY_OP_EVENT]({ player: p, item: bag, slot: 0, op: 1, handled: false });
+  click({ player: p, groupId: 15, childId: items, slot: 0, action: 2, handled: false });
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  assert.deepEqual(contents(p).at(-1).items, [[FIRE_RUNE, 13]]);
+
+  // The bag is banked: the client's copy is emptied, so no View is offered on a bag it no longer sees.
+  p.inv.getItems()[0] = null;
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  assert.deepEqual(contents(p).at(-1).items, []);
+  const emptied = contents(p).length;
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  assert.equal(contents(p).length, emptied);
+
+  // Withdrawn again with the bank still open: its contents go out at once.
+  p.inv.getItems()[0] = bag;
+  hooks.events[core.Bank.REFRESHED_EVENT]({ player: p });
+  assert.deepEqual(contents(p).at(-1).items, [[FIRE_RUNE, 13]]);
+
+  // A bank opened afresh is always told, whatever the last one was sent (a new login's client knows nothing).
+  const reopened = contents(p).length;
+  hooks.events[core.Bank.OPENED_EVENT]({ player: p });
+  assert.equal(contents(p).length, reopened + 1);
+  assert.deepEqual(contents(p).at(-1).items, [[FIRE_RUNE, 13]]);
 });
 
 test("the bank's looting bag view: View, Deposit-1/5/10/X/All, Deposit loot, Dismiss (rsprox 454, 457, 464, 1545)", () => {
@@ -506,6 +615,36 @@ test("on death the killer gets everything but food and potions (Wiki)", () => {
   const before = dropped.length;
   hooks.defeated({ killer: player(), victim });
   assert.deepEqual(dropped.slice(before).map((entry) => entry.getId()), [COINS]);
+});
+
+test("a Deposit panel closed by walking leaves no deposit mode behind for a late Store click", async (t) => {
+  const { ClientConnection } = require("../dist/net/NetworkBuilder");
+  const { HeadlessBinaryChannel } = require("../dist/net/BinaryChannel");
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PlayerSession } = require("../dist/net/PlayerSession");
+  t.mock.method(PluginManager, "emitInterfaceActionClick", (event) => click(event).handled);
+  const channel = new HeadlessBinaryChannel();
+  channel.send = () => {};
+  const session = new PlayerSession(channel);
+  const p = new Player(session, new Location(...WILDERNESS, 0));
+  session.setPlayer(p);
+  const bag = bagWith(OPEN_BAG);
+  p.getInventory().setItem(0, bag);
+  p.getInventory().setItem(1, item(FIRE_RUNE, 13));
+  const connection = new ClientConnection(channel);
+  connection.player = p;
+  const storeAll = () => connection.dispatch([{ type: "widget_action", widgetId: (81 << 16) | 5, groupId: 81, childId: 5,
+    slot: 1, itemId: FIRE_RUNE, buttonNum: 3 }], true);
+  assert.equal(hooks.actions.Deposit({ player: p, item: bag }), true);
+  assert.equal(p.getPacketSender().isSubInterfaceOpen(81), true);
+  p.getPacketSender().closeInterruptibleInterfaces();
+  assert.equal(p.getPacketSender().isSubInterfaceOpen(81), false, "walking closes the side panel");
+  await storeAll();
+  assert.deepEqual(stored(bag), [], "no Store op once the panel is gone");
+  assert.equal(p.getInventory().getAmount(FIRE_RUNE), 13);
+  hooks.actions.Deposit({ player: p, item: bag });
+  await storeAll();
+  assert.deepEqual(stored(bag), [{ id: FIRE_RUNE, amount: 13, meta: null }], "reopened, Store-All works again");
 });
 
 // Source-only diagnostic: normal decoded widget/amount dispatch, without a saved callback call.
@@ -710,4 +849,12 @@ test('native bank container button and bag Deposit loot preserve notes, metadata
     assert.equal(stored(closed.bag)[0].amount, 3);
     assert.equal(closed.p.getBank(0).getAmount(base), 0);
   });
+});
+
+test("a leaver who stays a ranked Group Ironman loses what is in the looting bag; the bag stays (Wiki)", () => {
+  const bag = bagWith(OPEN_BAG, [{ id: KARAMBWAN, amount: 1 }, { id: COINS, amount: 7 }]);
+  const p = player({ items: [bag] });
+  hooks.events["group-ironman:wipe-tradeables"]({ player: p });
+  assert.deepEqual(bag.getMetaValue("lootingBag"), []);
+  assert.equal(p.getInventory().getItems().includes(bag), true);
 });

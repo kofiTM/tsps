@@ -1,7 +1,7 @@
 /** Prince Ali Rescue. Capture evidence: docs/f2p-coastal-parity.md. */
 module.exports = function registerPrinceAliRescueQuest(api) {
   const { ItemIdentifiers, NpcIdentifiers, ObjectIdentifiers, Location, GameObject, Animation, Skill, Task, TaskManager, StatementDialogue, Item } = api.core;
-  const { registerQuest, startTranscript } = require("../QuestRuntime");
+  const { registerQuest, startTranscript, questStartMessage } = require("../QuestRuntime");
 
   const VARP_PRINCE_ALI_RESCUE = 273;
   const STAGE_STARTED = 10;
@@ -16,6 +16,8 @@ module.exports = function registerPrinceAliRescueQuest(api) {
   const STAGE_KELI_TIED = 50;
   const STAGE_PRINCE_SAVED = 100;
   const STAGE_COMPLETE = 110;
+  /** Set once Leela's first-visit conversation has played, so later stage-20 visits take her return lines. */
+  const LEELA_MET_ATTRIBUTE = "prince-ali-rescue:leela-met";
 
   const HASSAN_NPC_ID = NpcIdentifiers.CHANCELLOR_HASSAN;
   /**
@@ -233,8 +235,12 @@ module.exports = function registerPrinceAliRescueQuest(api) {
 
   function leelaVariant(player, stage) {
     if (stage >= STAGE_PRINCE_SAVED) return PAR("prince-ali-rescued-talking-to-leela");
-    // Live: meeting Leela with everything takes the first-visit variant's prepared branch.
-    if (stage === STAGE_SPOKEN_TO_OSMAN && readyForRescue(player)) return PAR("starting-out-talking-to-leela");
+    // Wiki: the first visit explains the plan; coming back asks "Do you have everything needed yet?".
+    if (stage === STAGE_SPOKEN_TO_OSMAN) {
+      if (!player.getAttribute(LEELA_MET_ATTRIBUTE)) return PAR("starting-out-talking-to-leela");
+      if (readyForRescue(player)) return PAR("preparations-for-rescue-talking-to-leela-after-having-all-the-required-items");
+      return PAR("starting-out-talking-to-leela-talking-to-leela-again");
+    }
     if (stage > STAGE_SPOKEN_TO_OSMAN && stage < STAGE_PREPARATION_COMPLETE && readyForRescue(player)) {
       return PAR("preparations-for-rescue-talking-to-leela-after-having-all-the-required-items");
     }
@@ -425,10 +431,15 @@ module.exports = function registerPrinceAliRescueQuest(api) {
       if (!accepted.has(player) || quest.getStage(player) !== 0) return;
       accepted.delete(player);
       quest.setStage(player, STAGE_STARTED);
-      player.sendMessage("You've started a new quest: <col=081190>Prince Ali Rescue</col>");
+      player.sendMessage(questStartMessage(player, "Prince Ali Rescue"));
     };
     if (OSMAN_NPC_IDS.has(npcId) && line.startsWith("Sounds like I should head on over")) event.before = () => {
       if (quest.getStage(player) === STAGE_STARTED) quest.setStage(player, STAGE_SPOKEN_TO_OSMAN);
+    };
+    // The plan has been told once Leela confirms the summary. Line events fire while the chain is
+    // built, so the marker waits for `before` (the line being reached); closing earlier replays it.
+    if (npcId === LEELA_NPC_ID && line.startsWith("I'd say that's a good summary.")) event.before = () => {
+      if (quest.getStage(player) >= STAGE_SPOKEN_TO_OSMAN) player.setAttribute(LEELA_MET_ATTRIBUTE, true);
     };
     if (npcId === LEELA_NPC_ID && line.startsWith("Good work. Now, before breaking the Prince out")) event.before = () => {
       const stage = quest.getStage(player);
@@ -735,20 +746,26 @@ module.exports = function registerPrinceAliRescueQuest(api) {
     });
   }
 
+  /** A key print used on a furnace makes the key while it is still needed, as Smelt does below. */
   function makeKey(event) {
     if (event.itemId !== KEY_PRINT_ITEM_ID || !isFurnace(event.definition ?? event.object?.getDefinition?.())) return;
-    if (!held(event.player, KEY_PRINT_ITEM_ID) || quest.getStage(event.player) < STAGE_SPOKEN_TO_OSMAN) return;
+    const stage = quest.getStage(event.player);
+    if (!held(event.player, KEY_PRINT_ITEM_ID) || stage < STAGE_SPOKEN_TO_OSMAN || stage >= STAGE_PRINCE_SAVED) return;
     event.handled = true;
     if (!held(event.player, BRONZE_BAR_ITEM_ID)) { event.player.sendMessage("You need a bronze bar to make the key."); return; }
     createKey(event.player);
   }
 
-  /** "Smelt" with the key print and a bronze bar makes the key before the smelting menu. */
+  /**
+   * "Smelt" with the key print and a bronze bar makes the key before the smelting menu, while the
+   * key is still needed: once the prince is out, Smelt is the furnace's own menu again.
+   */
   function makeKeyOnSmelt(event) {
     // The object packet lowercases the option ("smelt").
     if (String(event.option ?? "").toLowerCase() !== "smelt" || !isFurnace(event.definition)) return;
     const { player } = event;
-    if (quest.getStage(player) < STAGE_SPOKEN_TO_OSMAN) return;
+    const stage = quest.getStage(player);
+    if (stage < STAGE_SPOKEN_TO_OSMAN || stage >= STAGE_PRINCE_SAVED) return;
     if (!held(player, KEY_PRINT_ITEM_ID) || !held(player, BRONZE_BAR_ITEM_ID)) return;
     event.handled = true;
     createKey(player);
@@ -778,6 +795,19 @@ module.exports = function registerPrinceAliRescueQuest(api) {
     }
   }
 
+  // The 3 November 2026 update's quest XP (Wiki: Update:Quest Month Kick Off, TFA Tweaks & More),
+  // paid on completion; held back for a completion not played through (experience: false).
+  const COMPLETION_XP = [[api.core.Skill.SMITHING, 500, "Smithing"], [api.core.Skill.CRAFTING, 500, "Crafting"]];
+  function grantCompletionXp(player, _quest, options = {}) {
+    if (options.experience === false) return;
+    for (const [skill, amount] of COMPLETION_XP) player.getSkillManager().addExperiences(skill, amount);
+  }
+
+  function rewardOnCompletion(player, completed, options) {
+    reward(player, completed, options);
+    grantCompletionXp(player, completed, options);
+  }
+
   quest = registerQuest(api, {
     key: "prince_ali_rescue",
     name: "Prince Ali Rescue",
@@ -786,14 +816,22 @@ module.exports = function registerPrinceAliRescueQuest(api) {
     startedValue: STAGE_STARTED,
     completionValue: STAGE_COMPLETE,
     questPoints: 3,
-    xpRewards: [],
+    xpRewards: COMPLETION_XP.map(([skill, amount, label]) => ({ skillId: skill.getIndex(), amount, label })),
     scrollItemId: COINS_ITEM_ID,
     rewardItemLabel: "700 Coins",
     otherRewards: ["Free passage through the Al Kharid gate"],
     buildJournal,
-    onReward: reward,
+    onReward: rewardOnCompletion,
   });
 
+  /** A quest reset (::quest, stage 0) forgets Leela's first visit, so a restart hears the plan again. */
+  function handleStageChanged(event) {
+    if (event?.key !== "prince_ali_rescue" || !event.player) return;
+    if ((event.stage | 0) === 0) event.player.setAttribute(LEELA_MET_ATTRIBUTE, false);
+  }
+
+  api.persistAttribute(LEELA_MET_ATTRIBUTE, false);
+  api.onCustomEvent("quest:stage-changed", handleStageChanged);
   api.onNpcDialogueVariant(selectVariant);
   api.onNpcDialogueCondition(answerCondition);
   api.onCustomEvent("npc-dialogue:menu", menuWarning);

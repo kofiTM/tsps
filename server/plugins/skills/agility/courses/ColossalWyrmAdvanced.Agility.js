@@ -12,6 +12,7 @@ module.exports = {
   key: "wyrm-advanced",
   name: "Colossal Wyrm Agility Course (Advanced)",
   helper: 22, // the Agility helper's course (enum 3507: "Colossal Wyrm Agility Course")
+  lootSource: 124, // the loot tracker's source (enum 4976)
   lapXp: 1053.6,
   // The shared ladder and tightrope set both courses' progress varbits (`progress`, rsprox 1106).
   sharesWith: { course: "wyrm-basic", through: 2, progress: true },
@@ -23,6 +24,8 @@ module.exports = {
       object: Loc.ADVANCED_LADDER,
       index: 3,
       level: 62,
+      // rsprox 1106 tick 8114, below 62: the agility_climb item box.
+      levelMessage: { itembox: { item: 6517, text: "You need an Agility level of 62 to use this course." } },
       xp: 70,
       route: [1649, 2910, 1],
       steps: climb([1648, 2908, 2]),

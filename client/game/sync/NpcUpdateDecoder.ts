@@ -2,6 +2,13 @@ import { DIRECTION_TO_ORIENTATION } from "../../common/Direction";
 import { BitStream } from "./BitStream";
 import { readForcedMovement } from "./ForcedMovementReader";
 import type { ForcedMovementUpdate, HealthBarUpdate, HitsplatUpdate } from "./PlayerSyncTypes";
+import type { NpcTypeCustomisation } from "../../custom/npcs/NpcModelOverrideRegistry";
+
+/** TYPE_CUSTOMISATION (0x40000)'s leading flags: which fields follow. */
+const TYPE_MODELS = 0x1;
+const TYPE_RECOLOURS = 0x2;
+const TYPE_NAME = 0x4;
+const TYPE_COMBAT_LEVEL = 0x8;
 
 export type NpcSpotAnimUpdate = {
     slot: number;
@@ -39,12 +46,21 @@ export type NpcUpdateBlock = {
     exactMove?: ForcedMovementUpdate;
     /** A world tile to turn to once (OSRS npc face coord). */
     faceTile?: { x: number; y: number };
+    /** A held facing (OSRS npc face angle); instant snaps to it, even an NPC that never turns. */
+    faceAngle?: { angle: number; instant: boolean };
     /** Body-model slot overrides (OSRS npc model customisation); an empty list resets them. */
     modelCustomisation?: Array<{ slot: number; modelId: number }>;
+    /**
+     * This NPC's type as the server changed it (OSRS npc body customisation, name and level
+     * change): a whole model list, recolours, name and combat level. No fields resets it.
+     */
+    typeCustomisation?: NpcTypeCustomisation;
     /** Stand / walk / turn sequence overrides (slots 0 idle, 1 walk, 2 turn left, 3 turn right); empty resets them. */
     baseAnimations?: Array<{ slot: number; seqId: number }>;
     /** A fade of its model: transparency `from` (-1: its current) to `to` (0 opaque, 255 invisible). */
     transparency?: { startCycle: number; endCycle: number; from: number; to: number };
+    /** Its new type, changed in place (OSRS npc transformation): it keeps its tile, path and facing. */
+    transformTypeId?: number;
     say?: string;
     colorOverride?: {
         startCycle: number;
@@ -72,7 +88,7 @@ export type NpcInfoFrame = {
  * - Only decodes the subset of update blocks that our server currently emits:
  *   FACE_ENTITY (0x8), HIT_MASK (0x20), COLOR_OVERRIDE (0x100), SPOTANIM2 (0x20000), SEQUENCE (0x10),
  *   HEAD_ICONS (0x200), EXACT_MOVE (0x400), FACE_TILE (0x800), MODEL_CUSTOMISATION (0x1000),
- *   BASE_ANIMATIONS (0x2000), TRANSPARENCY (0x8000).
+ *   BASE_ANIMATIONS (0x2000), TRANSPARENCY (0x8000), TRANSFORMATION (0x2), TYPE_CUSTOMISATION (0x40000).
  */
 export class NpcUpdateDecoder {
     private npcIndices: number[] = [];
@@ -413,7 +429,10 @@ export class NpcUpdateDecoder {
                 const entries: Array<{ slot: number; modelId: number }> = [];
                 for (let i = 0; i < count; i++) {
                     const slot = stream.readUnsignedByte() | 0;
-                    const modelId = stream.readUnsignedShortLE() | 0;
+                    // 32-bit id as two little-endian shorts (low, high): custom models are >= 1,000,000.
+                    const low = stream.readUnsignedShortLE() | 0;
+                    const high = stream.readUnsignedShortLE() | 0;
+                    const modelId = (low | (high << 16)) | 0;
                     entries.push({ slot, modelId });
                 }
                 block.modelCustomisation = entries;
@@ -443,6 +462,47 @@ export class NpcUpdateDecoder {
                     from: from === 0xffff ? -1 : from & 0xff,
                     to,
                 };
+            }
+
+            // TRANSFORMATION (0x2): a new type id (rev 241: big-endian, low byte +128).
+            if ((mask & 0x2) !== 0) {
+                const typeId = stream.readUnsignedShortAdd() | 0;
+                block.transformTypeId = typeId;
+                this.typeIds.set(npcId | 0, typeId);
+            }
+
+            // TYPE_CUSTOMISATION (0x40000): flags, then a whole model list, recolour pairs, a name
+            // and a combat level, each when flagged. No flags resets the customisation.
+            if ((mask & 0x40000) !== 0) {
+                const flags = stream.readUnsignedByte() | 0;
+                const custom: NpcTypeCustomisation = {};
+                if ((flags & TYPE_MODELS) !== 0) {
+                    const count = stream.readUnsignedByte() | 0;
+                    custom.models = [];
+                    for (let i = 0; i < count; i++) {
+                        // 0xffff is -1: no model, so the NPC is drawn as nothing (the Hueycoatl's sunk tail).
+                        const model = stream.readUnsignedShortBE() | 0;
+                        custom.models.push(model === 0xffff ? -1 : model);
+                    }
+                }
+                if ((flags & TYPE_RECOLOURS) !== 0) {
+                    const count = stream.readUnsignedByte() | 0;
+                    custom.recolours = [];
+                    for (let i = 0; i < count; i++) {
+                        const from = stream.readUnsignedShortBE() | 0;
+                        const to = stream.readUnsignedShortBE() | 0;
+                        custom.recolours.push({ from, to });
+                    }
+                }
+                if ((flags & TYPE_NAME) !== 0) custom.name = stream.readStringCp1252NullTerminated();
+                if ((flags & TYPE_COMBAT_LEVEL) !== 0) custom.combatLevel = stream.readUnsignedShortBE() | 0;
+                block.typeCustomisation = custom;
+            }
+
+            // FACE_ANGLE (0x80000): an angle (0 south, 512 west, 1024 north, 1536 east) and whether to snap to it.
+            if ((mask & 0x80000) !== 0) {
+                const angle = stream.readUnsignedShortBE() & 2047;
+                block.faceAngle = { angle, instant: (stream.readUnsignedByte() | 0) !== 0 };
             }
 
             if (Object.keys(block).length > 0) {

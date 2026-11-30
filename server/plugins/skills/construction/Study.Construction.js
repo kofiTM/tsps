@@ -1,6 +1,6 @@
 "use strict";
 
-const { api, ItemIdentifiers, DialogueChainBuilder, StatementDialogue, PlayerDialogue } = require("./Core.Construction");
+const { api, Animation, ItemIdentifiers, DialogueChainBuilder, StatementDialogue, PlayerDialogue } = require("./Core.Construction");
 const Ids = require("./Ids.Construction");
 const House = require("./House.Construction");
 const Menu = require("./Menu.Construction");
@@ -69,7 +69,7 @@ function staffOn(event) {
   const staff = STAVES.find(entry => Object.values(entry.ids).includes(event.itemId));
   if (!staff) return say(player, "Only ordinary elemental staffs, elemental battlestaffs and elemental mystic staffs can be switched using the sphere.");
   if (staff.tier > ballTier) return say(player, BALL_REFUSALS[ballTier]);
-  api.sendMultiChatboxPrompt(player, "Select an element", ...ELEMENTS.flatMap(element => [element, () => changeStaff(player, event.itemId, staff, element)]));
+  api.sendMultiChatboxPrompt(player, "Select an element", ...ELEMENTS.flatMap(element => [element, () => changeStaff(player, event.itemId, staff, element, event.item)]));
 }
 
 const restricted = (item) => !!item && (item.isPresetItem?.() === true || item.isUntradeable?.() === true || item.isUnbankable?.() === true);
@@ -93,7 +93,8 @@ function takePlainRunes(player, runeId, amount) {
   });
 }
 
-function changeStaff(player, itemId, staff, element) {
+/** `used` is the staff the player used on the ball; it changes when still held, else the first copy does. */
+function changeStaff(player, itemId, staff, element, used) {
   const into = staff.ids[element];
   if (into === itemId || !player.getInventory().contains(itemId)) return;
   // Only plain runes pay: a preset (untradeable, unbankable) rune never pays for a tradeable staff's change.
@@ -104,10 +105,24 @@ function changeStaff(player, itemId, staff, element) {
   }
   if (staff.cost) takePlainRunes(player, RUNES[element], staff.cost);
   // In place (setId keeps the staff's meta: a preset staff stays preset in its new element).
-  const converted = player.getInventory().getItems?.().find((item) => item?.getId() === itemId);
+  const items = player.getInventory().getItems?.();
+  const converted = used?.getId?.() === itemId && items?.includes(used) ? used : items?.find((item) => item?.getId() === itemId);
   if (converted) converted.setId(into);
   else { player.getInventory().deleteNumber(itemId, 1); player.getInventory().adds(into, 1); }
   player.getInventory().refreshItems?.();
+}
+
+// The alchemical, astronomical and infernal wall charts: Study plays human_study_ready and sends
+// nothing else, no message, sound or interface (rsprox.net rec 2804, rev 229: Study on all three
+// at ticks 6353, 6406 and 6444). The S.T.A.S.H chart's View is its own handler.
+const STUDY_CHARTS = new Set(["ALCHEMICAL_CHART", "ASTRONOMICAL_CHART", "INFERNAL_CHART"]);
+const STUDY_CHART_NAMES = ["Alchemical chart", "Astronomical chart", "Infernal chart"];
+const STUDY_SEQ = Ids.seq("human_study_ready");
+
+function studyChart(event) {
+  if (!STUDY_CHARTS.has(furnitureAt(event)?.buildableKey)) return false;
+  event.player.performAnimation(new Animation(STUDY_SEQ));
+  return true;
 }
 
 // Clocks: "It's Rune o'clock." (captures).
@@ -117,8 +132,9 @@ function readClock(event) {
   return true;
 }
 
-// The achievement gallery's adventure log: the owner's logs (captured menu). Only the collection
-// log exists on this server so far.
+// The achievement gallery's adventure log: the owner's logs (captured menu). The collection log, the
+// champions log and the boss log (rsprox 1001169) are opened by their plugins; the others aren't on
+// this server yet.
 const LOGS = ["Slayer log", "Boss log", "Champions log", "Collection log", "Counters"];
 const ADVENTURE_LOGS = ["Mahogany Adventure Log", "Gilded Adventure Log", "Marble adventure log"];
 
@@ -127,8 +143,15 @@ function readLog(event) {
   if (!house) return false;
   const player = event.player;
   Menu.openMenu(player, `The Exploits of ${house.owner?.getDisplayName() ?? player.getDisplayName()}`, LOGS, index => {
-    if (LOGS[index] === "Collection log") api.emitCustomEvent("collection-log:open", { player });
-    else player.sendMessage("Nothing interesting happens.");
+    if (LOGS[index] === "Collection log") {
+      api.emitCustomEvent("collection-log:open", { player });
+      return;
+    }
+    const open = { player, owner: house.owner ?? player, handled: false };
+    if (LOGS[index] === "Champions log") api.emitCustomEvent("champions-challenge:open-log", open);
+    if (LOGS[index] === "Slayer log") api.emitCustomEvent("kill-log:open", Object.assign(open, { log: "slayer" }));
+    if (LOGS[index] === "Boss log") api.emitCustomEvent("kill-log:open", Object.assign(open, { log: "boss" }));
+    if (!open.handled) player.sendMessage("Nothing interesting happens.");
   });
   return true;
 }
@@ -136,6 +159,7 @@ function readLog(event) {
 function attachStudy(api) {
   api.onObjectInteraction("Telescope", { Observe: observe });
   api.onObjectInteraction("Clock", { Read: readClock });
+  for (const name of STUDY_CHART_NAMES) api.onObjectInteraction(name, { Study: studyChart });
   for (const name of ADVENTURE_LOGS) api.onObjectInteraction(name, { Read: readLog });
   api.onItemOnObject(staffOn, { noted: false });
 }

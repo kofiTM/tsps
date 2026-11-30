@@ -158,6 +158,22 @@ function refreshIdleFace(player) {
   return true;
 }
 
+/**
+ * Server custom (kofi, 2026-11-23): a walking bot lets go of what it last used (a tree, a banker, a
+ * fishing spot), as a player's walk does: otherwise it walked looking back at it (backwards), and the
+ * idle face above turned it round to the old object once the walk ended. Fights and follows keep theirs.
+ */
+function releaseStaleFacing(player) {
+  if ((player?.getMovementQueue?.()?.size?.() ?? 0) <= 0) return;
+  const combat = player.getCombat?.();
+  const interacting = player.getInteractingMobile?.();
+  if (interacting && interacting !== combat?.getTarget?.() && interacting !== combat?.getAttacker?.() &&
+      interacting !== player.getFollowing?.() && interacting !== player.getCombatFollowing?.()) {
+    player.setMobileInteraction?.(null);
+  }
+  if (player.getPositionToFace?.()) player.setPositionToFace?.(null);
+}
+
 class BotBehaviorTask extends Task {
   constructor(entries, decisionTicks, options = {}) {
     super(decisionTicks);
@@ -326,6 +342,12 @@ class BotBehaviorTask extends Task {
       mediumStride: parseStride(rawConfig?.mediumStride, 2),
       farStride: parseStride(rawConfig?.farStride, this.idleEntryStride),
       nearCacheMs: parseCacheMs(rawConfig?.nearCacheMs, 200),
+      // Bots this close to a real player skip the queue and act every tick (capped per tick
+      // so a crowd of bots round one player can't eat the whole budget).
+      watchedUrgentTiles: Number.isFinite(Number(rawConfig?.watchedUrgentTiles))
+        ? Math.max(0, Math.floor(Number(rawConfig.watchedUrgentTiles))) : 8,
+      watchedUrgentMax: Number.isFinite(Number(rawConfig?.watchedUrgentMax))
+        ? Math.max(0, Math.floor(Number(rawConfig.watchedUrgentMax))) : 40,
       mediumCacheMs: parseCacheMs(rawConfig?.mediumCacheMs, 450),
       farCacheMs: parseCacheMs(
         rawConfig?.farCacheMs,
@@ -447,7 +469,18 @@ class BotBehaviorTask extends Task {
     return bestChebyshevDistance;
   }
 
+  // CUSTOM(arena): a plugin may have a bot thought for as if a real player stood by
+  // (player-bots:full-attention; the Deadman Tournament's bots, Luka's LMS bots).
+  wantsFullAttention(entry) {
+    const request = { task: this, entry, full: false };
+    this.api?.emitCustomEvent?.("player-bots:full-attention", request);
+    return request.full === true;
+  }
+
   resolveEntryStride(entry, nowMs) {
+    if (this.wantsFullAttention(entry)) { // CUSTOM(arena)
+      return this.lodConfig.nearStride ?? 1;
+    }
     if (!this.lodConfig.enabled) {
       return this.idleEntryStride;
     }
@@ -577,6 +610,9 @@ class BotBehaviorTask extends Task {
   }
 
   isPvpCombatNearHumanInterest(entry, nowMs) {
+    if (this.wantsFullAttention(entry)) { // CUSTOM(arena)
+      return true;
+    }
     const player = entry?.player;
     const state = entry?.state;
     if (!player || !state || state.mode !== this.behaviorMode?.PVP) {
@@ -672,7 +708,35 @@ class BotBehaviorTask extends Task {
       }
       return this.isPvpCombatNearHumanInterest(entry, nowMs);
     }
-    return this.isInteractingWithRealPlayer(player);
+    if (this.isInteractingWithRealPlayer(player)) {
+      return true;
+    }
+    return this.isWatchedByRealPlayer(entry, nowMs);
+  }
+
+  // A real player is standing close by: act every tick so the bot looks smooth to them.
+  isWatchedByRealPlayer(entry, nowMs) {
+    const tiles = this.lodConfig?.watchedUrgentTiles ?? 0;
+    const max = this.lodConfig?.watchedUrgentMax ?? 0;
+    if (!this.lodConfig?.enabled || tiles <= 0 || max <= 0) {
+      return false;
+    }
+    if (this._watchedUrgentCycle !== this._cycleCounter) {
+      this._watchedUrgentCycle = this._cycleCounter;
+      this._watchedUrgentCount = 0;
+    }
+    if (this._watchedUrgentCount >= max) {
+      return false;
+    }
+    this.refreshHumanObservers(nowMs);
+    if (this._humanObserverCount === 0) {
+      return false;
+    }
+    if (!this.hasNearbyHumanObserverCached(entry, nowMs, tiles)) {
+      return false;
+    }
+    this._watchedUrgentCount += 1;
+    return true;
   }
 
   shouldYieldForBudget(startedAtMs, processedRegularEntries) {
@@ -1150,8 +1214,9 @@ class BotBehaviorTask extends Task {
         // Only the decisions are downsampled. A fight away from players otherwise ran the
         // brain every 20 cycles, so its food (and the F2P one-more-hit wait, which needs two
         // looks at the HP) came round about twice a kill and bots died with full inventories.
+        // A retreat on foot walks every cycle too (Brain.tickDownsampled).
         if (this.hasCombatLinks(player)) {
-          entry.brain.tickSupport(entryNow);
+          entry.brain.tickDownsampled(entryNow);
         }
         return;
       }
@@ -1204,7 +1269,9 @@ class BotBehaviorTask extends Task {
     // one-shot, and a bot's click-face on its walk-ending tick is dropped by the
     // client (it keeps the walk direction) - an idle bot must re-send it promptly.
     for (let index = 0; index < totalEntries; index++) {
-      refreshIdleFace(this.entries[index]?.player);
+      const player = this.entries[index]?.player;
+      releaseStaleFacing(player);
+      refreshIdleFace(player);
     }
     const urgentEntries = new Set();
     this.ServerPerf.measurePhase("task.bot_behavior.urgent_entries", () => {

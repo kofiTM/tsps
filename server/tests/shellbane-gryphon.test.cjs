@@ -35,6 +35,9 @@ before(async () => {
     },
   }, { get: (target, key) => target[key] ?? (() => {}) });
   Common.init(api);
+  // Kills go on Elder Nama's board: keep its world records out of data/saves.
+  require('../plugins/bosses/shellbane/Scoreboard.ShellbaneGryphon')._useFile(
+    path.join(require('node:fs').mkdtempSync(path.join(require('node:os').tmpdir(), 'shellbane-')), 'board.json'));
 });
 
 const loc = (x, y) => new core.Location(x, y, 0);
@@ -60,7 +63,8 @@ function fakePlayer(x = 3174, y = 8873, worn = {}) {
     getAttribute: (k) => player.attributes[k],
     setAttribute: (k, v) => { player.attributes[k] = v; },
     getSkillManager: () => ({ getCurrentLevel: () => player.slayer }),
-    getPacketSender: () => ({ sendGraphic() {}, sendConfig: (id, v) => { player.varps[id] = v; } }),
+    getPacketSender: () => ({ sendGraphic() {}, sendConfig: (id, v) => { player.varps[id] = v; },
+      sendTypedMessage: (type, text) => player.messages.push(type === core.ChatType.SPAM ? `spam:${text}` : text) }),
     getEquipment: () => ({ getItems: () => items, get: (slot) => items[slot] }),
     getBonusManager: () => ({ getDefenceBonus: () => [0, 0, 0, 0, player.rangedDefence] }),
     getCombat: () => ({ getHitQueue: () => ({ addPendingDamage: (hits) => player.damage.push(...hits.map((h) => h.getDamage())) }) }),
@@ -70,10 +74,12 @@ function fakePlayer(x = 3174, y = 8873, worn = {}) {
 }
 
 function fakeBoss(x = 3176, y = 8873) {
+  let tile = loc(x, y);
   const boss = {
     anims: [], attackDelay: 0,
     getId: () => Common.ids.npcs.boss,
-    getLocation: () => loc(x, y),
+    getLocation: () => tile,
+    moveTo: (to) => { tile = to; },
     getSize: () => 4,
     getHitpoints: () => 400,
     performAnimation: (a) => boss.anims.push(a.getId?.() ?? a),
@@ -196,6 +202,45 @@ test('hitting the gryphon during its stun counters the knockback: no throw, no d
   assert.equal(fight.stun, null);
 });
 
+test('the counter knocks the gryphon back a tile and makes the next attack free of attack delay (Wiki)', () => {
+  const heavy = fakePlayer(3175, 8874, HEAVY);
+  const { fight, boss } = newFight(heavy);
+  const target = { isNpc: () => true, getAsNpc: () => boss };
+  const timing = () => { const event = { attacker: heavy, target, ignoreDelay: false }; Cave.attackTiming(event); return event.ignoreDelay; };
+  assert.equal(timing(), false, 'no counter, no free attack');
+  fight.special(heavy, 'knockback');
+  ticks(fight, Common.data.knockback.warnTicks);
+  assert.equal(timing(), false, 'the stun alone gives nothing');
+  Cave.onAttackStarted({ attacker: heavy, target });
+  assert.deepEqual([boss.getLocation().getX(), boss.getLocation().getY()], [3177, 8873], 'straight away from the west side');
+  assert.equal(timing(), true, 'the next attack ignores the delay');
+  assert.equal(timing(), true, 'asking again does not spend it');
+  Cave.onAttackStarted({ attacker: heavy, target });
+  assert.equal(timing(), false, 'one extra attack only');
+  assert.deepEqual([boss.getLocation().getX(), boss.getLocation().getY()], [3177, 8873], 'that attack is no second counter');
+  const other = fakePlayer(3175, 8874, HEAVY);
+  const event = { attacker: other, target, ignoreDelay: false };
+  Cave.attackTiming(event);
+  assert.equal(event.ignoreDelay, false);
+});
+
+test("the counter's shove stops at the cave's edge, and a stopped fight keeps no free attack", () => {
+  const [minX, maxX] = Common.data.cave.floor;
+  const heavy = fakePlayer(maxX - 4, 8874, HEAVY);
+  const cave = fakeCave(heavy);
+  const boss = fakeBoss(maxX - 3, 8873);
+  const fight = new Fight(cave, boss, () => 0);
+  boss.__sgCave = cave; cave.fight = fight;
+  fight.special(heavy, 'knockback');
+  ticks(fight, Common.data.knockback.warnTicks);
+  assert.equal(fight.counterKnockback(heavy), true);
+  assert.equal(boss.getLocation().getX(), maxX - 3, 'no room past the east wall');
+  assert.equal(fight.hasFreeAttack(heavy), true);
+  fight.stop();
+  assert.equal(fight.hasFreeAttack(heavy), false);
+  assert.ok(minX < maxX);
+});
+
 test('a heavy player gets the knockback less often; no new whirlwinds while some are up', () => {
   const heavy = fakePlayer(3175, 8873, HEAVY);
   const light = fakePlayer();
@@ -218,14 +263,24 @@ test('a heavy player gets the knockback less often; no new whirlwinds while some
   assert.deepEqual([...kinds].sort(), ['knockback', 'spit'], 'a light player can still be knocked back during whirlwinds');
 });
 
-test('the spit lands where the player stood: still there, their armour corrodes - 6 hits of one value, 5 ticks apart', () => {
+// rsprox 235/03456.txt:49039-49483: the first hit lands with the message, then one every 6 ticks; varp corrosion (4966)
+// counts the hits left.
+test('the spit lands where the player stood: still there, their armour corrodes - 6 hits of one value, 6 ticks apart', () => {
   const player = fakePlayer(3174, 8873, { 4: 1127 });
   const { fight } = newFight(player);
+  const corrosionVarp = core.CacheDefinitions.getVarpId('corrosion');
   fight.special(player, 'spit');
   ticks(fight, Common.data.spit.landTicks);
   assert.equal(player.messages.at(-1), Common.message('corroding'));
-  ticks(fight, Common.data.spit.hits * Common.data.spit.every);
+  assert.equal(player.damage.length, 1, 'the first hit lands with the spit');
+  assert.equal(player.varps[corrosionVarp], 5);
+  ticks(fight, 5);
+  assert.equal(player.damage.length, 1, 'nothing 5 ticks on');
+  ticks(fight, 1);
+  assert.equal(player.damage.length, 2, 'the next 6 ticks on');
+  ticks(fight, 4 * Common.data.spit.every);
   assert.equal(player.damage.length, 6);
+  assert.equal(player.varps[corrosionVarp], 0);
   assert.ok(player.damage.every((d) => d === player.damage[0] && d >= 3 && d <= 12));
   assert.equal(fight.corrosion, null);
 });
@@ -245,7 +300,32 @@ test('stepping off the tile dodges the spit; taking everything off stops the cor
   player.items[4] = new core.Item(-1);
   fight.tick();
   assert.equal(fight.corrosion, null);
-  assert.equal(player.messages.at(-1), Common.message('stopsCorroding'));
+  assert.equal(player.messages.at(-1), `spam:${Common.message('stopsCorroding')}`, 'spam, as recorded');
+});
+
+test('leaving the cave while corroding resets the corrosion varp, without the in-cave stop line (#4628 review)', () => {
+  Cave.attach(new Proxy({}, { get: () => () => {} }));
+  const player = fakePlayer(3174, 8873, { 4: 1127 });
+  const cave = new Cave.Cave(player);
+  let inside = true;
+  cave.players = () => (inside ? [player] : []);
+  const boss = fakeBoss();
+  cave.boss = boss;
+  cave.fight = new Fight(cave, boss, () => 0);
+  player.setAttribute(Cave.CAVE_ATTRIBUTE, cave);
+  const corrosionVarp = core.CacheDefinitions.getVarpId('corrosion');
+  cave.fight.special(player, 'spit');
+  ticks(cave.fight, Common.data.spit.landTicks);
+  assert.ok(cave.fight.corrosion);
+  assert.equal(player.varps[corrosionVarp], 5);
+  // The exit (and logout) move the player outside before leaveCave, so the cave no longer lists them.
+  player.moveTo(Common.toLocation(Common.data.cave.outside));
+  inside = false;
+  const before = player.messages.length;
+  Cave.leaveCave(player);
+  assert.equal(player.varps[corrosionVarp], 0);
+  assert.equal(player.messages.length, before, 'no stop line once outside');
+  assert.equal(player.getAttribute(Cave.CAVE_ATTRIBUTE), null);
 });
 
 test('more ranged defence means smaller corrosion splats (+125 brings them to 3)', () => {

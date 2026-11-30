@@ -30,6 +30,9 @@ const SIDE = [[-1, 0], [0, 1], [1, 0], [0, -1]];
 const PAIR_RANGE = 4;
 const LAST_ANSWERED_ATTRIBUTE = "sos.last-answered-door";
 const ASK = "To pass you must answer me this: ";
+// Server custom (kofi, 2026-11-24): no security questions on this server; every door just opens (bots' walks stopped
+// at them: "a transport on the way needs your input"). false brings the questions back.
+const NO_QUESTIONS = true;
 
 let pluginApi;
 let TaskManager;
@@ -146,7 +149,7 @@ function open(event) {
   const from = player.getLocation();
   const to = passage(object, from);
   const answered = player.getAttribute(LAST_ANSWERED_ATTRIBUTE) === doorKey(object.getLocation());
-  if (!answered && !Data.isComplete(player) && leavesGap(object, name, from, to)) {
+  if (!NO_QUESTIONS && !answered && !Data.isComplete(player) && leavesGap(object, name, from, to)) {
     ask(player, name, object, to);
   } else {
     pass(player, to);

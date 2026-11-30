@@ -95,6 +95,8 @@ function fly(player, site, { recordDestination = true, onLand } = {}) {
     [MINIMAP_TICKS]: () => Common.minimap(player, true),
     [LAND_TICKS]: () => {
       player.moveTo(new Common.core.Location(site.x, site.y, site.z));
+      // `quetzals:flown` { player, site }: a landing by quetzal, Renu's or Primio's (a league's quetzal travel task).
+      Common.api.emitCustomEvent("quetzals:flown", { player, site: site.name });
       onLand?.();
     },
     [FADE_IN_TICKS]: () => {
@@ -142,7 +144,35 @@ function mapClosed({ player, interfaceId }) {
   if (!flights.has(player)) Common.busy(player, false);
 }
 
+/**
+ * Server custom (kofi, 2026-11-24): for Auto-skill's walks (and the bots on them), which can't click the map.
+ *
+ *   "quetzals:sites" { player } -> request.sites: [{ id, name, x, y, z }] the sites Renu flies this player to
+ *     (none before Twilight's Promise feeds her).
+ *   "quetzals:fly" { player, siteId } -> request.flying: Renu's flight, as the map's click (the player stands by a Renu).
+ */
+function usableSites(player) {
+  if (!Common.renuUnlocked(player) && !(player.isPlayerBot?.() === true && Common.questComplete(player, TWILIGHTS_PROMISE))) return [];
+  return Common.landingSites().filter((site) => Common.siteUsable(player, site))
+    .map(({ id, name, x, y, z }) => ({ id, name, x, y, z }));
+}
+
+function sitesFor(request) {
+  if (request?.player) request.sites = usableSites(request.player);
+}
+
+function flyFor(request) {
+  const { player } = request ?? {};
+  if (!player || flights.has(player)) return;
+  const site = usableSites(player).find((each) => each.id === Number(request.siteId));
+  if (!site) return;
+  fly(player, Common.siteById(site.id));
+  request.flying = true;
+}
+
 function attach(api) {
+  api.onCustomEvent("quetzals:sites", sitesFor);
+  api.onCustomEvent("quetzals:fly", flyFor);
   api.onPlayerLogin(unlockOnLogin);
   api.onNpcInteraction("Renu", { Travel: travel, "Last-destination": travelToLastDestination });
   api.onInterfaceActionClick(chooseSite);
@@ -152,4 +182,4 @@ function attach(api) {
   api.onCustomEvent("quetzal:open", openMap);
 }
 
-module.exports = { attach, introduce, unlock, unlockOnLogin, openMap, chooseSite, fly, canFly, travelToLastDestination, flying: (player) => flights.has(player) };
+module.exports = { attach, usableSites, introduce, unlock, unlockOnLogin, openMap, chooseSite, fly, canFly, travelToLastDestination, flying: (player) => flights.has(player) };

@@ -15,7 +15,7 @@ const core = PluginManager.getCoreApi();
 const I = core.ItemIdentifiers;
 const hooks = { itemOnItem: [], itemActions: {}, events: {}, tasks: [] };
 /** Answers for the events Fletching asks other plugins: quest state and Slayer unlocks. */
-const answers = { started: new Set(), complete: new Set(), unlocks: new Set() };
+const answers = { started: new Set(), complete: new Set(), unlocks: new Set(), taught: new Map() };
 const diaryTasks = [];
 let Shared = null;
 
@@ -31,9 +31,11 @@ function fakeApi() {
     onItemAction(name, actions) { hooks.itemActions[name] = actions; },
     onCustomEvent(name, handler) { (hooks.events[name] ??= []).push(handler); },
     emitCustomEvent(name, event) {
+      if (name === "fletching:spool-filled") spoolFills.push(event);
       if (name === "quest:is-started") event.started = answers.started.has(event.key);
       if (name === "quest:is-complete") event.complete = answers.complete.has(event.key);
       if (name === "slayer:has-unlock") event.unlocked = answers.unlocks.has(event.name);
+      if (name === "fletching:taught" && answers.taught.has(event.name)) event.taught = answers.taught.get(event.name);
       if (name === "diary:task") diaryTasks.push(`${event.diary}:${event.task}`);
       for (const handler of hooks.events[name] ?? []) handler(event);
     },
@@ -42,7 +44,7 @@ function fakeApi() {
 
 function player({ level = 99, items = {}, at = [3000, 3000] } = {}) {
   const counts = new Map(Object.entries(items).map(([name, n]) => [I[name], n]));
-  const attrs = new Map(), varbits = new Map(), messages = [], spam = [], sounds = [], animations = [];
+  const attrs = new Map(), varbits = new Map(), messages = [], spam = [], sounds = [], animations = [], boxes = [];
   let menu = null, xp = 0;
   const inventory = {
     contains: (id) => (counts.get(id) ?? 0) > 0,
@@ -62,7 +64,12 @@ function player({ level = 99, items = {}, at = [3000, 3000] } = {}) {
     sendSoundEffect(id) { sounds.push(id); return sender; },
   }, { get: (target, key) => target[key] ?? (() => sender) });
   return {
-    counts, messages, spam, sounds, animations, varbits, menu: () => menu, xp: () => xp,
+    counts, messages, spam, sounds, animations, varbits, boxes, menu: () => menu, xp: () => xp,
+    getDialogueManager: () => ({
+      startDialogues: (chain) => boxes.push(...[...chain.getDialogues().values()].map((entry) => ({
+        type: entry.constructor.name, text: entry.getText(), items: entry.getItemIds?.() ?? null,
+      }))),
+    }),
     count: (name) => counts.get(I[name]) ?? 0,
     getInventory: () => inventory,
     getEquipment: () => ({ contains: () => false }),
@@ -109,13 +116,16 @@ beforeEach(() => {
   answers.started.clear();
   answers.complete.clear();
   answers.unlocks.clear();
+  answers.taught.clear();
   diaryTasks.length = 0;
 });
+
+const spoolFills = [];
 
 test("every recipe resolves to cache items, animations and varbits", () => {
   for (const recipe of Shared.getRecipes()) {
     assert.ok(CacheDefinitions.getItem(recipe.outputId), `output ${recipe.outputId}`);
-    assert.ok(Shared.animationOf(recipe).getId() >= 0);
+    if (recipe.animationName != null) assert.ok(Shared.animationOf(recipe).getId() >= 0);
     if (recipe.instantVarbit) assert.ok(Shared.varbitId(recipe.instantVarbit) > 0);
   }
   assert.equal(Shared.getRecipes().length, DATA.recipes.length);
@@ -186,6 +196,28 @@ test("fewer than a set fletches as many as are held (live: 7 unfinished bolts, \
   use(darts, "RUNE_DART_TIP", "FEATHER");
   assert.equal(darts.count("RUNE_DART"), 17, "a full set, then the last seven");
   assert.equal(darts.count("RUNE_DART_TIP"), 0);
+});
+
+test("Make-All past full sets finishes with the last partial set (live: 15, 15, 15, 15, then 14)", () => {
+  // rsprox_transcripts/227/01756.txt: one Make-All attaches dragon arrowtips to 15 four times, then to 14.
+  const p = player({ items: { HEADLESS_ARROW: 37, BRONZE_ARROWTIPS: 40 } });
+  assert.equal(use(p, "BRONZE_ARROWTIPS", "HEADLESS_ARROW"), true);
+  p.menu().execute(I.BRONZE_ARROW, 28);
+  runTask();
+  assert.equal(p.count("BRONZE_ARROW"), 37);
+  assert.equal(p.count("HEADLESS_ARROW"), 0);
+  assert.equal(p.count("BRONZE_ARROWTIPS"), 3);
+  assert.deepEqual(p.spam.filter((line) => line.startsWith("You attach")), [
+    "You attach bronze arrowtips to 15 headless arrows.",
+    "You attach bronze arrowtips to 15 headless arrows.",
+    "You attach bronze arrowtips to 7 headless arrows.",
+  ]);
+  const x = player({ items: { ARROW_SHAFT: 20, FEATHER: 20 } });
+  use(x, "FEATHER", "ARROW_SHAFT");
+  x.menu().execute(I.HEADLESS_ARROW, 2);
+  runTask();
+  assert.equal(x.count("HEADLESS_ARROW"), 20, "Make-2 covers a set and the last five");
+  assert.equal(x.count("ARROW_SHAFT"), 0);
 });
 
 // Wiki: Gryphon_feather, Stymphike_feather and Feather, retrieved 2026-10-27.
@@ -357,12 +389,69 @@ test("ogre arrows need Big Chompy Bird Hunting started; brutal arrows need a ham
   assert.deepEqual(q.messages, ["You'll need a hammer to do that."]);
 });
 
+// Capture ZogreFleshEaters.bin ticks 3253-3255 and 3492-3495 (after the quest): a knife on one achey log opens the menu
+// with both products whatever else is held; the bow without wolf bones is a message box, with them it is cut 2 ticks
+// after the choice. Wiki (Comp ogre bow): level 30, 45 XP, "Partial completion of Zogre Flesh Eaters".
+test("knife on achey logs: the shafts and the comp bow share live's menu once Grish has taught the bow", () => {
+  answers.started.add("big_chompy_bird_hunting");
+  answers.started.add("zogre_flesh_eaters");
+  answers.taught.set("comp_ogre_bow", true);
+  const p = player({ items: { KNIFE: 1, ACHEY_TREE_LOGS: 1 } });
+  use(p, "KNIFE", "ACHEY_TREE_LOGS");
+  const menu = p.menu();
+  assert.ok(menu, "a menu, not straight to the shafts");
+  assert.equal(menu.getTitle(), "How many logs do you wish to fletch?");
+  assert.deepEqual(menu.getItems(), [I.OGRE_ARROW_SHAFT, I.UNSTRUNG_COMP_BOW]);
+  assert.deepEqual(menu.getOptions().labels, ["Ogre arrow shafts", "Unstrung composite bow"]);
+  assert.equal(menu.getOptions().maxAmount, 1);
+  menu.execute(I.UNSTRUNG_COMP_BOW, 1);
+  assert.deepEqual(p.boxes, [{
+    type: "DoubleItemStatementDialogue",
+    text: "You need wolf bones and achey tree logs to make the composite ogre bow.",
+    items: [I.ACHEY_TREE_LOGS, I.WOLF_BONES],
+  }], "objectbox_double with the log and the bones (tick 3255)");
+  assert.equal(hooks.tasks.length, 0);
+  assert.equal(p.count("ACHEY_TREE_LOGS"), 1);
+
+  const q = player({ items: { KNIFE: 1, ACHEY_TREE_LOGS: 1, WOLF_BONES: 1 } });
+  use(q, "KNIFE", "ACHEY_TREE_LOGS");
+  q.menu().execute(I.UNSTRUNG_COMP_BOW, 1);
+  assert.deepEqual(ticksOf(q, "UNSTRUNG_COMP_BOW"), [2]);
+  assert.deepEqual(q.spam, ["You carefully cut the wood into a composite ogre bow."]);
+  assert.equal(q.count("ACHEY_TREE_LOGS"), 0);
+  assert.equal(q.count("WOLF_BONES"), 0);
+  assert.equal(q.xp(), 45);
+});
+
+test("before Grish teaches the comp bow the achey log only makes shafts; brutal arrows wait for Sithik", () => {
+  answers.started.add("big_chompy_bird_hunting");
+  answers.started.add("zogre_flesh_eaters");
+  answers.taught.set("comp_ogre_bow", false);
+  answers.taught.set("brutal_arrows", false);
+  const p = player({ items: { KNIFE: 1, ACHEY_TREE_LOGS: 1, WOLF_BONES: 1 } });
+  use(p, "KNIFE", "ACHEY_TREE_LOGS");
+  assert.equal(p.menu(), null);
+  runTask();
+  assert.equal(p.count("UNSTRUNG_COMP_BOW"), 0);
+  assert.ok(p.count("OGRE_ARROW_SHAFT") >= 2);
+
+  const q = player({ items: { HAMMER: 1, FLIGHTED_OGRE_ARROW: 6, BRONZE_NAILS: 6 } });
+  use(q, "FLIGHTED_OGRE_ARROW", "BRONZE_NAILS");
+  assert.deepEqual(q.messages, ["Nothing interesting happens."]);
+  answers.taught.set("brutal_arrows", true);
+  hooks.tasks.length = 0;
+  use(q, "FLIGHTED_OGRE_ARROW", "BRONZE_NAILS");
+  runTask();
+  assert.equal(q.count("BRONZE_BRUTAL"), 6, "made once Sithik has explained them");
+});
+
 test("the bow string spool stores strings on the account and strings bows from them", () => {
   const Spool = require("../plugins/skills/fletching/Spool.Fletching");
   const p = player({ items: { BOW_STRING_SPOOL: 1, BOW_STRING: 3, MAGIC_LONGBOW_U_: 2 } });
   use(p, "BOW_STRING", "BOW_STRING_SPOOL");
   assert.equal(p.count("BOW_STRING"), 0);
   assert.equal(p.getAttribute(Spool.CHARGES_ATTRIBUTE), 3);
+  assert.deepEqual(spoolFills.filter((e) => e.player === p).map((e) => [e.added, e.stored]), [[3, 3]], "fletching:spool-filled (a league's spool tasks)");
 
   use(p, "BOW_STRING_SPOOL", "MAGIC_LONGBOW_U_");
   p.menu().execute(I.MAGIC_LONGBOW, 28);
@@ -375,6 +464,8 @@ test("the bow string spool stores strings on the account and strings bows from t
   p.getInventory().addItem(new core.Item(I.BOW_STRING, 1));
   hooks.events["crafting:spun"].forEach((handler) => handler({ player: p, itemId: I.BOW_STRING, amount: 1 }));
   assert.equal(p.getAttribute(Spool.CHARGES_ATTRIBUTE), 2);
+  // A spun string stored sends spool-filled too; the refused spin (nothing in the pack) didn't.
+  assert.deepEqual(spoolFills.filter((e) => e.player === p).map((e) => [e.added, e.stored]), [[3, 3], [1, 2]]);
 });
 
 test("an empty spool on an unstrung bow does nothing", () => {
@@ -545,4 +636,32 @@ test("tipping bolts: sound 2605 and \"You fletch 10 bolts.\"; javelins use their
   const j = player({ items: { JAVELIN_SHAFT: 30, DRAGON_JAVELIN_TIPS: 30 } });
   use(j, "DRAGON_JAVELIN_TIPS", "JAVELIN_SHAFT");
   assert.equal(j.menu().getTitle(), "How many sets of 15 do you wish to make?");
+});
+
+// rsprox.net recording 801 (rev 234, an event world with 15x XP): the tip on a mithril bolt at tick 594 gives the
+// grapple, human_fletching_add_bolt_tips_mithril, sound 2605, "You add a grapple tip to a mithril bolt." and 165 XP
+// (11 x 15) at 595; a rope on it at 617 gives the roped grapple, sound 2605 and "You attach a rope to the mithril
+// grapple." at 618, with no animation and no XP.
+test("mith grapple: tip on a mithril bolt, then a rope, with the recorded lines, sound and animation", () => {
+  const p = player({ items: { MITH_GRAPPLE_TIP: 1, MITHRIL_BOLTS: 10, ROPE: 1 } });
+  use(p, "MITH_GRAPPLE_TIP", "MITHRIL_BOLTS");
+  assert.equal(p.menu(), null, "one tip is fitted without a menu");
+  assert.deepEqual(p.animations, [], "nothing plays on the click's own tick");
+  assert.deepEqual(ticksOf(p, "MITH_GRAPPLE"), [1]);
+  assert.deepEqual(p.animations, [CacheDefinitions.getSeqId("human_fletching_add_bolt_tips_mithril")]);
+  assert.deepEqual(p.sounds, [2605]);
+  assert.deepEqual(p.spam, ["You add a grapple tip to a mithril bolt."]);
+  assert.equal(p.xp(), 11);
+  assert.equal(p.count("MITHRIL_BOLTS"), 9);
+  assert.equal(p.count("MITH_GRAPPLE_TIP"), 0);
+
+  use(p, "ROPE", "MITH_GRAPPLE");
+  assert.equal(p.menu(), null);
+  assert.deepEqual(ticksOf(p, "MITH_GRAPPLE_2"), [1]);
+  assert.equal(p.animations.length, 1, "attaching the rope plays no animation");
+  assert.deepEqual(p.sounds, [2605, 2605]);
+  assert.deepEqual(p.spam, ["You add a grapple tip to a mithril bolt.", "You attach a rope to the mithril grapple."]);
+  assert.equal(p.xp(), 11, "the rope gives no XP");
+  assert.equal(p.count("MITH_GRAPPLE"), 0);
+  assert.equal(p.count("ROPE"), 0);
 });

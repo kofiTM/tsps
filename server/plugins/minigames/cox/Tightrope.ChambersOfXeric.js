@@ -173,18 +173,18 @@ class TightropeRoom extends Raid.Room {
   }
 
   /** ::coxclear: the barrier is dispelled by whoever asked. */
+  /** ::coxclear: dispelled as if with the keystone, which a full inventory couldn't take. */
   devFinish(player) {
-    if (!Shared.has(player, KEYSTONE)) Shared.give(player, KEYSTONE);
-    this.dispel(player);
+    this.dispel(player, false);
   }
 
-  dispel(player) {
+  dispel(player, needsKeystone = true) {
     if (!this.barrier) return;
-    if (!Shared.has(player, KEYSTONE)) {
+    if (needsKeystone && !Shared.has(player, KEYSTONE)) {
       player.sendMessage("You're going to need a magical keystone to dispel this barrier.");
       return;
     }
-    player.getInventory().delete(KEYSTONE, 1);
+    if (needsKeystone) player.getInventory().delete(KEYSTONE, 1);
     Shared.animate(player, 832);
     Shared.sound(player, 1657);
     player.sendMessage("Your keystone glows as it is absorbed into the barrier, which disperses.");
@@ -233,7 +233,12 @@ function takeKeystone(event) {
 }
 
 function useBarrier(event) {
-  const room = roomOf(event.player);
+  // The barrier's own room (kofi 00:28: "couldn't continue after getting the rock" - stood on the next room's side of
+  // its edge, the player's room isn't this one).
+  const raid = Raid.raidOf(event.player);
+  const at = event.object?.getLocation?.();
+  const room = roomOf(event.player) ?? (raid && at ? raid.rooms.find((other) => other instanceof TightropeRoom && other.barrier
+    && other.barrier.getLocation().getX() === at.getX() && other.barrier.getLocation().getY() === at.getY()) : null);
   if (!room) return false;
   room.dispel(event.player);
   return true;
@@ -311,4 +316,4 @@ module.exports = function registerCoxTightrope(api) {
   api.registerNpcCombatMethodProvider([NPC.RANGER, NPC.MAGE], guardCombat(api));
 };
 
-Object.assign(module.exports, { TightropeRoom, counts });
+Object.assign(module.exports, { TightropeRoom, counts, takeKeystone, OBJECT, KEYSTONE });

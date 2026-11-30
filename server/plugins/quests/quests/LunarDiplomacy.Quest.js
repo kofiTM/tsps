@@ -55,10 +55,11 @@
  *    never reachable from the entry. The spring platforms ferry between the
  *    centre island and each challenge island (and back), but no dream puff or
  *    dice/number object is stepped on.
- *  - npc-spawns.json has Baba Yaga at (2450,4647) instead of her chicken house
- *    (2088,3931) and has no Lady Zay navigator (3861) at all, so the quest spawns
- *    owner-only copies of both for the player while it is running (one navigator
- *    per ship, moved to the Lunar Isle deck at stage 125).
+ *  - Baba Yaga is her own spawn inside the walking house (2450,4647), reached
+ *    through the house's Go-inside (areas/BabaYagasHouse.plugin.js).
+ *  - npc-spawns.json has no Lady Zay navigator (3861) at all, so the quest spawns
+ *    an owner-only copy for the player while it is running (one navigator per
+ *    ship, moved to the Lunar Isle deck at stage 125).
  *  - Me is a normal owner-only spawn beside the central island rather than a
  *    scripted arena fight; the lectern teleports back to Lunar Isle.
  *  - The Lunar Isle mine stalagmites are mined directly (no Mining XP/level roll);
@@ -106,7 +107,7 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   const LUNAR_SPELLS_DEACTIVATED = "Lunar spells deactivated!";
   // npc-drops.json gates A special tiara on this Wiki quest condition. The row is
   // only eligible after Meteora has explained her headgear.
-  const TIARA_DROP_QUEST_KEY = "quest_lunardiplomacyafteraskingmeteoraaboutherheadgear";
+  const TIARA_DROP_QUEST_KEY = "quest_lunardiplomacy";
 
   // ==========================================================================
   // Stages and varbits
@@ -360,7 +361,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   const DREAM_ENTRY = new Location(1761, 5090, 2);
   const DREAM_EXIT = new Location(2149, 3869, 0);
   const RING_TILE = { x: 2090, y: 3877 };
-  const BABA_HOUSE = { x: 2088, y: 3931 };
   const JACK_COVE_TILE = { x: 2224, y: 3790 };
   const JACK_LUNAR_TILE = { x: 2140, y: 3899 };
   const SHIP_BOXES = [
@@ -1246,7 +1246,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   function selectBabaYaga(player) {
     const stage = stageOf(player);
     if (stage < STAGE_LUNAR_ISLE) return null;
-    ensureBabaYaga(player);
     if (stage < STAGE_POTION_GIVEN) {
       if (player.getAttribute(BABA_INTRO_ATTRIBUTE) !== true) {
         return "obtaining-the-waking-sleep-potion-talking-to-baba-yaga";
@@ -1663,7 +1662,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
         if (!inShipBox(npcLocation) || !nearTile(npcLocation, PIRATES_COVE_DOCKS, 40)) return;
         event.handled = true;
         ferry(player, "lunar-isle", LUNAR_ISLE_DOCKS);
-        ensureBabaYaga(player);
         ensureJack(player);
         return;
       case "QIGQSG":
@@ -1725,7 +1723,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
         event.handled = true;
         setStage(player, STAGE_LUNAR_ISLE);
         ferry(player, "lunar-isle", LUNAR_ISLE_DOCKS);
-        ensureBabaYaga(player);
         ensureJack(player);
         return;
       case "coPu8b":
@@ -2186,22 +2183,39 @@ module.exports = function registerLunarDiplomacyQuest(api) {
     return true;
   }
 
+  /** Shared by the spade-on-flowers click and the spade's Dig option at the ring spot. */
+  function digUpRing(player) {
+    if (!stageBetween(player, STAGE_STAFF_GIVEN, STAGE_KINDLING)) {
+      return reject(player, "You have no reason to dig up the Moon Clan's flowers.");
+    }
+    if (held(player, LUNAR_RING) || oneiroGiven(player).ring) {
+      return reject(player, "You already have the lunar ring.");
+    }
+    const hasSpace = hasFreeSlots(player);
+    // The variant holds both outcomes as conditions; play the one matching the inventory. With no space the
+    // Wiki's "something in the dirt, but you have no space to hold it" box shows and no ring is given.
+    const outcome = (steps) => steps.find((step) => step.type === "condition" && /has no inventory space/i.test(step.text) === !hasSpace)?.steps;
+    startTranscript(api, player, SELENE_ID, PAGE, "obtaining-the-lunar-clothing-digging-up-the-lunar-ring", outcome);
+    if (hasSpace) player.getInventory().adds(LUNAR_RING, 1);
+  }
+
+  /** Wiki (Lunar Diplomacy): dig with a spade on the blue flowers at the south-west of the island. */
+  function digForRing(event) {
+    const { player } = event;
+    if (event.itemId !== SPADE) return false;
+    if (String(event.option ?? "").toLowerCase() !== "dig") return false;
+    if (!nearTile(event.location ?? player.getLocation(), RING_TILE, 2)) return false;
+    event.handled = true;
+    return digUpRing(player);
+  }
+
   function handleItemOnObject(event) {
     const { player, itemId } = event;
     const objectId = resolvedObjectId(event);
 
     if (itemId === SPADE && objectId === RING_FLOWERS && nearTile(event.location, RING_TILE, 2)) {
       event.handled = true;
-      if (!stageBetween(player, STAGE_STAFF_GIVEN, STAGE_KINDLING)) {
-        return reject(player, "You have no reason to dig up the Moon Clan's flowers.");
-      }
-      if (held(player, LUNAR_RING) || oneiroGiven(player).ring) {
-        return reject(player, "You already have the lunar ring.");
-      }
-      if (!hasFreeSlots(player)) return reject(player, "You need a free inventory space for the lunar ring.");
-      startTranscript(api, player, SELENE_ID, PAGE, "obtaining-the-lunar-clothing-digging-up-the-lunar-ring");
-      player.getInventory().adds(LUNAR_RING, 1);
-      return;
+      return digUpRing(player);
     }
 
     if (itemId === LUNAR_VIAL_EMPTY && (objectId === WATER_SOURCE || SINK_IDS.has(objectId))) {
@@ -2217,14 +2231,12 @@ module.exports = function registerLunarDiplomacyQuest(api) {
     }
 
     if (itemId === LUNAR_ORE && ObjectDefinition.forId(objectId)?.getName?.() === "Furnace") {
-      event.handled = true;
+      // Before the staff the player has no reason to smelt it; from then on Smithing's
+      // furnace recipe owns the bar (Wiki: level 1, 6.2 XP, one lunar ore).
       if (stageOf(player) < STAGE_STAFF_GIVEN) {
+        event.handled = true;
         return reject(player, "You are not ready to work lunar ore yet.");
       }
-      if (!held(player, LUNAR_ORE)) return false;
-      player.getInventory().deleteNumber(LUNAR_ORE, 1);
-      player.getInventory().adds(LUNAR_BAR, 1);
-      player.sendMessage("You smelt the lunar ore into a lunar bar.");
       return;
     }
 
@@ -2360,9 +2372,17 @@ module.exports = function registerLunarDiplomacyQuest(api) {
     const location = event.object?.getLocation?.();
     if (!location || !inShipBox(location)) return;
     const z = coordZ(location);
-    const claimed = objectId === SHIP_STAIRS_BOTTOM ? z === 2 : z === 3;
-    if (!claimed) return;
     const here = event.player.getLocation();
+    // The deck's up stair (z2) is claimed only when the player already stands beside it: a far click otherwise climbs in place
+    // from wherever the player is (routeShipStairs set the destination to the player's own tile). Beside it, the claim keeps the
+    // in-place climb; from further away the normal walk runs. The z3 claim is unchanged (the forecastle walls make a walk end short).
+    if (objectId === SHIP_STAIRS_BOTTOM) {
+      if (z !== 2) return;
+      const near = Math.max(Math.abs(coordX(here) - coordX(location)), Math.abs(coordY(here) - coordY(location))) <= 1;
+      if (!near || coordZ(here) !== 2) return;
+    } else if (z !== 3) {
+      return;
+    }
     event.destination = { x: coordX(here), y: coordY(here), z: coordZ(here) };
   }
 
@@ -2513,7 +2533,7 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   function reconcileDreamNpcs(player) {
     const world = api.getWorld();
     if (world?.getNpcs) {
-      for (const npc of world.getNpcs()) {
+      for (const npc of (world.getNpcsOwnedBy?.(player) ?? world.getNpcs())) {
         if (npc?.getOwner?.() === player && DREAM_SPAWN_IDS.has(npc.getId?.())) api.removeNpc(npc);
       }
     }
@@ -2526,52 +2546,13 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   }
 
   /**
-   * npc-spawns.json places Baba Yaga at (2450,4647), nowhere near her chicken house
-   * at (2088,3931); the quest needs her, so an owner-only copy stands in for the
-   * player until the quest is complete.
-   */
-  function ownedBabaYaga(player) {
-    const world = api.getWorld();
-    if (!world?.getNpcs) return null;
-    for (const npc of world.getNpcs()) {
-      if (npc?.getId?.() === BABA_YAGA_ID && npc.getOwner?.() === player) return npc;
-    }
-    return null;
-  }
-
-  function ensureBabaYaga(player) {
-    // Her cache spawn is misplaced far from the Lunar Isle chicken house. Keep the
-    // canonical shop NPC available after Lunar Diplomacy too: later quests (notably
-    // Dragon Slayer II) need the astral runes sold here.
-    if (stageOf(player) < STAGE_LUNAR_ISLE) {
-      removeOwnedBabaYaga(player);
-      return;
-    }
-    if (ownedBabaYaga(player)) return;
-    api.spawnNpc({
-      id: BABA_YAGA_ID,
-      x: BABA_HOUSE.x,
-      y: BABA_HOUSE.y,
-      z: 0,
-      wanderRadius: 0,
-      owner: player,
-      ownerOnly: true,
-    });
-  }
-
-  function removeOwnedBabaYaga(player) {
-    const npc = ownedBabaYaga(player);
-    if (npc) api.removeNpc(npc);
-  }
-
-  /**
    * npc-spawns.json has no Lady Zay navigator (3861) at all; the quest spawns an
    * owner-only copy aboard whichever ship the player is on.
    */
   function ownedJack(player) {
     const world = api.getWorld();
     if (!world?.getNpcs) return null;
-    for (const npc of world.getNpcs()) {
+    for (const npc of (world.getNpcsOwnedBy?.(player) ?? world.getNpcs())) {
       if (npc?.getId?.() === JACK_SHIP && npc.getOwner?.() === player) return npc;
     }
     return null;
@@ -2632,7 +2613,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   function handleLogin({ player }) {
     syncVarbits(player);
     reconcileDreamNpcs(player);
-    ensureBabaYaga(player);
     ensureJack(player);
     pinShipCrew();
   }
@@ -2648,7 +2628,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
       return;
     }
     syncVarbits(event.player);
-    ensureBabaYaga(event.player);
     ensureJack(event.player);
   }
 
@@ -2669,7 +2648,6 @@ module.exports = function registerLunarDiplomacyQuest(api) {
       player.setAttribute(attribute, null);
     }
     removeDreamNpcs(player);
-    removeOwnedBabaYaga(player);
     removeOwnedJack(player);
     if (inDream(player)) player.moveTo(DREAM_EXIT);
     syncVarbits(player);
@@ -2696,6 +2674,7 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   }
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [NpcIdentifiers.ME],
     key: "lunar_diplomacy",
     name: "Lunar Diplomacy",
     varpId: 823,
@@ -2729,6 +2708,7 @@ module.exports = function registerLunarDiplomacyQuest(api) {
   api.onObjectRoute(routeShipStairs);
   api.onItemOnItem(handleItemOnItem, { noted: false });
   api.onItemOnObject(handleItemOnObject, { noted: false });
+  api.onItemAction("Spade", { Dig: digForRing });
   api.onObjectInteraction("Stalagmite", { Mine: mineStalagmite });
   api.onObjectInteraction("Stalagmites", { Mine: mineStalagmite });
   api.onObjectInteraction("My life", { Read: readMyLife });

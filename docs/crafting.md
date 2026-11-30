@@ -12,6 +12,8 @@
 | `Pottery.Crafting.js` | Soft clay, potter's wheel, pottery oven |
 | `Spinning.Crafting.js` | Spinning wheels and looms |
 | `Battlestaves.Crafting.js` | Charged orbs on battlestaves |
+| `Limestone.Crafting.js` | A chisel on limestone carves a limestone brick |
+| `WallOfFlame.Crafting.js` | Cut onyx and zenyte shards fused at the wall of flame (Temple of Marimbo) into uncut zenyte |
 
 The recipes are in `server/plugins/skills/data/crafting.json`, items by their generated
 `ItemIdentifiers` names (an unknown name throws at load).
@@ -83,9 +85,36 @@ Recording ids refer to the capture database at https://rsprox.net/database.
   unstrung amulet strings it the tick after the click, with "You put some string on your amulet."
   (spam) and no animation. With several carried, rev 238 opens a "How many would you like to
   string?" menu (recording 4211); no capture shows that loop, so one is strung per use.
+- **Gem sickles** (ruby: recordings 102 and 1637, Yes at ticks 4380 and 6134; diamond: recording 4288
+  ticks 22092-22094): a gem used on a silver sickle (b) opens the chat menu "Craft a ruby sickle?" with
+  "Yes." and "No.". On Yes, that tick: "You embed the ruby into the sickle." as a mesbox line and
+  an item box with the new sickle, the gem's cutting animation (887 ruby, 886 diamond), sound 2586
+  and the Crafting XP; the gem and the sickle go and the new sickle takes the first empty slot (the gem's, in all three).
+  The quest that wants the sickle allows it (`crafting:gem-sickle-allowed`, answered by Sins of the
+  Father from Vertida's logs to the flail, A Taste of Hope once started, The Blood Moon Rises in its
+  preparations).
+- **Limestone bricks** (recording 261 tick 35, recording 690 ticks 294-303, rev 229): a chisel used
+  on limestone (either way round) carves one brick per use, on the tick of the use, with no menu.
+  The brick takes the first limestone's slot, whichever limestone was used (recording 690 tick 300:
+  used on slot 14, brick in slot 12); `human_limestonecutting` plays, "You use the chisel on the
+  limestone and carve it into a building block." is spam, 6 Crafting XP, no sound. The Wiki gives
+  level 12.
+- **Wall of flame fuse** (ticks; rsprox 1157 rev 237.1, raw sha256 3efbb079...b484: use 3260, prompt 3262, choice 3266,
+  messages 3268, 3271, 3274; rsprox 3342 rev 235.1, raw sha256 35030e04...232e: no greegree use 4251 and box 4252, one pair
+  use 4451, prompt 4452, choice 4454, message 4456): onyx or a zenyte shard used on the wall (4765/4766, the Ape Atoll pit; the
+  Between a Rock mine's walls 5977-5980 share the name and are not fuse walls) with no
+  greegree gives the statement box "You must be a zombie monkey to withstand the heat of the firepit<br>long enough to fuse
+  zenyte." one tick later. With it, one pair gives "Fuse your onyx and zenyte shard?" ("Yes - fuse them." / "Don't fuse any of
+  my gems!"); several give "Fuse all of your onyx and zenyte shards?" ("Yes - fuse them all." / "Fuse only one." / "Don't fuse
+  any of my gems!"). Each fuse: the captured message, one uncut zenyte, one onyx and one shard out, one fuse per 3 ticks. The
+  Wiki gives Monkey Madness II, Crafting 70 and 15 XP. Not captured: the animation, the requirement refusals. "Fuse only one."
+  is inferred from its label.
 
 ## Wiki-only (no capture)
 
+- **Gem sickles**: 20 (emerald), 26 (ruby) and 32 (diamond) Crafting XP and a chisel (Wiki:
+  Emerald/Ruby/Diamond sickle (b)). The emerald has no capture: its menu, message and animation
+  (889) follow the ruby and diamond.
 - **Pre-nature amulet**: magic string used on an unstrung emerald amulet makes a pre-nature
   amulet for 4 Crafting XP. Wool on the same amulet makes an ordinary emerald amulet. The selected
   material determines the result; the existing one-item stringing path is reused, with no separate
@@ -97,6 +126,13 @@ Recording ids refer to the capture database at https://rsprox.net/database.
 - Crush chance: the Wiki's low/high values (opal 128/250, jade 100/245, red topaz 90/240) on the
   skilling curve. A Jeweller's chisel adds 20% and has a 10% chance to cut two.
 - Studs, kebbit claws and hide shields, and the snakeskin, Xerician and Hueycoatl items.
+- **Splitbark** (#6292; Wiki: Splitbark armour and each piece's Creation table): a needle or a
+  costume needle on bark or fine cloth opens the leather menu with the five pieces in the order of
+  Wizard Jalarast's captured menu. Each takes bark and fine cloth (helm 2, body 4, legs 3,
+  gauntlets 1, boots 1), at Crafting 61/62/62/60/60 for 124/248/186/62/62 XP, every 3 ticks.
+  The costume needle needs no thread (Wiki: Costume needle, 2 October 2024 changelog). Ours:
+  the menu's maximum (the fewer of bark and cloth), the animation, the "You make ..." line and a
+  reel lasting five pieces follow leather; no recording shows splitbark being crafted.
 - The Lunar spells:
   - Spin Flax: up to 5 flax per cast, 15 Crafting XP each.
   - Tan Leather: up to 5 hides per cast, now including cowhide and snake hide.
@@ -118,8 +154,14 @@ Recording ids refer to the capture database at https://rsprox.net/database.
 
 ## Not done
 
+- Gem sickles: the Wiki's Crafting levels (48/56/64) are marked unverified, so none is checked;
+  the refusal without a chisel is ours (no capture).
 - Golem crafting (Wyrmscraig) and fixing the Dorgesh-Kaan lamps: separate follow-ups.
-- Splitbark, mixed hide armour, snelms, crab armour, and the Broodoo shields.
+- Limestone bricks never fail: the Wiki says a heavy-handed carve below level 40 makes a rock
+  (1.5 XP), but nothing gives the rate or the line. The level-12 refusal line is ours.
+- Limestone bricks: two uses sent in one tick both carve on that tick. Recording 690 tick 302 answered
+  the second one tick later; one capture, cause unknown.
+- Mixed hide armour, snelms, crab armour, and the Broodoo shields.
 - Pottery: the cup crack rate, exact crack messages, messages for other pottery types and
   full-inventory cup behaviour still need capture evidence. Cups retain their previous guaranteed
   firing success until their rate is established. Tassie's initial teaching dialogue still supplies

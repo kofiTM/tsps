@@ -38,7 +38,7 @@ let secondaryAllowed = () => true;
 let multiBetween = () => true;
 const core = {
     World: { getNpcs: () => ({ forEach: (f) => world.filter((m) => m.isNpc?.()).forEach(f) }), getPlayers: () => ({ forEach: (f) => world.filter((m) => !m.isNpc?.()).forEach(f) }) },
-    CombatFactory: { multiCombatBetween: () => multiBetween(), canAttackSecondaryTarget: (attacker, target, candidate) => secondaryAllowed(candidate) },
+    CombatFactory: { areaAttackSpreads: () => multiBetween(), canAttackSecondaryTarget: (attacker, target, candidate) => secondaryAllowed(candidate) },
     Equipment, ItemIdentifiers, WeaponInterfaces, RangedCombatMethod, MeleeCombatMethod, PendingHit, Animation,
     Graphic: class { constructor(id) { this.id = id; } },
     PrayerHandler: require("../dist/game/content/PrayerHandler").PrayerHandler,
@@ -170,9 +170,16 @@ test('a charged thrust is one PendingHit that rolls best-of-N with the size bonu
     assert.equal(flags.length, 1, 'only the 1 to 0 swap refreshes the appearance');
     assert.deepEqual(method.hits(user, npc(1)), ['plain'], 'uncharged: no passive');
 
-    const smashing = player(weapon(ItemIdentifiers.OBLIGATOR, { [Obligator._test.CHARGES_META_KEY]: 5 }), { fightType: smash });
-    assert.deepEqual(method.hits(smashing, npc(3)), ['plain']);
+    // Smash spends no charge (Wiki) and so gets no passive: one plain hit, charged or not.
+    const smashMace = weapon(ItemIdentifiers.OBLIGATOR, { [Obligator._test.CHARGES_META_KEY]: 5 });
+    const smashing = player(smashMace, { fightType: smash });
+    pendingHits.length = 0;
+    assert.deepEqual(method.hits(smashing, npc(3, [5, 5, 0])), ['plain'], 'a charged smash: no passive');
+    assert.deepEqual(pendingHits, [], 'a charged smash rolls no best-of-N');
+    assert.equal(Obligator._test.charges(smashMace), 5, 'smash spends no charge');
     assert.equal(method.attackSpeed(smashing), 3);
+    const unchargedSmash = player(weapon(ItemIdentifiers.OBLIGATOR_UNCHARGED_), { fightType: smash });
+    assert.deepEqual(method.hits(unchargedSmash, npc(3)), ['plain'], 'uncharged smash: no passive');
 });
 
 test('a thrust reaches up to two more targets on or behind the main one, charged or not; a smash reaches none', () => {

@@ -1,6 +1,12 @@
 "use strict";
 const Common = require('./Common.DukeSucellus');
 const Model = require('./Model.DukeSucellus');
+// Recorded types (rsprox, all Duke Sucellus captures): spam for the mushroom (359), pick swing (1676), grinding (356),
+// vat additions (~160 each), crushing, emptying and salt (339) lines; the ferment, poison and vat-ready lines are game.
+/** A spam line (filterable), as these are in the recordings. */
+function spam(player, text) {
+  player.getPacketSender().sendTypedMessage(Common.core.ChatType.SPAM, text);
+}
 const vatKey = tile => `${tile[0]},${tile[1]}`;
 const vatRotation = tile => tile[0] < Common.data.site.arrival[0] ? 3 : 1;
 const ingredientRows = () => [
@@ -69,11 +75,16 @@ function pickOne(session, type) {
     session.player.sendMessage('These mushrooms have been picked clean.');
     return false;
   }
+  const mushroom = new Common.core.Item(items[type], 1);
+  if (session.player.getInventory().getAddableAmount(mushroom) < 1) {
+    session.player.sendMessage(Common.data.messages.mushroomsFull);
+    return false;
+  }
   if (Common.give(session.player, items[type])) {
     session.picks[type]++;
     animate(session.player, 'picking_low');
     sound(session.player, 2581);
-    session.player.sendMessage("You pick a mushroom.");
+    spam(session.player, "You pick a mushroom.");
     if (session.picks[type] === r.picks)
       session.place(objects[`${type}Depleted`], r[type]);
     return true;
@@ -97,7 +108,7 @@ function mine(session, at) {
   session.player.getCombat().reset();
   // Start swinging on the click response; salt arrives after the pickaxe cycle.
   session.player.performAnimation(action.pickaxe.animation);
-  session.player.sendMessage("You swing your pick at the rock.");
+  spam(session.player, "You swing your pick at the rock.");
   Common.core.TaskManager.submit(new (class extends Common.core.Task {
     constructor() {
       super(1, session.player.getIndex(), false);
@@ -165,7 +176,7 @@ function grindOne(session, raw) {
   const sequence = Common.core.CacheDefinitions.getSeqId('human_herbing_grind');
   player.performAnimation(new Common.core.Animation(sequence));
   sound(player, 2608);
-  player.sendMessage("You grind the mushroom into dust.");
+  spam(player, "You grind the mushroom into dust.");
   return true;
 }
 function fill(session, at) {
@@ -186,7 +197,7 @@ function fill(session, at) {
       inventory.deleteNumber(row.id, count);
       vat.amounts[row.id] = held + count;
       added = true;
-      p.sendMessage(`You add some ${row.name} to the vat.`);
+      spam(p, `You add some ${row.name} to the vat.`);
     }
     if (row.raw) {
       const crushed = Math.min(r.ingredients - (vat.amounts[row.id] || 0), inventory.getAmount(row.raw));
@@ -194,12 +205,13 @@ function fill(session, at) {
         inventory.deleteNumber(row.raw, crushed);
         vat.amounts[row.id] = (vat.amounts[row.id] || 0) + crushed;
         added = true;
-        p.sendMessage(`You crush some ${row.id === items.muscaPowder ? "musca mushroom" : "arder mushroom"} into to the vat with your hands.`);
+        spam(p, `You crush some ${row.id === items.muscaPowder ? "musca mushroom" : "arder mushroom"} into to the vat with your hands.`);
       }
     }
   }
   if (!added) {
-    Common.messageBox(p, "You don't appear to have any ingredients to add.");
+    // The rev 234 text (3285); rev 227 said "You don't appear to have any ingredients to add."
+    Common.messageBox(p, Common.data.messages.noIngredients);
     return true;
   }
   session.vats.set(key, vat);
@@ -240,14 +252,20 @@ function empty(session, at) {
   session.vats.delete(key);
   session.place(Common.data.objects.vat, at, vatRotation(at));
   sound(session.player, 2431);
-  session.player.sendMessage('You empty all of the ingredients from the vat.');
+  spam(session.player, 'You empty all of the ingredients from the vat.');
   return true;
 }
 function check(session, tile) {
   if (!nearVat(session, tile))
     return false;
   const vat = session.vats.get(vatKey(tile));
-  const lines = [{ id: Common.data.items.muscaPowder, label: "Musca powder" }, { id: Common.data.items.arderPowder, label: "Arder powder" }, { id: Common.data.items.salt, label: "Salax salt" }].map(({ id, label }, index) => label + (index === 0 ? ": " : ":  ") + (vat?.amounts[id] ?? 0) + " / " + Common.data.resources.ingredients);
+  const { items, resources } = Common.data;
+  const empty = !vat || [items.muscaPowder, items.arderPowder, items.salt].every(id => !vat.amounts[id]);
+  // An empty vat names its mushrooms generically (1751, 555); a filled one names the powders (1703, 91).
+  const rows = empty
+    ? [{ id: items.muscaPowder, label: "Mushroom one:  " }, { id: items.arderPowder, label: "Mushroom two:  " }, { id: items.salt, label: "Salax salt:  " }]
+    : [{ id: items.muscaPowder, label: "Musca powder: " }, { id: items.arderPowder, label: "Arder powder:  " }, { id: items.salt, label: "Salax salt:  " }];
+  const lines = rows.map(({ id, label }) => label + (vat?.amounts[id] ?? 0) + " / " + resources.ingredients);
   Common.messageBox(session.player, lines.join("<br>"));
   return true;
 }
@@ -307,7 +325,7 @@ function process(session) {
     session.wakeAt = null;
     session.picks = { arder: 0, musca: 0 };
     session.fight.wake();
-    session.player.sendMessage("<col=ef0083>Duke Sucellus awakens...");
+    session.player.sendMessage(Common.data.messages.awakens);
   }
   for (const vat of session.vats.values())
     if (!vat.ready && vat.readyAt != null && session.tick >= vat.readyAt) {
@@ -317,7 +335,7 @@ function process(session) {
       if (!session.fight.active && !session.fight.over)
         session.place(Common.data.objects.readyVat, vat.tile, vatRotation(vat.tile));
       sound(session.player, 2655);
-      session.player.sendMessage('<col=06600c>A fermentation vat is ready to be emptied.</col>');
+      session.player.sendMessage(Common.data.messages.vatReady);
     }
 }
 function mineStep(session, a) {
@@ -335,7 +353,8 @@ function mineStep(session, a) {
   if (!Common.give(p, Common.data.items.salt, amount))
     return false;
   p.performAnimation(a.pickaxe.animation);
-  p.sendMessage('You manage to mine some salt.');
+  sound(p, Common.data.sounds.saltMined);
+  spam(p, 'You manage to mine some salt.');
   p.getSkillManager().addExperiences(Common.core.Skill.MINING, 5);
   return true;
 }
@@ -371,9 +390,12 @@ function feed(event) {
   splat.setSource(event.player);
   session.boss.addTickHit(splat);
   session.boss.setDisplayedHealth({ current: session.meter, max: Common.data.normal.meter, bar: Common.data.meters.poison });
+  Common.api.emitCustomEvent('boss-hud:update', { player: event.player, current: session.meter });
   if (item !== items.poison)
     session.lastPowderCycle = cycle;
   if (result.awake) {
+    // 3285 (rev 234): this line on the final dose's tick, "awakens" on the next.
+    event.player.sendMessage(Common.data.messages.wakingUp);
     session.wakeAt = session.tick + 1;
   }
   return true;

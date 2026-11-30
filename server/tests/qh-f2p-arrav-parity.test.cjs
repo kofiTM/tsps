@@ -65,8 +65,13 @@ function player() {
     isFull: () => inventory.getFreeSlots() <= 0,
   };
   let packet;
-  packet = new Proxy({}, { get: (_, method) => (...args) => { packets.push([method, ...args]); return packet; } });
-  const p = { attributes, items, bank, packets, messages,
+  const varbits = new Map();
+  packet = new Proxy({}, { get: (_, method) => (...args) => {
+    if (method === 'getVarbit') return varbits.get(args[0]) ?? 0;
+    if (method === 'sendVarbit') varbits.set(args[0], args[1]);
+    packets.push([method, ...args]); return packet;
+  } });
+  const p = { attributes, items, bank, packets, messages, varbits,
     getAttribute: (key) => attributes.get(key), setAttribute: (key, value) => attributes.set(key, value),
     getInventory: () => inventory, getBanks: () => [{ getAmount: (id) => bank.get(id) || 0 }],
     getLocation: () => location, getUsername: () => 'QuestTester', getDisplayName: () => 'QuestTester', getPacketSender: () => packet,
@@ -152,7 +157,7 @@ test('quest start and completion mirror the current-cache quest-state varbit', (
     text: "Well, if you look around for book called The Shield of Arrav, you'll find a quest in there." };
   q.emit('npc-dialogue:line', line); line.after();
   assert.equal(q.quest.getStage(p), 1); assert.equal(lastVarbit(p, 13716), 1);
-  assert.ok(p.messages.includes("You've started a new quest: <col=0ab0ff>Shield of Arrav</col>"));
+  assert.ok(p.messages.includes("You've started a new quest: <col=081190>Shield of Arrav</col>"), 'an opaque-chatbox (default) player gets the 081190 link');
   q.quest.setStage(p, 6); p.items.set(769, 1);
   q.emit('npc-dialogue:action', { player: p, npcId: core.NpcIdentifiers.KING_ROALD_3, stepId: '25_j1f' });
   assert.equal(q.quest.getStage(p), 7); assert.equal(lastVarbit(p, 13716), 2);
@@ -251,6 +256,7 @@ function realDispatchPlayer(shieldStage, ds2Stage, heroesStage, extra = {}) {
   if (extra.tailStage !== undefined) attributes.set('quest.a_tail_of_two_cats.stage', extra.tailStage);
   if (extra.golemStage !== undefined) attributes.set('quest.the_golem.stage', extra.golemStage);
   if (extra.golemRetrieved !== undefined) attributes.set('quest.the_golem.retrieved_statuette', extra.golemRetrieved);
+  if (extra.golemLetter !== undefined) attributes.set('quest.the_golem.letter', extra.golemLetter);
   if (extra.gang !== undefined) attributes.set('shield-of-arrav.gang', extra.gang);
   const items = extra.items ?? new Map();
   const state = { texts: [], packets: [], chain: null, sends: 0 };
@@ -448,32 +454,37 @@ test('Shield defers Reldo to active A Tail of Two Cats and Curator to active The
   assert.equal(dispatchReldo(noTail.player).handled, true);
   assert.match(dispatchText(noTail), /I'm in search of a quest\./, 'inactive Tail still lets Shield start');
 
+  // The Golem's statuette conversation: Varmen's notes read (golem_b 3), the statuette not yet placed.
   for (const { golemStage, retrieved } of [
-    { golemStage: 1, retrieved: false },
     { golemStage: 2, retrieved: false },
     { golemStage: 3, retrieved: true },
   ]) {
     const h = realDispatchPlayer(4, undefined, undefined, {
-      gang: 1, golemStage, golemRetrieved: retrieved, items: new Map([[763, 1]]),
+      gang: 1, golemStage, golemRetrieved: retrieved, golemLetter: 3, items: new Map([[763, 1]]),
     });
     assert.equal(dispatchNpc(h.player, core.NpcIdentifiers.CURATOR_HAIG_HALEN).handled, true);
     const text = dispatchText(h);
     assert.match(text, /I'm looking for a statuette recovered from the city of Uzer\./,
-      'The Golem must own the Curator conversation in stages 1..3');
+      'The Golem must own the Curator conversation once the notes are read, until the statuette is placed');
     assert.doesNotMatch(text, /I'm here about the Shield of Arrav\./, 'Shield must not hijack active Golem');
     assert.equal(h.player.attributes.get('quest.shield_of_arrav.stage'), 4, 'Shield hand-in must not run');
     assert.equal(h.player.items.get(763), 1, 'Shield half must not be consumed');
     assert.equal(h.player.attributes.get('quest.the_golem.stage'), golemStage, 'Golem stage unchanged');
   }
 
-  for (const golemStage of [4, 10]) {
+  for (const { golemStage, golemLetter, golemRetrieved } of [
+    { golemStage: 1, golemLetter: 0, golemRetrieved: false },
+    { golemStage: 2, golemLetter: 2, golemRetrieved: false },
+    { golemStage: 4, golemLetter: 3, golemRetrieved: true },
+    { golemStage: 10, golemLetter: 3, golemRetrieved: true },
+  ]) {
     const h = realDispatchPlayer(4, undefined, undefined, {
-      gang: 1, golemStage, golemRetrieved: true, items: new Map([[763, 1]]),
+      gang: 1, golemStage, golemRetrieved, golemLetter, items: new Map([[763, 1]]),
     });
     assert.equal(dispatchNpc(h.player, core.NpcIdentifiers.CURATOR_HAIG_HALEN).handled, true);
     const text = dispatchText(h);
     assert.match(text, /I'm here about the Shield of Arrav\./,
-      'Shield hand-in must resume after the statuette is placed or The Golem is complete');
+      'Shield hand-in runs before the notes are read, and after the statuette is placed or The Golem is complete');
     assert.doesNotMatch(text, /statuette recovered from the city of Uzer/, 'Golem must no longer own the Curator');
     assert.equal(h.player.attributes.get('quest.shield_of_arrav.stage'), 6, 'Shield hand-in must run');
     assert.equal(h.player.items.get(763) || 0, 0, 'Shield half must be consumed by the hand-in');
@@ -484,4 +495,16 @@ test('Shield defers Reldo to active A Tail of Two Cats and Curator to active The
   const controlText = dispatchText(noGolem);
   assert.match(controlText, /I'm here about the Shield of Arrav\./, 'Shield hand-in still runs when Golem is inactive');
   assert.doesNotMatch(controlText, /statuette recovered from the city of Uzer/);
+});
+
+test("Shield of Arrav's start link is 0ab0ff on a transparent chatbox (chatbox_transparency 4608 = 1)", () => {
+  // The capture shows the 0ab0ff link: transparent, inferred from the link per the 081190/0ab0ff correlation (no 4608 print seen for this capture).
+  const q = register(), p = player();
+  p.getPacketSender().sendVarbit(4608, 1);
+  q.emit('npc-dialogue:hook', { player: p, hook: 'quest:shield-of-arrav:start' });
+  const line = { player: p, npcId: core.NpcIdentifiers.RELDO,
+    text: "Well, if you look around for book called The Shield of Arrav, you'll find a quest in there." };
+  q.emit('npc-dialogue:line', line); line.after();
+  assert.equal(q.quest.getStage(p), 1);
+  assert.ok(p.messages.includes("You've started a new quest: <col=0ab0ff>Shield of Arrav</col>"), p.messages.join('|'));
 });

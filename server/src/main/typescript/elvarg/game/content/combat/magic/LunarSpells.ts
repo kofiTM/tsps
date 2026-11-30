@@ -18,13 +18,16 @@ import { EffectSpells } from "./EffectSpells";
 import { DialogueChainBuilder } from "../../../model/dialogues/builders/DialogueChainBuilder";
 import { OptionDialogue } from "../../../model/dialogues/entries/impl/OptionDialogue";
 import { StatementDialogue } from "../../../model/dialogues/entries/impl/StatementDialogue";
-import { lockingQuest } from "./SpellbookLocks";
+import { ARCEUUS_LOCKED_MESSAGE, arceuusLocked, lockingQuest, spellbookOpen } from "./SpellbookLocks";
 import { DialogueOption } from "../../../model/dialogues/DialogueOption";
 import { PluginManager } from "../../../../plugins/PluginManager";
 import { CacheDefinitions } from "../../../cache/CacheDefinitions";
+import { Wilderness } from "../../wilderness/Wilderness";
+import { AreaManager } from "../../../model/areas/AreaManager";
 
 /** A cast's animation, graphic and sound on the caster (cache ids); `areaSound` is heard nearby. */
-type CastVisuals = { animation: number; graphic?: number; sound?: number; areaSound?: number };
+/** `graphicHeight`: the spotanim height rsprox captures show (0 when none is recorded). */
+type CastVisuals = { animation: number; graphic?: number; graphicHeight?: number; sound?: number; areaSound?: number };
 /**
  * Each spell's level and runes are the cache's (its spell obj's params); `experience` is the
  * Wiki's. `cast` is what the caster plays, as in rsprox captures of live OSRS; null for a
@@ -34,23 +37,23 @@ type CastVisuals = { animation: number; graphic?: number; sound?: number; areaSo
 type SpellData = { experience: number; cast?: CastVisuals | null; spellId?: number };
 type TeleportData = SpellData & { destination: Location };
 
-const UNCAPTURED: CastVisuals = { animation: 4413, graphic: 747 };
+const UNCAPTURED: CastVisuals = { animation: 4413, graphic: 747, graphicHeight: 92 };
 /** The Lunar spells rsprox captures show, by cache name: the caster's animation, then graphic. */
 const CASTS = {
     // lunar_human_magic_summon2, quest_lunar_bakepie_spotanim
     "bake pie": { animation: 4413, graphic: 746 },
     // dream_player_humidify_spell, dream_humidify_spell_spotanim; area sound 3614 (rsprox 547)
-    "humidify": { animation: 6294, graphic: 1061, areaSound: 3614 },
+    "humidify": { animation: 6294, graphic: 1061, graphicHeight: 72, areaSound: 3614 },
     // dream_player_hunter_box_spell, dream_hunter_spell_spotanim; sound 3615 (rsprox 75)
-    "hunter kit": { animation: 6303, graphic: 1074, sound: 3615 },
+    "hunter kit": { animation: 6303, graphic: 1074, graphicHeight: 62, sound: 3615 },
     // dream_player_make_plank_spell, dream_plank_make_spell_spotanim; sound 3617 (rsprox 3461)
-    "plank make": { animation: 6298, graphic: 1063, sound: 3617 },
+    "plank make": { animation: 6298, graphic: 1063, graphicHeight: 60, sound: 3617 },
     // dream_player_monsterexam_statspy, dream_spell_monsterexam_statspy_spotanim; sound 3620 (rsprox 3235)
-    "monster examine": { animation: 6293, graphic: 1059, sound: 3620 },
+    "monster examine": { animation: 6293, graphic: 1059, graphicHeight: 32, sound: 3620 },
     // lunar_human_magic_summon2, quest_lunar_magic_flax_strim; sound 3618 (rsprox 4045)
-    "astral contact": { animation: 4413, graphic: 728, sound: 3618 },
+    "astral contact": { animation: 4413, graphic: 728, graphicHeight: 92, sound: 3618 },
     // dream_player_spellbook_swap, dream_spellbook_spotanim
-    "spellbook swap": { animation: 6299, graphic: 1062 },
+    "spellbook swap": { animation: 6299, graphic: 1062, graphicHeight: 10 },
     // lunar_human_magic_summon1, quest_lunar_spellbook_string_jewelery_spot_anim
     "string jewellery": { animation: 4412, graphic: 730 },
     // quest_lunar_pushing_magic_animation; the target shows the Vengeance graphic (725)
@@ -68,7 +71,7 @@ const PIES = new Map<number, [number, number, number]>([
 ]);
 /** Empty vessel -> filled (Wiki: Humidify). Farming adds seedlings and part-filled watering cans. */
 const WATER_CONTAINERS = new Map<number, number>([
-    [1925, 1929], [1923, 1921], [1935, 1937], [229, 227], [6667, 6669], [1980, 4458], [434, 1761],
+    [1925, 1929], [1923, 1921], [1935, 1937], [229, 227], [6667, 6668], [1980, 4458], [434, 1761],
     [1825, 1823], [1827, 1823], [1829, 1823], [1831, 1823], [5331, 5340],
 ]);
 /** Unstrung -> strung (Wiki: String Jewellery); 4 Crafting XP each. */
@@ -103,8 +106,17 @@ const MONSTER_STATS_INTERFACE = 522;
 const MONSTER_STATS_CLOSE = 17;
 const MONSTER_STATS_SCRIPT = 1179;
 const ELEMENTS = ["Air", "Water", "Earth", "Fire"];
+/** NPC Contact: the click to the runes, XP and contact list (rsprox 4045: +7 on all three casts). */
+const NPC_CONTACT_TICKS = 7;
+/** Casters whose NPC Contact list is still to open. */
+const NPC_CONTACT_PENDING = new WeakSet<Player>();
 /** Magic Imbue lasts 21 ticks (12.6 s), its cooldown as long (Wiki). */
 const MAGIC_IMBUE_TICKS = 21;
+/** When Magic Imbue may be cast again: its own clock, so Spellbook Swap ending the effect keeps the cooldown. */
+const MAGIC_IMBUE_READY_AT_ATTRIBUTE = "lunar:magic-imbue-ready-at";
+const MAGIC_IMBUE_UNTIL_ATTRIBUTE = "lunar:magic-imbue-until";
+const HEAL_GROUP_READY_AT_ATTRIBUTE = "lunar:heal-group-ready-at";
+const SPELLBOOK_SWAP_ATTRIBUTE = "lunar:spellbook-swap";
 /** Heal Group's cooldown: 90 s (Wiki). Heal Other's isn't settled on the Wiki, so it has none. */
 const HEAL_GROUP_COOLDOWN_TICKS = 150;
 /** Dream heals 1 Hitpoint every 20 s on its own timer (Wiki). */
@@ -119,9 +131,13 @@ const ENERGY_TRANSFER_HITPOINTS = 10;
  */
 const DREAM_MENTOR_SPELLS = new Set(["monster examine", "humidify", "hunter kit", "stat spy", "dream", "plank make", "spellbook swap"]);
 
-/** A Dream Mentor spell before the quest: refused (before any other check or cost), and true. */
+/**
+ * A Dream Mentor spell before the quest: refused (before any other check or cost), and true. The world's
+ * `quests:equipment-requirements` switch lifts this with the other quest spellbook requirements when false.
+ */
 export function refuseBeforeDreamMentor(player: Player, key: string): boolean {
     if (!DREAM_MENTOR_SPELLS.has(key)) return false;
+    if (PluginManager.getPluginConfig<boolean>("quests:equipment-requirements", true) === false) return false;
     const query = { player, key: "dream_mentor", complete: false };
     PluginManager.emitCustomEvent("quest:is-complete", query);
     if (query.complete === true) return false;
@@ -161,23 +177,31 @@ class LunarSpell extends Spell {
     /** Pays for one cast and plays it; false (with the reason sent) when it can't be cast. */
     pay(player: Player): boolean {
         if (!this.castable(player) || !this.canCast(player, true)) return false;
+        this.playCast(player);
+        return true;
+    }
+    /** The caster's animation, graphic and sound, without paying. */
+    playCast(player: Player): void {
         const cast = this.data.cast === undefined ? UNCAPTURED : this.data.cast;
         if (cast) {
             player.performAnimation(new Animation(cast.animation));
-            if (cast.graphic !== undefined) player.performGraphic(new Graphic(cast.graphic));
+            // (id, delay, height): a 2-argument number that is not a GraphicHeight member would be read as a delay.
+            if (cast.graphic !== undefined) player.performGraphic(new Graphic(cast.graphic, 0, (cast.graphicHeight ?? 0) as GraphicHeight));
             if (cast.sound !== undefined) player.getPacketSender().sendSoundEffect(cast.sound, 1, 0, 255);
             if (cast.areaSound !== undefined) {
                 const at = player.getLocation();
                 Sounds.playAreaSound({ soundId: cast.areaSound, x: at.getX(), y: at.getY(), level: at.getZ(), radius: 5 });
             }
         }
-        return true;
     }
     /** One cast: pays, runs `effect` and gives the Magic XP. Always true (the click is handled). */
     cast(player: Player, effect: () => void): boolean {
         if (!this.pay(player)) return true;
         effect();
         player.getSkillManager().addExperiences(Skill.MAGIC, this.data.experience);
+        // `magic:lunar-cast` { player, name }: a Lunar spell cast, its runes paid ("Cast the Spellbook Swap spell").
+        // Teleports say so on their landing instead (`spell:teleport-arrival`), not as the cast starts.
+        if (!(this instanceof LunarTeleport)) PluginManager.emitCustomEvent("magic:lunar-cast", { player, name: this.name });
         return true;
     }
 }
@@ -256,9 +280,12 @@ export class LunarSpells {
     /**
      * Destination, cost and level of every Lunar teleport, in the same shape as the standard and
      * Arceuus spellbooks: the construction portals reuse them for their own costs and Magic checks.
+     * Read-only catalogues may opt into the separately named group spells; portal callers keep
+     * the existing self-teleport list.
      */
-    public static getTeleportDestinations() {
-        return Array.from(this.TELEPORTS, ([name, spell]) => ({
+    public static getTeleportDestinations(includeGroup = false) {
+        const spells = includeGroup ? [...this.TELEPORTS, ...this.GROUP_TELEPORTS] : this.TELEPORTS;
+        return Array.from(spells, ([name, spell]) => ({
             name,
             level: spell.levelRequired(),
             experience: spell.data.experience,
@@ -289,7 +316,7 @@ export class LunarSpells {
             case "humidify": return this.castHumidify(player, spell);
             case "hunter kit": return this.castHunterKit(player, spell);
             case "magic imbue": return this.castMagicImbue(player, spell);
-            case "astral contact": return spell.cast(player, () => this.openNpcContact(player));
+            case "astral contact": return this.castNpcContact(player, spell);
             case "string jewellery": return this.castStringJewellery(player, spell);
         }
         return false;
@@ -335,7 +362,10 @@ export class LunarSpells {
         TaskManager.cancelTasks(player.getIndex());
     }
 
-    /** Sleeps until full Hitpoints, healing 1 every 20 s; any action wakes the caster (Wiki: Dream). */
+    /**
+     * Sleeps until full Hitpoints, healing 1 every 20 s; any action wakes the caster, and so does
+     * poison damage (Wiki: Dream).
+     */
     private static castDream(player: Player, spell: LunarSpell): boolean {
         const hitpoints = () => player.getSkillManager().getCurrentLevel(Skill.HITPOINTS);
         const maximum = () => player.getSkillManager().getMaxLevel(Skill.HITPOINTS);
@@ -345,7 +375,11 @@ export class LunarSpells {
         }
         return spell.cast(player, () => {
             let ticks = 0;
+            // Every poison splat counts, even one landing on the tick of another hit.
+            const hits = player.getCombat().getHitQueue();
+            const poisonSplats = hits.getPoisonSplatCount();
             this.repeat(player, 1, () => {
+                if (hits.getPoisonSplatCount() !== poisonSplats) return false;
                 if (++ticks % DREAM_HEAL_TICKS === 0) player.heal(1);
                 return hitpoints() < maximum();
             }, () => player.performAnimation(new Animation(-1)));
@@ -358,7 +392,7 @@ export class LunarSpells {
      */
     private static castHealGroup(player: Player, spell: LunarSpell): boolean {
         const now = World.getProcessCycle();
-        if (Number(player.getAttribute("lunar:heal-group-ready-at") ?? 0) > now) {
+        if (Number(player.getAttribute(HEAL_GROUP_READY_AT_ATTRIBUTE) ?? 0) > now) {
             player.sendMessage("You can't cast Heal Group again yet.");
             return true;
         }
@@ -377,7 +411,7 @@ export class LunarSpells {
             player.setHitpoints(player.getHitpoints() - transferred);
             const share = Math.floor((transferred + 5) / injured.length);
             for (const target of injured) target.heal(share);
-            player.setAttribute("lunar:heal-group-ready-at", now + HEAL_GROUP_COOLDOWN_TICKS);
+            player.setAttribute(HEAL_GROUP_READY_AT_ATTRIBUTE, now + HEAL_GROUP_COOLDOWN_TICKS);
         });
     }
 
@@ -395,23 +429,38 @@ export class LunarSpells {
     private static castSpellbookSwap(player: Player, spell: LunarSpell, option: number): boolean {
         const books = [MagicSpellbook.NORMAL, MagicSpellbook.ANCIENT, MagicSpellbook.ARCEUUS];
         const quick = option >= 2 && option <= 4 ? books[option - 2] : undefined;
-        if (quick && this.refuseLockedBook(player, quick)) return true;
+        if (quick) {
+            if (this.refuseLockedBook(player, quick)) return true;
+            return this.castSwapTo(player, spell, quick);
+        }
+        // Wiki (Spellbook Swap): the runes are spent when a book is selected, so the menu only checks them.
+        if (spell.castable(player)) this.openSpellbookSwap(player, spell);
+        return true;
+    }
+
+    /** Pays for the swap and moves to `book`. */
+    private static castSwapTo(player: Player, spell: LunarSpell, book: MagicSpellbook): boolean {
         return spell.cast(player, () => {
-            // Spellbook Swap ends Magic Imbue (Wiki).
-            player.setAttribute("lunar:magic-imbue-until", null);
-            if (quick) this.swapTo(player, quick);
-            else this.openSpellbookSwap(player);
+            // Spellbook Swap ends Magic Imbue's effect (Wiki), not its 21-tick cooldown.
+            player.setAttribute(MAGIC_IMBUE_UNTIL_ATTRIBUTE, null);
+            this.swapTo(player, book);
         });
     }
 
     /** A book the player hasn't unlocked (core SpellbookLocks): refused with the captured message box, and true. */
     private static refuseLockedBook(player: Player, book: MagicSpellbook): boolean {
         const quest = lockingQuest(player, book);
-        if (!quest) return false;
-        // Captured (a league recording): "You need to have completed Desert Treasure I in order to use Ancient Magicks."
+        if (!quest) {
+            if (!arceuusLocked(player, book)) return false;
+            // rsprox_transcripts/227/00086.txt: the Arceuus quick pick before speaking to Tyss.
+            player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0, ARCEUUS_LOCKED_MESSAGE)));
+            return true;
+        }
+        // Captured with its colours (rsprox_transcripts/227/00086.txt, a league recording): "You need to have completed
+        // <col=800000>Desert Treasure I<col=000000> in order to use <col=000000>Ancient Magicks."
         const bookName = book === MagicSpellbook.ANCIENT ? "Ancient Magicks" : "that spellbook";
-        player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(
-            new StatementDialogue(0, `You need to have completed ${quest.name} in order to use ${bookName}.`)));
+        player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0,
+            `You need to have completed <col=800000>${quest.name}<col=000000> in order to use <col=000000>${bookName}.`)));
         return true;
     }
 
@@ -483,12 +532,14 @@ export class LunarSpells {
     /** Lets combination runes be crafted without the talisman for 21 ticks (Wiki: Magic Imbue). */
     private static castMagicImbue(player: Player, spell: LunarSpell): boolean {
         const now = World.getProcessCycle();
-        if (Number(player.getAttribute("lunar:magic-imbue-until") ?? 0) > now) {
+        // Wiki: "This spell can only be cast once every 12.6 seconds (21 game ticks)."
+        if (Number(player.getAttribute(MAGIC_IMBUE_READY_AT_ATTRIBUTE) ?? 0) > now) {
             player.sendMessage("You can't use that spell yet.");
             return true;
         }
         return spell.cast(player, () => {
-            player.setAttribute("lunar:magic-imbue-until", now + MAGIC_IMBUE_TICKS);
+            player.setAttribute(MAGIC_IMBUE_UNTIL_ATTRIBUTE, now + MAGIC_IMBUE_TICKS);
+            player.setAttribute(MAGIC_IMBUE_READY_AT_ATTRIBUTE, now + MAGIC_IMBUE_TICKS);
             player.sendMessage("You are charged to combine runes!");
         });
     }
@@ -522,6 +573,13 @@ export class LunarSpells {
         if (target === player || !this.acceptsAid(target) || (aid && (this.inDuel(player) || this.inDuel(target))) ||
             !this.sameInstance(player, target) ||
             !player.getLocation().isWithinDistance(target.getLocation(), 10)) return false;
+        // Wiki (Energy Transfer): it can't be cast in single-way combat PvP areas, nor from multi onto a player
+        // standing in single-way Wilderness.
+        if (key === "energy transfer" && (this.inSingleWayPvp(player) || this.inSingleWayPvp(target))) return false;
+        // Wiki (Vengeance Other): "unable to cast" it "in a single-combat area inside the Wilderness" (the house half
+        // is Construction's spell-disabled hook). The Wilderness itself, levelled: not a PvP zone elsewhere.
+        if (key === "vengeance other" && this.inSingleWayPvp(player) &&
+            Wilderness.levelAt(player.getLocation().getX(), player.getLocation().getY()) > 0) return false;
         this.interrupt(player);
         if (key === "vengeance other") return this.castVengeanceOther(player, target);
         const spell = this.SPELLS.get(key)!;
@@ -587,6 +645,13 @@ export class LunarSpells {
         if (name?.trim().toLowerCase() !== "monster examine" || !target || !this.sameInstance(player, target) ||
             !player.getLocation().isWithinDistance(target.getLocation(), 10)) return false;
         if (refuseBeforeDreamMentor(player, "monster examine")) return true;
+        // Content may refuse a monster the spell can't be cast on (the Prifddinas rabbit), with its message.
+        const examine = { player, npc: target, spell: "Monster Examine", refusal: null as string | null };
+        PluginManager.emitCustomEvent("magic:can-examine-npc", examine);
+        if (examine.refusal) {
+            player.sendMessage(examine.refusal);
+            return true;
+        }
         this.interrupt(player);
         return this.SPELLS.get("monster examine")!.cast(player, () => {
             player.setPositionToFace(target.getLocation());
@@ -715,15 +780,18 @@ export class LunarSpells {
     }
 
     /**
-     * The potion gives a dose to each player within 2 tiles who accepts aid, as many as it has doses,
-     * and the caster drinks one free (Wiki: Stat Restore Pot Share, Boost Potion Share).
+     * The potion plugin checks who can receive a dose within 2 tiles, including Group Ironman
+     * teammates with Accept Aid off (Wiki: Stat Restore Pot Share, Boost Potion Share).
      */
     private static castPotionShare(player: Player, spell: LunarSpell, slot: number, kind: "restore" | "boost"): boolean {
         const targets: Player[] = [];
-        this.forNearbyPlayers(player, 2, target => targets.push(target));
-        const share = { player, slot, kind, targets, valid: false, message: null as string | null, apply: null as null | (() => void) };
+        // Potions applies its own Accept Aid rule to all nearby candidates.
+        this.forNearbyPlayers(player, 2, target => targets.push(target), true);
+        const share = { player, slot, kind, targets, valid: false, noRecipients: false,
+            message: null as string | null, apply: null as null | (() => void) };
         PluginManager.emitCustomEvent("potions:share", share);
         if (!share.valid || !share.apply) {
+            if (share.noRecipients && spell.refuseIfDisabled(player)) return true;
             player.sendMessage(share.message ?? "You can't share that potion.");
             return true;
         }
@@ -738,10 +806,12 @@ export class LunarSpells {
         return player.getDueling?.()?.inDuel?.() === true;
     }
 
-    /** Players other than the caster within `distance` who accept aid, are alive and aren't in a duel. */
-    private static forNearbyPlayers(player: Player, distance: number, effect: (target: Player) => void): void {
+    /** Living players other than the caster within `distance`, in the same instance and outside duels. */
+    private static forNearbyPlayers(player: Player, distance: number, effect: (target: Player) => void,
+        includeAidDisabled = false): void {
         World.getPlayers().forEach(target => {
-            if (target && target !== player && this.acceptsAid(target) && !this.inDuel(target) && target.getHitpoints() > 0 &&
+            if (target && target !== player && (includeAidDisabled || this.acceptsAid(target)) &&
+                !this.inDuel(target) && target.getHitpoints() > 0 &&
                 this.sameInstance(player, target) &&
                 player.getLocation().isWithinDistance(target.getLocation(), distance)) effect(target);
         });
@@ -755,57 +825,86 @@ export class LunarSpells {
         return (player.getPrivateArea() ?? null) === (target.getPrivateArea?.() ?? null);
     }
 
+    /** Standing on single-way PvP ground (the Wilderness or another PvP zone, outside its safe spots). */
+    private static inSingleWayPvp(player: Player): boolean {
+        return Wilderness.isIn(player) && !AreaManager.inMulti(player);
+    }
+
     private static acceptsAid(player: Player): boolean {
         return player.getAttribute("accept-aid") !== false;
     }
 
+    /**
+     * A respawn or the next login starts with no Lunar effect or cooldown. The task acceptance
+     * is explicit: no Lunar buff/timer survives death or logout.
+     */
+    public static clearStatuses(player: Player): void {
+        player.setAttribute(MAGIC_IMBUE_UNTIL_ATTRIBUTE, null);
+        player.setAttribute(MAGIC_IMBUE_READY_AT_ATTRIBUTE, null);
+        player.setAttribute(HEAL_GROUP_READY_AT_ATTRIBUTE, null);
+        // A live swap must return the caster to Lunar before its marker goes: otherwise the
+        // temporary book survives the death/logout with no state left to end it.
+        Spell.endSpellbookSwap(player);
+    }
+
     public static expireSpellbookSwap(player: Player): void {
-        const swap: any = player.getAttribute("lunar:spellbook-swap");
+        const swap: any = player.getAttribute(SPELLBOOK_SWAP_ATTRIBUTE);
         if (swap && World.getProcessCycle() >= swap.expiresAt) {
-            player.setAttribute("lunar:spellbook-swap", null);
+            player.setAttribute(SPELLBOOK_SWAP_ATTRIBUTE, null);
             MagicSpellbook.changeSpellbook(player, MagicSpellbook.LUNAR, true);
         }
     }
 
-    private static openNpcContact(player: Player): void {
-        const contacts = ["Nieve", "Duradel", "Konar quo Maten", "Mazchna"];
-        PluginManager.emitCustomEvent("magic:npc-contact", { player, contacts });
-        const openPage = (offset: number) => {
-            const page = contacts.slice(offset, offset + 4);
-            const more = contacts.length > offset + 4;
-            const options = more ? [...page, "More contacts..."] : page;
-            const builder = new DialogueChainBuilder();
-            builder.add(new OptionDialogue(0, { executeOption: (option: DialogueOption) => {
-                const index = (option as number) - 1;
-                player.getPacketSender().sendInterfaceRemoval();
-                if (more && index === page.length) { openPage(offset + 4); return; }
-                const contact = page[index];
-                if (!contact) return;
-                const event = { player, name: contact, handled: false };
-                PluginManager.emitCustomEvent("magic:npc-contact-selected", event);
-                if (!event.handled) player.sendMessage(`You contact ${contact}.`);
-            } }, ...options));
-            player.getDialogueManager().startDialogues(builder);
-        };
-        openPage(0);
+    /**
+     * NPC Contact as live casts it (rsprox 4045, rev 237): the animation, graphic and sound on the click, then 7 ticks
+     * later the runes and XP go and the contact list (lunar_contact_npc) opens. Walking in between doesn't stop it.
+     * The list and the contacts are plugins/interface/NpcContact.plugin.js's.
+     */
+    private static castNpcContact(player: Player, spell: LunarSpell): boolean {
+        // Ours: a second click while the first cast is pending is ignored, so one list costs one cast's runes.
+        if (NPC_CONTACT_PENDING.has(player) || !spell.castable(player)) return true;
+        NPC_CONTACT_PENDING.add(player);
+        spell.playCast(player);
+        // Closing the modal held since the click is fine; any modal opened after it (another one, the same one
+        // mounted again, or one opened and closed between ticks) owns the screen instead.
+        const opens = player.getInterfaceOpens();
+        let ticks = 0;
+        TaskManager.submit(new class extends Task {
+            constructor() { super(1, false); }
+            execute(): void {
+                // Ours (no capture dies or opens a modal mid-cast): dying, logging out or another modal taking the
+                // screen ends the cast unpaid, so it never pays or opens the list in a later life or over that modal.
+                const ended = !player.isRegistered() || player.isDyingReturn() || player.getHitpoints() <= 0
+                    || player.getInterfaceOpens() !== opens;
+                if (!ended && ++ticks < NPC_CONTACT_TICKS) return;
+                this.stop();
+                NPC_CONTACT_PENDING.delete(player);
+                if (ended || !spell.canCast(player, true)) return;
+                player.getSkillManager().addExperiences(Skill.MAGIC, spell.data.experience);
+                PluginManager.emitCustomEvent("magic:npc-contact", { player });
+            }
+        });
+        return true;
     }
 
     /** Two minutes on the chosen book for one spell, then back to Lunar (Wiki: Spellbook Swap). */
     private static swapTo(player: Player, book: MagicSpellbook): void {
-        player.setAttribute("lunar:spellbook-swap", { expiresAt: World.getProcessCycle() + 200 });
+        player.setAttribute(SPELLBOOK_SWAP_ATTRIBUTE, { expiresAt: World.getProcessCycle() + 200 });
         MagicSpellbook.changeSpellbook(player, book, true);
         player.sendMessage("You have 2 minutes before your spellbook changes back!");
     }
 
     /** Wiki (Spellbook Swap): the menu offers only "the spellbooks they have access to". */
-    private static openSpellbookSwap(player: Player): void {
+    private static openSpellbookSwap(player: Player, spell: LunarSpell): void {
         const books = ([[MagicSpellbook.NORMAL, "Standard"], [MagicSpellbook.ANCIENT, "Ancient"], [MagicSpellbook.ARCEUUS, "Arceuus"]] as const)
-            .filter(([book]) => lockingQuest(player, book) === null);
+            .filter(([book]) => spellbookOpen(player, book));
         const builder = new DialogueChainBuilder();
         builder.add(new OptionDialogue(0, { executeOption: (option: DialogueOption) => {
             const book = books[(option as number) - 1]?.[0];
             player.getPacketSender().sendInterfaceRemoval();
-            if (book && !this.refuseLockedBook(player, book)) this.swapTo(player, book);
+            // The cast is paid now, so a menu left open while the book changed elsewhere casts nothing.
+            if (player.getSpellbook() !== MagicSpellbook.LUNAR) return;
+            if (book && !this.refuseLockedBook(player, book)) this.castSwapTo(player, spell, book);
         } }, ...books.map(([, label]) => label)));
         player.getDialogueManager().startDialogues(builder);
     }

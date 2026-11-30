@@ -1,0 +1,1208 @@
+{
+  "_about": "Progressive bots: saved accounts that start at level 3 and decide for themselves what to train (plugins/bots/progressive, docs in Server/docs/progressive-bots.md).",
+  "enabled": true,
+  "_startOnBoot": "true: they log in on every server start. ::pbots off keeps them off (through restarts) until ::pbots on; ::pbots count <n> is also remembered.",
+  "startOnBoot": true,
+  "count": 250,
+  "command": "pbots",
+  "names": "realistic",
+  "_starts": "New bots start at one of these, round-robin, `spread` tiles around it.",
+  "starts": [
+    {
+      "id": "lumbridge",
+      "x": 3222,
+      "y": 3218,
+      "z": 0,
+      "spread": 6
+    },
+    {
+      "id": "draynor",
+      "x": 3093,
+      "y": 3249,
+      "z": 0,
+      "spread": 5
+    },
+    {
+      "id": "varrock",
+      "x": 3213,
+      "y": 3424,
+      "z": 0,
+      "spread": 6
+    },
+    {
+      "id": "falador",
+      "x": 2964,
+      "y": 3378,
+      "z": 0,
+      "spread": 5
+    }
+  ],
+  "respawn": {
+    "x": 3222,
+    "y": 3218,
+    "z": 0
+  },
+  "startDelaySeconds": 30,
+  "spawnEverySeconds": 0.6,
+  "sessionMinutes": [
+    10,
+    30
+  ],
+  "lowerTierChance": 0.15,
+  "_area": "f2pOnly: they only go to tiles inside world.json's \"f2p\" zones, minus the `exclude` boxes (the Wilderness above and below ground). Set false later to open the whole map. Al Kharid is open since 2026-11-23 (the toll gate is free).",
+  "area": {
+    "f2pOnly": true,
+    "_wildernessOpen": "2026-11-25 (kofi: remove the wilderness restriction fully): the Wilderness is open to every bot (surface, caves, Slayer cave, lairs; world.json's pvp zones too). The two boxes that shut it are kept in _excludeBeforeWildernessOpen; false (or putting them back in exclude) shuts it again.",
+    "wildernessOpen": true,
+    "_excludeBeforeWildernessOpen": [
+      {
+        "_description": "Wilderness",
+        "minX": 2944,
+        "maxX": 3392,
+        "minY": 3523,
+        "maxY": 3967
+      },
+      {
+        "_description": "Wilderness underground",
+        "minX": 2944,
+        "maxX": 3392,
+        "minY": 9920,
+        "maxY": 10431
+      }
+    ],
+    "exclude": [],
+    "_members": "Members land open to progressive bots on top of the F2P zones (minus `exclude` and world.json's \"pvp\" zones), region by region. Phase 1 (2026-11-23): Asgarnia and Kandarin around Taverley, East Ardougne. Phase 2 (2026-11-23): the whole map, dungeons included (one box); the old phase-1 boxes are kept in `_membersPhase1`.",
+    "members": [
+      {
+        "_description": "The whole map, surface and dungeons (Wilderness and PvP zones still shut: exclude + world.json pvp zones)",
+        "minX": 0,
+        "maxX": 6399,
+        "minY": 0,
+        "maxY": 12799
+      }
+    ],
+    "_membersPhase1": [
+      {
+        "_description": "Taverley, Burthorpe, Heroes' Guild, White Wolf Mountain, Catherby, Seers' Village, Camelot, Sinclair Mansion, Keep Le Faye",
+        "minX": 2690,
+        "maxX": 2935,
+        "minY": 3390,
+        "maxY": 3600
+      },
+      {
+        "_description": "Taverley Dungeon",
+        "minX": 2816,
+        "maxX": 2975,
+        "minY": 9664,
+        "maxY": 9860
+      },
+      {
+        "_description": "Edgeville Dungeon from the trapdoor ladder to Vannaka (south of the Wilderness gate)",
+        "minX": 3072,
+        "maxX": 3160,
+        "minY": 9856,
+        "maxY": 9919
+      },
+      {
+        "_description": "East Ardougne (Knights of Ardougne for thieving) and the road north to Seers' Village (2026-11-23)",
+        "minX": 2560,
+        "maxX": 2720,
+        "minY": 3240,
+        "maxY": 3400
+      }
+    ],
+    "_membersTotalLevel": "A bot may use the members land (area.members) once its total level reaches this; below it, F2P land only.",
+    "membersTotalLevel": 200
+  },
+  "_excludeActivities": "Activity ids they never get (Catherby and the Fishing Guild are members-only).",
+  "excludeActivities": [
+    "guild_harpoon_bank"
+  ],
+  "starterKit": [
+    [
+      "COINS",
+      25
+    ],
+    [
+      "BRONZE_DAGGER",
+      1
+    ],
+    [
+      "BRONZE_SHORTSWORD",
+      1
+    ],
+    [
+      "WOODEN_SHIELD",
+      1
+    ],
+    [
+      "SHORTBOW",
+      1
+    ],
+    [
+      "BRONZE_ARROW",
+      25
+    ],
+    [
+      "AIR_RUNE",
+      25
+    ],
+    [
+      "MIND_RUNE",
+      15
+    ],
+    [
+      "BRONZE_AXE",
+      1
+    ],
+    [
+      "BRONZE_PICKAXE",
+      1
+    ],
+    [
+      "TINDERBOX",
+      1
+    ],
+    [
+      "SMALL_FISHING_NET",
+      1
+    ],
+    [
+      "SHRIMPS",
+      10
+    ]
+  ],
+  "_groups": "What the planner chooses between. `skills`: the skills it trains (the weakest one decides how much the bot needs it). Activities are matched by `modes` (bot-activities.json mode); combat groups all run combat_training with a fixed style. `members: true`: the group opens only at area.membersTotalLevel total level, with the members land (thieving, 2026-11-23). `quest`: the group opens once that quest is complete (runecrafting: rune_mysteries, 2026-11-23). crafting (2026-11-23): leather, jewellery and gems in Al Kharid; notIron: closed to ironmen (no GE for leather, bars or gems). Server custom (kofi, 2026-11-23, from Luka's tsps bot framework): fletching, smithing, cooking, firemaking, prayer, farming and herblore are their own groups now, trained through Auto-skill (activities autoskill_<skill>, brain/actions/AutoSkill.PlayerBots.js, methods in plugins/bots/data/autoskill-methods.json); so woodcutting, mining and fishing count only their own skill (they still burn, smelt and cook on the side). Closed to ironmen (supplies come from the GE); fletching, farming and herblore are members skills; herblore needs Druidic Ritual.",
+  "groups": {
+    "melee": {
+      "skills": [
+        "attack",
+        "strength",
+        "defence"
+      ],
+      "activity": "autoskill_combat",
+      "hardcoreActivity": "combat_training",
+      "style": "melee"
+    },
+    "ranged": {
+      "skills": [
+        "ranged"
+      ],
+      "activity": "autoskill_combat",
+      "hardcoreActivity": "combat_training",
+      "style": "ranged"
+    },
+    "magic": {
+      "skills": [
+        "magic"
+      ],
+      "activity": "combat_training", "activities": ["combat_training", "magic_alching"], "_activities": "2026-11-25 (kofi): alching from 55 Magic (non-iron bots), else combat as before.",
+      "style": "magic"
+    },
+    "woodcutting": {
+      "skills": [
+        "woodcutting"
+      ],
+      "modes": [
+        "autoskill_woodcutting"
+      ]
+    },
+    "mining": {
+      "skills": [
+        "mining"
+      ],
+      "modes": [
+        "autoskill_mining"
+      ]
+    },
+    "fishing": {
+      "skills": [
+        "fishing"
+      ],
+      "modes": [
+        "autoskill_fishing"
+      ]
+    },
+    "quests": {
+      "quests": true,
+      "need": 1.3,
+      "skills": []
+    },
+    "slayer": {
+      "slayer": true,
+      "skills": [
+        "slayer"
+      ],
+      "need": 1.2
+    },
+    "thieving": {
+      "skills": [
+        "thieving"
+      ],
+      "modes": [
+        "autoskill_thieving"
+      ],
+      "members": true
+    },
+    "agility": {
+      "skills": [
+        "agility"
+      ],
+      "modes": [
+        "autoskill_agility"
+      ],
+      "members": true
+    },
+    "_hunter": "2026-11-25 (kofi: \"lets finally add hunter\"): Hunter through Auto-skill (activity autoskill_hunter), members land like Thieving and Agility. Not ironmen yet: Auto-skill buys traps it lacks at the GE.",
+    "hunter": {
+      "skills": [
+        "hunter"
+      ],
+      "modes": [
+        "autoskill_hunter"
+      ],
+      "members": true,
+      "notIron": true
+    },
+    "runecrafting": {
+      "skills": [
+        "runecrafting"
+      ],
+      "modes": [
+        "autoskill_runecrafting"
+      ],
+      "quest": "rune_mysteries",
+      "ironModes": [
+        "runecrafting"
+      ]
+    },
+    "crafting": {
+      "skills": [
+        "crafting"
+      ],
+      "modes": [
+        "autoskill_crafting"
+      ],
+      "_ironNeedsReady": "2026-11-25 (kofi): open to ironmen and GIMs when they have something to make (hides to tan, leather for d'hide); was notIron",
+      "ironNeedsReady": true
+    },
+    "fletching": {
+      "skills": [
+        "fletching"
+      ],
+      "modes": [
+        "fletching"
+      ],
+      "members": true,
+      "ironNeedsReady": true
+    },
+    "smithing": {
+      "skills": [
+        "smithing"
+      ],
+      "modes": [
+        "smithing"
+      ],
+      "ironNeedsReady": true
+    },
+    "cooking": {
+      "skills": [
+        "cooking"
+      ],
+      "modes": [
+        "cooking"
+      ],
+      "ironNeedsReady": true
+    },
+    "firemaking": {
+      "skills": [
+        "firemaking"
+      ],
+      "modes": [
+        "firemaking"
+      ],
+      "ironNeedsReady": true
+    },
+    "prayer": {
+      "skills": [
+        "prayer"
+      ],
+      "modes": [
+        "prayer"
+      ],
+      "ironNeedsReady": true
+    },
+    "farming": {"skills": ["farming"], "modes": ["farming"], "members": true, "ironNeedsReady": true, "_iron": "2026-11-25 (kofi): Group Ironman teams farm herbs for their potions (and ironmen), from their own seeds; was notIron."},
+    "herblore": {"skills": ["herblore"], "modes": ["herblore"], "members": true, "quest": "druidic_ritual", "ironNeedsReady": true, "_iron": "2026-11-25 (kofi): Group Ironman teams make potions (prayer potions first) from their own herbs; was notIron."},
+    "sailing": {"skills": ["sailing"], "liveSailing": true, "members": true, "_about": "Server custom (kofi, 2026-11-26): live Sailing by salvaging shipwrecks from the bot's own boat (Sailing.PlayerBots.js), 15+ Sailing, at most 6 bots at once. The boat is moored beside a wreck; the bot does not steer yet."},
+    "construction": {"skills": ["construction"], "mahogany": true, "members": true, "notIron": true, "_about": "Server custom (kofi, 2026-11-26): live Construction through Mahogany Homes contracts in Varrock (MahoganyHomes.PlayerBots.js), at most 8 bots at once; bots still don't use a player-owned house."}
+  },
+  "_personas": "Weight per group (missing = 1). `chance` = how often a new bot gets this personality. 2026-11-23: Luka's ten Living World personalities (0-tsps-population/data/living-world-personalities.json): chance = his weight, weights per group = 1 + interest x 0.15 (attack/strength/defence summed into melee, quest -> quests; sailing/hunter have no group). Old ones moved once by living/Living.PlayerBots.js.",
+  "personas": {
+    "tryhard": {
+      "_note": "Kofi 2026-11-26: rushes Lost City, Monkey Madness I, Desert Treasure I, Recipe for Disaster, The Fremennik Exiles and Desert Treasure II with their whole prerequisite trees (data/living/quest-rush.json), then every other quest.",
+      "label": "Tryhard",
+      "chance": 4,
+      "weights": {"quests": 3.6, "melee": 2.4, "slayer": 2.2, "ranged": 1.9, "magic": 1.9, "prayer": 1.6, "agility": 1.6, "thieving": 1.5, "herblore": 1.4, "cooking": 1.4, "firemaking": 1.3}
+    },
+    "tryhard-tick-perfect": {
+      "_note": "Kofi 2026-11-26: Tick Perfect's own (gimTeams[].persona), never rolled.",
+      "label": "Tryhard (Tick Perfect)",
+      "chance": 0,
+      "weights": {"quests": 4, "melee": 2.6, "slayer": 2.4, "ranged": 2.1, "magic": 2.1, "prayer": 1.8, "agility": 1.6, "thieving": 1.5, "herblore": 1.6, "cooking": 1.4, "firemaking": 1.3}
+    },
+    "all-rounder": {
+      "label": "All-rounder",
+      "chance": 34,
+      "weights": {
+        "quests": 1.9,
+        "melee": 2.05,
+        "slayer": 1.45,
+        "agility": 1.3
+      }
+    },
+    "pvm-regular": {
+      "label": "PvM regular",
+      "chance": 16,
+      "weights": {
+        "melee": 3.1,
+        "slayer": 2.35,
+        "ranged": 1.9,
+        "magic": 1.75,
+        "prayer": 1.45,
+        "quests": 1.75,
+        "farming": 1.45,
+        "cooking": 1.3
+      }
+    },
+    "skilling-regular": {
+      "label": "Skilling regular",
+      "chance": 15,
+      "weights": {
+        "fishing": 1.45,
+        "woodcutting": 1.45,
+        "mining": 1.45,
+        "crafting": 1.45,
+        "farming": 1.6,
+        "smithing": 1.3
+      }
+    },
+    "clan-regular": {
+      "label": "Clan regular",
+      "chance": 10,
+      "weights": {
+        "fishing": 1.6,
+        "woodcutting": 1.6,
+        "cooking": 1.45,
+        "quests": 1.6,
+        "slayer": 1.45
+      }
+    },
+    "quest-and-diary": {
+      "label": "Quest and diary chaser",
+      "chance": 12,
+      "weights": {
+        "quests": 3.1,
+        "agility": 1.75,
+        "magic": 1.75,
+        "thieving": 1.45,
+        "melee": 1.45,
+        "farming": 1.3
+      }
+    },
+    "milestone-grinder": {
+      "label": "Milestone grinder",
+      "chance": 6,
+      "weights": {
+        "mining": 1.45,
+        "woodcutting": 1.45,
+        "fishing": 1.45,
+        "slayer": 1.45,
+        "agility": 1.45,
+        "crafting": 1.45
+      }
+    },
+    "collection-logger": {
+      "label": "Collection logger",
+      "chance": 5,
+      "weights": {
+        "slayer": 1.9,
+        "quests": 1.75,
+        "melee": 1.6,
+        "prayer": 1.45,
+        "crafting": 1.45
+      }
+    },
+    "money-maker": {
+      "label": "Money maker",
+      "chance": 6,
+      "weights": {
+        "mining": 1.6,
+        "smithing": 1.6,
+        "crafting": 1.6,
+        "thieving": 1.6,
+        "farming": 1.45,
+        "slayer": 1.6
+      }
+    },
+    "minigame-regular": {
+      "label": "Minigame regular",
+      "chance": 1,
+      "weights": {
+        "quests": 1.6,
+        "melee": 1.6,
+        "ranged": 1.6,
+        "magic": 1.45,
+        "cooking": 1.45
+      }
+    },
+    "pvp-regular": {
+      "label": "PvP regular",
+      "chance": 1,
+      "weights": {
+        "melee": 2.65,
+        "ranged": 1.75,
+        "prayer": 1.45,
+        "quests": 1.45
+      }
+    },
+    "zezima": {
+      "chance": 0,
+      "weights": {
+        "slayer": 4,
+        "thieving": 4,
+        "agility": 4,
+        "melee": 0.2,
+        "ranged": 0.2,
+        "magic": 0.2,
+        "woodcutting": 0.2,
+        "mining": 0.2,
+        "fishing": 0.2,
+        "quests": 0.2,
+        "crafting": 0.2
+      },
+      "_weights": "2026-11-23: members skills first (Slayer, Thieving, Agility) so Zezima tests them; raise the others again when done testing."
+    }
+  },
+  "_watchdog": "Finds stuck / looping / confused bots (Watchdog.PlayerBots.js). Problems go to logs/progressive-bots-problems.log and data/saves/progressive-bots-problems-summary.json; ::pbots problems shows them. Fix ladder: 1st restart the task where it stands, 2nd move to the nearest safe spot and carry on, 3rd+ (within strikeWindowMinutes) move home with a different task and flag it.",
+  "watchdog": {
+    "checkSeconds": 5,
+    "idleMinutes": 3,
+    "areaMinutes": 8,
+    "animationLoopMinutes": 2,
+    "fightNoXpMinutes": 3,
+    "noXpMinutes": 12,
+    "replansPerTenMinutes": 6,
+    "strikeWindowMinutes": 30,
+    "avoidGroupMinutes": 20,
+    "home": {
+      "id": "lumbridge",
+      "x": 3222,
+      "y": 3218,
+      "z": 0
+    },
+    "safeSpots": [
+      {
+        "id": "lumbridge",
+        "x": 3222,
+        "y": 3218,
+        "z": 0
+      },
+      {
+        "id": "draynor_bank",
+        "x": 3092,
+        "y": 3245,
+        "z": 0
+      },
+      {
+        "id": "rimmington",
+        "x": 2957,
+        "y": 3214,
+        "z": 0
+      },
+      {
+        "id": "falador_west_bank",
+        "x": 2946,
+        "y": 3368,
+        "z": 0
+      },
+      {
+        "id": "falador_east_bank",
+        "x": 3013,
+        "y": 3356,
+        "z": 0
+      },
+      {
+        "id": "barbarian_village",
+        "x": 3082,
+        "y": 3420,
+        "z": 0
+      },
+      {
+        "id": "edgeville_bank",
+        "x": 3094,
+        "y": 3491,
+        "z": 0
+      },
+      {
+        "id": "varrock_west_bank",
+        "x": 3185,
+        "y": 3436,
+        "z": 0
+      },
+      {
+        "id": "varrock_square",
+        "x": 3213,
+        "y": 3424,
+        "z": 0
+      },
+      {
+        "id": "varrock_east_bank",
+        "x": 3253,
+        "y": 3420,
+        "z": 0
+      }
+    ]
+  },
+  "_loot": "Combat bots pick up their drops worth minValue GE coins a stack or more (plus all bones and coins), bury bones as they go (Prayer XP), and bank their loot at the nearest bank when fewer than bankBelowFreeSlots slots are free (Looter.PlayerBots.js).",
+  "loot": {
+    "minValue": 25,
+    "bankBelowFreeSlots": 3,
+    "radius": 10
+  },
+  "_money": "Earned gear: bots wear only what they own. Upgrades they can afford (keeping reserveCoins) are bought at the GE; otherwise the cheapest becomes a savings goal, savingBoost groups weigh more in the planner and full bags are sold at the GE. Items dearer than maxItemPrice are never wished for.",
+  "money": {
+    "reserveCoins": 50,
+    "savingBoost": {
+      "woodcutting": 1.6,
+      "mining": 1.6,
+      "fishing": 1.6,
+      "melee": 1.2
+    },
+    "maxItemPrice": 5000000
+  },
+  "_keepGear": "Never sold as outgrown gear (item names): best for a Slayer task or a boss, or a special attack weapon. Add more as Slayer and bosses open up.",
+  "keepGear": ["Fire cape", "Infernal cape", 
+    "Chinchompa",
+    "Red chinchompa",
+    "Black chinchompa",
+    "Leaf-bladed spear",
+    "Leaf-bladed sword",
+    "Leaf-bladed battleaxe",
+    "Slayer's staff",
+    "Slayer's staff (e)",
+    "Black mask",
+    "Black mask (i)",
+    "Slayer helmet",
+    "Slayer helmet (i)",
+    "Nose peg",
+    "Earmuffs",
+    "Facemask",
+    "Spiny helmet",
+    "Mirror shield",
+    "V's shield",
+    "Insulated boots",
+    "Boots of stone",
+    "Boots of brimstone",
+    "Granite boots",
+    "Witchwood icon",
+    "Rock hammer",
+    "Granite hammer",
+    "Bag of salt",
+    "Ice cooler",
+    "Fungicide spray 10",
+    "Anti-dragon shield",
+    "Dragonfire shield",
+    "Dragonfire ward",
+    "Ancient wyvern shield",
+    "Salve amulet",
+    "Salve amulet(i)",
+    "Salve amulet (e)",
+    "Salve amulet(ei)",
+    "Dragon hunter lance",
+    "Dragon hunter crossbow",
+    "Dragon hunter wand",
+    "Arclight",
+    "Emberlight",
+    "Scorching bow",
+    "Purging staff",
+    "Keris",
+    "Keris partisan",
+    "Keris partisan of breaching",
+    "Silverlight",
+    "Darklight",
+    "Wolfbane",
+    "Silver sickle",
+    "Silver sickle (b)",
+    "Rod of ivandis",
+    "Ivandis flail",
+    "Blisterwood flail",
+    "Blisterwood sickle",
+    "Blessed axe",
+    "Dragon warhammer",
+    "Bandos godsword",
+    "Elder maul",
+    "Dragon claws",
+    "Saradomin godsword",
+    "Toxic blowpipe",
+    "Crystal halberd",
+    "Twisted bow",
+    "Bone crossbow",
+    "Dorgeshuun crossbow",
+    "Barrelchest anchor",
+    "Ancient mace",
+    "Iban's staff",
+    "Iban's staff (u)",
+    "Saradomin staff",
+    "Guthix staff",
+    "Zamorak staff",
+    "Abyssal tentacle",
+    "Abyssal whip",
+    "Tzkal slayer helmet",
+    "Tzkal slayer helmet (i)"
+  ],
+  "_irons": "Ironman progressive bots, on top of `count` (::pbots count changes only the normal ones). No Grand Exchange: they buy from NPC shops' own stock, sell to general stores, and High Alch from 55 Magic (nature runes from drops). A Hardcore that dies is broadcast and starts over as a new Hardcore with the same name. Quests are skipped for now.",
+  "irons": {
+    "ironman": 100,
+    "hardcore": 100
+  },
+  "_zezima": "One maxed bot (99 all), personality Rank #1, always the first bot to log in. He buys his own gear and supplies with his starting coins (earned gear). For Slayer and bossing work later.",
+  "zezima": {
+    "_bossTrips": "2026-11-27/28 (kofi: 'implement him going to bosses in the live world', 'when he gets to the boss let him enter the living world to kill it', 'unless its wildy bosses', 'add the trips to the player auto-bossing, use it the same as auto skill'): now and then Zezima walks to a boss with Auto-bossing's trip (the Auto-skill plugin's bossTrips.js; the places are in its data/bosses.json), logs out at its lair, the Living World plays that one boss trip, and he logs back in with his kills, loot and XP. firstAfterMinutes: the first trip after a server start; everyMinutes: from one trip's end to the next one's start; walkMinutes: the longest he walks before going in from where he is. No Wilderness bosses. enabled false: no trips.",
+    "bossTrips": { "enabled": true, "firstAfterMinutes": 4, "everyMinutes": [45, 90], "walkMinutes": 25 },
+    "enabled": true,
+    "name": "Zezima",
+    "coins": 2147483647,
+    "style": "melee",
+    "_bis": "Zezima's best-in-slot per style (item keys, best first per slot). He buys them at the GE like any upgrade; untradeable pieces (Infernal cape, Dizana's quiver) are skipped until he can earn them.",
+    "bis": {
+      "melee": {
+        "HEAD_SLOT": [
+          "TORVA_FULL_HELM"
+        ],
+        "BODY_SLOT": [
+          "TORVA_PLATEBODY"
+        ],
+        "LEG_SLOT": [
+          "TORVA_PLATELEGS"
+        ],
+        "HANDS_SLOT": [
+          "FEROCIOUS_GLOVES"
+        ],
+        "FEET_SLOT": [
+          "PRIMORDIAL_BOOTS"
+        ],
+        "AMULET_SLOT": [
+          "AMULET_OF_RANCOUR",
+          "AMULET_OF_TORTURE"
+        ],
+        "RING_SLOT": [
+          "ULTOR_RING",
+          "BELLATOR_RING"
+        ],
+        "CAPE_SLOT": [
+          "INFERNAL_MAX_CAPE_2",
+          "INFERNAL_CAPE"
+        ],
+        "SHIELD_SLOT": [
+          "AVERNIC_DEFENDER"
+        ],
+        "WEAPON_SLOT": [
+          "GHRAZI_RAPIER",
+          "ABYSSAL_WHIP"
+        ],
+        "BIG_WEAPON": [
+          "SCYTHE_OF_VITUR"
+        ]
+      },
+      "ranged": {
+        "HEAD_SLOT": [
+          "MASORI_MASK"
+        ],
+        "BODY_SLOT": [
+          "MASORI_BODY"
+        ],
+        "LEG_SLOT": [
+          "MASORI_CHAPS"
+        ],
+        "HANDS_SLOT": [
+          "ZARYTE_VAMBRACES"
+        ],
+        "FEET_SLOT": [
+          "PEGASIAN_BOOTS"
+        ],
+        "AMULET_SLOT": [
+          "NECKLACE_OF_ANGUISH"
+        ],
+        "RING_SLOT": [
+          "VENATOR_RING"
+        ],
+        "CAPE_SLOT": [
+          "DIZANAS_MAX_CAPE",
+          "DIZANAS_QUIVER"
+        ],
+        "WEAPON_SLOT": [
+          "TWISTED_BOW",
+          "ASCENSION_CROSSBOWS"
+        ],
+        "AMMUNITION_SLOT": [
+          "DRAGON_ARROW",
+          "DIAMOND_ASCENSION_BOLTS_E_"
+        ]
+      },
+      "magic": {
+        "HEAD_SLOT": [
+          "ANCESTRAL_HAT"
+        ],
+        "BODY_SLOT": [
+          "ANCESTRAL_ROBE_TOP"
+        ],
+        "LEG_SLOT": [
+          "ANCESTRAL_ROBE_BOTTOM"
+        ],
+        "HANDS_SLOT": [
+          "TORMENTED_BRACELET"
+        ],
+        "FEET_SLOT": [
+          "ETERNAL_BOOTS"
+        ],
+        "AMULET_SLOT": [
+          "OCCULT_NECKLACE"
+        ],
+        "RING_SLOT": [
+          "MAGUS_RING"
+        ],
+        "CAPE_SLOT": [
+          "IMBUED_ZAMORAK_MAX_CAPE",
+          "IMBUED_SARADOMIN_MAX_CAPE",
+          "IMBUED_GUTHIX_MAX_CAPE",
+          "IMBUED_ZAMORAK_CAPE",
+          "IMBUED_SARADOMIN_CAPE"
+        ],
+        "WEAPON_SLOT": [
+          "TUMEKENS_SHADOW"
+        ]
+      }
+    },
+    "_appearance": "Zezima's look, set at every login: gender 0 = male; look slots 8 hair, 9 top, 10 legs, 11 feet, 12 skin colour (OSRS palette indexes; change a number to tweak a colour).",
+    "appearance": {
+      "gender": 0,
+      "look": {
+        "8": 0,
+        "9": 1,
+        "10": 8,
+        "11": 0,
+        "12": 0
+      }
+    },
+    "_gifts": "Items given to Zezima once each: an item key (one) or [item key, amount]; banked at his next login. Slayer task teleport (custom item 50448, no item key): [50448, 10000], topped up when he runs out; not sold anywhere yet.",
+    "gifts": [
+      "INFERNAL_MAX_CAPE_2",
+      "DIZANAS_MAX_CAPE",
+      "IMBUED_ZAMORAK_MAX_CAPE",
+      "IMBUED_SARADOMIN_MAX_CAPE",
+      "IMBUED_GUTHIX_MAX_CAPE",
+      [
+        "AIR_RUNE",
+        10000
+      ],
+      [
+        "WATER_RUNE",
+        10000
+      ],
+      [
+        "EARTH_RUNE",
+        10000
+      ],
+      [
+        "FIRE_RUNE",
+        10000
+      ],
+      [
+        "MIND_RUNE",
+        10000
+      ],
+      [
+        "BODY_RUNE",
+        10000
+      ],
+      [
+        "COSMIC_RUNE",
+        10000
+      ],
+      [
+        "CHAOS_RUNE",
+        10000
+      ],
+      [
+        "NATURE_RUNE",
+        10000
+      ],
+      [
+        "LAW_RUNE",
+        10000
+      ],
+      [
+        "DEATH_RUNE",
+        10000
+      ],
+      [
+        "BLOOD_RUNE",
+        10000
+      ],
+      [
+        "SOUL_RUNE",
+        10000
+      ],
+      [
+        "ASTRAL_RUNE",
+        10000
+      ],
+      [
+        "WRATH_RUNE",
+        10000
+      ],
+      [
+        "SUNFIRE_RUNE",
+        10000
+      ],
+      [
+        "AETHER_RUNE",
+        10000
+      ],
+      [
+        "MIST_RUNE",
+        10000
+      ],
+      [
+        "DUST_RUNE",
+        10000
+      ],
+      [
+        "MUD_RUNE",
+        10000
+      ],
+      [
+        "SMOKE_RUNE",
+        10000
+      ],
+      [
+        "STEAM_RUNE",
+        10000
+      ],
+      [
+        "LAVA_RUNE",
+        10000
+      ],
+      [
+        "GAMES_NECKLACE_8_",
+        100
+      ],
+      [
+        "RING_OF_DUELING_8_",
+        100
+      ],
+      [
+        "AMULET_OF_GLORY_6_",
+        100
+      ],
+      [
+        "SKILLS_NECKLACE_6_",
+        100
+      ],
+      [
+        "COMBAT_BRACELET_6_",
+        100
+      ],
+      [
+        "RING_OF_WEALTH_5_",
+        100
+      ],
+      [
+        "DIGSITE_PENDANT_5_",
+        100
+      ],
+      [
+        "NECKLACE_OF_PASSAGE_5_",
+        100
+      ],
+      [
+        "BURNING_AMULET_5_",
+        100
+      ],
+      [
+        "SLAYER_RING_8_",
+        100
+      ],
+      [
+        "RING_OF_RETURNING_5_",
+        100
+      ],
+      "AMULET_OF_ETERNAL_GLORY",
+      "RING_OF_THE_ELEMENTS",
+      "XERICS_TALISMAN",
+      "DRAKANS_MEDALLION",
+      "ECTOPHIAL",
+      "ROYAL_SEED_POD",
+      "ENCHANTED_LYRE_5_",
+      "GIANTSOUL_AMULET",
+      "TZKAL_SLAYER_HELMET_I_",
+      "TORVA_FULL_HELM",
+      "TORVA_PLATEBODY",
+      "TORVA_PLATELEGS",
+      "FEROCIOUS_GLOVES",
+      "PRIMORDIAL_BOOTS",
+      "AMULET_OF_RANCOUR",
+      "AMULET_OF_TORTURE",
+      "ULTOR_RING",
+      "BELLATOR_RING",
+      "INFERNAL_CAPE",
+      "AVERNIC_DEFENDER",
+      "OSMUMTENS_FANG",
+      "GHRAZI_RAPIER",
+      "ABYSSAL_TENTACLE",
+      "MASORI_MASK",
+      "MASORI_BODY",
+      "MASORI_CHAPS",
+      "ZARYTE_VAMBRACES",
+      "PEGASIAN_BOOTS",
+      "NECKLACE_OF_ANGUISH",
+      "VENATOR_RING",
+      "DIZANAS_QUIVER",
+      "TWISTED_BOW",
+      [
+        "DRAGON_ARROW",
+        10000
+      ],
+      "ANCESTRAL_HAT",
+      "ANCESTRAL_ROBE_TOP",
+      "ANCESTRAL_ROBE_BOTTOM",
+      "TORMENTED_BRACELET",
+      "ETERNAL_BOOTS",
+      "OCCULT_NECKLACE",
+      "MAGUS_RING",
+      "IMBUED_ZAMORAK_CAPE",
+      "IMBUED_SARADOMIN_CAPE",
+      "TUMEKENS_SHADOW",
+      "SCYTHE_OF_VITUR",
+      "ABYSSAL_WHIP",
+      [
+        50448,
+        10000
+      ], ["TELEPORT_TO_HOUSE", 100000], "DRAMEN_STAFF",
+      "OBLIGATOR", "ASCENSION_CROSSBOWS", ["DIAMOND_ASCENSION_BOLTS_E_", 10000], ["ASCENSION_SHARDS", 2000], "SOULREAPER_AXE", "DRAGON_CLAWS", "BANDOS_GODSWORD", "ARMADYL_GODSWORD", "ZARYTE_CROSSBOW", ["DIAMOND_DRAGON_BOLTS_E_", 5000], ["RUBY_DRAGON_BOLTS_E_", 5000], "DRAGON_HUNTER_LANCE", "EMBERLIGHT", "KERIS_PARTISAN", "ABYSSAL_BLUDGEON", "ELDER_MAUL", "DRAGON_WARHAMMER", "BLISTERWOOD_FLAIL", "LEAF_BLADED_BATTLEAXE", "SALVE_AMULET_EI_", "DRAGONFIRE_SHIELD", "DRAGONFIRE_WARD", "ANCIENT_WYVERN_SHIELD", "MIRROR_SHIELD", "LIT_BUG_LANTERN", "SLAYER_GLOVES", "INSULATED_BOOTS", "WITCHWOOD_ICON", "BOOTS_OF_BRIMSTONE", "ROCK_HAMMER", ["ICE_COOLER", 1000], ["BAG_OF_SALT", 1000], "FUNGICIDE_SPRAY_10", "BONECRUSHER_NECKLACE", "RUNE_POUCH", ["DIVINE_SUPER_COMBAT_POTION_4_", 500], ["SUPER_COMBAT_POTION_4_", 500], ["RANGING_POTION_4_", 300], ["PRAYER_POTION_4_", 500], ["SUPER_RESTORE_4_", 500], ["SARADOMIN_BREW_4_", 500], ["EXTENDED_SUPER_ANTIFIRE_4_", 200], ["ANTI_VENOM_4_", 200], ["ANGLERFISH", 2000]
+    ],
+    "_bisBigWeapon": "BIG_WEAPON: used instead of the WEAPON_SLOT list against monsters 3x3 or bigger (the Scythe of Vitur hits 3 squares).",
+    "_remove": "Items taken from Zezima once (item keys), wherever he has them (bag, bank, worn): e.g. a wrong item he was given.",
+    "remove": [
+      "INFERNAL_MAX_CAPE"
+    ]
+  },
+  "_slayer": "Slayer (members, needs area.membersTotalLevel): task from Turael (Burthorpe) or Vannaka (Edgeville Dungeon, 40 combat), style from the monster's weakest defence and what it wants to level; a task it can't reach is swapped at Turael. Dwarf cannon later.",
+  "_population": "The rotation: `accounts` normal bots in all, `count` (::pbots count) of them online at once. Each plays a random sessionMinutes, logs out, rests a random breakMinutes, then comes back; the one offline longest logs in first. Zezima and the ironmen are always on, on top of `count`.",
+  "population": {
+    "accounts": 4705,
+    "sessionMinutes": [
+      30,
+      300
+    ],
+    "breakMinutes": [
+      20,
+      240
+    ]
+  },
+  "_slayerTripMinutes": "Once a bot picks Slayer it keeps at it (tasks, hunting, the next task) for this long; banking and buying supplies happen within it.",
+  "slayerTripMinutes": [
+    60,
+    120
+  ],
+  "_gimTeams": "Server custom (kofi, 2026-11-23): Group Ironman bot teams, always on like the ironmen (named GIM ...). Each team shares ONE bank (data/saves/gim-team-banks.json, TeamBank.PlayerBots.js); members never keep a bank of their own (bank-booth deposits are swept into it). Ironman rules: no GE, NPC shops, alching. `gimMode`: group (ranked), group-hardcore or group-unranked. ::gimwd watches them (Teams tab: a team's lookup and bank). Size 2-5. A team's `boost` ({ skills: [min, max], combat: [min, max] }) raises each member's levels once, at their first login (Tick Perfect: members from the start).",
+  "gimTeams": [
+    {
+      "name": "Tick Perfect",
+      "size": 5,
+      "_best": "2026-11-25 (kofi: make them the best team, the first team to get bossing): a second boost (id), focus (more team chores, training together, a best-in-slot copy per member, double prayer potions) and featured (the #1 team: milestone broadcasts). The first boost was skills 20-35, combat 35-45.",
+      "boost": {
+        "id": "2026-11-25-best-team",
+        "kits": [{"id": "2026-11-25-bowfa-set", "_note": "Kofi 23:59: one Bow of Faerdhinen set for Tick Perfect to start with (the only boss gear given; the rest they earn).", "perMember": [], "team": {"BOW_OF_FAERDHINEN": 1, "CRYSTAL_HELM": 1, "CRYSTAL_BODY": 1, "CRYSTAL_LEGS": 1}}],
+        "kit": {"id": "2026-11-25-kit", "_note": "Kofi 23:39-23:40: the gear and bank update, no boss items (they earn those by killing bosses). perMember: one per member (team size copies) into the team bank, worn by the combat routine when its levels allow; team: totals into the team bank. Once per team (roster.lwTeams[id].kitId).", "perMember": ["ABYSSAL_WHIP", "DRAGON_DEFENDER", "RUNE_FULL_HELM", "FIGHTER_TORSO", "RUNE_PLATELEGS", "RUNE_BOOTS", "COMBAT_BRACELET", "AMULET_OF_GLORY", "OBSIDIAN_CAPE", "RUNE_CROSSBOW", "BLACK_DHIDE_BODY", "BLACK_DHIDE_CHAPS", "BLACK_DHIDE_VAMBRACES", "COIF", "MYSTIC_HAT", "MYSTIC_ROBE_TOP", "MYSTIC_ROBE_BOTTOM", "MYSTIC_GLOVES", "MYSTIC_BOOTS", "MYSTIC_FIRE_STAFF", "ANTI_DRAGON_SHIELD", "SPINY_HELMET", "NOSE_PEG", "EARMUFFS", "FACEMASK", "MIRROR_SHIELD", "INSULATED_BOOTS", "ENCHANTED_GEM", "RUNE_POUCH"], "team": {"COINS": 5000000, "SHARK": 1000, "PRAYER_POTION_4_": 200, "SUPER_ATTACK_4_": 60, "SUPER_STRENGTH_4_": 60, "SUPER_DEFENCE_4_": 60, "RANGING_POTION_4_": 60, "MAGIC_POTION_4_": 30, "SUPER_RESTORE_4_": 60, "SARADOMIN_BREW_4_": 40, "SUPERANTIPOISON_4_": 40, "ANTIFIRE_POTION_4_": 30, "STAMINA_POTION_4_": 40, "RUNITE_BOLTS": 2000, "NATURE_RUNE": 2000, "FIRE_RUNE": 20000, "AIR_RUNE": 10000, "LAW_RUNE": 1000, "DEATH_RUNE": 2000, "BLOOD_RUNE": 1000, "CHAOS_RUNE": 3000, "COSMIC_RUNE": 500, "ROCK_HAMMER": 2, "BAG_OF_SALT": 500, "ICE_COOLER": 500, "RANARR_SEED": 40, "SNAPDRAGON_SEED": 30, "TORSTOL_SEED": 15, "ULTRACOMPOST": 100}},
+        "skills": [
+          60,
+          75
+        ],
+        "combat": [
+          70,
+          85
+        ]
+      },
+      "focus": true,
+      "featured": true,
+      "_alwaysLive": "2026-11-25 23:30 (kofi: online at all times): always one of the live teams, never on a team break; a member not live has no break pending, so it works in the Living World meanwhile.",
+      "alwaysLive": true,
+      "persona": "tryhard-tick-perfect"
+    },
+    {
+      "name": "Zaros Rising",
+      "size": 5
+    },
+    {
+      "name": "Shrimp Tax",
+      "size": 4
+    },
+    {
+      "name": "Mahjarrat",
+      "size": 3
+    },
+    {
+      "name": "Cabbage Duo",
+      "size": 2
+    },
+    {
+      "name": "Lumbridge Lads",
+      "size": 5
+    },
+    {
+      "name": "Rune Pouch Gang",
+      "size": 4
+    },
+    {
+      "name": "No Bank Standing",
+      "size": 3
+    },
+    {
+      "name": "Dragon Defenders",
+      "size": 5
+    },
+    {
+      "name": "Wise Old Men",
+      "size": 4
+    },
+    {
+      "name": "Gnome Child Union",
+      "size": 2
+    },
+    {
+      "name": "Barrows Brothers",
+      "size": 5
+    },
+    {
+      "name": "Spade Squad",
+      "size": 3
+    },
+    {
+      "name": "Karamja Crew",
+      "size": 4
+    },
+    {
+      "name": "Iron Curtain",
+      "size": 3
+    },
+    {
+      "name": "Varrock Vagabonds",
+      "size": 5
+    },
+    {
+      "name": "Tzhaar Tourists",
+      "size": 4
+    },
+    {
+      "name": "Falador Farmers",
+      "size": 3
+    },
+    {
+      "name": "Wintertodt Warmers",
+      "size": 5
+    },
+    {
+      "name": "Slayer Tower Boys",
+      "size": 4
+    },
+    {
+      "name": "Canifis Cannoneers",
+      "size": 3
+    },
+    {
+      "name": "Zanaris Zealots",
+      "size": 2
+    },
+    {
+      "name": "Catherby Cooks",
+      "size": 4
+    },
+    {
+      "name": "Morytania Misfits",
+      "size": 5
+    },
+    {
+      "name": "Draynor Dropouts",
+      "size": 3
+    }
+  ],
+  "gimMode": "group",
+  "_gimGearCopies": "Copies of each best-in-slot piece a team wants (one per member, up to this): a member keeps wanting a piece until it has its own or the team has this many (team size if smaller), so teams collect several sets and stop sharing.",
+  "gimGearCopies": 4,
+  "_gimTeamPlay": "How Group Ironman teams play (teamDirection in Progressive.PlayerBots.js): team needs first (team bank food under gimFoodPerMember x team size: everyone fishes and cooks it); otherwise every gimModeMinutes [min, max] either together (gimTogetherChance: the first to plan picks the skill group, the rest follow and walk to it) or split (each avoids what teammates are doing, gathering skills x1.5, everything banked).",
+  "gimFoodPerMember": 50, "gimPotsPerMember": 5,
+  "gimModeMinutes": [
+    30,
+    60
+  ],
+  "gimTogetherChance": 0.35,
+  "_living": "2026-11-24: bot chat through the local model (Ollama, qwen3:8b): the wait for a reply is 30 s (was 9 s, too short on Kofi's laptop off charge). enabled false turns it off.",
+  "_randomBoost": "2026-11-25 (kofi: speed up the start of the Living World, not too op): the starter boost again, on 1000 normal bots (background ones too, planned there and put on the account at its first login): 500-1000 total level, 250 of them 1000-1500; no skill past 70 and never past its build's caps; quests done with their rewards; gear only up to level 70 requirements (no Torva or maxed gear: bosses and raids); coins total^2 x 1-2, gear package coins total^2 x 0.5-1. A new id runs it again.",
+  "randomBoost": { "id": "2026-11-25-living-world", "count": 1000, "high": 250, "highTotal": [1000, 1500], "lowTotal": [500, 1000], "maxLevel": 70, "gearMaxLevel": 70, "coinsPerTotalSquared": [1, 2], "regearCoinsPerTotalSquared": [0.5, 1] },
+  "_livingWorld": "2026-11-25 (kofi): 3-4k bots in the Living World: population.accounts 1000 -> 3500, born in the background at newPerMinute 60. Luka's Living World in the background (living/World.Living.js). Normal bots: at most ::pbots count live; a bot whose break is over waits in the background, working jobs and quests on paper (Luka's methods, data/living/world-methods.json), until a live bot logs out for a break and it swaps in, its XP, items and quests put on the account. alwaysCap: how many ironmen, Group Ironman bots and Zezima are live at once (60); gimTeamsLive: whole GIM teams always live (5), the other teams rotate in as teams. background.enabled false turns the background work off (the caps stay). ::wd Living World tab.",
+  "_near": "2026-11-27 (kofi: bots only come into the live world when a player is within 30-40 tiles of where they are in the Living World; remove them always being there 24/7). living.near: enabled true = no bot is kept online by a count (::pbots count, irons, living.alwaysCap and gimTeamsLive are not used; Zezima stays on, GE visitors keep their slots). A background bot on a skilling job logs in at its job's place when a player is within `tiles`, at most `max` at once, and goes back `leaveSeconds` after the last player is `tiles`+16 away. enabled false = the old always-on counts.",
+  "_pk": "2026-11-28 (kofi, 27 Nov 22:49 to 28 Nov 01:21: PKers in the Living World; 'have up to 5 worlds at a time', 'these worlds only exist for bots in the wilderness'; 'add atleast always 2 high risk pk bots always in the wilderness with max skill', 'just make sure they are 100 skill at all times', 'always making the right decisions'; 'have 1 max level roamer too, we are going to call him oda'). PKing on paper: plugins/bots/progressive/living/Pking.Living.js. living.pk: cast = how many new accounts are born PKers at an archetype's levels (population.accounts went from 3500 to 4705 for them and 755 ordinary ones: 5,000 accounts with the 295 ironmen and Group Ironmen); chance = a PKer's chance of a PK trip at each job pick; minCombat = the lowest combat level that goes; worlds.max (never over 5) and worlds.perWorld = the Wilderness worlds, world 1 fills first; elite.count = the pool of maxed skill-100 PKers, elite.out = how many of them are in the Wilderness in a high-risk set at all times, elite.regear = one that has lost its high-risk set is given another; roamer = Oda, always out, moving on every moveMinutes; risk = the chance of a medium or high risk trip and the worth (gp) that makes a set low or medium. The spots, the PK personalities and the fight sums are in the file's own DEFAULTS and TYPES. enabled false: nobody goes PKing (PKers already made keep what they have).",
+  "_pk2": "2026-11-28 02:10 (kofi, 01:38: 'allow every bot in, implement revenant caves for the bots with al of the drops, all of the bosses too with pker bots sometimes being in search mode for each hot spot to try find some bots to kill', 'bot escape ad fight back decisions will have to be implemented into it too'). Every background bot whose job is in the Wilderness (a job at a Wilderness tile, a Wilderness boss, a revenant trip) is in one of the Wilderness worlds while it is there, and a PKer at that spot, or at a spot that looks onto that stretch, may attack it. Never a Hardcore; never a bot on a quest, a diary or a minigame. living.pk.search: chance = a PK trip's chance of being a search (the PKer moves every moveMinutes to the hot spot with the most bots it may attack), perMinute = how often a PKer with a bot in reach attacks one (a searcher 1.5 times that, anyone else 0.6; shared out when more PKers than bots are there). living.pk.prey: fightBack = the chance a bot whose job is a fight stands and fights (2 points more for each combat level it has over the PKer, 2 less for each under); anyone else runs, and escape = [below this Wilderness level, the chance it gets away] before the PKer's chase and skill come off; keep = the items a bot that dies keeps (one more with Protect Item). A bot loses what it was carrying: a revenant killer its loot bag, anyone else what its job has brought in since it came in. living.pk.revenants: chance = any bot's chance of a revenant trip at a job pick (byPersona multiplies it, a PKer 1.5 times), minCombat = the lowest combat level that goes, minutes = how long, bankAt = the loot bag's worth at which it banks and comes back, supplies = coins a trip costs. The drops are the server's own (plugins/npcs/revenants).",
+  "_gambling": "2026-11-27 (kofi: 'implement bots at the g.e in the same way they got chosen for g.e bots to get money out of their bank and gamble some, create gambling personalities and different levels of risk that each personality might risk'): living.gambling. Each gambling host at the Grand Exchange has its own timer (everySeconds); when it is up, one progressive bot standing within `reach` tiles of it is picked, walks to the host, bets real coins (carried first, then out of its bank) and goes back to its task; a win is banked. Every bot has one gambling personality for good, drawn from its name by `weight` (byPersona multiplies the weights for a playing personality): `often` is how likely it is to be the one picked (0: never bets), `stake` the least and most share of its coins above `keep` that it bets. Bets are between minStake and maxStake (the hosts' own limits); a bot with under minCoins is never picked; ironmen never bet. restMinutes: the same bot's next bet at the soonest, divided by its `often`. Under cleanedBelow coins after a loss it says a cleanedLines line. enabled false switches it all off. Rounds are in Lookup > Gambling. 23:24 (kofi: 'only make it so it happens in the living world if the player isnt around, but if he is then have it all translate out to the live world like how it is normally'): the bots in the Living World gamble too (paper false: they don't). Between two background jobs a bot goes to a host with chance paperChance times its `often`, for paperMinutes; with no player at the Grand Exchange its round is played in the background at the host's own odds, on its coins there; with a player within near mode's reach the bot comes into the game instead and bets at the host (two at most on their way to one host at a time), and one that finds no room waits a few minutes and leaves without betting.",
+  "living": { "near": { "enabled": true, "tiles": 40, "max": 60, "perSite": 5, "perBank": 15, "leaveSeconds": 45, "bankStand": { "chance": 0.33, "minutes": [3, 8] }, "perScan": 4 }, "chat": { "voice": { "enabled": true, "perMinute": 12, "timeoutMs": 30000 } }, "background": { "enabled": true, "newPerMinute": 60 }, "alwaysCap": 60, "gimTeamsLive": 5,
+    "gambling": {
+      "enabled": true, "reach": 25, "minCoins": 150000, "keep": 50000, "minStake": 100000, "maxStake": 1000000000,
+      "everySeconds": [45, 150], "restMinutes": [10, 30], "tradeSeconds": [4, 8], "payoutSeconds": [4, 7],
+      "paper": true, "paperChance": 0.02, "paperMinutes": [3, 6],
+      "personalities": {
+        "never": { "weight": 34, "often": 0, "stake": [0, 0] },
+        "careful": { "weight": 24, "often": 0.5, "stake": [0.02, 0.06], "betLines": ["{stake}", "{stake} pls", "just {stake}", "small one {stake}"] },
+        "regular": { "weight": 20, "often": 1, "stake": [0.06, 0.18] },
+        "chancer": { "weight": 12, "often": 1.6, "stake": [0.15, 0.4], "betLines": ["{stake}", "{stake} lets go", "{stake} feeling lucky", "{stake} on it"] },
+        "high-roller": { "weight": 6, "often": 2.2, "stake": [0.3, 0.7], "betLines": ["{stake}", "{stake} quick", "{stake} big one", "{stake} pls"] },
+        "all-in": { "weight": 4, "often": 3, "stake": [0.7, 1], "keep": 0, "betLines": ["all in {stake}", "{stake} all or nothing", "{stake} double or cleaned", "{stake}"] }
+      },
+      "byPersona": {
+        "tryhard": { "never": 1.6, "regular": 0.6, "chancer": 0.4, "high-roller": 0.4, "all-in": 0.2 },
+        "skilling-regular": { "never": 1.3, "careful": 1.2, "chancer": 0.7, "high-roller": 0.5, "all-in": 0.5 },
+        "quest-and-diary": { "never": 1.5, "careful": 1.2, "chancer": 0.6, "high-roller": 0.4, "all-in": 0.3 },
+        "milestone-grinder": { "never": 1.4, "chancer": 0.7, "high-roller": 0.6, "all-in": 0.5 },
+        "money-maker": { "never": 1.5, "careful": 1.5, "regular": 0.7, "chancer": 0.5, "high-roller": 1.2, "all-in": 0.2 },
+        "collection-logger": { "regular": 1.1 },
+        "pvm-regular": { "regular": 1.2, "chancer": 1.2, "high-roller": 1.5 },
+        "clan-regular": { "never": 0.8, "regular": 1.4, "chancer": 1.3 },
+        "minigame-regular": { "never": 0.7, "regular": 1.5, "chancer": 1.5 },
+        "pvp-regular": { "never": 0.4, "careful": 0.7, "chancer": 1.8, "high-roller": 2, "all-in": 2.5 }
+      },
+      "betLines": ["{stake}", "{stake} pls", "{stake} on it", "{stake} lets go", "ok {stake}"],
+      "callLines": ["{call}", "{call}", "{call} pls", "{call} lets go"],
+      "winLines": ["ez", "gz me", "lets goo", "ty", "EZ", "finally"],
+      "loseLines": ["rip", "unlucky", "gg", "again later", "scammed lol", "wow"],
+      "cleanedLines": ["cleaned", "im cleaned", "cleaned gg", "well thats my bank"], "cleanedBelow": 25000
+    },
+    "_playAccounts": "2026-11-28 02:35 (kofi: 'just cut the roster its okay', 'we will find a fix for it in the future'). With 5,000 accounts the background step could not get round everyone (about 1 ms a bot, most of it the starter boost check), so only the first playAccounts accounts of the bots list are played in the background, plus the 450 born PKers and Oda. The other 755 accounts made on 28 Nov are benched: kept, not played. 0 or no line: everyone is played. 02:41: the cause was found and fixed in the step (the boost claim, asked once a start now), so this is back to 0; set 3500 again if the background work thins out.",
+    "playAccounts": 0,
+    "pk": {
+      "enabled": true, "cast": 450, "chance": 0.5, "minCombat": 20,
+      "tripMinutes": [8, 25], "restMinutes": [4, 15], "restAfterDeath": [10, 40],
+      "worlds": { "max": 5, "perWorld": 100, "hopAfterMinutes": 4 },
+      "elite": { "count": 8, "out": 2, "regear": true },
+      "roamer": { "enabled": true, "name": "Oda", "moveMinutes": [3, 7], "tripMinutes": [25, 40] },
+      "risk": { "high": 0.07, "medium": 0.25, "caps": { "low": 250000, "medium": 3000000 } },
+      "search": { "chance": 0.2, "perMinute": 0.03, "moveMinutes": [2, 4] },
+      "prey": { "fightBack": 0.25, "keep": 3, "escape": [[6, 0.8], [11, 0.65], [20, 0.5], [30, 0.4], [99, 0.3]] },
+      "revenants": { "enabled": true, "chance": 0.04, "minCombat": 80, "minutes": [20, 45], "bankAt": 600000, "supplies": 30000,
+        "byPersona": { "money-maker": 2, "pvm-regular": 1.5, "collection-logger": 1.5, "pvp-regular": 1.5 } }
+    } },
+  "_poh": "2026-11-25 (kofi): OFF, bots stay out of every house for now (players keep their own). 2026-11-24 (kofi): the house the bots use (its pool and teleports, with a Teleport to house tablet): guests while the owner has it loaded, straight otherwise (Construction's Teleports.Construction, data/saves/poh-for-bots.json). enabled false turns it off.",
+  "poh": {"owner": "kofi", "enabled": false},
+  "_groupsAutoSkill2": "2026-11-24 (kofi: port all skills to Auto-skill): Ironman and Group Ironman bots now run woodcutting, mining, fishing, thieving and agility through Auto-skill too (no ironModes there; tools come from NPC shops through their wish lists, banking is their own, team bank included). Fletching, smithing, cooking, firemaking and prayer are open to them (`ironNeedsReady`: only when a method can be made from what they already have, bag and bank or team bank; they never stock inputs). Runecrafting keeps its iron code (they mine their essence); crafting, herblore and farming stay normal bots only.",
+  "_groupsAutoSkill": "2026-11-23: woodcutting, mining, fishing, thieving, agility (Auto-skill's atlas: the window's jobs and trips), runecrafting and crafting (Luka's recipes) and slayer (its tasks) run through Auto-skill for normal bots; `ironModes` keeps Ironman and Group Ironman bots on their own code (no GE for Auto-skill's shopping)."
+}

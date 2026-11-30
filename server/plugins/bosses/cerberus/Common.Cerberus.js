@@ -64,6 +64,7 @@ const randomInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1)
 
 function isCerberus(npc) {
   if (!npc || !ids) return false;
+  if (npc.__echoCerberus) return true;
   const id = npc.getId?.();
   return id === ids.npcs.attacking || id === ids.npcs.sitting || id === ids.npcs.resetting;
 }
@@ -86,7 +87,7 @@ function distanceToFootprint(location, npc) {
 /** A map animation on a tile, for each of `players`. */
 function tileGraphic(players, location, id, delay = 0) {
   const { Graphic } = core;
-  for (const player of players) player.getPacketSender().sendGraphic(new Graphic(id, delay), location);
+  for (const player of players) player.getPacketSender().sendGraphic(Graphic.delayed(id, delay), location);
 }
 
 /** The Elysian spirit shield's 25% cut, 70% of the time (CombatConstants, as for any hit). */
@@ -116,6 +117,7 @@ function message(key, values = {}) {
  * as that form wherever she is sitting.
  */
 function onTask(player, npc) {
+  if (npc?.__echoCerberus) return true;
   const request = { player, npcId: ids.npcs.attacking, location: npc.getLocation(), onTask: false };
   api.emitCustomEvent("slayer:on-task", request);
   return request.onTask === true;

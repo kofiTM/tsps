@@ -9,13 +9,17 @@
  *   api.emitCustomEvent("combat-achievements:kill", { player, monster: "Barrows", count? })
  *                                       comes back with `total`, the kill count it now holds;
  *                                       announce(total), if given, runs before tasks finish
- *   answer "combat-achievements:kill-count" { player, counts }        counts["Zulrah"] = n, at login
+ *   answer "combat-achievements:kill-count" { player, counts, exact }  counts["Zulrah"] = n, at login;
+ *                                       exact["Zulrah"] = true makes n the count (a higher saved one comes down)
  *   answer "combat-achievements:personal-best" { player, monster, best }   best in ticks
  *   answer "combat-achievements:reset-best" { player, monster, handled }
  *   api.emitCustomEvent("combat-achievements:tier", { player, tier: "Hard" })
  *                                       comes back with `unlocked`: whether the tier is reached,
  *                                       and `claimed`: whether its rewards were claimed from Ghommal
  *                                       and `currentThresholdMet`: whether current points still reach the tier
+ *                                       and `allTasksDone`: whether every task of the tier is done
+ *   answer "combat-achievements:team-size" { player, size }   the largest team the player can have
+ *                                       (a Group Ironman's group): tasks needing more leave the tiers' thresholds
  *   api.emitCustomEvent("combat-achievements:open", { player, collectionLogCategory? })
  *                                       the account summary's row; a collection log boss's button
  *   answer "combat-achievements:summary" { player }  -> completed (tasks done), speed (speed tasks
@@ -69,7 +73,12 @@ function onTier(request) {
   request.unlocked = status > 0;
   request.claimed = status === 2;
   // Claimed tiers can outlive a raised threshold; passive rewards need current points.
-  request.currentThresholdMet = Progress.points(request.player) >= tier.threshold;
+  const cap = Progress.teamCap(request.player);
+  request.currentThresholdMet = Progress.points(request.player) >= Progress.thresholdFor(request.player, tier, cap);
+  // Every task of the tier done (Group Ironman's storage unlocks ask this, not the points).
+  request.allTasksDone = [...Data.tasks().values()]
+    .filter((task) => task.tier === tier.tier && !Progress.excused(task, cap))
+    .every((task) => Progress.isComplete(request.player, task.id));
 }
 
 /** What the character has done, in totals (the Leagues' tasks ask). */
@@ -82,6 +91,24 @@ function onSummary(request) {
   request.monsters = [...Data.monsters().values()]
     .filter((monster) => monster.tasks.length > 0 && Progress.monsterCount(player, monster) === monster.tasks.length)
     .map((monster) => monster.name);
+}
+
+/**
+ * combat-achievements:complete-all { player } - every task, quietly, and every tier's reward
+ * claimed. Comes back with `tasks` (newly done) and `items` (reward ids, for the caller to place).
+ */
+function onCompleteAll(request) {
+  const { player } = request;
+  if (!player) return;
+  request.tasks = 0;
+  request.items = [];
+  for (const task of Data.tasks().values()) {
+    if (Progress.complete(player, task, { silent: true })) request.tasks++;
+  }
+  for (const tier of Progress.claimableTiers(player)) {
+    request.items.push(...Rewards.rewardItems(tier));
+    Progress.setClaimed(player, tier);
+  }
 }
 
 function onOpen({ player, collectionLogCategory }) {
@@ -142,12 +169,21 @@ module.exports = {
     require("./combatachievements/tasks/Vorkath.CombatAchievements")(api, Fights);
     require("./combatachievements/tasks/Sarachnis.CombatAchievements")(api, Fights);
     require("./combatachievements/tasks/Scorpia.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/KingBlackDragon.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/AlchemicalHydra.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/Cerberus.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/CrazyArchaeologist.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/Brutus.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/ChaosElemental.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/ChaosFanatic.CombatAchievements")(api, Fights);
+    require("./combatachievements/tasks/GreaterDemons.CombatAchievements")(api);
     api.onPlayerLogin(restore);
     api.onCustomEvent("combat-achievements:complete", onComplete);
     api.onCustomEvent("combat-achievements:has-task", onHasTask);
     api.onCustomEvent("combat-achievements:failed", onFailed);
     api.onCustomEvent("combat-achievements:open", onOpen);
     api.onCustomEvent("combat-achievements:tier", onTier);
+    api.onCustomEvent("combat-achievements:complete-all", onCompleteAll);
     api.onCustomEvent("combat-achievements:summary", onSummary);
     api.registerCommand("ca", caCommand, api.core.PlayerRights.ADMINISTRATOR, "Combat Achievements: ::ca complete <task> | kc <monster> <n> | reset");
   },

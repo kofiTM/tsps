@@ -1,0 +1,316 @@
+{
+  "_comment": "Server custom (kofi, 2026-11-25): Group Ironman team chores in the Living World background (plugins/bots/progressive/living/Chores.Living.js). A chore is one unit of a whole chain, done on paper: `ticks` per unit (gathering, processing, banking and walking included), `xp` per unit by skill, `makes` what one unit puts in the team bank, `needs` the levels (and combat level) it takes, `fee` coins per unit when it has them. `stock` is the team bank's wanted amount per team member (team bank + what members have made in the background but not yet banked); a chore is only picked while its stock is short. `need` names the team check that also has to say yes.",
+  "chance": 0.3,
+  "perTeam": 2,
+  "minutes": [
+    20,
+    40
+  ],
+  "chores": [
+    {
+      "key": "snape_grass",
+      "label": "Team chore: picking snape grass for prayer potions",
+      "ticks": 25,
+      "xp": {},
+      "makes": {
+        "SNAPE_GRASS": 1
+      },
+      "needs": {
+        "herblore": 1
+      },
+      "stock": {
+        "SNAPE_GRASS": 150
+      },
+      "weight": 3
+    },
+    {
+      "key": "red_spiders_eggs",
+      "label": "Team chore: collecting red spiders' eggs for super restores",
+      "ticks": 30,
+      "xp": {},
+      "makes": {
+        "RED_SPIDERS_EGGS": 1
+      },
+      "needs": {
+        "herblore": 55
+      },
+      "stock": {
+        "RED_SPIDERS_EGGS": 80
+      },
+      "weight": 1.5
+    },
+    {
+      "key": "limpwurt_roots",
+      "label": "Team chore: killing hill giants for limpwurt roots",
+      "ticks": 75,
+      "xp": {
+        "strength": 140,
+        "hitpoints": 46
+      },
+      "makes": {
+        "LIMPWURT_ROOT": 1
+      },
+      "needs": {
+        "combat": 35
+      },
+      "stock": {
+        "LIMPWURT_ROOT": 60
+      },
+      "weight": 1
+    },
+    {
+      "key": "white_berries",
+      "label": "Team chore: picking white berries for super defence",
+      "ticks": 45,
+      "xp": {},
+      "makes": {
+        "WHITE_BERRIES": 1
+      },
+      "needs": {
+        "herblore": 60,
+        "combat": 60
+      },
+      "stock": {
+        "WHITE_BERRIES": 40
+      },
+      "weight": 0.8
+    },
+    {
+      "key": "flax_bowstrings",
+      "label": "Team chore: picking flax and spinning bowstrings",
+      "ticks": 10,
+      "xp": {
+        "crafting": 15
+      },
+      "makes": {
+        "BOW_STRING": 1
+      },
+      "needs": {
+        "crafting": 10
+      },
+      "stock": {
+        "BOW_STRING": 300
+      },
+      "weight": 1.5
+    },
+    {
+      "key": "games_necklace",
+      "label": "Team chore: mining gold and gems, crafting and enchanting games necklaces",
+      "ticks": 50,
+      "xp": {
+        "mining": 130,
+        "smithing": 22.5,
+        "crafting": 105,
+        "magic": 17.5,
+        "runecrafting": 8
+      },
+      "makes": {
+        "GAMES_NECKLACE_8_": 1
+      },
+      "needs": {
+        "mining": 40,
+        "smithing": 40,
+        "crafting": 22,
+        "magic": 7,
+        "runecrafting": 27
+      },
+      "stock": {
+        "GAMES_NECKLACE_8_": 5
+      },
+      "weight": 1.2
+    },
+    {
+      "key": "ring_of_dueling",
+      "label": "Team chore: mining gold and gems, crafting and enchanting rings of dueling",
+      "ticks": 55,
+      "xp": {
+        "mining": 130,
+        "smithing": 22.5,
+        "crafting": 122.5,
+        "magic": 37,
+        "runecrafting": 8
+      },
+      "makes": {
+        "RING_OF_DUELING_8_": 1
+      },
+      "needs": {
+        "mining": 40,
+        "smithing": 40,
+        "crafting": 27,
+        "magic": 27,
+        "runecrafting": 27
+      },
+      "stock": {
+        "RING_OF_DUELING_8_": 5
+      },
+      "weight": 1.2
+    },
+    {
+      "key": "dhide_black",
+      "label": "Team chore: black dragonhide for a black d'hide set",
+      "ticks": 420,
+      "xp": {
+        "ranged": 1194,
+        "hitpoints": 398,
+        "crafting": 1032
+      },
+      "makes": {
+        "BLACK_DHIDE_BODY": 1,
+        "BLACK_DHIDE_CHAPS": 1,
+        "BLACK_DHIDE_VAMBRACES": 1,
+        "DRAGON_BONES": 6
+      },
+      "needs": {
+        "crafting": 84,
+        "ranged": 70,
+        "combat": 100
+      },
+      "fee": 120,
+      "need": "rangedBody",
+      "tier": 4,
+      "weight": 2
+    },
+    {
+      "key": "dhide_red",
+      "label": "Team chore: red dragonhide for a red d'hide set",
+      "ticks": 390,
+      "xp": {
+        "ranged": 1680,
+        "hitpoints": 560,
+        "crafting": 888
+      },
+      "makes": {
+        "RED_DHIDE_BODY": 1,
+        "RED_DHIDE_CHAPS": 1,
+        "RED_DHIDE_VAMBRACES": 1,
+        "DRAGON_BONES": 6
+      },
+      "needs": {
+        "crafting": 77,
+        "ranged": 60,
+        "combat": 90
+      },
+      "fee": 120,
+      "need": "rangedBody",
+      "tier": 3,
+      "weight": 2
+    },
+    {
+      "key": "dhide_blue",
+      "label": "Team chore: blue dragonhide for a blue d'hide set",
+      "ticks": 360,
+      "xp": {
+        "ranged": 2520,
+        "hitpoints": 840,
+        "crafting": 780
+      },
+      "makes": {
+        "BLUE_DHIDE_BODY": 1,
+        "BLUE_DHIDE_CHAPS": 1,
+        "BLUE_DHIDE_VAMBRACES": 1,
+        "DRAGON_BONES": 6
+      },
+      "needs": {
+        "crafting": 71,
+        "ranged": 50,
+        "combat": 80
+      },
+      "fee": 120,
+      "need": "rangedBody",
+      "tier": 2,
+      "weight": 2
+    },
+    {
+      "key": "dhide_green",
+      "label": "Team chore: green dragonhide for a green d'hide set",
+      "ticks": 330,
+      "xp": {
+        "ranged": 1800,
+        "hitpoints": 600,
+        "crafting": 680
+      },
+      "makes": {
+        "GREEN_DHIDE_BODY": 1,
+        "GREEN_DHIDE_CHAPS": 1,
+        "GREEN_DHIDE_VAMBRACES": 1,
+        "DRAGON_BONES": 6
+      },
+      "needs": {
+        "crafting": 63,
+        "ranged": 40,
+        "combat": 60
+      },
+      "fee": 120,
+      "need": "rangedBody",
+      "tier": 1,
+      "weight": 2
+    },
+    {
+      "key": "herb_run_ranarr",
+      "label": "Team chore: farming run, ranarr weed for prayer potions",
+      "farm": true,
+      "ticks": 2000,
+      "xp": {
+        "farming": 1000
+      },
+      "makes": {
+        "GRIMY_RANARR_WEED": 28
+      },
+      "needs": {
+        "farming": 32
+      },
+      "stock": {
+        "GRIMY_RANARR_WEED": 100
+      },
+      "weight": 3
+    },
+    {
+      "key": "herb_run_snapdragon",
+      "label": "Team chore: farming run, snapdragon for super restores",
+      "farm": true,
+      "ticks": 2000,
+      "xp": {
+        "farming": 2800
+      },
+      "makes": {
+        "GRIMY_SNAPDRAGON": 28
+      },
+      "needs": {
+        "farming": 62
+      },
+      "stock": {
+        "GRIMY_SNAPDRAGON": 60
+      },
+      "weight": 3
+    },
+    {
+      "key": "herb_run_torstol",
+      "label": "Team chore: farming run, torstol",
+      "farm": true,
+      "ticks": 2000,
+      "xp": {
+        "farming": 3500
+      },
+      "makes": {
+        "GRIMY_TORSTOL": 26
+      },
+      "needs": {
+        "farming": 85
+      },
+      "stock": {
+        "GRIMY_TORSTOL": 30
+      },
+      "weight": 2
+    }
+  ],
+  "rangedBodies": [
+    "ARMADYL_CHESTPLATE",
+    "KARILS_LEATHERTOP",
+    "KARILS_LEATHERTOP_0",
+    "BLACK_DHIDE_BODY",
+    "RED_DHIDE_BODY",
+    "BLUE_DHIDE_BODY",
+    "GREEN_DHIDE_BODY"
+  ],
+  "_farm": "2026-11-25 23:45 (kofi: farming through the Living World): herb runs, `farm: true`. One unit is a whole run (planting, growing and harvesting 4 patches, the walk included). Tick Perfect only farm here (never live); every team's background members can pick them like any chore."
+}

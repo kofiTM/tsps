@@ -54,10 +54,17 @@ class ReplenishAfterKillNode {
       return RUNNING;
     }
 
-    const prayerId =
+    let prayerId =
       profileId === PvpProfileId.ELITE
         ? this.resolveProtectPrayerForTarget(closestRealPlayer)
         : this.PrayerHandler.PROTECT_FROM_MELEE;
+    // CUSTOM(population): a plugin may keep a bot off protection prayers (null: none).
+    const protection = { node: this, player, state, target: closestRealPlayer, prayer: prayerId };
+    this.api?.emitCustomEvent?.("player-bots:pvp-protection-prayer", protection);
+    if (protection.prayer == null) {
+      return RUNNING;
+    }
+    prayerId = protection.prayer;
 
     this.PrayerHandler.activatePrayerPrayerId(player, prayerId);
     pvp.replenishPrayerId = prayerId;

@@ -26,6 +26,8 @@ const GOLDSMITH_GAUNTLETS_BONUS_XP = 33.7;
 const SMELT_MENU_MODE = 13; // skillmulti Smelt, cache enum 1809
 const SMELT_TITLE = "What would you like to smelt?";
 const LOVAKITE_FURNACE = "Lovakite furnace";
+/** Locs that smelt as an ordinary furnace, under whatever name (data/furnaces.json). */
+const FURNACE_NAMES = Object.freeze(require("../data/furnaces.json").names);
 const NO_ORE_MESSAGE = "You don't have any ore to smelt.";
 const SMELT_INTERVAL_TICKS = 5;
 const SMELT_FINISH_TICKS = 4;
@@ -159,13 +161,16 @@ function finishSmelt(player, chosen, furnaceId) {
   inventory.addItem(new Core.Item(recipe.barId, outcome.bars));
   const extraXp = (outcome.bars - 1) * smeltingXp(player, outcome.secondRecipe ?? recipe);
   player.getSkillManager().addExperiences(skill, smeltingXp(player, recipe) + extraXp);
-  if (recipe.retrieveMessage) spam(player, recipe.retrieveMessage);
+  // An empty one is sent too: live's 'perfect' gold bar comes with an empty spam line.
+  if (typeof recipe.retrieveMessage === "string") spam(player, recipe.retrieveMessage);
   Core.api.emitCustomEvent("smelting:success", { player, skill, itemId: recipe.barId, furnaceId });
   Common.produced(player, skill, recipe.barId, outcome.bars, smeltingXp(player, recipe) + extraXp, "smelt");
   return true;
 }
 
 function startSmelting(player, chosen, amount, furnaceId = -1) {
+  // Watchdog (2026-11-26 20:10, temporary): what a bot's Smelt menu answer asked for.
+  if (player?.isPlayerBot?.() === true) console.warn(`[smithing] bot ${player.getUsername?.()} smelt asked: bar ${chosen?.barId} x${amount}, has ingredients ${chosen ? hasIngredients(player, resolveCatalyst(player, resolveRecipe(player, chosen))) : "?"}`);
   if (!chosen || !Number.isInteger(amount) || amount <= 0) return false;
   if (chosen.members && !Core.WorldDefinition.isMembersWorld()) {
     player.sendMessage("You need to be on a members world to smelt that bar.");
@@ -202,15 +207,15 @@ function isSmeltingActive(player) {
   return Sessions.typeOf(player) === "smelt";
 }
 
-/** Other furnace products (cannonballs) offered beside the bars: (player) => [{ itemId, most, start }]. */
+/** Other furnace products (cannonballs) offered beside the bars: (player, furnaceId) => [{ itemId, most, start }]. */
 const MENU_EXTRAS = [];
 
 function addMenuEntries(provider) {
   MENU_EXTRAS.push(provider);
 }
 
-function extraEntries(player) {
-  return MENU_EXTRAS.flatMap((provider) => provider(player));
+function extraEntries(player, furnaceId = -1) {
+  return MENU_EXTRAS.flatMap((provider) => provider(player, furnaceId));
 }
 
 /** entries: [{ itemId, most, start(player, amount) }], shown in order. */
@@ -237,7 +242,7 @@ function recipeEntries(player, recipes, furnaceId) {
 /** "Smelt" on a furnace: the menu lists every bar; with nothing to smelt, a message box instead. */
 function smelt({ player, objectId }) {
   const hasOre = Data.SMELTING_RECIPES.some((recipe) => !recipe.skill && !recipe.furnace && recipe.ingredients.some(([id]) => id !== Core.ItemIdentifiers.COAL && available(player, id) > 0));
-  const extras = extraEntries(player);
+  const extras = extraEntries(player, objectId ?? -1);
   if (!hasOre && extras.length === 0) {
     const crafting = Data.SMELTING_RECIPES.filter((recipe) => recipe.skill && !recipe.furnace
       && (!recipe.members || Core.WorldDefinition.isMembersWorld()) && hasIngredients(player, recipe));
@@ -251,7 +256,22 @@ function smelt({ player, objectId }) {
     statement(player, NO_ORE_MESSAGE);
     return;
   }
+  // Family Crest's 'perfect' gold ore alone: the menu has only the Gold bar, as many as there is ore
+  // (rsprox local recording 1002252 tick 1524).
+  const perfect = perfectGoldRecipe();
+  const otherOre = Data.SMELTING_RECIPES.some((recipe) => recipe !== perfect && !recipe.skill && !recipe.furnace
+    && recipe.ingredients.some(([id]) => id !== Core.ItemIdentifiers.COAL && available(player, id) > 0));
+  if (perfect && !otherOre && extras.length === 0 && hasIngredients(player, perfect)) {
+    // One ore left smelts at once: live's Smelt at 1531 smelted the second ore one tick later, no menu (1532-1536).
+    if (available(player, Core.ItemIdentifiers.PERFECT_GOLD_ORE) === 1) return void startSmelting(player, perfect, 1, objectId);
+    const gold = Data.smeltMenuRecipes().filter((recipe) => recipe.barId === Core.ItemIdentifiers.GOLD_BAR);
+    if (gold.length) return openMenu(player, recipeEntries(player, gold, objectId));
+  }
   openMenu(player, [...recipeEntries(player, Data.smeltMenuRecipes(), objectId), ...extras]);
+}
+
+function perfectGoldRecipe() {
+  return Data.SMELTING_RECIPES.find((candidate) => candidate.barId === Core.ItemIdentifiers.PERFECT_GOLD_BAR) ?? null;
 }
 
 /**
@@ -260,13 +280,20 @@ function smelt({ player, objectId }) {
  * which aren't on it, open a menu of their own product.
  */
 function useOnFurnace(event) {
-  const furnace = event.object.getDefinition().getName();
+  const furnace = (event.definition ?? event.object.getDefinition()).getName();
   if (furnace === LOVAKITE_FURNACE) return smeltLovakite(event);
   const recipes = Data.SMELTING_RECIPES.filter((recipe) => !recipe.furnace
     && (!recipe.members || Core.WorldDefinition.isMembersWorld())
     && recipe.ingredients.some(([id]) => id === event.itemId));
   if (recipes.length === 0) return;
   event.handled = true;
+  // 'perfect' gold ore on the furnace smelts one bar at once (recording 1002185 ticks 9304, 9318, holding no other ore;
+  // ours: the same with other ore carried).
+  const perfect = perfectGoldRecipe();
+  if (perfect && event.itemId === Core.ItemIdentifiers.PERFECT_GOLD_ORE) {
+    startSmelting(event.player, perfect, 1, furnaceIdOf(event));
+    return;
+  }
   const ready = recipes.filter((recipe) => !recipe.skill && !recipe.notInMenu && hasIngredients(event.player, recipe));
   const singleOre = Data.SMELTING_RECIPES.filter((recipe) => !recipe.skill && !recipe.furnace)
     .every((recipe) => recipe.ingredients.every(([id]) => available(event.player, id) === (id === event.itemId ? 1 : 0)));
@@ -320,13 +347,13 @@ module.exports = function attach(api) {
   api.onServerStartup(fillFurnaceIds);
   api.onCustomEvent("smithing:bar-for-ore", answerBarForOre);
   // Some furnaces (e.g. Tutorial Island 10082) only offer "Use".
-  api.onObjectInteraction("Furnace", { Smelt: smelt, Use: smelt });
-  api.onObjectInteraction("Small furnace", { Smelt: smelt });
+  for (const name of FURNACE_NAMES) api.onObjectInteraction(name, { Smelt: smelt, Use: smelt });
   api.onObjectInteraction(LOVAKITE_FURNACE, { Smelt: smeltLovakite });
 };
 
 Object.assign(module.exports, {
   answerBarForOre,
+  FURNACE_NAMES,
   FURNACE_OBJECT_IDS,
   SMELTING_SKILLMULTI_OP_FLAGS,
   quantityForSmeltAction,

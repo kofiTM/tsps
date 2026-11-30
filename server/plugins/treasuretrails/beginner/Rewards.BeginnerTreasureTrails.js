@@ -5,6 +5,8 @@ const RewardScreen = require("../CasketRewardScreen.plugin");
 // This is an imported exporter artifact, not a hand-maintained reward approximation.
 const TABLE = require("../../../data/definitions/reward-caskets.json").beginner;
 const Runtime = require("./Runtime.BeginnerTreasureTrails");
+const Caskets = require("../trails/Caskets.TreasureTrails");
+const { onEntrana } = require("../../areas/entrana/Bounds.Entrana");
 const OPENING_ATTRIBUTE = "treasure-trails:opening-beginner";
 let api;
 let core;
@@ -32,11 +34,6 @@ function roll(random = Math.random, eligibleForUniques = true, rolls = null) {
     drops.push({ itemId: entry.item_id, amount: between(...entry.quantity, random), noted: entry.noted });
   }
   return drops;
-}
-
-function onEntrana(player) {
-  const pos = player.getLocation();
-  return pos.getZ() === 0 && pos.getX() >= 2800 && pos.getX() <= 2879 && pos.getY() >= 3320 && pos.getY() <= 3391;
 }
 
 /** Resolve every credited definition before consumption, including milestone rewards. */
@@ -107,6 +104,9 @@ function open(event) {
     if (inventory.getItems()[slot] !== item || item.getId() !== Runtime.data().casket || item.getAmount() < 1) return true;
     inventory.deleteAtSlot(slot, 1);
     player.setAttribute(Runtime.COMPLETED_ATTRIBUTE, count);
+    // rsprox 227/00091.txt:346300-346305: the trail is complete, the count, then the treasure's worth, the last two in red.
+    player.sendMessage("Well done, you've completed the Treasure Trail!");
+    player.sendMessage(`<col=ef1020>You have completed ${count} beginner Treasure Trail${count === 1 ? "" : "s"}.</col>`);
     const slots = give(player, drops, true);
     Runtime.restore({ player });
     const sender = player.getPacketSender();
@@ -115,7 +115,7 @@ function open(event) {
     sender.sendInterfaceScript(1065, [(group << 16) | 3], undefined, undefined, {
       [Runtime.data().rewardInventory]: { capacity: Math.max(3, slots.length), slots },
     });
-    player.sendMessage(`You have completed ${count} beginner Treasure Trail${count === 1 ? "" : "s"}.`);
+    player.sendMessage(`<col=ef1020>Your treasure is worth around ${Caskets.worth(drops, core.ItemDefinition).toLocaleString("en-US")} coins!</col>`);
     api?.emitCustomEvent?.("treasure-trails:casket-opened", { player, tier: "beginner" });
   } finally {
     player.setAttribute(OPENING_ATTRIBUTE, false);

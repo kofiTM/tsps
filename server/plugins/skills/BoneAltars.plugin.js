@@ -75,6 +75,14 @@ function prayAltar(object) {
   return (definition?.actions ?? definition?.getActions?.() ?? []).some((action) => /^pray/i.test(action ?? ""));
 }
 
+/** The full Zealot's robes in the equipment effects panel (enum 3047). */
+const ZEALOT_SET_TEXT = 27;
+
+function addZealotSetText(request) {
+  const player = request?.player;
+  if (player?.getEquipment && zealotPieces(player) === DATA.zealot.pieces.length) request.setTexts?.push(ZEALOT_SET_TEXT);
+}
+
 function zealotPieces(player) {
   const worn = new Set(player.getEquipment().getItems().map((item) => item?.getId?.() ?? -1));
   return [...resolved().zealot].filter((id) => worn.has(id)).length;
@@ -124,6 +132,10 @@ function offer(player, object, altar, boneId, bone, cost = 1) {
   // Experience first: a level-up pop-up resets the player's animation, and this offering's
   // animation still plays over it.
   player.getSkillManager().addExperiences(core.Skill.PRAYER, blessing.experience);
+  // `bone-altars:offered` { player, itemId, site, burners }: one bone offered. site is the data altar's loc
+  // ("chaosaltar") or a house altar's buildable ("GILDED_ALTAR"), burners the house's lit burners (a league's
+  // Chaos Temple and gilded altar tasks).
+  api.emitCustomEvent("bone-altars:offered", { player, itemId: boneId, site: blessing.site ?? altar.loc ?? null, burners: blessing.burners ?? 0 });
   const tile = graphicTile(player, object);
   const { seq, spotanim } = resolved();
   player.setPositionToFace(tile);
@@ -218,7 +230,7 @@ module.exports = {
   name: "BoneAltars",
   description: "Offering bones on altars, including the Chaos Temple altar's boosted Prayer XP and house altars, repeating while bones last.",
   members: true,
-  _test: { altarAt, spared, zealotPieces, graphicTile, dataBlessing },
+  _test: { addZealotSetText, altarAt, spared, zealotPieces, graphicTile, dataBlessing },
   register(pluginApi) {
     api = pluginApi;
     core = pluginApi.core;
@@ -226,5 +238,6 @@ module.exports = {
     api.onCustomEvent("level-up:popup-opened", pauseOffering);
     api.onCustomEvent("bone-altars:offer", offerOnAltar);
     api.onCustomEvent("player:interaction-cleared", stopOffering);
+    api.onCustomEvent("equipment:effects", addZealotSetText);
   },
 };

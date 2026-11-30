@@ -17,8 +17,9 @@
  * the shed key, and the hand-in takes only the ball.
  *
  * The diary (2408) and ball (2407) are world ground spawns from the data definitions; this
- * plugin only consumes/reads them. The basement boxes supply in-quest leather gloves; the
- * east-room boxes are reachable straight after the ladder, so the pair can be found before the
+ * plugin only consumes/reads them. The basement boxes roll the Wiki's drop table (nothing,
+ * cabbage, needle, thread, leather boots or leather gloves) whether or not gloves are held; the
+ * east-room boxes are reachable straight after the ladder, so gloves can be found before the
  * electric gate.
  *
  * Nora walks the garden's middle row, 2904-2930 on y 3463, a tile a tick, turning at both ends
@@ -102,7 +103,20 @@ module.exports = function registerWitchsHouseQuest(api) {
   /** The drawers at 2901,3471 shut themselves 100 ticks after opening (ticks 271 -> 371). */
   const SHUT_BY_ITSELF_TICKS = 100;
   const FULL_INVENTORY_MESSAGE = "You couldn't hold all those items.";
-  /** Cache Boxes (24692) placements in the witch's house basement. */
+  const BOXES_NOTHING = "You search the boxes but find nothing.";
+  /** Wiki (Boxes (witch's house)), estimated from 750 searches: nothing 1/2, cabbage 1/6.67, needle 1/7, thread 1/12, boots 1/10, gloves 1/26. */
+  const BOXES_TABLE = [
+    { itemId: null, weight: 1 / 2 },
+    { itemId: ItemIdentifiers.CABBAGE, name: "an old cabbage", weight: 1 / 6.67 },
+    { itemId: ItemIdentifiers.NEEDLE, name: "a sewing needle", weight: 1 / 7 },
+    { itemId: ItemIdentifiers.THREAD, name: "some sewing thread", weight: 1 / 12 },
+    { itemId: ItemIdentifiers.LEATHER_BOOTS, name: "a pair of leather boots", weight: 1 / 10 },
+    { itemId: GLOVES_ITEM_ID, name: "a pair of leather gloves", weight: 1 / 26 },
+  ];
+  /**
+   * Cache Boxes (24692) placements: six in the witch's house basement and, per the Wiki's map
+   * (Boxes (witch's house)), "two found the tunnels underneath the manhole near the house".
+   */
   const BASEMENT_BOXES = [
     { x: 2899, y: 9871 }, // west room, behind the electric gate
     { x: 2899, y: 9872 },
@@ -110,9 +124,15 @@ module.exports = function registerWitchsHouseQuest(api) {
     { x: 2905, y: 9872 }, // east room, the ladder drops into it
     { x: 2906, y: 9872 },
     { x: 2908, y: 9873 },
+    { x: 2908, y: 9867 }, // the tunnels under the manhole
+    { x: 2914, y: 9861 },
   ];
-  /** The gate column splits the basement; the west room holds the cupboard. */
-  const basementRoom = (x) => (x <= 2902 ? "west" : "east");
+  /** The basement's two rooms (2897-2909, 9870-9878) and the manhole tunnels' walkable span (2898-2924, 9861-9867). */
+  const BASEMENT = { minX: 2897, maxX: 2909, minY: 9870, maxY: 9878 };
+  const TUNNELS = { minX: 2897, maxX: 2925, minY: 9860, maxY: 9868 };
+  const inBounds = (x, y, b) => x >= b.minX && x <= b.maxX && y >= b.minY && y <= b.maxY;
+  /** The gate column splits the basement; the west room holds the cupboard. The tunnels are apart from both. */
+  const basementRoom = (x, y) => (inBounds(x, y, TUNNELS) ? "tunnels" : x <= 2902 ? "west" : "east");
 
   /** Live tiles: the front door's outside is west of x 2901, the garden south of y 3466, the shed east of x 2933. */
   const HOUSE_INSIDE_MIN_X = 2901;
@@ -131,7 +151,6 @@ module.exports = function registerWitchsHouseQuest(api) {
   /** Live animations and sounds (gamevals in comments). */
   const PICKUP_FLOOR_ANIMATION = 827; // human_pickupfloor: plant pot (132), cheese on the hole (307)
   const OPEN_CUPBOARD_ANIMATION = 542; // human_openhighcupboard (222)
-  const READ_BOOK_ANIMATION = 1350; // human_readbook (357)
   const CUPBOARD_OPEN_SOUND = 58; // cupboard_open (222)
   const GATE_SHOCK_SOUND = 575; // killerwatt_ball_attack (204)
   /** The shock lands a tick after the message (204 -> 205): 13 at 69 Hitpoints here, 19 at 99 in rev 233. */
@@ -333,8 +352,9 @@ module.exports = function registerWitchsHouseQuest(api) {
    * Cache Boxes (24692) placements in the basement: 2899,9871 / 2899,9872 / 2900,9872
    * sit in the west room behind the electric gate, while 2905,9872 / 2906,9872 /
    * 2908,9873 sit in the east room the ladder drops into, so the pair can be found
-   * before the gate. Both rooms serve the handout; only the room the player is
-   * standing in can be searched. With gloves already, live says the boxes are empty (236, 259).
+   * before the gate; 2908,9867 / 2914,9861 are in the tunnels under the manhole. Only the room
+   * the player is standing in can be searched. Each search
+   * rolls the Wiki table (BOXES_TABLE) with or without gloves held; a full inventory finds nothing.
    */
   function searchBoxes(event) {
     if (event.objectId !== BOXES_LOC_ID) return;
@@ -342,22 +362,34 @@ module.exports = function registerWitchsHouseQuest(api) {
     if (location.z !== 0) return;
     if (!BASEMENT_BOXES.some((box) => box.x === location.x && box.y === location.y)) return;
     const at = player.getLocation();
-    if (at.getZ() !== 0 || at.getX() < 2897 || at.getX() > 2909 || at.getY() < 9870 || at.getY() > 9878) return;
-    if (basementRoom(at.getX()) !== basementRoom(location.x)) return;
-    const stage = quest.getStage(player);
-    if (stage < STAGE_STARTED || stage >= STAGE_COMPLETE) return;
-
+    if (at.getZ() !== 0) return;
+    if (!inBounds(at.getX(), at.getY(), BASEMENT) && !inBounds(at.getX(), at.getY(), TUNNELS)) return;
+    if (basementRoom(at.getX(), at.getY()) !== basementRoom(location.x, location.y)) return;
     event.handled = true;
-    if (held(player, GLOVES_ITEM_ID) || wearingGloves(player)) {
-      player.sendMessage("You search the boxes but find nothing.");
-      return;
-    }
+    // Wiki (Boxes (witch's house)): not a quest-only search; "Searching the boxes with a full inventory will always
+    // yield nothing." The rest is its table, with the recorded lines (233/03246.txt:15693-18881).
     if (player.getInventory().getFreeSlots() <= 0) {
-      player.sendMessage(FULL_INVENTORY_MESSAGE);
+      player.sendMessage(BOXES_NOTHING);
       return;
     }
-    player.getInventory().adds(GLOVES_ITEM_ID, 1);
-    player.sendMessage("You find a pair of leather gloves in the boxes.");
+    const found = rollBoxes(Math.random());
+    if (!found) {
+      player.sendMessage(BOXES_NOTHING);
+      return;
+    }
+    player.getInventory().adds(found.itemId, 1);
+    player.sendMessage(`You find ${found.name} in the bottom of one of the boxes!`);
+  }
+
+  /** One roll on the boxes' table: null for nothing. */
+  function rollBoxes(roll) {
+    const total = BOXES_TABLE.reduce((sum, row) => sum + row.weight, 0);
+    let at = roll * total;
+    for (const row of BOXES_TABLE) {
+      if (at < row.weight) return row.itemId === null ? null : row;
+      at -= row.weight;
+    }
+    return null;
   }
 
   /** The clicked menu option, lower-case (the object-click packet sends it so). */
@@ -780,7 +812,6 @@ module.exports = function registerWitchsHouseQuest(api) {
     event.handled = true;
     const { player } = event;
     if (quest.getStage(player) === STAGE_UNLOCKED_BACK_DOOR) quest.setStage(player, STAGE_READ_DIARY);
-    player.performAnimation(new Animation(READ_BOOK_ANIMATION));
     openBook(player, DIARY_TITLE, DIARY_PAGES);
   }
 
@@ -865,9 +896,14 @@ module.exports = function registerWitchsHouseQuest(api) {
 
   /** Out next to the Boy with the ball and the shed key taken; the stage stays (tick 958). */
   function sendToBoy(player) {
+    if (!caughtPlayers.has(player)) return; // already finished by a logout mid-catch
     caughtPlayers.delete(player);
     player.getMovementQueue().setBlockMovement(false);
     if (player.isRegistered?.() === false) return;
+    finishCatch(player);
+  }
+
+  function finishCatch(player) {
     player.moveTo(new Location(CAUGHT_TILE.x, CAUGHT_TILE.y, CAUGHT_TILE.z));
     for (const itemId of [BALL_ITEM_ID, SHED_KEY_ITEM_ID]) {
       player.getInventory().deleteNumber(itemId, player.getInventory().getAmount(itemId));
@@ -929,6 +965,13 @@ module.exports = function registerWitchsHouseQuest(api) {
 
   function handleLogout({ player }) {
     if (!player) return;
+    // Logging out mid-catch still ends the catch before the logout save: the ball and the shed key are taken and
+    // the player is saved next to the Boy, as the teleport would have left them.
+    if (caughtPlayers.has(player)) {
+      caughtPlayers.delete(player);
+      player.getMovementQueue().setBlockMovement(false);
+      finishCatch(player);
+    }
     const experiment = experimentByPlayer.get(player);
     if (experiment) api.removeNpc(experiment);
     const mouse = mouseByPlayer.get(player);
@@ -944,6 +987,7 @@ module.exports = function registerWitchsHouseQuest(api) {
   itemOnGroundManager = api.getItemOnGroundManager();
 
   quest = registerQuest(api, {
+    combatNpcIds: () => EXPERIMENT_NPC_IDS,
     key: "witchs_house",
     name: "Witch's House",
     varpId: VARP_WITCHS_HOUSE,

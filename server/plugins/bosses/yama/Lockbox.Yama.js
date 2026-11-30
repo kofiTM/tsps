@@ -5,6 +5,10 @@
 const Common = require("./Common.Yama");
 
 const LOCKBOX_NAME = "Forgotten lockbox";
+/** Wiki: Forgotten lockbox: opening it on Entrana is refused with this message. */
+const ENTRANA_REFUSAL = "You can't open that here";
+/** Entrana's surface, the bounds Treasure Trails' caskets and the Mystery box use for its weapon ban. */
+const { onEntrana } = require("../../areas/entrana/Bounds.Entrana");
 
 /** One entry by its weight out of the table's total (403). */
 function rollLockbox() {
@@ -23,6 +27,10 @@ function openLockbox({ player, itemId }) {
   if (itemId !== Common.data.lockbox.item) return false;
   const inventory = player.getInventory();
   if (!inventory.contains(Common.data.lockbox.item)) return true;
+  if (onEntrana(player)) {
+    player.sendMessage(ENTRANA_REFUSAL);
+    return true;
+  }
   inventory.delete(Common.data.lockbox.item, 1);
   const reward = rollLockbox();
   // forceAdd keeps the whole reward: a stack at MAX_STACK_AMOUNT drops the overflow.

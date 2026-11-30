@@ -403,6 +403,8 @@ function maybeOpenDoor({ player, state, world, request, select = false }) {
 
 module.exports = {
   isClosedDoor,
+  passOption,
+  definitionFor,
   maybeOpenDoor,
   sharedRouteFinder,
   routeDistance,

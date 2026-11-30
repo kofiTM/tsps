@@ -11,7 +11,11 @@
  *
  * Contribution (Wiki): whole-percent share of combined titan damage (recoil counts,
  * elementals do not; poison/burn/thralls do not). Loot scales linearly above 1%, yields 1
- * of each item below 1% (1-11 damage), nothing at zero. Pet/clue rates ignore contribution.
+ * of each item below 1% (1-11 damage: the whole-percent share is 0 there, so it is told by the
+ * damage dealt), nothing at zero. Pet/clue rates ignore contribution. One rule on every option:
+ * a claimant who dealt no damage gets no loot and no clue from Loot, Sacrifice or Take pages; any
+ * damage (1-11 included) keeps the clue rolls (approved decision, 2026-11-15; the Wiki is silent
+ * on zero damage).
  * Sacrifice forfeits drops (clues kept — estimate) for a doubled pet rate (miss:
  * "You don't feel lucky..."); Take pages gives 10-19 desiccated pages (possible from 72
  * damage, guaranteed at 120 — estimated thresholds, docs assumption) plus tertiary. Corpse
@@ -28,6 +32,8 @@ const SACRIFICE_PET_RATE = 1500;
 /** Bran's tertiary rate on a Loot or Take-pages claim (npc-drops.json, both titans: 1/3000; Sacrifice doubles it). */
 const CLAIM_PET_RATE = 3000;
 const BOSS_NAME = "Royal Titans";
+/** Each titan's Slayer experience (Wiki infobox: 735), not its 600 hitpoints. */
+const TITAN_SLAYER_XP = 735;
 /** Below 1% share (1-11 damage of 1200) rolls twice but yields 1 of each (Wiki). */
 const MIN_SHARE_PERCENT = 0.01;
 /** Take pages: possible from ~72 damage, guaranteed at 120 (Wiki; estimated mapping). */
@@ -185,6 +191,17 @@ function holdPetForClaim(request) {
   if (ids.some((id) => TITAN_OR_CORPSE.has(id))) request.hold = true;
 }
 
+/**
+ * Wiki (Ironman Mode): "Iron accounts receive group-boss rewards when fighting with others", Royal Titans among them.
+ * The titan's death roll is thrown away (each claim rolls its claimant's own), so an Ironman's share of a team kill is
+ * kept, not wiped with the "others helped you" line.
+ */
+function ironmanKeeps(request) {
+  const ids = [request?.npcId, request?.npc?.getId?.()];
+  if (!ids.some((id) => TITAN_OR_CORPSE.has(id))) return;
+  request.keep.push(...request.drops.map((drop) => drop.itemId));
+}
+
 /** A claim's own Bran roll, at the table's rate. */
 function claimPet(drops, rate) {
   if (Math.random() < 1 / rate) drops.push({ itemId: BRAN_ITEM_ID, amount: 1 });
@@ -201,6 +218,16 @@ function ownRoll(player, npc, id, entries = () => true) {
 }
 
 const clueEntry = (entry) => /clue scroll/i.test(entry.name ?? "");
+
+/** Whether the claimant dealt any titan damage: the one rule for loot and clues on every claim option. */
+function contributed(session, player) {
+  return combinedDamage(session, player) > 0;
+}
+
+/** The clue scrolls a Sacrifice or Take pages keeps: none for a claimant who dealt no damage (as on Loot). */
+function claimClues(player, session, npc, id) {
+  return contributed(session, player) ? ownRoll(player, npc, id, clueEntry) : [];
+}
 
 /** The engine's death roll gives nothing: each claim rolls its claimant's own (ownRoll). */
 function stashGenerated(event) {
@@ -225,15 +252,18 @@ function unworthy(player, npc, option) {
   player.sendMessage(`You do not feel worthy enough to ${verb} ${name}.`);
 }
 
-/** Scale a claim's drops by contribution share (Wiki); pet/clues pass through untouched. */
-function scaleDrops(drops, share, keepAlways) {
+/**
+ * Scale a claim's drops by contribution share (Wiki); pet/clues pass through untouched. `contributed`
+ * is whether the claimant dealt any damage: below 1% the share is 0 but each item still comes once.
+ */
+function scaleDrops(drops, share, keepAlways, contributed = share > 0) {
   const out = [];
   for (const drop of drops ?? []) {
     if (drop.itemId === PAGES_ITEM_ID) {
       if (keepAlways) out.push({ ...drop });
       continue;
     }
-    if (share <= 0) continue;
+    if (!contributed) continue;
     if (drop.itemId === BRAN_ITEM_ID || /clue scroll/i.test(drop.name ?? "")) {
       out.push({ ...drop });
       continue;
@@ -244,12 +274,22 @@ function scaleDrops(drops, share, keepAlways) {
   return out;
 }
 
+/** The ground options NpcDrops gives a kill's loot ("npc-drops:ground-options": the Wiki's 200-tick tradeable lifetime). */
+function lootOptions(player, itemId, area) {
+  const request = { player, itemId, area, options: {} };
+  api.emitCustomEvent("npc-drops:ground-options", request);
+  return request.options;
+}
+
 /**
  * Turns drops into the player's inventory, excess to the floor (Araxxor pattern) at the
  * claimed corpse, where the capture plays its titan's loot sound.
  */
 function spawnDrops(player, session, corpse, drops) {
   const { Item, ItemDefinition } = core;
+  // The loot tracker hears it as the claimed corpse's (rt_fire_queen_inactive / rt_ice_king_inactive), pages included
+  // (rsprox_transcripts/235/03398.txt).
+  api.emitCustomEvent("npc-drops:report", { player, npcId: corpse?.getId?.(), drops: drops ?? [] });
   const manager = api.getItemOnGroundManager();
   const where = corpse?.isRegistered() ? corpse.getLocation() : player.getLocation();
   const { area } = session;
@@ -264,10 +304,10 @@ function spawnDrops(player, session, corpse, drops) {
       continue;
     }
     if (stackable) {
-      manager.registerLocation(player, new Item(itemId, drop.amount), where, area);
+      manager.registerLocation(player, new Item(itemId, drop.amount), where, area, lootOptions(player, itemId, area));
     } else {
       for (let index = 0; index < drop.amount; index++) {
-        manager.registerLocation(player, new Item(itemId, 1), where, area);
+        manager.registerLocation(player, new Item(itemId, 1), where, area, lootOptions(player, itemId, area));
       }
     }
   }
@@ -296,13 +336,21 @@ function claim({ player, npc }, option) {
   return true;
 }
 
+/** The Wiki gives each titan two primary rolls on its table (rolls=2 on its repeated rows). */
+const PRIMARY_ROLLS = 2;
+
 /** Loot: two primary rolls (death roll + one extra), scaled; no pages; tertiary as rolled. */
 function loot(player, session, npc, share) {
   const id = npc.getId() === Shared.BRANDA_CORPSE_ID ? Shared.BRANDA_ID : Shared.ELDRIC_ID;
-  // The death roll was the top damager's: every claimant rolls their own in its place, so nothing is copied between them.
-  const extra = { player, npc, npcId: id, rolls: 1, drops: [] };
-  api.emitCustomEvent("npc-drops:extra-rolls", extra);
-  const drops = scaleDrops([...ownRoll(player, npc, id), ...extra.drops], share, false);
+  // The death roll was the top damager's: every claimant rolls their own in its place, so nothing is copied between
+  // them. The table repeats itself `rolls` times when the export carries it (the Wiki's rolls=2), so only the primary
+  // rolls it does not already make are added: one extra with no exported count, none with rolls=2.
+  const own = { player, npc, npcId: id, rolls: 1 };
+  api.emitCustomEvent("npc-drops:table-rolls", own);
+  const missing = Math.max(0, PRIMARY_ROLLS - (Number.isInteger(own.rolls) ? Math.max(1, own.rolls) : 1));
+  const extra = { player, npc, npcId: id, rolls: missing, drops: [] };
+  if (missing > 0) api.emitCustomEvent("npc-drops:extra-rolls", extra);
+  const drops = scaleDrops([...ownRoll(player, npc, id), ...extra.drops], share, false, contributed(session, player));
   claimPet(drops, CLAIM_PET_RATE);
   player.performAnimation(new core.Animation(CLAIM_ANIMATION));
   later(Shared.CLAIM_LOOT_TICKS, () => {
@@ -316,7 +364,7 @@ function loot(player, session, npc, share) {
 /** Sacrifice: forfeit drops (clues kept), Bran at 1/1500. */
 function sacrifice(player, session, npc) {
   const id = npc.getId() === Shared.BRANDA_CORPSE_ID ? Shared.BRANDA_ID : Shared.ELDRIC_ID;
-  const clues = ownRoll(player, npc, id, clueEntry);
+  const clues = claimClues(player, session, npc, id);
   player.performAnimation(new core.Animation(CLAIM_ANIMATION));
   later(Shared.CLAIM_LOOT_TICKS, () => {
     if (!player.isRegistered()) return;
@@ -332,7 +380,7 @@ function sacrifice(player, session, npc) {
 /** Take pages: 10-19 desiccated pages (estimated scaling) plus tertiary as rolled. */
 function pages(player, session, npc, share) {
   const id = npc.getId() === Shared.BRANDA_CORPSE_ID ? Shared.BRANDA_ID : Shared.ELDRIC_ID;
-  const tertiary = ownRoll(player, npc, id, clueEntry);
+  const tertiary = claimClues(player, session, npc, id);
   const dealt = combinedDamage(session, player);
   let amount = 0;
   if (dealt >= PAGES_FULL_DAMAGE) {
@@ -410,13 +458,20 @@ const claimLoot = (event) => claim(event, "Loot");
 const claimSacrifice = (event) => claim(event, "Sacrifice");
 const claimPages = (event) => claim(event, "Take pages");
 
+/** "slayer:task-kill": a titan's Slayer experience is its own. It is a corpse by now, so read the id it died as. */
+function slayerXp(kill) {
+  if (kill?.npcId === Shared.BRANDA_ID || kill?.npcId === Shared.ELDRIC_ID) kill.xp = TITAN_SLAYER_XP;
+}
+
 function attach(pluginApi) {
   api = pluginApi;
   core = pluginApi.core;
   for (const id of [Shared.BRANDA_ID, Shared.ELDRIC_ID, Shared.BRANDA_CORPSE_ID, Shared.ELDRIC_CORPSE_ID]) TITAN_OR_CORPSE.add(id);
   pluginApi.onNpcDeath(titanDied);
+  pluginApi.onCustomEvent("slayer:task-kill", slayerXp);
   pluginApi.onCustomEvent("npc-drops:generated", stashGenerated);
   pluginApi.onCustomEvent("pets:hold-for-claim", holdPetForClaim);
+  pluginApi.onCustomEvent("ironman:shared-kill-keeps", ironmanKeeps);
   pluginApi.onCombatHitResolved(trackDamage);
   pluginApi.onNpcsInteraction([Shared.BRANDA_NAME, Shared.ELDRIC_NAME], {
     Loot: claimLoot, Sacrifice: claimSacrifice, "Take pages": claimPages,
@@ -425,5 +480,7 @@ function attach(pluginApi) {
 
 module.exports = {
   attach,
+  slayerXp,
+  TITAN_SLAYER_XP,
   _test: { shareOf, scaleDrops, spawnDrops },
 };

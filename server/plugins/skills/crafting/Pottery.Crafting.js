@@ -144,7 +144,7 @@ function startPottery(player, station, recipe, amount, firing) {
     }
     execute() {
       if (!player.isRegistered() || player.getHitpoints() <= 0 || player.getMovementQueue().size() > 0 ||
-          player.getForceMovement() != null || player.getInterfaceId() !== -1 || !player.getLocation().equals(origin) ||
+          player.getForceMovement() != null || player.hasBlockingInterface() || !player.getLocation().equals(origin) ||
           player.getLocation().getDistance(station.getLocation()) > 2 || !has()) {
         this.stop();
         return;
@@ -209,7 +209,7 @@ function usePotteryOven(event) {
 
 /** Soft clay on a wheel, unfired pottery on a pottery oven. */
 function handlePotteryItemOnObject(event) {
-  const objectName = event.object?.getDefinition?.()?.getName?.();
+  const objectName = (event.definition ?? event.object?.getDefinition?.())?.getName?.();
   const { byUnfired } = data();
   if (POTTER_WHEEL_NAMES.has(objectName) && event.itemId === Shared.getCore().ItemIds.SOFT_CLAY) {
     usePotterWheel(event);

@@ -46,7 +46,7 @@ data in `data/charting.json`. Tests: `server/tests/sea-charting.test.cjs`.
 | `Markers` | The spyglass and current duck hint markers, placed as world locs at startup. |
 | `Spyglass` | Look-through: the nearest uncharted view in reach, its captured camera shots, then the charting. |
 | `CurrentDuck` | Track-current, the duck's swim along its captured route, its stop, Collect from the deck. |
-| `Weather` | Meaty Aura Logist's Collect-data (station, hand-in, refusals), Take-reading's wind and the filled station. |
+| `Weather` | Meaty Aura Logist's Collect-data (station, hand-in, refusals), Take-reading's wind and the filled station, the empty station's Inspect. |
 | `DrinkCrate` | The 65 sealed crates (Pry-open from the deck), the drinks, the drinking warning. |
 | `Mermaid` | The five mermaid guides: Talk-to, Dive (gear, level, riddle, item-search answers, the dive). |
 | `Tutor` | Chartin' Charles's training: his transcript's conditions and lectures, Get-training, the owed bonuses paid. |
@@ -85,9 +85,18 @@ Every task, on success (rsprox 1009, 944):
 6. An ocean fully charted: `You have completed charting an ocean: {ocean}`, its ever-completed
    and XP-owed varbits, `For fully charting this ocean, Chartin' Charles McAtless on the
    Pandemonium will provide you with some training when you next speak to him.`, its completion
-   varbit.
-7. The popup (`notification_display`, "Charting Complete!" with the hint), sound 11166 and the
-   XP: the task's and the sea's bonus in one drop.
+   varbit. The Miscellaneous groups' "ocean" (type 3) says `a group` and `this group` instead
+   (rsprox 235/948).
+7. Every task charted: `sailing_charting_full_completion`, `<col=0090bc>You have fully charted
+   the entire sea!` (the tag left open, as live sends it), `For fully charting the entire sea,
+   Chartin' Charles McAtless on the Pandemonium will provide you with some final training when
+   you next speak to him.`, then the full completion's XP-owed and ever-completed varbits
+   (rsprox 235/948).
+8. The popup (`notification_display`, "Charting Complete!" with the hint), then one more
+   "Charting Complete!" popup per sea, group, ocean or the whole map it completed, in that order
+   (`{name} fully charted!`, `Entire sea fully charted!`), each queued behind the last (rsprox
+   235/948); sound 11166 and the XP: the task's and the sea's bonus in one drop. The Charting
+   popups setting hides them all (ours: the capture only shows them on).
 
 | Kind | XP |
 |---|---|
@@ -165,6 +174,13 @@ captured tiles). Collect-data is used from the deck.
 - Hand-in (Collect-data with the filled station): the charting (250 XP), `You hand over the
   troll's weather station and she promptly consumes the log book full of data.`, then `Numbers so
   tasty. Weather here must be really good!`
+- Inspect on the empty station (rsprox 939, ticks 578-580): two object boxes with the station,
+  `This station can be used to record weather patterns. To find where to record the data, first
+  use the wind measurements to see which direction the wind is moving, then use those
+  measurements to work out where it isn't` and `blowing.`, each also in the chat. The text is
+  paged by `ChatTextLayout`, which breaks it where live did. The filled station's Inspect is only
+  recorded as repeat clicks during Take-reading's completion (rsprox 940, 944, 948), so its own
+  response is unknown and it has no handler.
 
 **Drink crates** (rsprox, 24 recordings): a sealed crate (59283, sent with the zone, shape 10,
 rotation 0) on each drink task's tile, Pry-open from the deck.
@@ -191,9 +207,12 @@ Kebbit-Monkfish (15155-15159), one at each diving task's spot (none were in `npc
   riddle of several answers.
 - Right (any order): the box `The mermaid, satisfied with your answer, escorts you to the bottom
   of the sea. You take some depth readings from your diving equipment and note down the
-  interesting local flora and fauna.`, her dive animation (13191), sounds 10797 and 10798, the
-  screen fading out; it fades back in 8 ticks later, and 2 after that the charting (175 XP) and
-  `There you go. Hope the dive got you everything you needed!`
+  interesting local flora and fauna.`, initially without a Continue button, her dive animation
+  (13191), sounds 10797 and 10798, and the screen fading out. The minimap turns off one tick
+  later; 8 ticks after the dive starts the screen fades back in and the minimap returns. Two
+  ticks later the fade closes, the charting completes (175 XP) and the same box returns with
+  Continue. Continuing that box brings her line
+  `There you go. Hope the dive got you everything you needed!` (235/00944).
 
 **Chartin' Charles McAtless** (rsprox 948): his multinpc (15151) shows Get-training (1554) once
 `sailing_charting_tutor_met` is set. "Can you offer me some training?": `Charles takes your

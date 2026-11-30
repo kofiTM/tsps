@@ -5,6 +5,7 @@ import { PlayerStatus } from "../../PlayerStatus";
 import { ItemDefinition } from "../../../definition/ItemDefinition";
 import { StackType, MAX_STACK_AMOUNT } from "../StackType";
 import { Equipment } from "./Equipment";
+import { EquipmentSounds } from "../../../definition/EquipmentSounds";
 import { getWorldDefinition } from "../../../definition/WorldDefinition";
 import { GameConstants } from "../../../GameConstants";
 import { WeaponInterfaceManager } from "../../../content/combat/WeaponInterfaceManager";
@@ -20,9 +21,24 @@ const getPluginManager = () =>
     require("../../../../plugins/PluginManager").PluginManager as typeof import("../../../../plugins/PluginManager").PluginManager;
 
 /** Live OSRS's wording (rsprox recordings 454, 3066, 4151, 3467, 1059). */
+// Both are spam on bank clicks in every recording (e.g. 224/01463.txt:7863, 231/03063.txt:9533); shops send the first as a game message.
 const INVENTORY_FULL_MESSAGE = "You don't have enough inventory space.";
 const WITHDRAW_PARTIAL_MESSAGE = "You don't have enough inventory space to withdraw that many.";
 const NEW_TAB_MESSAGE = "To create a new tab, drag items from your bank onto this tab.";
+
+type BankDragPacket = {
+    sourceWidgetId: number; sourceSlot: number; sourceItemId: number;
+    targetWidgetId: number; targetSlot: number;
+};
+
+type BankWidgetPacket = {
+    groupId: number;
+    childId: number;
+    buttonNum: number;
+    option?: string;
+    slot?: number;
+    itemId?: number;
+};
 
 export class Bank extends ItemContainer {
     full(): ItemContainer {
@@ -46,6 +62,8 @@ export class Bank extends ItemContainer {
     public static readonly FULL_EVENT = "bank:full";
     /** `{ player }` once the bank interface has opened (not on a tab change). */
     public static readonly OPENED_EVENT = "bank:opened";
+    /** Live's line when a withdraw finds no inventory room, for plugin storages in the bank too. */
+    public static readonly INVENTORY_FULL_MESSAGE = INVENTORY_FULL_MESSAGE;
     /** Players whose items move between tabs, or load, without the capacity applying. */
     private static readonly unlimited = new Set<Player>();
     public static readonly TOTAL_BANK_TABS = 11;
@@ -86,6 +104,23 @@ export class Bank extends ItemContainer {
     /** `{ player }` after the open bank redraws its items and the side panel's inventory. */
     public static readonly REFRESHED_EVENT = "bank:refreshed";
     public static readonly PLACEHOLDER_IDENTITY_EVENT = "bank:placeholder-identity";
+
+    /**
+     * Whether the player owns any of `itemIds` in their inventory, worn equipment or bank: the
+     * bank tabs only (the search tab repeats them), and a placeholder (its id at amount 0) owns
+     * nothing. Other storage (a looting bag, the POH, group storage) is not looked at.
+     */
+    public static owns(player: Player, itemIds: number | readonly number[]): boolean {
+        const ids = (typeof itemIds === "number" ? [itemIds] : [...itemIds]).filter((id) => Number.isInteger(id) && id >= 0);
+        if (!ids.length) return false;
+        const held = (container: ItemContainer | null | undefined) => !!container && ids.some((id) => container.getAmount(id) > 0);
+        if (held(player.getInventory()) || held(player.getEquipment())) return true;
+        const banks = player.getBanks();
+        for (let tab = 0; tab < Bank.TOTAL_BANK_TABS; tab++) {
+            if (tab !== Bank.BANK_SEARCH_TAB_INDEX && held(banks[tab])) return true;
+        }
+        return false;
+    }
 
     public static placeholderIdentity(itemId: number): { placeholderId: number; itemIds: number[] } | null {
         if (!Number.isInteger(itemId) || itemId < 0) return null;
@@ -143,6 +178,15 @@ export class Bank extends ItemContainer {
     public static readonly DEPOSIT_CONTAINERS_CHILD = 45; // bankmain:depositcontainers
     public static readonly DEPOSIT_INVENTORY_CHILD = 47; // bankmain:depositinv
     public static readonly DEPOSIT_WORN_CHILD = 49; // bankmain:depositworn
+    /**
+     * bankmain:wornslot0..wornslot13 (12:68-78), the worn-equipment panel, in enum 2777's slot order. The cache's
+     * wear_updateslot (script 546) gives each op 1 Remove (ClientConnection's equipment route), op 2 Bank and
+     * op 10 Examine (rsprox_transcripts/239/04254.txt: op 10 answers with examine_item).
+     */
+    public static readonly WORN_SLOT_FIRST_CHILD = 68;
+    public static readonly WORN_SLOT_LAST_CHILD = 78;
+    public static readonly WORN_SLOT_BANK_OP = 2;
+    public static readonly WORN_SLOT_EXAMINE_OP = 10;
     /** bankmain:incinerator_target (0x36), a drop target that destroys the dragged bank stack. */
     public static readonly INCINERATOR_CHILD = 54;
     /** `{ player, item, tab, slot, handled }`: a bank stack dropped on the incinerator. */
@@ -180,12 +224,18 @@ export class Bank extends ItemContainer {
         return Number.isFinite(capacity) ? Math.max(0, Math.min(Bank.MAX_SLOTS, capacity)) : Bank.MAX_SLOTS;
     }
 
-    /** Slots in use across the tabs, placeholders included (not the search results). */
+    /**
+     * Slots in use across the tabs (not the search results): placeholders take a slot as items do, and
+     * so do the gaps the open bank shows (see shownSlots). Gaps only exist in the open bank: the next
+     * opening closes any left once it is closed, so until then they hold no space.
+     */
     public static usedSlots(player: Player): number {
+        const open = Bank.isOpen(player);
         let used = 0;
         for (let tab = 0; tab < Bank.TOTAL_BANK_TABS; tab++) {
             if (tab === Bank.BANK_SEARCH_TAB_INDEX) continue;
-            for (const item of player.getBank(tab).getItems()) if (item != null && item.getId() >= 0) used++;
+            const bank = player.getBank(tab);
+            used += open ? bank.shownSlots() : bank.getValidItems().length;
         }
         return used;
     }
@@ -226,12 +276,26 @@ export class Bank extends ItemContainer {
         return this.items.length - 1;
     }
 
+    /** A gap in this tab, or a new slot while the player's space allows one. */
     public getEmptySlot(): number {
-        return this.roomLeft() > 0 ? this.freeSlot() : -1;
+        return this.roomLeft() > 0 ? this.freeSlot() : this.gaps()[0] ?? -1;
     }
 
     public getFreeSlots(): number {
-        return Math.min(super.getFreeSlots() + Bank.MAX_SLOTS - this.items.length, this.roomLeft());
+        return Math.min(super.getFreeSlots() + Bank.MAX_SLOTS - this.items.length, this.roomLeft() + this.gaps().length);
+    }
+
+    /**
+     * The empty slots this tab still shows. Only the open bank has them: once it is closed a gap holds no
+     * space (see usedSlots), so it is no extra room either.
+     */
+    private gaps(): number[] {
+        const player = this.getPlayer();
+        if (player == null || !Bank.isOpen(player)) return [];
+        const gaps: number[] = [];
+        const shown = this.shownSlots();
+        for (let slot = 0; slot < shown; slot++) if ((this.items[slot]?.getId() ?? -1) < 0) gaps.push(slot);
+        return gaps;
     }
 
     /** A full bank accepts reserved placeholders or live stacks with matching metadata. */
@@ -246,6 +310,26 @@ export class Bank extends ItemContainer {
 
     public isEmpty(): boolean {
         return this.items.every((item) => item == null || item.getId() < 0);
+    }
+
+    /**
+     * The slots this tab shows: up to its last item. A stack withdrawn whole with placeholders off
+     * leaves its slot empty, and that gap stays in the tab (a deposit can fill it) until the bank is
+     * opened again; an empty slot after the last item ends the tab instead.
+     */
+    public shownSlots(): number {
+        for (let slot = this.items.length - 1; slot >= 0; slot--) {
+            const item = this.items[slot];
+            if (item != null && item.getId() >= 0) return slot + 1;
+        }
+        return 0;
+    }
+
+    /** Takes `slot` out of the tab: the items after it move up one, gaps included. */
+    public removeSlot(slot: number): Bank {
+        this.items.splice(slot, 1);
+        this.items.push(new Item(-1, 0));
+        return this;
     }
 
     /** Moves the empty slots to the end, keeping the items' order (placeholders stay). */
@@ -319,7 +403,7 @@ export class Bank extends ItemContainer {
                 // Delete placeholder.
                 if (amount <= 0) {
                     player.getBank(itemTab).getItems()[slot].setId(-1);
-                    player.getBank(player.getCurrentBankTab()).sortItems().refreshItems();
+                    player.getBank(itemTab).sortItems().refreshItems();
                     return;
                 }
 
@@ -494,22 +578,25 @@ export class Bank extends ItemContainer {
     /**
      * The bank in the order the client lays it out: tabs 1-9, then the main
      * tab. The cache scripts find each tab's range from the tab-size varbits
-     * (4171-4179), so this order must match them. Placeholders are included.
+     * (4171-4179), so this order must match them. Placeholders are included, and so are the empty
+     * slots a tab still shows (see shownSlots), as items with id -1.
      */
     public static layout(player: Player): Array<{ tab: number; slot: number; item: Item }> {
         const entries: Array<{ tab: number; slot: number; item: Item }> = [];
         for (const tab of [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]) {
-            player.getBank(tab).getItems().forEach((item, slot) => {
-                if (item != null && item.getId() >= 0 && item.getAmount() >= 0) {
-                    entries.push({ tab, slot, item });
-                }
-            });
+            const bank = player.getBank(tab);
+            const items = bank.getItems();
+            const shown = bank.shownSlots();
+            for (let slot = 0; slot < shown; slot++) {
+                entries.push({ tab, slot, item: items[slot] ?? new Item(-1, 0) });
+            }
         }
         return entries;
     }
 
     /** The item the client shows: a placeholder shows its faded cache placeholder. */
     public static displayItemId(item: Item): number {
+        if (item.getId() < 0) return -1;
         if (item.getAmount() > 0) return item.getId();
         const placeholderId = item.getDefinition().getPlaceholderId();
         if (placeholderId >= 0) return placeholderId;
@@ -539,7 +626,10 @@ export class Bank extends ItemContainer {
         player.getBank(tab).refreshItems();
     }
 
-    /** Moves every item in `tab` (placeholders included) into the main tab. */
+    /**
+     * Moves every item in `tab` (placeholders included) into the main tab. Each keeps its own slot, as a
+     * dragged item does (bank fillers stay one per slot); an item whose placeholder is in the main tab fills it.
+     */
     public static collapseTab(player: Player, tab: number): void {
         if (tab <= 0 || tab > Bank.getTabCount(player)) return;
         const items = player.getBank(tab).getValidItems();
@@ -547,9 +637,12 @@ export class Bank extends ItemContainer {
             player.sendMessage("You don't have enough free slots in your main tab to do that.");
             return;
         }
+        // Gaps left by released placeholders are closed first, so the items join after the last one.
+        const main = player.getBank(0).sortItems();
         Bank.withoutLimit(player, () => {
             for (const item of items) {
-                player.getBank(0).add(item.clone(), false);
+                if (Bank.hasPlaceholderFor(main, item)) main.add(item.clone(), false);
+                else main.setItem(Bank.endSlot(main), item.clone());
             }
         });
         player.getBank(tab).resetItems();
@@ -559,6 +652,12 @@ export class Bank extends ItemContainer {
         }
         player.getBank(0).refreshItems();
         GameConstants.PLAYER_PERSISTENCE.requestSave(player, "bank-tab-collapse");
+    }
+
+    /** Whether `bank` holds a placeholder that `item` (a real stack) would fill. */
+    private static hasPlaceholderFor(bank: Bank, item: Item): boolean {
+        return item.getAmount() > 0 && bank.getItems().some((held) => held != null && held.getId() >= 0
+            && held.getAmount() === 0 && Bank.sharesPlaceholder(held.getId(), item.getId()));
     }
 
     /** Removes the placeholders in `tab`, or in every tab for "all items" (0). */
@@ -571,6 +670,7 @@ export class Bank extends ItemContainer {
                     item.setMeta(null);
                 }
             }
+            player.getBank(index).sortItems();
         }
         player.getBank(0).refreshItems();
         GameConstants.PLAYER_PERSISTENCE.requestSave(player, "bank-placeholder-clear");
@@ -580,10 +680,11 @@ export class Bank extends ItemContainer {
      * Handles a drag (IF_BUTTOND) within the bank or its inventory panel.
      * Returns false for drags the bank doesn't own.
      */
-    public static handleDrag(player: Player, drag: {
-        sourceWidgetId: number; sourceSlot: number; sourceItemId: number;
-        targetWidgetId: number; targetSlot: number;
-    }): boolean {
+    public static handleDrag(player: Player, drag: BankDragPacket): boolean {
+        return Bank.abortingPrompt(player, () => Bank.dragBankWidget(player, drag));
+    }
+
+    private static dragBankWidget(player: Player, drag: BankDragPacket): boolean {
         const sourceGroup = drag.sourceWidgetId >>> 16, sourceChild = drag.sourceWidgetId & 0xffff;
         const targetGroup = drag.targetWidgetId >>> 16, targetChild = drag.targetWidgetId & 0xffff;
         const fromBank = sourceGroup === Bank.MAIN_INTERFACE_ID && sourceChild === Bank.ITEMS_CHILD;
@@ -672,7 +773,7 @@ export class Bank extends ItemContainer {
     }
 
     /** The slot after `bank`'s last item, where a moved item joins the tab; -1 if full. */
-    private static endSlot(bank: Bank): number {
+    public static endSlot(bank: Bank): number {
         const items = bank.getItems();
         let last = -1;
         items.forEach((item, slot) => {
@@ -718,10 +819,8 @@ export class Bank extends ItemContainer {
             return;
         }
         target.setItem(slot, entry.item.clone());
-        entry.item.setId(-1);
-        entry.item.setMeta(null);
-        entry.item.setAmount(0);
-        player.getBank(entry.tab).refreshItems();
+        // A moved item leaves no gap behind.
+        player.getBank(entry.tab).removeSlot(entry.slot).refreshItems();
     }
 
     /**
@@ -732,7 +831,7 @@ export class Bank extends ItemContainer {
      */
     private static moveItem(player: Player, fromClientSlot: number, itemId: number, toClientSlot: number) {
         const from = Bank.resolveDisplaySlot(player, fromClientSlot);
-        const to = Bank.resolveDisplaySlot(player, toClientSlot);
+        const to = Bank.resolveDropSlot(player, toClientSlot);
         if (!from || !to || Bank.displayItemId(from.item) !== itemId || fromClientSlot === toClientSlot) return;
         const bank = player.getBank(to.tab);
         if (from.tab !== to.tab && !player.insertModeReturn()) {
@@ -749,9 +848,7 @@ export class Bank extends ItemContainer {
                 return;
             }
             bank.setItem(fromSlot, from.item.clone());
-            from.item.setId(-1);
-            from.item.setMeta(null);
-            from.item.setAmount(0);
+            player.getBank(from.tab).removeSlot(from.slot);
         }
         Bank.rearrange(player, bank, fromSlot, to.slot);
         if (from.tab !== to.tab) {
@@ -759,7 +856,14 @@ export class Bank extends ItemContainer {
         }
     }
 
+    /** The bank item at a display slot; an empty slot (a gap) resolves to nothing. */
     public static resolveDisplaySlot(player: Player, clientSlot: number): { tab: number; slot: number; item: Item } | null {
+        const entry = Bank.resolveDropSlot(player, clientSlot);
+        return entry != null && entry.item.getId() >= 0 ? entry : null;
+    }
+
+    /** The bank slot at a display slot, a gap included: where a dragged item can land. */
+    public static resolveDropSlot(player: Player, clientSlot: number): { tab: number; slot: number; item: Item } | null {
         if (!Number.isInteger(clientSlot) || clientSlot < 0) return null;
         return Bank.layout(player)[clientSlot] ?? null;
     }
@@ -849,14 +953,25 @@ export class Bank extends ItemContainer {
         EquipPacketListener.equip(player, itemId, slot, Inventory.INTERFACE_ID);
     }
 
-    public static handleWidgetAction(player: Player, packet: {
-        groupId: number;
-        childId: number;
-        buttonNum: number;
-        option?: string;
-        slot?: number;
-        itemId?: number;
-    }): boolean {
+    public static handleWidgetAction(player: Player, packet: BankWidgetPacket): boolean {
+        return Bank.abortingPrompt(player, () => Bank.handleBankWidget(player, packet));
+    }
+
+    /**
+     * Captures (rsprox_transcripts/235/00960.txt cycle 4244, a click; 237/04064.txt line 15732, a
+     * drag): another bank op with the "Enter amount:" prompt still open runs, then the server aborts
+     * the prompt. An op that asks for an amount again replaces it instead.
+     */
+    private static abortingPrompt(player: Player, op: () => boolean): boolean {
+        const pending = player.getEnteredAmountAction?.();
+        const handled = op();
+        if (handled && pending && player.getEnteredAmountAction?.() === pending) {
+            player.getPacketSender().abortInputPrompt();
+        }
+        return handled;
+    }
+
+    private static handleBankWidget(player: Player, packet: BankWidgetPacket): boolean {
         if (!Bank.isOpen(player)) return false;
 
         // Capture (bank search): picking a tab heading switches to that tab and ends the search.
@@ -957,10 +1072,18 @@ export class Bank extends ItemContainer {
         // Capture: Search switches to the main tab (the client runs the search itself).
         if (packet.groupId === Bank.MAIN_INTERFACE_ID && packet.childId === Bank.SEARCH_CHILD) {
             if (player.getCurrentBankTab() !== 0) Bank.viewTab(player, 0);
+            // The search box the client just opened replaced the count prompt; an abort would close
+            // it (script 138 closes meslayer mode 11). No recording shows Search under the prompt,
+            // so its answer is only dropped here.
+            player.setEnteredAmountAction(null);
             return true;
         }
 
         if (packet.groupId !== Bank.MAIN_INTERFACE_ID) return false;
+        if (packet.childId >= Bank.WORN_SLOT_FIRST_CHILD && packet.childId <= Bank.WORN_SLOT_LAST_CHILD) {
+            Bank.wornSlotAction(player, packet.childId, packet.buttonNum);
+            return true;
+        }
         const sender = player.getPacketSender();
         if (packet.childId === Bank.FRAME_CHILD) sender.sendInterfaceRemoval();
         else if (packet.childId === Bank.SWAP_INSERT_CHILD) {
@@ -984,6 +1107,17 @@ export class Bank extends ItemContainer {
         else if (packet.childId === Bank.DEPOSIT_WORN_CHILD) Bank.depositItems(player, player.getEquipment(), false);
         else return false;
         return true;
+    }
+
+    /** Op 2 banks just that worn item (as Deposit worn items does for all); op 10 examines it. */
+    private static wornSlotAction(player: Player, childId: number, op: number): void {
+        const { EquipPacketListener } = require("../../../../net/packet/impl/EquipPacketListener") as
+            typeof import("../../../../net/packet/impl/EquipPacketListener");
+        const slot = EquipPacketListener.resolveEquipmentSlot(Bank.MAIN_INTERFACE_ID, childId);
+        const item = slot >= 0 ? player.getEquipment().getItems()[slot] : undefined;
+        if (!item || item.getId() < 0 || item.getAmount() <= 0) return;
+        if (op === Bank.WORN_SLOT_EXAMINE_OP) examineItem(player, item.getId(), item.getAmount());
+        else if (op === Bank.WORN_SLOT_BANK_OP) Bank.depositItems(player, player.getEquipment(), false, slot);
     }
 
     /**
@@ -1081,19 +1215,8 @@ export class Bank extends ItemContainer {
                             if (empty) {
                                 return true;
                             }
-                            let items: Item[] = player.getBank(bankId).getValidItems();
-                            if (player.getBank(0).getFreeSlots() < items.length) {
-                                player.sendMessage("You don't have enough free slots in your Main tab to do that.");
-                                return true;
-                            }
-                            let noteWithdrawal: boolean = player.withdrawAsNote();
-                            player.setNoteWithdrawal(false);
-                            for (let item of items) {
-                                player.getBank(bankId).switchsItem(player.getInventory(), item.clone(), player.getBank(bankId).getSlotForItemId(item.getId()), false, false);
-                            }
-                            player.setNoteWithdrawal(noteWithdrawal);
-                            this.reconfigureTabs(player);
-                            player.getBank(player.getCurrentBankTab()).refreshItems();
+                            // The same collapse as the tab menu: each stack moves to the main tab as it is.
+                            Bank.collapseTab(player, bankId);
                         } else {
                             if (!empty || bankId === 0) {
                                 player.setCurrentBankTab(bankId);
@@ -1152,21 +1275,40 @@ export class Bank extends ItemContainer {
         }
         return false;
     }
-    /** Banks [from]'s items, or only those [only] picks (one worn item). */
-    public static depositItems(player: Player, from: ItemContainer, ignoreReqs: boolean) {
+    /**
+     * Banks [from]'s items, or only the one in [onlySlot] (a worn panel slot's Bank op). [emptyAll] is a
+     * scripted deposit that must empty the container (Peer the Seer's spell): the player's deposit locks
+     * don't apply to it.
+     *
+     * Live OSRS (rsprox captures, e.g. local 1002085 tick 20276, local 1002011 tick 19297): each worn item
+     * banked plays its own equip sound, in slot order; banking the inventory plays no sound at all.
+     */
+    public static depositItems(player: Player, from: ItemContainer, ignoreReqs: boolean, onlySlot?: number, { emptyAll = false }: { emptyAll?: boolean } = {}) {
         if (!ignoreReqs) {
             if (!Bank.isOpen(player)) {
                 return;
             }
         }
-        let movedAny = false;
+        const removedSounds: Sound[] = [];
         for (let item of from.getValidItems()) {
-            if (getPluginManager().emitCanBankItem(player, item) === false) {
+            const slot = from.getItems().indexOf(item);
+            if (onlySlot !== undefined && slot !== onlySlot) continue;
+            if (getPluginManager().emitCanBankItem(player, item, { container: from, slot, bulk: onlySlot === undefined, emptyAll }) === false) {
+                continue;
+            }
+            // A worn item whose Remove is refused (a Giants' Foundry preform) cannot be banked off either.
+            if (from instanceof Equipment && getPluginManager().emitCanUnequip(player, slot, item) === false) {
                 continue;
             }
             // By slot: a delete by id would take a preset stack in a lower slot instead of this one.
-            from.switchItem(player.getBank(Bank.getTabForItem(player, item.getId())), item.clone(), false, from.getItems().indexOf(item), false);
-            movedAny = true;
+            const id = item.getId();
+            const amount = item.getAmount();
+            const definition = item.getDefinition(); // switchItem empties the slot's Item in place
+            from.switchItem(player.getBank(Bank.getTabForItem(player, id)), item.clone(), false, slot, false);
+            // A full bank (or a stack at its cap) refuses the move: only a worn item that actually left plays its sound.
+            const left = from.getItems()[slot];
+            const moved = !left || left.getId() !== id || left.getAmount() < amount;
+            if (moved && from instanceof Equipment) removedSounds.push(EquipmentSounds.soundFor(definition));
         }
         from.refreshItems();
         if (player.isSearchingBank()) {
@@ -1174,9 +1316,7 @@ export class Bank extends ItemContainer {
         } else {
             player.getBank(player.getCurrentBankTab()).refreshItems();
         }
-        if (movedAny) {
-            Sounds.sendSound(player, from instanceof Equipment ? Sound.EQUIPMENT_OFF : Sound.DROP_ITEM);
-        }
+        for (const sound of removedSounds) Sounds.sendSound(player, sound);
         if (from instanceof Equipment) {
             WeaponInterfaceManager.assign(player);
             BonusManager.update(player);
@@ -1191,7 +1331,7 @@ export class Bank extends ItemContainer {
      * @return
      */
     public static isEmpty(bank: Bank): boolean {
-        return bank.sortItems().getValidItems().length <= 0;
+        return bank.isEmpty();
     }
 
     /**
@@ -1284,9 +1424,16 @@ export class Bank extends ItemContainer {
         return 0;
     }
 
+    /** Whether the bank holds at least `item`'s amount of its id (a note's item), in every tab together. */
     public static contains(player: Player, item: Item): boolean {
-        let tab = this.getTabForItem(player, item.getId());
-        return player.getBank(tab).getAmount(item.getId()) >= item.getAmount();
+        const definition = ItemDefinition.forId(item.getId());
+        const id = definition.isNoted() ? definition.unNote() : item.getId();
+        let amount = 0;
+        for (let tab = 0; tab < this.TOTAL_BANK_TABS; tab++) {
+            // The search tab only shows copies of the other tabs' items; placeholders add 0.
+            if (tab !== this.BANK_SEARCH_TAB_INDEX) amount += player.getBank(tab).getAmount(id);
+        }
+        return amount >= item.getAmount();
     }
 
     /** This tab's slots so far (it grows); the player's space is getCapacity. */
@@ -1310,9 +1457,9 @@ export class Bank extends ItemContainer {
         this.getPlayer().setStatus(PlayerStatus.BANKING);
         this.getPlayer().setEnteredSyntaxAction(null);
 
-        this.sortItems();
-
         const player = this.getPlayer();
+        // Opening the bank closes the gaps that withdrawals left in every tab.
+        if (opening) for (let tab = 0; tab <= 9; tab++) player.getBank(tab).sortItems();
         const sender = player.getPacketSender();
         const varps = {
             548: 1,
@@ -1325,12 +1472,11 @@ export class Bank extends ItemContainer {
             3959: player.insertModeReturn() ? 1 : 0,
             [Bank.REQUESTED_QUANTITY_VARBIT]: player.getBankCustomQuantity(),
             4150: player.getCurrentBankTab(),
-            4170: 0,
             5450: 1,
             6590: player.getBankQuantityMode(),
         };
         for (let tab = 1; tab <= 9; tab++) {
-            varbits[4170 + tab] = player.getBank(tab).getValidItems().length;
+            varbits[4170 + tab] = player.getBank(tab).shownSlots();
         }
         player.setInterfaceId(Bank.MAIN_INTERFACE_ID);
         sender.sendInterfaceScript(917, [-1, -2])
@@ -1372,7 +1518,7 @@ export class Bank extends ItemContainer {
         // so re-sending our idea of it would yank the player back to that tab
         // on every item movement. It is sent where the tab actually changes.
         for (let tab = 1; tab <= 9; tab++) {
-            sender.sendVarbit(4170 + tab, this.getPlayer().getBank(tab).getValidItems().length);
+            sender.sendVarbit(4170 + tab, this.getPlayer().getBank(tab).shownSlots());
         }
         sender.sendBankSnapshot().sendItemContainer(this.getPlayer().getInventory(), Bank.INVENTORY_INTERFACE_ID);
         // Plugins that label the side panel's item ops (if1-if4 bits) recompute them here.
@@ -1400,7 +1546,7 @@ export class Bank extends ItemContainer {
         // Make sure we have enough space in the other container
         if (to.getFreeSlots() <= 0 && (!(to.contains(item.getId()) && item.getDefinition().isStackable()))
                 && !(this.getPlayer().withdrawAsNote() && canWithdrawAsNote && to.contains(noteId))) {
-            if (to instanceof Inventory) this.getPlayer().sendMessage(INVENTORY_FULL_MESSAGE);
+            if (to instanceof Inventory) this.getPlayer().getPacketSender().sendTypedMessage(ChatType.SPAM, INVENTORY_FULL_MESSAGE);
             else to.full();
             return this;
         }
@@ -1421,7 +1567,7 @@ export class Bank extends ItemContainer {
                 }
             }
         }
-        if (shortened) this.getPlayer().sendMessage(WITHDRAW_PARTIAL_MESSAGE);
+        if (shortened) this.getPlayer().getPacketSender().sendTypedMessage(ChatType.SPAM, WITHDRAW_PARTIAL_MESSAGE);
 
         // Make sure we aren't taking more than we have.
         if (item.getAmount() > this.getAmount(item.getId())) {
@@ -1452,7 +1598,7 @@ export class Bank extends ItemContainer {
         if (this.getPlayer().withdrawAsNote() && canWithdrawAsNote) arriving.setId(noteId);
         const room = to.getAddableAmount(arriving);
         if (room <= 0) {
-            if (to instanceof Inventory) this.getPlayer().sendMessage(INVENTORY_FULL_MESSAGE);
+            if (to instanceof Inventory) this.getPlayer().getPacketSender().sendTypedMessage(ChatType.SPAM, INVENTORY_FULL_MESSAGE);
             else to.full();
             return this;
         }

@@ -7,6 +7,10 @@ const PROGRESS_EVENTS = Object.freeze([
   "smelting:success",
   "fishing:success",
   "cooking:success",
+  // Server custom (kofi, 2026-11-23): pickpocketing bots.
+  "thieving:success",
+  // Server custom (kofi, 2026-11-23): rooftop agility bots (a lap).
+  "agility:success",
 ]);
 
 /**

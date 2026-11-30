@@ -1,0 +1,193 @@
+{
+ "_about": "Server custom (kofi, 2026-11-26): the tryhard quest rush (plugins/bots/progressive/living/World.Living.js). `targets` in order; `prereqs`: quest -> the quests it needs first (OSRS Wiki quest requirements, 2026-11-26). Names as the server's quests are named; one this server doesn't have is taken as done. A tryhard personality (persona starting 'tryhard') walks the targets depth-first and does the first quest whose prerequisites are done, training the skills it's short of; short of quest points it follows the general guide. Everyone else keeps the guide's order. Recipe for Disaster is one quest here (all its subquests): it also waits for these prerequisites for everyone. `reqs`: extra requirements for quests the guide doesn't list (free-to-play ones a tryhard does here when a target needs them).",
+ "targets": [
+  "Lost City",
+  "Monkey Madness I",
+  "Desert Treasure I",
+  "Recipe for Disaster",
+  "The Fremennik Exiles",
+  "Desert Treasure II - The Fallen Empire"
+ ],
+ "prereqs": {
+  "Monkey Madness I": [
+   "The Grand Tree",
+   "Tree Gnome Village"
+  ],
+  "Desert Treasure I": [
+   "The Dig Site",
+   "Temple of Ikov",
+   "The Tourist Trap",
+   "Troll Stronghold",
+   "Priest in Peril",
+   "Waterfall Quest"
+  ],
+  "Troll Stronghold": [
+   "Death Plateau"
+  ],
+  "Recipe for Disaster": [
+   "Cook's Assistant",
+   "Fishing Contest",
+   "Goblin Diplomacy",
+   "Big Chompy Bird Hunting",
+   "Biohazard",
+   "Demon Slayer",
+   "Murder Mystery",
+   "Nature Spirit",
+   "Witch's House",
+   "Gertrude's Cat",
+   "Shadow of the Storm",
+   "Family Crest",
+   "Heroes' Quest",
+   "Shilo Village",
+   "Underground Pass",
+   "Waterfall Quest",
+   "Monkey Madness I",
+   "Horror from the Deep",
+   "Desert Treasure I"
+  ],
+  "Biohazard": [
+   "Plague City"
+  ],
+  "Nature Spirit": [
+   "Priest in Peril",
+   "The Restless Ghost"
+  ],
+  "Shadow of the Storm": [
+   "The Golem",
+   "Demon Slayer"
+  ],
+  "Heroes' Quest": [
+   "Shield of Arrav",
+   "Lost City",
+   "Merlin's Crystal",
+   "Dragon Slayer I"
+  ],
+  "Shilo Village": [
+   "Jungle Potion"
+  ],
+  "Jungle Potion": [
+   "Druidic Ritual"
+  ],
+  "Underground Pass": [
+   "Biohazard"
+  ],
+  "The Fremennik Exiles": [
+   "The Fremennik Isles",
+   "Lunar Diplomacy",
+   "Mountain Daughter",
+   "Heroes' Quest"
+  ],
+  "The Fremennik Isles": [
+   "The Fremennik Trials"
+  ],
+  "Lunar Diplomacy": [
+   "The Fremennik Trials",
+   "Lost City",
+   "Rune Mysteries",
+   "Shilo Village"
+  ],
+  "Desert Treasure II - The Fallen Empire": [
+   "Desert Treasure I",
+   "Secrets of the North",
+   "Enakhra's Lament",
+   "Temple of the Eye",
+   "The Garden of Death",
+   "Below Ice Mountain",
+   "His Faithful Servants"
+  ],
+  "Secrets of the North": [
+   "Making Friends with My Arm",
+   "The General's Shadow",
+   "Devious Minds",
+   "Hazeel Cult"
+  ],
+  "Making Friends with My Arm": [
+   "My Arm's Big Adventure",
+   "Swan Song",
+   "Cold War",
+   "Romeo & Juliet"
+  ],
+  "My Arm's Big Adventure": [
+   "Eadgar's Ruse",
+   "The Feud",
+   "Jungle Potion"
+  ],
+  "Eadgar's Ruse": [
+   "Druidic Ritual",
+   "Troll Stronghold"
+  ],
+  "Swan Song": [
+   "One Small Favour",
+   "Garden of Tranquillity"
+  ],
+  "One Small Favour": [
+   "Rune Mysteries",
+   "Shilo Village"
+  ],
+  "Garden of Tranquillity": [
+   "Creature of Fenkenstrain"
+  ],
+  "Creature of Fenkenstrain": [
+   "Priest in Peril",
+   "The Restless Ghost"
+  ],
+  "The General's Shadow": [
+   "Curse of the Empty Lord",
+   "Fight Arena"
+  ],
+  "Devious Minds": [
+   "Wanted!",
+   "Troll Stronghold",
+   "Doric's Quest",
+   "Enter the Abyss"
+  ],
+  "Wanted!": [
+   "Recruitment Drive",
+   "The Lost Tribe",
+   "Priest in Peril",
+   "Enter the Abyss"
+  ],
+  "Recruitment Drive": [
+   "Black Knights' Fortress",
+   "Druidic Ritual"
+  ],
+  "The Lost Tribe": [
+   "Goblin Diplomacy",
+   "Rune Mysteries"
+  ],
+  "Enter the Abyss": [
+   "Rune Mysteries"
+  ],
+  "Temple of the Eye": [
+   "Enter the Abyss"
+  ],
+  "His Faithful Servants": [
+   "Priest in Peril"
+  ]
+ },
+ "reqs": {
+  "Dragon Slayer I": [
+   [
+    "qp",
+    32
+   ],
+   [
+    "combat",
+    45
+   ]
+  ],
+  "Demon Slayer": [
+   [
+    "combat",
+    15
+   ]
+  ],
+  "Shield of Arrav": [],
+  "Black Knights' Fortress": [
+   [
+    "qp",
+    12
+   ]
+  ]
+ }
+}

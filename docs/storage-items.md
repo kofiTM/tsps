@@ -28,7 +28,7 @@ login, and Mining's `mining:ore` event it listened to is now `storage:gather`.
 
 As with the rune pouch, a container's contents live on the player in the attribute
 `storage-items:<family>` (`coal-bag`, `gem-bag`, `gem-pouch`, `gem-sack`, `fish-barrel`, `log-basket`, `forestry-kit`,
-`plank-sack`, `tackle-box`, `meat-pouch`, `fur-pouch`), not on the item. Every copy a player owns shares one store (Wiki: Fish barrel,
+`plank-sack`, `tackle-box`, `meat-pouch`, `fur-pouch`, `flamtaer-bag`, `coffin`, `knapsack`), not on the item. Every copy a player owns shares one store (Wiki: Fish barrel,
 Log basket, Tackle box). The open and closed variants are the same container (`Coal bag` /
 `Open coal bag` and so on); Open and Close swap the item in place.
 
@@ -43,8 +43,11 @@ Log basket, Tackle box). The open and closed variants are the same container (`C
 | Forestry kit (and the kit in a forestry basket) | enum 817: bark, nature offerings, rations, secateurs attachment, leaves | carried or worn: Forestry bark and leaves | the Forestry Shop's bark |
 | Plank sack | 28 planks | always: sawmill planks | Construction, after the inventory's planks |
 | Tackle box | 35 kinds of tackle (`data/storage-items.json`) | - | fishing bait only; gear has to come out first |
+| Flamtaer bag | 60 timber beams, 60 limestone bricks and 500 swamp paste | - | the Flamtaer temple repair, after the inventory's materials |
+| Coffin | 3/8/14/20/28 shade remains by bronze/steel/black/silver/gold tier | open: picked-up remains | funeral pyres after the remains are emptied |
 | Small and large meat pouch | 14 / 28 raw hunter meats (`hunterMeat`; no raw bird meat), by the largest carried | open: Hunter catches | - |
 | Small, medium and large fur pouch | 14 / 21 / 28 hunter furs (`hunterFur`; no tatty or combat fur), by the largest carried | open: Hunter catches | - |
+| Knapsack (Barbarian Gathering, Leagues VI) | 3 kinds, 140 in all: logs, raw and cooked fish, metallic ore, coal and clay, bars, pure essence (`knapsack*` lists) | open: whatever its owner gathers, Hotfoot's cooked fish and bars included | - |
 
 Upgrading a tote and real gem bag to a gem sack transfers both family stores to the sack. If no sack
 is owned but its store remains, the upgrade also preserves those gems, combining matching kinds up to
@@ -74,6 +77,9 @@ for levels, XP, sizes, what each holds and the fur pouches, which weren't captur
   - Without the closed pouch below (an open one doesn't count): objectbox with that pouch, "You need a
     small meat pouch to upgrade into a large pouch."
   - Ours: the level box and the too-little-fur line; the fur pouches' versions of the lines above.
+  - A Ruff Situation's grain-on-fox-fur menu ("Which item would you like to craft?") sews the small
+    meat pouch through `crafting:sew-pouch` { player, furId }, with a needle that can sew (a needle
+    with thread, else the costume needle), exactly as the needle on the fur.
 - **One store per kind:** every meat pouch shares one store, as does every fur pouch. The largest pouch
   carried sets the room. An upgrade keeps the contents (captured: 11 meat before and after); destroying
   the only pouch loses them (captured: a new pouch then held only what went in).
@@ -107,6 +113,7 @@ Other plugins reach the containers only through custom events (owned by `Common.
 | `storage:gather` | `{ player, itemId, amount, stored, announce? }` | Mining, Fishing, Woodcutting, the sawmill, stall thieving, pickpocketed gems, Shooting Stars: open containers take what fits, the rest goes to the inventory |
 | `storage:amount` | `{ player, itemId, amount }` | Smithing (smelting), Construction, Fishing (bait) |
 | `storage:take` | `{ player, itemId, amount, taken }` | the same, after the inventory's own items |
+| `storage:empty-to-bank` | `{ player, key, moved, left }` | Forestry's Woodcutting Leprechaun ("Yes, bank it all"): a carried or worn container of family `key` (the log basket) empties into the bank |
 
 `DestroyItem` emits `destroy-item:destroyed` `{ player, itemId, amount }` after a confirmed
 Destroy. When the last container of a family is destroyed, its contents go with it.
@@ -135,6 +142,40 @@ inventory option, even from the bank panel; it now leaves the bank panel's ops t
 | Tackle box | "The tackle box cannot hold itself! How weird would that be?" | Wiki |
 | Meat pouch | the lines in "Meat and fur pouches" above | captured (rev 242) |
 | Fur pouches | the meat pouch's lines with "fur" | Ours (not captured) |
+| Flamtaer bag | "The bag takes timber beams, not planks." | Wiki (trivia); Fill, Check and Empty wording ours |
+| Coffin | "You hand over the coffin and lock to Dampe." / "You hear him clumsily attach the lock to the coffin." / "Finished, take it." / "Dampe hands you a broken coffin." | Wiki Transcript:Dampe; the remaining Fill, Empty, Check, Open/Close and Remove-lock wording is ours |
+
+## The Knapsack
+
+Barbarian Gathering's container in the Demonic Pacts League (Wiki: Knapsack;
+`Knapsack.StorageItems.js`). Both forms are named "Knapsack" (`barbarian_knapsack` open,
+`barbarian_knapsack_closed` closed), so open and closed are told apart by id.
+
+- **Holds:** up to 3 different kinds, 140 in all. The Wiki names wood, raw and cooked fish, metallic
+  ore with coal and clay, metal bars and pure essence. The logs and raw fish are the log basket's and
+  fish barrel's lists, without bark; which ores and bars count as metallic is ours.
+- **Fills itself** while open and not full, and then a full inventory keeps gathering. Its gathering
+  is heard from the relics plugin after Hotfoot's processing (`Knapsack.gathering`), so Hotfoot's
+  cooked fish and bars go in as they are (Wiki). Its `storage:room` answer is for the item it will be
+  handed (Hotfoot's `product`), so a full inventory stops when Hotfoot's cooked fish or bar would be a
+  fourth kind, rather than the catch being lost.
+- **Fill, an item used on it, Open and Close** work as for the other containers.
+- **Check** prints chat lines, as the Forager's pouch's recorded Check does (rsprox 237): "You look in
+  your knapsack and see:", then "N x Item" per kind, or "Your knapsack is empty.".
+- **Dispose** asks which kind to delete and deletes all of it (Wiki, Relics: "dispose option will ask
+  what to destroy").
+- **Taking things out:** only at a bank (Wiki). The bank's "Empty containers" button
+  (`bank:empty-containers`) and the bank panel's Empty (its param 595) bank the contents. There is no
+  Empty op elsewhere.
+- **Lines:** all ours. rsprox.net's database has no recording with either Knapsack item.
+- **A lost Knapsack:** the Leagues Tutor's Collect-items in Yama's Lair gives it back, open (Wiki;
+  `Collect.LeagueRelics.js`). Either form, carried, worn or banked, counts as owning it
+  (`storage:owned`), so a closed one isn't replaced by a second bag. The contents are kept on the
+  player, so a replacement holds them unless the bag was destroyed.
+
+## Coffins and the Flamtaer bag
+
+Dampe's transcript supplies his dialogue. The broken coffin is handed out once (he refuses a second while any coffin is owned, bank included), and locks are fitted from the dialogue or by using them on him. A lock below the coffin's tier does not downgrade it and is not consumed. Remove lock (Configure) returns the tier's lock, turns the coffin back into a broken one and loses the stored remains. An open coffin takes remains picked up from the floor; Empty withdraws the highest tier first. The bank panel's op 9 — the slot the cache labels from param 595 ("Empty") — deposits every stored remain into the bank, and as many as fit when the bank is short; the coffin is not a wearable whose bank op is Wear, and it is excluded from the bank's "Empty Containers" button (Wiki: Update:Deadman: Annihilation Drops This Friday!, 28 January 2026). The quest's temple repair counts a carried bag's materials after the inventory's and takes them through `storage:amount` / `storage:take`. The bag is lost with its contents on death.
 
 The barrel's and basket's Check opens a box that starts "The barrel contains:" or "The basket
 contains:" and lists "# x Item" per kind.
@@ -159,6 +200,20 @@ combines [Jagex's original rule](https://secure.runescape.com/m=news/forestry-th
 with the current [Forestry kit threshold](https://oldschool.runescape.wiki/w/Forestry_kit);
 it is not a captured numeric observation. The separate felling-axe energy and
 ration-consumption interaction remains unimplemented and unverified.
+
+## Tree leaves
+
+Oak, willow, maple, yew and magic trees drop one of their leaves on a quarter of the logs cut
+while a Forestry kit or forestry basket is carried or worn (Wiki: the leaves' pages and the trees'
+drop tables, quantity 1, rarity 1/4). The leaves go into the kit, with the spam line "Some <tree>
+leaves fall to the ground and you place them into your Forestry kit." Captured (rsprox 293, rev
+229, a normal world): 202 lines on 919 willow logs, each sent straight after its log's "You get
+some willow logs." line, and none on a nest or a full inventory. Leagues recordings 1098, 1104 and
+1108 (rev 237) have the same line for oak, maple, yew and magic, with 4 or 8 leaves a drop there
+(the league's resource multipliers). `Woodcutting.plugin.js` rolls it on each log line
+(`rollTreeLeaves`), through `storage:gather` with no skill so league resource relics leave it alone.
+Ours: an infernal axe's burnt log still rolls, as its log line is still sent; a felling-axe log
+skip does not.
 
 ## Forestry kit interface
 
@@ -223,9 +278,149 @@ Elemental ore: "Even this spell is not hot enough to heat this item." (Wiki).
 - Dragging within the grid swaps the two slots, as cache script 4056 redraws them. The box keeps
   its items packed, so a drop on an empty slot moves the item to the end.
 
+## Reagent pouch
+
+`items/storage/ReagentPouch.StorageItems.js`, the Mastering Mixology reward. Sources: the Wiki
+(Reagent pouch: 26 of each kind, its "Storable items" list, Empty only near a bank, the bank
+panel's Fill / Empty to bank) and rsprox.net recordings 4218, 4220, 4226, 4227 (Leagues VI,
+rev 238; the pouch has no league rule of its own).
+
+- **One store** for the closed and open pouch, 26 of each storable secondary (stackable and noted
+  copies refused). Destroy clears it.
+- **Fill:** "You search your inventory for items appropriate to put in the pouch..." and "You
+  add the items to your pouch." (spam); "You don't have enough space for the items." when none
+  fit; "You have no items in your inventory that can be stored in the pouch." with none held.
+- **A secondary used on it:** one held goes straight in; more opens "Add one or all of this
+  type?" (One. / All of this type.); either says "You add the <name> to your sack." A full kind:
+  "You don't have enough space for the <name>." Anything else: "You can't possibly put that in
+  there. It would spoil your pouch."
+- **Empty:** near a bank (the shared `league:near-bank` check: booths, bankers and bank chests within 8 tiles), "You rummage around to see if
+  you can extract any items from your Reagent pouch." and the contents into the inventory as far
+  as they fit; "You have no space to put any items!"; "This isn't a suitable place to empty your
+  pouch." elsewhere; "The Reagent pouch is empty."
+- **Check:** "You look in your Reagent pouch and see:" and "N x <name>" per kind, in the order
+  they went in.
+- **Open / Close:** "You open your Reagent pouch, ready to fill it." / "You close your Reagent
+  pouch." Open, a picked-up secondary goes in: "You put the <name> into your Reagent pouch."
+  (spam) with the pickup sound.
+- **Bank panel:** Fill (as above) while the inventory holds a secondary, otherwise "You empty
+  your Reagent pouch into the bank."
+- **Not done:** Herblore taking secondaries from the pouch near a bank (Wiki), the deposit box's
+  Fill from inventory.
+
 ## Not done
 
 - The Forestry kit's clothes and cape pouches, and Forester's ration run-energy effects while using a felling axe.
 - The deposit box's container options; the Ultimate Ironman bank-booth emptying of the fish
   barrel.
 - The meat pouch's refusal at Emerald Benedict, Eniola and Odovacar and inside Mor Ul Rek (Wiki).
+
+## Huntsman's kit
+
+The kit's View, Fill and Empty actions use native interfaces 871 and 872 and inventory
+855. It holds 32 different item IDs in stable slots; withdrawing the last item from a
+slot leaves a gap. Empty starts at the last slot and moves what fits into inventory.
+The native 1/5/X/All controls apply to both item grids, and dragging swaps slots.
+Using a storable item on the kit, or the kit on it, moves every plain copy in with no
+message (Leagues VI captures 4046, 1128, 4051 and 4054, rev 237: nets, ropes, a teasing
+stick and a stack of box traps); other items fall through to the usual use response.
+Equipment must be withdrawn before Hunter can use it. The kit's player-owned contents
+persist through banking, save/load, death and reclamation, including Wilderness PvP;
+confirmed destruction clears them. A kit awaiting grave, Death's Office or item-retrieval
+reclamation counts as owned when opening loot sacks. Pending sack rewards recheck kit
+ownership at delivery while retaining every other reward roll.
+
+The eligibility list in `server/plugins/items/data/huntsmans-kit.json` uses canonical
+cache gamevals, excluding notes, placeholders and unrelated same-name quest items.
+The current Wiki's insect net names refer to cache 242's butterfly net IDs. Both
+imp-in-a-box charge variants, normal and worn camouflage pieces, Guild hunter clothing,
+charged/empty Horns of Plenty, gryphon feathers and net traps are included. Metadata and
+preset items stay physical so storing them cannot discard their properties. Amounts
+are bounded by the server's signed-int inventory representation; this is a conservation
+safeguard, not a claim that retail imposes that per-ID limit. The Wiki does not specify
+one. The separate Verity kit exchange is outside this action/storage implementation.
+
+Behavior source: [Wiki revision 15400877](https://oldschool.runescape.wiki/w/Huntsman%27s_kit?oldid=15400877).
+Cache reference: [242 dump 853150e3f75e1463391b470f98caf5d3bf796339](https://github.com/Joshua-F/osrs-dumps/tree/853150e3f75e1463391b470f98caf5d3bf796339).
+That cache defines 33 display slots; the supported storage slots remain 0–31.
+The following citations identify a **frozen shared decoded snapshot** of RSProx
+recordings 1206 and 1207, both revision 238.1. They refer to different decoded files
+from the maintainer's local `rsprox_transcripts/238/01206.txt` and `01207.txt` exports;
+the line offsets below must not be applied to those local files. We re-streamed every
+retained decoded byte and re-read these complete bounded intervals:
+
+| Recording | Decoded bytes | Physical LF lines | Inspected interval | Decoded SHA-256 |
+| --- | ---: | ---: | --- | --- |
+| 1206 | 386,444 | 3,803 | 1990–2190 | `7c47d3989aac8bc9ce3c73461666f6aed6f127b95d10e8ba60d040d15f98a0e7` |
+| 1207 | 1,148,713 | 15,086 | 11530–11635 | `6575be6ca7fc3d7c35e292658f929ce0fe3adb855e0df01544f8d271ffe3e144` |
+
+Stable event anchors in this snapshot are the bracketed transcript markers and item
+transitions, not a claim about elapsed retail timing. In 1206, marker `[52]` has
+inventory 855 at line 2046, script 917 at 2047, interfaces 871/872 at 2048–2049 and
+slot flags 0–31/0–27 at 2050–2051. Its stored list includes an interior empty slot.
+The first withdrawals at `[56]` and `[58]` move one net 303 (5→4) and rope 954 (3→2),
+respectively. Later `[59]` repeats both operations: lines 2137/2140 and 2150–2151
+show physical +1 each and stored net 4→3 / rope 2→1. In 1207, `[939]` has the same
+inventory/script/open/flags at 11557–11562; `[942]` deposits one rope (1→2) at
+11586/11596–11597 and `[943]` one net (3→4) at 11603/11612–11613.
+
+[Maintainer review 5883193461](https://github.com/RSPSApp/tsps/pull/4860#pullrequestreview-5883193461)
+reports alternate local decoded exports: 01206 hash prefix `e006c23e…`, opening at
+3593–3596 and withdrawals at 3633–3700; 01207 prefix `83686661…`, opening at
+10527–10529. These are **maintainer-reported alternate-export pointers**. We have not
+acquired or independently hashed those alternate bytes; their full hashes, line counts
+and decoder provenance are not asserted here. The maintainer's reported net 4→3 / rope
+2→1 observation corresponds to the later `[59]` transitions in our inspected snapshot,
+not its first withdrawals.
+
+These historical observations support View, unit transfers and the observed interior
+hole. They do not prove arbitrary quantity limits, death behavior, Fill/Empty messages,
+drag behavior or a rendered current client. The supplied decoder build and capture
+dates for our frozen snapshot remain unknown. Native cache and gameplay validation use
+`node --test --test-concurrency=1 tests/huntsmans-kit-native.test.cjs` after the server build.
+The fixture supplies items and positions, drives decoded `ClientConnection` inputs and
+real `World` turns, and uses actual save/death/grave services. Skulled PvM cases explicitly
+assert that the kit reached a grave before reclaiming it. Unique-ownership checks use
+actual grave expiration into Death's Office and supplied Mimic retrieval state through
+its real query consumer; they do not claim a natural boss fight. Uncaptured refusal
+wording and the signed-int safety ceiling are TSPS choices. The fixture does not claim
+natural loot-sack acquisition or a rendered client playthrough.
+
+For an inventory check, carry a kit, several ropes, a small fishing net and an unlit torch. View opens
+the native kit; Fill stores the eligible inventory. Withdraw 1/5/X/All from the grid,
+leave an interior gap, then Empty with one free inventory slot to check reverse-slot
+order. Stored tools are unavailable until withdrawn. The maintained native fixture
+passed 13 cases; the separate existing storage and Hunter-rumour suites passed 21
+and 14 cases. Those latter suites include component/unit controls, rather than 35
+additional native playthroughs.
+
+The accepted Linux x64 run used Node **v22.17.0** in
+`node@sha256:b04ce4ae4e95b522112c2e5c52f781471a5cbc3b594527bcddedee9bc48c03a0`.
+Preparation downloaded Yarn **4.12.0** from its versioned distribution and verified
+its SHA-512 against `server/package.json`'s `packageManager` pin, then ran
+`node <verified-yarn-cli> install --immutable --mode=skip-build`.
+It downloaded the [node-datachannel 0.32.1 NAPI-v8 Linux-x64 archive](https://github.com/murat-dogan/node-datachannel/releases/download/v0.32.1/node-datachannel-v0.32.1-napi-v8-linux-x64.tar.gz):
+archive SHA-256 `1a31d28a7aec9c1538cb96b76260d062399715b4dcea0ff3a0ebd6f58df5e391`,
+exact member `build/Release/node_datachannel.node`, binary SHA-256
+`98ad24d9b992a7974628b339ce81dfe159ca8d255459da5531dfcd7be659af06`.
+Native `ldd` and load checks exited 0 with `NATIVE_LOAD_OK`.
+The [existing public preparation reference](https://github.com/RSPSApp/tsps/blob/fecb70473f9540ff2faae324ea26901e706a15e2/docs/steel-key-ring.md#reproducing-the-verification)
+links the equivalent shell download/hash/extraction recipe. It requires `curl`,
+`tar`, `sha256sum`, `ldd` and network access to Yarn, GitHub releases and OpenRS2.
+Those shell steps reproduce the preparation; the actual executor performed its
+bounded download/hash/member checks in Node. Ordinary Yarn lifecycle installation
+was not the executed preparation.
+
+After that preparation, the literal build/cache/test arguments from `server/` were:
+
+```sh
+node --max-old-space-size=3072 node_modules/typescript/bin/tsc --build tsconfig.json --pretty false
+node --max-old-space-size=4096 node_modules/ts-node/dist/bin.js --compiler-options '{"target":"es2020"}' scripts/ensure-cache.ts
+node --max-old-space-size=3072 --test --test-concurrency=1 --test-reporter=tap tests/huntsmans-kit-native.test.cjs
+node --max-old-space-size=3072 --test --test-concurrency=1 --test-reporter=tap tests/storage-items.test.cjs
+node --max-old-space-size=3072 --test --test-concurrency=1 --test-reporter=tap tests/hunter-rumours.test.cjs
+```
+
+The target was `osrs-242_2026-11-03`, OpenRS2 2757, with all 28 cache files checked.
+This run did not generate documentation. The later reproduction-documentation edits
+change no tested gameplay, data or fixture bytes.

@@ -19,7 +19,10 @@ const Broavs = require("./hunter/Broavs.Hunter");
 const Overworld = require("./hunter/Overworld.Hunter");
 const Ceto = require("./hunter/Ceto.Hunter");
 const Annette = require("./hunter/Annette.Hunter");
+const Matthias = require("./hunter/Matthias.Hunter");
 const ImplingTracker = require("./hunter/ImplingTracker.Hunter");
+const Context = require("./hunter/Context.Hunter");
+const Supplies = require("./hunter/Supplies.Hunter");
 
 // Ground traps are "Take" (op3) and "Lay"/"Activate" (op4) in the cache.
 const LAY_GROUND_OPTION = 4;
@@ -38,8 +41,10 @@ module.exports = {
     api.persistAttribute(Tracking.ATTRIBUTE);
     api.persistAttribute(Aerial.ATTRIBUTE);
     api.persistAttribute("hunter.herbiboars");
+    api.persistAttribute(Matthias.ATTRIBUTE, false);
     api.persistAttribute(ImplingTracker.TOTALS_ATTRIBUTE, {});
     api.onCustomEvent("hunter:success", Rumours.success);
+    api.onCustomEvent("equipment:effects", Context.addOutfitSetText);
     api.onCustomEvent("hunter:impling-caught", Overworld.caught);
     api.onCustomEvent("hunter:impling-caught", ImplingTracker.caught);
     api.onCustomEvent("hunter:rumours-completed", Rumours.completedCount);
@@ -73,9 +78,12 @@ module.exports = {
     for (const name of ["Bird snare", "Box trap", "Shaking box", "Magic box", "Magic box failed", "Deadfall", "Boulder", "Large boulder", "Net trap", "Young tree", "Collapsed trap"])
       api.onObjectInteraction(name, { Check: Traps.check, Retrieve: Traps.check, Dismantle: Runtime.dismantle, Deactivate: Traps.dismantle, Reset: Traps.reset, Investigate: Traps.investigate, "Set-trap": Traps.build, Trap: Traps.build });
     api.onObjectInteraction("Pit", { Trap: Runtime.pitBuild });
+    api.onObjectInteraction(Supplies.NAME, { Take: Supplies.take });
+    api.onObjectInteraction("Roots", { "Take-log": Supplies.takeRootLog });
     api.onObjectInteraction("Spiked pit", { Jump: Pitfalls.jump, Dismantle: Traps.dismantle });
     for (const name of ["Burrow", "Bush", "Plant", "Snow drift", "Disturbed sand", "Tunnel", "Hollow log", "Cactus", "Rockslide", "Jungle plant", "Rock", "Mushroom", "Smelly mushroom", "Muddy patch", "Seaweed", "Driftwood"])
       api.onObjectInteraction(name, { Inspect: Runtime.inspect, Search: Runtime.inspect, Attack: Runtime.attack });
+    api.onObjectInteraction("Hole", { Inspect: Runtime.inspect });
     api.onObjectInteraction("Space", { Build: Birdhouses.build });
     for (const name of ["Birdhouse", "Oak birdhouse", "Willow birdhouse", "Teak birdhouse", "Maple birdhouse", "Mahogany birdhouse", "Yew birdhouse", "Magic birdhouse", "Redwood birdhouse", "Birdhouse (empty)", "Oak birdhouse (empty)", "Willow birdhouse (empty)", "Teak birdhouse (empty)", "Maple birdhouse (empty)", "Mahogany birdhouse (empty)", "Yew birdhouse (empty)", "Magic birdhouse (empty)", "Redwood birdhouse (empty)"])
       api.onObjectInteraction(name, { Interact: Birdhouses.interact, Empty: Birdhouses.empty, Reset: Birdhouses.reset, Seeds: Birdhouses.seeds, Dismantle: Birdhouses.dismantle });
@@ -95,6 +103,11 @@ module.exports = {
     api.onNpcDialogueCondition(Ceto.condition);
     api.onCustomEvent("npc-dialogue:action", Ceto.action);
     api.onCustomEvent("npc-dialogue:action", Annette.action);
+    api.onNpcDialogueCondition(Matthias.condition);
+    api.onNpcDialogueCondition(Rumours.milestoneCondition);
+    api.onCustomEvent("hunter:verity-introduction", Rumours.verityIntroduction);
+    api.onCustomEvent("npc-dialogue:action", Matthias.action);
+    api.onCustomEvent("npc-dialogue:action", Catching.dialogueLend);
     api.onCustomEvent("npc-dialogue:line", Ceto.line);
     api.onNpcInteraction("Fish shoal", { Chase: DriftNets.chase });
     for (const name of ["Drift net anchors", "Drift net (full)"]) api.onObjectInteraction(name, {
@@ -116,6 +129,7 @@ module.exports = {
     api.onItemOnObject("Drift net", "<col=ffff00>Annette</col>", Annette.use, { noted: true });
     api.onItemOnItem(Runtime.itemUse, { noted: false });
     api.onItemOnPlayer(Catching.boost, { noted: false });
+    api.onServerStartup(Catching.registerMixes);
     api.onItemOnNpc(Runtime.npcUse, { noted: false });
   },
 };

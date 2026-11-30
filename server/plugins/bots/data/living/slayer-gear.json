@@ -1,0 +1,37 @@
+{
+  "_about": "Server custom (kofi, 2026-11-27): gear for background Slayer tasks (plugins/bots/progressive/living/Bossing.Living.js). Kofi: 'let them buy the boss gear too ... do this to slayer too ... so in the end they can at least have 1 of each best in slot for all possible slayer and bossing situations, and to follow the wiki ... if they dont have anything or enough cash for what they need they can try without for slower kills'. `styles`: the general Slayer set by combat style, a budget set bought first and a best-in-slot set bought piece by piece as coins allow (untradeable pieces are never bought: they count only once earned). `needs`: the Slayer equipment a monster cannot be fought properly without (OSRS Wiki, Slayer equipment: sold by every Slayer master at the same price); a Slayer helmet stands in for the earmuffs, nose peg and facemask. `factor`: the task's speed (Slayer XP and kills) by the gear it has; `missingNeed`: the speed without a needed item. The sets are the watchdog's reading of the Wiki's Slayer training guides, not a copy of one table: change them freely.",
+  "factor": { "none": 0.8, "budget": 1, "bis": 1.15 },
+  "missingNeed": 0.5,
+  "shopPrice": 500,
+  "styles": {
+    "melee": {
+      "budget": ["Abyssal whip", "Dragon defender", "Fighter torso", "Rune platelegs", "Helm of neitiznot", "Amulet of glory", "Dragon boots", "Barrows gloves", "Berserker ring"],
+      "bis": ["Abyssal tentacle", "Avernic defender", "Bandos chestplate", "Bandos tassets", "Amulet of torture", "Primordial boots", "Ferocious gloves", "Infernal cape"]
+    },
+    "ranged": {
+      "budget": ["Rune crossbow", "Black d'hide body", "Black d'hide chaps", "Black d'hide vambraces", "Ava's accumulator", "Amulet of glory", "Snakeskin boots"],
+      "bis": ["Toxic blowpipe", "Armadyl chestplate", "Armadyl chainskirt", "Necklace of anguish", "Pegasian boots", "Zaryte vambraces"]
+    },
+    "magic": {
+      "budget": ["Ancient staff", "Mystic robe top", "Mystic robe bottom", "Amulet of glory", "Infinity boots"],
+      "bis": ["Kodai wand", "Ancestral robe top", "Ancestral robe bottom", "Occult necklace", "Eternal boots", "Tormented bracelet", "Imbued saradomin cape"]
+    }
+  },
+  "helmCovers": ["Earmuffs", "Nose peg", "Facemask"],
+  "needs": {
+    "Banshee": ["Earmuffs"],
+    "Rockslug": ["Bag of salt"],
+    "Cockatrice": ["Mirror shield"],
+    "Basilisk": ["Mirror shield"],
+    "Turoth": ["Leaf-bladed sword"],
+    "Kurask": ["Leaf-bladed sword"],
+    "Aberrant spectre": ["Nose peg"],
+    "Dust devil": ["Facemask"],
+    "Smoke devil": ["Facemask"],
+    "Gargoyle": ["Rock hammer"],
+    "Wyrm": ["Boots of stone"],
+    "Drake": ["Boots of stone"],
+    "Hydra": ["Boots of stone"],
+    "Blue dragon": ["Anti-dragon shield"]
+  }
+}

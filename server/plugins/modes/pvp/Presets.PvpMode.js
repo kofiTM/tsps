@@ -54,6 +54,8 @@ let pluginApi = null;
  * (Last Man Standing, Castle Wars, raids, the Inferno and Fight Caves, the Gauntlet, Pest Control and the other
  * minigames that keep their own gear and refuse teleports, through their area or the plugins' teleport hooks, as
  * TeleportHandler asks): a preset there would re-gear them, bank the minigame's items and reset their stats.
+ * An area's optional canLoadPreset(player) policy is true/false/null: permit re-gearing despite that area's
+ * teleport restriction, refuse re-gearing, or keep the teleport fallback. Other guards still apply.
  */
 function presetBusyRefusal(player) {
   // Bots re-gear from presets wherever they fight, by design (as bankRefusal exempts them).
@@ -62,9 +64,30 @@ function presetBusyRefusal(player) {
   if (duel !== undefined && duel !== DuelState.NONE) return "You can't load a preset during a duel.";
   if (pluginApi?.core?.CombatFactory?.inCombat?.(player)) return "You can't load a preset during combat.";
   const area = player.getArea?.();
-  if (area && area.canTeleport?.(player, 20) === false) return "You can't load a preset here.";
-  if (PluginManager.emitCanTeleport(player, 20) === false) return "You can't load a preset here.";
+  const areaPermission = area?.canLoadPreset?.(player);
+  // The area's canTeleport and the teleport hooks are asked only whether the player could leave: their own
+  // teleport refusals ("You can't leave just like that!") are kept out of the chat, so the preset refusal
+  // is the one line shown.
+  if (areaPermission === false || (areaPermission !== true && withoutMessages(player, () => area?.canTeleport?.(player, 20)) === false)) {
+    return "You can't load a preset here.";
+  }
+  if (withoutMessages(player, () => PluginManager.emitCanTeleport(player, 20)) === false) return "You can't load a preset here.";
   return null;
+}
+
+/** Runs probe with the player's chat messages dropped, then puts their packet sender back as it was. */
+function withoutMessages(player, probe) {
+  const sender = player.getPacketSender?.();
+  if (!sender) return probe();
+  const own = Object.prototype.hasOwnProperty.call(sender, "sendMessage");
+  const previous = sender.sendMessage;
+  sender.sendMessage = () => sender;
+  try {
+    return probe();
+  } finally {
+    if (own) sender.sendMessage = previous;
+    else delete sender.sendMessage;
+  }
 }
 
 /**
@@ -289,26 +312,44 @@ function carriedToBank(player) {
 function bankRefusal(player) {
   // A bot's carried items are its own generated kit, never a player's to lose.
   if (isPlayerBot(player)) return null;
-  let slots = 0;
-  const counted = new Set();
-  for (const item of carriedToBank(player)) {
-    if (pluginApi?.emitCanBankItem?.(player, item) === false || item.isUnbankable?.()) {
+  const carried = carriedToBank(player);
+  for (const item of carried) {
+    // Silenced as the teleport checks are: the refusal below is the only line (a loot key's own hook says it too).
+    if (withoutMessages(player, () => pluginApi?.emitCanBankItem?.(player, item)) === false || item.isUnbankable?.()) {
       return `Your ${item.getDefinition?.()?.getName?.() ?? "item"} can't be sent to the bank.`;
     }
-    const key = `${item.getDefinition?.()?.unNote?.() ?? item.getId()}:${JSON.stringify(item.getMeta?.() ?? null)}`;
-    if (counted.has(key)) continue;
-    counted.add(key);
-    // As Bank.canTake: a live stack with the same meta, or a placeholder (its own or its family's), takes no new slot.
-    const id = item.getDefinition?.()?.unNote?.() ?? item.getId(); // a noted item is banked as its unnoted id
-    const tab = player.getBank(Bank.getTabForItem(player, id));
-    const meta = JSON.stringify(item.getMeta?.() ?? null);
-    const reused = (typeof tab?.getItems === "function" ? tab.getItems() : []).some((held) => held != null && (
-      (held.getId() === id && (held.getAmount() === 0 || JSON.stringify(held.getMeta?.() ?? null) === meta))
-      || (held.getAmount() === 0 && Bank.sharesPlaceholder(held.getId(), id))));
-    if (!reused) slots++;
   }
-  if (slots === 0) return null;
-  return slots > Bank.freeSlots(player) ? "You don't have enough bank space for the items you are carrying." : null;
+  if (carried.length === 0) return null;
+  // Plan the same ordered deposits on detached Bank owners. A reservation can be filled only once;
+  // later charge/meta variants must find another slot, and matching stacks must have quantity room.
+  // The real character and its stack identities remain untouched if any deposit would fail.
+  const maximumSlots = Bank.usedSlots(player) + Bank.freeSlots(player);
+  // It counts its bank space as the player's own bank does, open or closed.
+  const plannedPlayer = {
+    getBank: (tab) => plannedBanks[tab],
+    getCurrentBankTab: () => player.getCurrentBankTab(),
+    getStatus: () => player.getStatus(),
+    getInterfaceId: () => player.getInterfaceId(),
+  };
+  const plannedBanks = player.getBanks().map((bank) => {
+    const copy = new Bank(plannedPlayer);
+    if (bank) copy.setItems(bank.getCopiedItems());
+    return copy;
+  });
+  return Bank.withoutLimit(plannedPlayer, () => {
+    for (const item of carried) {
+      item.setId(item.getDefinition().unNote());
+      const bank = plannedPlayer.getBank(Bank.getTabForItem(plannedPlayer, item.getId()));
+      if (bank.getAddableAmount(item) < item.getAmount()) {
+        return "You don't have enough bank space for the items you are carrying.";
+      }
+      bank.add(item, false);
+      if (Bank.usedSlots(plannedPlayer) > maximumSlots) {
+        return "You don't have enough bank space for the items you are carrying.";
+      }
+    }
+    return null;
+  });
 }
 
 /** Banks everything the player carries except the preset's own spawned items. */
@@ -322,6 +363,7 @@ function bankCarriedItems(player) {
     if (!isValidItem(item) || item.isPresetItem?.()) {
       continue;
     }
+    item.setId(item.getDefinition().unNote());
     player.getBank(Bank.getTabForItem(player, item.getId())).add(item, false);
     moved = true;
   }
@@ -621,7 +663,15 @@ function openPresetInterface(player, preset = null) {
     postScripts: [{ scriptId: 227, args: [uid(COMPONENT.FRAME), "Presets"] }],
   });
 
-  selectPreset(player, preset ?? null);
+  // Restore the saved custom row when the caller did not ask for a specific preset. A saved
+  // slot that no longer holds a preset falls back to the first global row, as before.
+  const savedSlot = selectedCustomPresetSlot(player);
+  const savedPreset = savedSlot >= 0 ? customPresets(player)[savedSlot] : null;
+  if (!preset && savedPreset) {
+    selectPreset(player, savedPreset, savedSlot);
+  } else {
+    selectPreset(player, preset ?? getGlobalPresetPool()[0] ?? null);
+  }
   return true;
 }
 
@@ -682,9 +732,8 @@ function applyPreset(player, preset) {
       // custom preset take nothing from the bank and spawn a plain copy (free preset items became tradeable ones).
       const inventoryAmt = realAmount(player.getInventory(), item.getId());
       const equipmentAmt = realAmount(player.getEquipment(), item.getId());
-      const bankAmt = player
-        .getBank(Bank.getTabForItem(player, item.getId()))
-        .getAmount(item.getId());
+      // A preset copy in the bank (::maxgear banks worn items unchecked, or an older save) is not a real one either.
+      const bankAmt = realAmount(player.getBank(Bank.getTabForItem(player, item.getId())), item.getId());
       const totalAmt = inventoryAmt + equipmentAmt + bankAmt;
       const presetAmt = preset.getAmount(item.getId());
 
@@ -722,7 +771,9 @@ function applyPreset(player, preset) {
     const parts = [];
     let needed = item.getAmount();
     while (needed > 0) {
-      const slot = bank.getItems().findIndex((candidate) => candidate?.getId() === item.getId() && candidate.getAmount() > 0);
+      // Real stacks only: a preset copy in the bank stays there, and is never given back as a plain item.
+      const slot = bank.getItems().findIndex((candidate) => candidate?.getId() === item.getId() && candidate.getAmount() > 0
+        && !candidate.isPresetItem?.());
       if (slot < 0) break;
       const real = bank.getItems()[slot];
       const taken = Math.min(needed, real.getAmount());
@@ -974,6 +1025,8 @@ module.exports = {
     presetsEnabled = true;
     setPresetShopPricesEnabled(true);
     api.persistAttribute(CUSTOM_PRESETS_ATTRIBUTE);
+    api.persistAttribute(OPEN_ON_DEATH_ATTRIBUTE, true);
+    api.persistAttribute(CUSTOM_PRESET_SLOT_ATTRIBUTE, -1);
     api.registerCustomInterface(INTERFACE_DEFINITION);
     api.onCanBankItem((event) => {
       if (!event.item?.isUnbankable?.()) return;

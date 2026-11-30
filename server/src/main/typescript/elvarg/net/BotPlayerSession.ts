@@ -16,7 +16,9 @@ export class BotPlayerSession extends PlayerSession {
   }
 
   public processPackets(): void {
-    // Bots do not receive network packets.
+    // Bots do not receive network packets. Server custom (kofi, 2026-11-24): what a plugin sent one as clicks
+    // (NetworkBuilder.dispatchClientMessages: its input connection) runs on its turn, as a client's input does.
+    super.processPackets();
   }
 
   public write(_builder: PacketBuilder): void {

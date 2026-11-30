@@ -1,0 +1,440 @@
+/* Bot Lookup window: an OSRS stone-framed interface over the game (BotLookupPlugin). */
+.bl-backdrop {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 40;
+}
+
+.bl-window {
+    pointer-events: auto;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(760px, 94%);
+    height: min(500px, 86%);
+    background: #4a4134;
+    border: 3px solid #1c1813;
+    box-shadow: inset 0 0 0 3px #5e5444, inset 0 0 0 5px #2d2720, 0 8px 28px rgba(0, 0, 0, 0.6);
+    color: #f2e0a8;
+    font-family: "OSRS Plain", "OSRS Small", sans-serif;
+    font-size: 15px;
+    text-shadow: 1px 1px 0 #000;
+    user-select: none;
+}
+
+.bl-title {
+    position: relative;
+    padding: 9px 44px 7px;
+    text-align: center;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 22px;
+    color: #ff981f;
+    border-bottom: 3px solid #2d2720;
+    background: #3f382d;
+}
+
+.bl-close {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    width: 28px;
+    height: 28px;
+    border: 2px solid #5e5444;
+    background: #2d2720;
+    color: #c9b48a;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+}
+.bl-close:hover { color: #ffffff; }
+
+.bl-tabs {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    padding: 6px 14px 0;
+    border-bottom: 1px solid #6b604f;
+}
+
+.bl-tab {
+    padding: 4px 7px 6px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: transparent;
+    color: #c9b48a;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 16px;
+    text-shadow: 1px 1px 0 #000;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.bl-tab:hover { color: #ffd98a; }
+.bl-tab-active { color: #ffb83f; border-bottom-color: #ff981f; }
+
+.bl-combat {
+    margin-left: auto;
+    padding-bottom: 7px;
+    color: #c9b48a;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 15px;
+}
+
+.bl-content {
+    flex: 1;
+    overflow: auto;
+    padding: 12px 16px;
+}
+
+.bl-heading { color: #ff981f; }
+.bl-dim { color: #b7a57c; }
+.bl-text p { margin: 12px 0 4px; }
+.bl-text p:first-child { margin-top: 0; }
+
+.bl-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 2px 0;
+}
+
+/* Equipment */
+.bl-equipment { display: flex; gap: 16px; height: 100%; }
+.bl-equipment-column { display: flex; flex-direction: column; gap: 6px; flex: 1; }
+.bl-equipment-summary {
+    flex: 0 0 220px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    background: #2d2720;
+    border: 2px solid #1c1813;
+    text-align: center;
+    padding: 10px;
+}
+.bl-summary-cash { display: flex; align-items: center; gap: 4px; color: #ffff00; }
+/* Server custom (kofi, 2026-11-23): the bot's model fills the box; the numbers sit at the bottom. */
+.bl-model-area { flex: 1 1 auto; display: flex; align-items: flex-end; justify-content: center; min-height: 0; width: 100%; }
+.bl-model { max-width: 100%; max-height: 100%; cursor: grab; touch-action: none; }
+.bl-model:active { cursor: grabbing; }
+.bl-summary-stats { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.bl-summary-doing { color: #b7a57c; font-size: 14px; }
+.bl-slot { display: flex; align-items: center; gap: 10px; }
+.bl-slot-box {
+    width: 42px;
+    height: 40px;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #3a3329;
+    border: 2px solid #5e5444;
+    box-shadow: inset 0 0 0 1px #1c1813;
+}
+.bl-slot-text { line-height: 1.2; }
+.bl-item-icon { display: inline-block; image-rendering: pixelated; }
+
+/* Skills */
+.bl-totals { display: flex; justify-content: center; gap: 36px; margin-bottom: 10px; color: #ffb83f; }
+.bl-skills { display: flex; gap: 8px; }
+.bl-skill-column { flex: 1; display: flex; flex-direction: column; gap: 4px; }
+.bl-skill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 6px;
+    background: #2d2720;
+    border: 1px solid #1c1813;
+}
+.bl-skill-icon { width: 25px; height: 25px; display: flex; align-items: center; justify-content: center; }
+.bl-skill-icon img { image-rendering: pixelated; }
+.bl-skill-text { display: flex; flex-direction: column; line-height: 1.1; flex: 1; }
+.bl-skill-text .bl-dim { font-size: 13px; }
+.bl-skill-level { color: #ffff00; font-family: "OSRS Bold", sans-serif; }
+
+/* Loot */
+.bl-loot-row {
+    display: grid;
+    grid-template-columns: 34px 1fr 1fr 70px;
+    align-items: center;
+    gap: 8px;
+    padding: 1px 0;
+    border-bottom: 1px solid #3f382d;
+}
+.bl-loot-name { color: #f2e0a8; }
+
+/* Cash */
+.bl-cash-total {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 24px;
+    color: #ffff00;
+}
+
+/* Boss KC */
+.bl-kc { display: grid; grid-template-columns: repeat(2, 1fr); gap: 3px 18px; }
+.bl-kc-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 3px 8px;
+    background: #2d2720;
+    border: 1px solid #1c1813;
+}
+.bl-kc-count { color: #ffff00; font-family: "OSRS Bold", sans-serif; }
+
+/* PvP */
+.bl-pvp-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; margin-bottom: 10px; }
+.bl-pvp-stats > div {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 4px;
+    background: #2d2720;
+    border: 1px solid #1c1813;
+}
+.bl-pvp-victims { margin-bottom: 10px; }
+
+/* ::watchdogs */
+.wd-window { width: min(900px, 96%); height: min(560px, 90%); }
+.wd-filters { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.wd-filter {
+    padding: 2px 8px;
+    border: 1px solid #5e5444;
+    background: #2d2720;
+    color: #c9b48a;
+    font-family: "OSRS Plain", sans-serif;
+    font-size: 14px;
+    cursor: pointer;
+}
+.wd-filter-active { color: #ffb83f; border-color: #ff981f; }
+.wd-row {
+    display: grid;
+    grid-template-columns: 34px 62px 130px 1fr;
+    gap: 8px;
+    align-items: baseline;
+    padding: 2px 0;
+    border-bottom: 1px solid #3f382d;
+    font-size: 14px;
+}
+.wd-kind { color: #b7a57c; }
+.wd-problem .wd-kind { color: #ff5f5f; }
+.wd-problem .wd-text { color: #ffb0a0; }
+.wd-quest .wd-kind { color: #7fd3ff; }
+.wd-bank .wd-kind { color: #c8e07a; }
+.wd-plan .wd-kind { color: #ffb83f; }
+.wd-bot {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #ffffff;
+    font: inherit;
+    text-align: left;
+    text-shadow: 1px 1px 0 #000;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.wd-bot:hover { color: #ffff00; text-decoration: underline; }
+.wd-columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.wd-block p:first-child { margin-top: 8px; }
+
+/* Bank tab: OSRS-style grid, click to swap an item for coins. */
+.bl-bank-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 44px);
+    gap: 2px;
+    margin-top: 6px;
+}
+.bl-bank-slot {
+    position: relative;
+    width: 44px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid transparent;
+    background: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: default;
+}
+.bl-bank-sellable {
+    cursor: pointer;
+}
+.bl-bank-sellable:hover {
+    border-color: #ff981f;
+    background: rgba(255, 0, 0, 0.12);
+}
+.bl-bank-amount {
+    position: absolute;
+    top: 0;
+    left: 2px;
+    font-family: "OSRS Small", sans-serif;
+    font-size: 16px;
+    line-height: 1;
+    color: #ffff00;
+    text-shadow: 1px 1px 0 #000;
+    pointer-events: none;
+}
+.bl-bank-amount-k {
+    color: #ffffff;
+}
+.bl-bank-amount-m {
+    color: #00ff80;
+}
+
+/* Watchdog "All bots" tab and the follow bar. */
+.wd-search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 6px;
+}
+.wd-search-input {
+    width: 320px;
+    padding: 3px 6px;
+    background: #2b2620;
+    border: 1px solid #5a4f3f;
+    color: #ff981f;
+    font-family: "OSRS Plain", sans-serif;
+    font-size: 16px;
+}
+.wd-allbots-row {
+    display: grid;
+    grid-template-columns: 170px 150px 60px 1fr;
+    align-items: center;
+    gap: 8px;
+    padding: 1px 0;
+    border-bottom: 1px solid #3f382d;
+}
+.wd-followbar {
+    position: absolute;
+    top: 8px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 10px;
+    background: rgba(43, 38, 32, 0.92);
+    border: 1px solid #5a4f3f;
+    color: #ff981f;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 16px;
+    pointer-events: auto;
+    z-index: 30;
+}
+
+.bl-follow {
+    position: absolute;
+    right: 56px;
+    top: 50%;
+    transform: translateY(-50%);
+}
+
+/* Watchdog "Money & items" tab. */
+.wd-econ-totals {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    margin: 6px 0 10px;
+}
+.wd-econ-totals > div {
+    display: flex;
+    flex-direction: column;
+    padding: 6px 8px;
+    background: #3f382d;
+    border: 1px solid #5a4f3f;
+}
+.wd-econ-kind {
+    display: grid;
+    grid-template-columns: 170px 90px 1fr 120px 1fr;
+    gap: 8px;
+    padding: 1px 0;
+    border-bottom: 1px solid #3f382d;
+}
+.wd-econ-item {
+    display: grid;
+    grid-template-columns: 1fr 140px 180px;
+    gap: 8px;
+    padding: 1px 0;
+    border-bottom: 1px solid #3f382d;
+}
+
+/* Lookup "Inventory" tab: the bag as OSRS draws it, 4 x 7. */
+.bl-inventory-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 44px);
+    gap: 4px 8px;
+    margin-top: 6px;
+    padding: 8px;
+    width: max-content;
+    background: #3e3529;
+    border: 1px solid #5a4f3f;
+}
+
+/* Lookup > Gambling (server custom, kofi, 2026-11-23): money made / lost. */
+.bl-gain { color: #00ff00; }
+.bl-loss { color: #ff3030; }
+.bl-gamble-detail { color: #ff981f; }
+
+/* ::wd Highscores (server custom, kofi, 2026-11-23) */
+.wd-highscores { display: grid; grid-template-columns: 150px 1fr; gap: 14px; }
+.wd-hs-skills { display: flex; flex-direction: column; gap: 2px; max-height: 100%; overflow-y: auto; }
+.wd-hs-skill { background: none; border: 1px solid transparent; color: #ff981f; text-align: left; padding: 2px 6px; cursor: pointer; font: inherit; }
+.wd-hs-skill:hover { border-color: #5a5245; }
+.wd-hs-active { color: #ffffff; border-color: #ff981f; }
+.wd-hs-row { display: grid; grid-template-columns: 60px 1fr 110px 140px; gap: 8px; padding: 1px 0; }
+.wd-hs-row > span:nth-child(3), .wd-hs-row > span:nth-child(4) { text-align: right; }
+.wd-hs-head { color: #ff981f; border-bottom: 1px solid #5a5245; margin-bottom: 2px; }
+.wd-hs-online { color: #00ff00; }
+.wd-hs-offline { color: transparent; }
+/* Server custom (kofi, 2026-11-25): a bot playing in the Living World background. */
+.wd-hs-living { color: #3fa9ff; }
+
+/* Server custom (kofi, 2026-11-23): ::gimwd Teams tab and team lookup. */
+.wd-team-row { display: grid; grid-template-columns: 2fr 1fr 1fr 1fr 1fr 1.4fr; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.wd-team-skills { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px 12px; margin-bottom: 8px; }
+
+/* Server custom (kofi, 2026-11-24): Watchdog Quests tab. */
+.wd-quest-row { display: grid; grid-template-columns: 3fr 1fr 1fr 1fr; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.wd-quest-now { display: flex; justify-content: space-between; padding: 2px 0; max-width: 420px; }
+
+/* Server custom (kofi, 2026-11-25): the Problems tab's click-through. */
+.wd-problem { padding: 4px 0 6px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.wd-problem-line { padding-left: 46px; font-size: 0.92em; }
+.wd-problem-reason { color: #ff7b6b; margin: 0 8px; }
+
+/* Server custom (kofi, 2026-11-25 23:15): the Living World Bossing view. */
+.wd-boss-row { display: grid; grid-template-columns: 3fr 1fr 1fr; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.wd-boss-trip { display: grid; grid-template-columns: 1.3fr 1.6fr 0.8fr 0.8fr; gap: 8px; align-items: center; padding: 3px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.06); }
+.wd-boss-group { padding-bottom: 4px; border-bottom: 1px solid rgba(255, 255, 255, 0.1); }
+.wd-boss-group .wd-boss-trip { border-bottom: none; }
+.wd-boss-members { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 0 2px 12px; }
+.wd-boss-rare { color: #ff981f; }
+
+/* Server custom (kofi, 2026-11-26): Money & items, Remove coins / items. */
+.wd-remove { margin: 8px 0 10px; }
+.wd-remove-row { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.wd-remove-input { width: 160px; }
+.wd-remove-button {
+    padding: 3px 10px;
+    background: #3a3127;
+    border: 1px solid #5a4f3f;
+    color: #ff981f;
+    font-family: "OSRS Plain", sans-serif;
+    font-size: 16px;
+    cursor: pointer;
+}
+.wd-remove-button:disabled { opacity: 0.5; cursor: default; }
+.wd-remove-confirm { background: #6b1f1a; color: #ffffff; }
+.wd-remove-error { color: #ff4040; }

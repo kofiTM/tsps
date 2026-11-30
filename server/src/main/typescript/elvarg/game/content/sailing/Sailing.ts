@@ -4,6 +4,7 @@ import type { Player } from "../../entity/impl/player/Player";
 import { Location } from "../../model/Location";
 import type { Boat } from "./Boat";
 import { BoatManager } from "./BoatManager";
+import type { BoatDeckArea } from "./BoatDeckArea";
 import type { BoatPlacement, BoatSpec } from "./BoatSpec";
 import { baseParts, type BoatName, type OwnedBoat } from "./SailingState";
 
@@ -21,6 +22,10 @@ export interface SailingDock {
     moorings?: Record<string, BoatPlacement>;
     /** Where a player steps ashore when disembarking here. */
     landing: { x: number; y: number; z: number };
+    /** The gangplank or mooring point loc's tile. */
+    gangplank?: { x: number; y: number; z: number };
+    /** The port's name as a sentence uses it ("the Pandemonium", "Catherby"). */
+    theName?: string;
 }
 
 /** Why a player left their boat, sent with the `sailing:left` event. */
@@ -35,15 +40,21 @@ export type GuestLeaveReason = "disembark" | "teleport" | "logout" | "evicted";
 /** Why a player can't board another player's boat (content has the wording). */
 export type GuestRefusal = "aboard" | "not-aboard" | "not-here" | "full";
 
-/** How far from a dock's landing a boat still counts as moored there, in tiles. */
+/** How far from a dock's landing (a mooring point's own tile) a boat still counts as moored there, in tiles. */
 const MOORED_RANGE = 15;
 
-type SailingEvent = "sailing:boarded" | "sailing:left" | "sailing:guest-boarded" | "sailing:guest-left";
+type SailingEvent = "sailing:boarded" | "sailing:left" | "sailing:guest-boarded" | "sailing:guest-left" | "sailing:boat-sunk";
 
 /** Lets content (the sidepanel, varbits) follow boarding and leaving without core knowing it. */
 function emit(event: SailingEvent, payload: object): void {
     (require("../../../plugins/PluginManager") as typeof import("../../../plugins/PluginManager"))
         .PluginManager.emitCustomEvent(event, payload);
+}
+
+/** Takes someone off a deck through callArea, like every other leave: the deck's plugin context and its error guard. */
+function leaveDeck(deck: BoatDeckArea, player: Player): void {
+    (require("../../../plugins/PluginManager") as typeof import("../../../plugins/PluginManager"))
+        .PluginManager.callArea(deck, "leave", player, false);
 }
 
 interface ActiveInstance {
@@ -58,6 +69,9 @@ interface ActiveInstance {
  * recovery by a shipwright.
  */
 export class Sailing {
+    /** Boarding a boat that is lost at sea: live shows it beside the shipwright icon. */
+    public static readonly LOST_AT_SEA = "You cannot board your boat as it is lost at sea. You'll need to speak to a shipwright"
+        + " to recover it. To find a shipwright, just look for the relevant icon on your map.";
     private static readonly types = new Map<string, BoatSpec>();
     private static readonly docks = new Map<string, SailingDock>();
     private static readonly instances = new Map<Boat, ActiveInstance>();
@@ -218,27 +232,46 @@ export class Sailing {
     }
 
     /**
+     * Why the player can't board their boat at `dockId` (the boat in `slot`, or with none given
+     * the one moored here), or null. Live's message boxes: a boat docked at another port names
+     * that port, a sunk one is lost at sea.
+     */
+    public static boardRefusal(player: Player, dockId: string, slot?: number): string | null {
+        if (BoatManager.getBoatAboard(player)) return "You're already on a boat.";
+        if (!Sailing.docks.has(dockId)) return "You can't board a boat here.";
+        if (slot !== undefined) {
+            const chosen = player.getSailing().boats.find((boat) => boat.slot === slot);
+            return chosen && Sailing.dockedHere(chosen, dockId) ? null : "You can't choose that boat at the moment.";
+        }
+        if (Sailing.boatToBoard(player, dockId)) return null;
+        const boat = Sailing.activeBoat(player) ?? player.getSailing().boats[0];
+        if (boat?.location.kind === "sunk") return Sailing.LOST_AT_SEA;
+        const elsewhere = boat?.location.kind === "docked" ? Sailing.docks.get(boat.location.dock) : undefined;
+        if (elsewhere) return `You cannot board your boat as it is currently docked at ${elsewhere.theName ?? elsewhere.id}.`;
+        return "There isn't a boat here for you to board.";
+    }
+
+    private static dockedHere(boat: OwnedBoat, dockId: string): boolean {
+        return boat.location.kind === "docked" && boat.location.dock === dockId;
+    }
+
+    /** The player's boat moored at `dockId`, their active one first. */
+    private static boatToBoard(player: Player, dockId: string): OwnedBoat | undefined {
+        return [Sailing.activeBoat(player), ...player.getSailing().boats]
+            .find((candidate) => candidate && Sailing.dockedHere(candidate, dockId));
+    }
+
+    /**
      * Boards the player's boat moored at `dockId`. Returns a message to show when they can't
-     * (no boat here, or it has sunk), otherwise null.
+     * (boardRefusal), otherwise null.
      */
     public static board(player: Player, dockId: string, slot?: number): string | null {
-        if (BoatManager.getBoatAboard(player)) return "You're already on a boat.";
-        const dock = Sailing.docks.get(dockId);
-        if (!dock) return "You can't board a boat here.";
-        const state = player.getSailing();
-        const here = (boat: OwnedBoat) => boat.location.kind === "docked" && boat.location.dock === dockId;
-        if (slot !== undefined) {
-            const chosen = state.boats.find((boat) => boat.slot === slot);
-            if (!chosen || !here(chosen)) return "You can't choose that boat at the moment.";
-        }
+        const refusal = Sailing.boardRefusal(player, dockId, slot);
+        if (refusal) return refusal;
+        const dock = Sailing.docks.get(dockId)!;
         const boat = slot !== undefined
-            ? state.boats.find((candidate) => candidate.slot === slot)
-            : [Sailing.activeBoat(player), ...state.boats].find((candidate) => candidate && here(candidate));
-        if (!boat) {
-            return state.boats.some((candidate) => candidate.location.kind === "sunk")
-                ? "Your boat has sunk. A shipwright can recover it for you."
-                : "You don't have a boat moored here.";
-        }
+            ? player.getSailing().boats.find((candidate) => candidate.slot === slot)!
+            : Sailing.boatToBoard(player, dockId)!;
         const at = boat.location.kind === "docked" ? boat.location.at : undefined;
         if (!Sailing.embark(player, boat, at ?? dock.moorings?.[boat.type] ?? dock.mooring, dockId)) {
             return "There's no room at sea right now.";
@@ -278,6 +311,13 @@ export class Sailing {
         Sailing.leave(player, instance, "disembark");
         Sailing.moveExpected(player, new Location(dock.landing.x, dock.landing.y, dock.landing.z));
         return null;
+    }
+
+    /** Whether the boat the player is aboard is close enough to `dockId` to step ashore there. */
+    public static boatNearDock(player: Player, dockId: string): boolean {
+        const dock = Sailing.docks.get(dockId);
+        const instance = Sailing.instanceAboard(player);
+        return !!dock && !!instance && Sailing.mooredAt(instance, dock);
     }
 
     /** The helm's Escape: the boat sinks and the player returns to their last dock or buoy. */
@@ -380,7 +420,8 @@ export class Sailing {
         const state = player.getSailing();
         state.returnPoint = { ...dock.landing };
         state.lastDock = dock.id;
-        if (!dock.mooringPoint) state.lastStandardDock = dock.id;
+        if (dock.mooringPoint) state.lastMooringPoint = dock.id;
+        else state.lastStandardDock = dock.id;
         if (moored) {
             const history = state.mooredDocks ??= [];
             if (!history.includes(dock.id)) history.push(dock.id);
@@ -405,12 +446,23 @@ export class Sailing {
         const boat = Sailing.activeBoat(player);
         if (boat) boat.location = { kind: "sunk" };
         Sailing.leave(player, instance, "sunk");
+        // What the hold carried goes down with it (Wiki, Sailing → Death & Capsizing: a death at
+        // sea, a capsize or a teleport from the boat loses courier crates, bounty items, salvage
+        // and trawling fish and keeps supplies). The cargo plugin owns that drop and tells port
+        // tasks what left, so a lost courier crate stops being counted as taken and can be
+        // collected again — the same routine every other loss path (capsize, Summon Boat, the
+        // cape, a shipwright's recovery) calls.
+        if (boat) emit("sailing:boat-sunk", { player, boat });
     }
 
-    /** Whether a boat is close enough to a dock's landing to step between them. */
+    /**
+     * Whether a boat is close enough to a dock to step between them: measured from a port's
+     * landing, and from a mooring point itself, since its landing is further inland.
+     */
     private static mooredAt(instance: Boat, dock: SailingDock): boolean {
         const tile = instance.worldTile();
-        return Math.max(Math.abs(tile.x - dock.landing.x), Math.abs(tile.y - dock.landing.y)) <= MOORED_RANGE;
+        const from = dock.mooringPoint && dock.gangplank ? dock.gangplank : dock.landing;
+        return Math.max(Math.abs(tile.x - from.x), Math.abs(tile.y - from.y)) <= MOORED_RANGE;
     }
 
     /** Docking moves where the boat's guests go back to, as it does for its owner. */
@@ -423,7 +475,7 @@ export class Sailing {
         const atHelm = instance.helmPlayerId === guest.getIndex();
         if (atHelm) instance.helmPlayerId = undefined;
         const deck = BoatManager.getDeck(instance);
-        if (deck?.hasMember(guest)) deck.leave(guest, false);
+        if (deck?.hasMember(guest)) leaveDeck(deck, guest);
         emit("sailing:guest-left", { player: guest, boat: instance, reason, atHelm });
     }
 
@@ -440,7 +492,7 @@ export class Sailing {
         const atHelm = instance.helmPlayerId === player.getIndex();
         if (atHelm) instance.helmPlayerId = undefined;
         const deck = BoatManager.getDeck(instance);
-        if (deck?.hasMember(player)) deck.leave(player, false);
+        if (deck?.hasMember(player)) leaveDeck(deck, player);
         BoatManager.dispose(instance);
         emit("sailing:left", { player, boat: instance, reason, atHelm });
     }

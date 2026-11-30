@@ -1,14 +1,19 @@
 "use strict";
 
-const { api, World, Animation, ChatType, CountdownTask, EffectSpells, Equipment, Flag, Location, Skill, PrivateChatStatus, ItemIdentifiers,
-  ItemDefinition, PlayerRights, Task, TaskManager } = require("./Core.Construction");
+const { api, World, Animation, ChatType, CountdownTask, EffectSpells, Flag, Location, Skill, ItemIdentifiers,
+  ItemDefinition, PlayerRights, Task, TaskManager, DialogueChainBuilder, OptionDialogue } = require("./Core.Construction");
 const Ids = require("./Ids.Construction");
+const ConstructionCore = require("./Core.Construction");
+const Saws = require("../../items/Saws");
+const Hammers = require("../../items/Hammers");
 const EstateAgent = require("./EstateAgent.Construction");
 const Servants = require("./Servants.Construction");
 const Estate = require("./Estate.Construction");
 const Storage = require("./Storage.Construction");
+const BossLair = require("./BossLair.Construction");
 const Portals = require("./Portals.Construction");
 const Altars = require("./Altars.Construction");
+const Bedroom = require("./Bedroom.Construction");
 const Data = require("./Data.Construction");
 const Instance = require("./Instance.Construction");
 const Commands = require("./Commands.Construction");
@@ -31,6 +36,7 @@ const Decorations = require("./Decorations.Construction");
 const GamesRoom = require("./GamesRoom.Construction");
 const CombatRings = require("./CombatRings.Construction");
 const Tea = require("./Tea.Construction");
+const Topiary = require("./Topiary.Construction");
 const TipJar = require("./TipJar.Construction");
 const Bookcase = require("./Bookcase.Construction");
 const Scrying = require("./Scrying.Construction");
@@ -40,11 +46,11 @@ const MahoganyHomes = require("./MahoganyHomes.Construction");
 const CarpenterOutfit = require("./CarpenterOutfit.Construction");
 const MaxHouse = require("./MaxHouse.Construction");
 const Nexus = require("./Nexus.Construction");
+const ClockworkToys = require("./ClockworkToys.Construction");
 
 const HAMMER_ID = ItemIdentifiers.HAMMER;
 const HAMMERS = [HAMMER_ID, ItemIdentifiers.IMCANDO_HAMMER, ItemIdentifiers.IMCANDO_HAMMER_OFF_HAND_];
 const SAW_ID = ItemIdentifiers.SAW;
-const SAWS = [ItemIdentifiers.SAW, ItemIdentifiers.CRYSTAL_SAW, ItemIdentifiers.AMYS_SAW];
 const TINDERBOX_ID = ItemIdentifiers.TINDERBOX;
 // Wiki (Nails): with several kinds carried, the higher tier goes first.
 const NAIL_IDS = [ItemIdentifiers.DRAGON_NAILS, ItemIdentifiers.RUNE_NAILS, ItemIdentifiers.ADAMANTITE_NAILS,
@@ -75,9 +81,32 @@ const FURNITURE_ENTRY_SCRIPT = 1404;
 const FURNITURE_LIST_SCRIPT = 1406;
 const REMOVE_ANIMATION = Ids.seq("human_throw_away");
 const HOUSE_BOARD_INTERFACE = Ids.iface("poh_board");
+// poh_board_addline (row, "name|location|level|altar|nexus|jewellery box|pool|spellbook altar|
+// armour stand|time|", board location). The rows are 1-200; an empty row 200 ends the list.
 const HOUSE_BOARD_ROW_SCRIPT = 3110;
 const HOUSE_BOARD_LAST_ROW = 200;
 const HOUSE_BOARD_LOCATION_VARBIT = Ids.varbit("poh_board_last_loc");
+const HOUSE_BOARD_ADVERTISING_VARBIT = Ids.varbit("poh_board_advertising");
+const HOUSE_BOARD_ROWS = Ids.component("poh_board:button");
+const HOUSE_BOARD_HOURGLASS = Ids.component("poh_board:hourglass");
+const HOUSE_BOARD_ADD_REMOVE = Ids.component("poh_board:addremove") & 0xffff;
+const HOUSE_BOARD_REFRESH = Ids.component("poh_board:refresh_button") & 0xffff;
+const HOURGLASS_ANIMATION = Ids.seq("sandtimer_30secs");
+// The open board reloads its rows every 50 ticks, the hourglass restarted (-1, then the 30-second timer), counted
+// from opening; a Refresh click between does not move it (rsprox_transcripts/229/00247.txt: opened 13, reloads at
+// 63, 113, ...; refresh clicked at 2740, next reload 2786).
+const HOUSE_BOARD_RELOAD_TICKS = 50;
+const NO_ANIMATION = -1;
+const ADVERT_LEVEL = 50;
+const ADVERT_MINUTES = 30;
+const MINUTE_MS = 60_000;
+const ADVERT_TICKS = ADVERT_MINUTES * 100;
+// Wiki (House Advertisement): "The ad checks every 15 minutes if the house is active", with warnings at 3, 2 and 1
+// minutes before the removal; only the moment of the check counts. Recorded (rsprox_transcripts/229/00247.txt,
+// 229/911038.txt): the 3-minute warning 1500 ticks after placing, the others 100 ticks apart, the removal at 1800.
+const ADVERT_CHECK_TICKS = 15 * 100;
+const ADVERT_WARNING_MINUTES = [3, 2, 1];
+const ADVERT_WARNING_TICKS = 100;
 
 // Expand the named furniture groups used by parlour hotspot menus.
 const FURNITURE_GROUPS = {
@@ -106,12 +135,38 @@ const OPTIONS_VARBITS = {
 };
 const SETTINGS_TARGET_UID = Ids.component("toplevel_osrs_stretch:side11");
 const HOUSE_KICK_OPTION = 7;
+// The click House Options' settings (teleport, default building mode, doors) play.
+const OPTION_SOUND = 2266;
 const houseOptionsOpen = new WeakSet();
+
+// The loading screen for entering a house.
+const LOADING_INTERFACE = Ids.iface("poh_loading");
+const OVERLAY_ATMOSPHERE_UID = Ids.component("toplevel_osrs_stretch:overlay_atmosphere");
+const PORTAL_SOUND = 984;
+// Ours: the loading jingle for a style none of the recorded houses had.
+const DEFAULT_LOADING_JINGLE = 112;
+const MINIMAP_STATE_VARBIT = Ids.varbit("minimap_state");
+const BUSY_VARBIT = Ids.varbit("busy");
+const MINIMAP_OFF = 2;
+const loadingHouses = new WeakSet();
+// Where each player stood when they last clicked a house portal, to tell whether they walked to it.
+const portalClickTiles = new WeakMap();
+const NAME_INPUT_SCRIPT = 109; // meslayer_mode8, answered by resume_p_namedialog
+const VISIT_PROMPT = "Enter name:";
+const VISIT_OFFLINE = "That player is offline, or has privacy mode enabled.";
+const IRONMAN_VISIT = "Ironmen do not visit their friends.<br>Ironmen stand alone.";
+const IRON_MODES = ["ironman", "ultimate", "hardcore", "group", "group-hardcore", "group-unranked"];
+const GROUP_IRON_MODES = ["group", "group-hardcore", "group-unranked"];
 const kickOptionVisible = new WeakSet();
 
 const activeHouses = new WeakMap();
-const advertisedHouses = new Set();
+// Advertised houses by owner: { since } (Date.now() when placed). Last advert time by username,
+// for the once-every-30-minutes limit.
+const adverts = new Map();
+const lastAdvertised = new Map();
 const lastVisited = new WeakMap();
+/** A teleport on its way to a group mate's house (Teleport to House's Group options): player -> owner. */
+const groupVisits = new WeakMap();
 const pendingFurnitureMenus = new WeakMap();
 
 function defaultHouse() {
@@ -162,7 +217,6 @@ function releaseHouse(player, restoreLocation) {
   if (houseFor(player)) exitHouse(player);
   if (owned) {
     for (const guest of owned.getPlayers().slice()) exitHouse(guest);
-    advertisedHouses.delete(owned);
     owned.destroy();
     activeHouses.delete(player);
   }
@@ -170,9 +224,12 @@ function releaseHouse(player, restoreLocation) {
   if (restoreLocation && Instance.PlayerHouseInstance.isAllocationLocation(player.getLocation())) player.moveTo(Estate.houseExit(houseStateFor(player)));
 }
 
-/** "construction:owns-house" { player, owns }: whether the player has bought a house. */
+/** "construction:owns-house" { player, owns, location }: whether the player has bought a house, and its town's name. */
 function ownsHouse(request) {
-  if (request?.player) request.owns = houseStateFor(request.player).owned !== false;
+  if (!request?.player) return;
+  const house = houseStateFor(request.player);
+  request.owns = house.owned !== false;
+  if (request.owns) request.location = Estate.houseLocation(house).name;
 }
 
 /**
@@ -193,37 +250,52 @@ function grantHouse(request) {
   request.player.setAttribute(HOUSE_ATTRIBUTE, house);
   syncHouseOptions(request.player);
   request.granted = true;
+  // Daddy's Home's free house counts as one bought (Wiki: leagues 4 and 5 take "1,000 coins or Daddy's Home").
+  api.emitCustomEvent("construction:house-bought", { player: request.player, granted: true });
 }
 
-function enterHouse(player, buildingMode, diaryEntryContext = null) {
-  const canCreditDiaryTask = isCurrentYanilleHouseEntry(player, diaryEntryContext);
-  if (houseStateFor(player).owned === false) {
-    player.sendMessage("You do not own a house. Speak to an Estate agent to buy one.");
-    return false;
-  }
+/** Refusals before entering your own house: guests or a follower in the way, or a locked Bank PIN. */
+function entryRefused(player, buildingMode, via, resume) {
   let house = activeHouses.get(player);
   if (house?.isDestroyed()) house = undefined;
   if (buildingMode && house?.getPlayers().some(guest => guest !== player)) {
-    player.sendMessage("Expel your guests before entering building mode.");
+    player.sendMessage("You cannot enter building mode if there are other players in the house.");
+    return true;
+  }
+  if (buildingMode && via !== "teleport" && hasFollower(player)) {
+    player.sendMessage("You should pick up your follower before entering building mode.");
     return true;
   }
   if (buildingMode) {
     // The Bank PIN guards this (Wiki: Bank_PIN); a locked PIN asks first, then reopens it.
-    const pin = { player, feature: "poh-building-mode", resume: () => enterHouse(player, true, diaryEntryContext) };
+    const pin = { player, feature: "poh-building-mode", resume };
     api.emitCustomEvent("bank-pin:guard", pin);
     if (pin.locked) return true;
   }
+  return false;
+}
+
+function ownsAHouse(player) {
+  if (houseStateFor(player).owned !== false) return true;
+  player.sendMessage("You do not own a house. Speak to an Estate agent to buy one.");
+  return false;
+}
+
+/**
+ * `via` is where the entry came from: "portal", "options" (House Options' building mode buttons,
+ * which say "Building mode is now on/off.") or "teleport". Entering itself sends no chat line.
+ */
+function enterHouse(player, buildingMode, diaryEntryContext = null, via = "teleport") {
+  const canCreditDiaryTask = isCurrentYanilleHouseEntry(player, diaryEntryContext);
+  if (!ownsAHouse(player)) return false;
+  if (entryRefused(player, buildingMode, via, () => enterHouse(player, true, diaryEntryContext, via))) return true;
   player.getPacketSender().sendInterfaceRemoval();
   houseViewers.delete(player);
   pendingRoomMenus.delete(player);
   pendingFurnitureMenus.delete(player);
+  const house = openHouse(player);
   if (houseFor(player) && houseFor(player) !== house) exitHouse(player);
-  if (!house) {
-    house = new Instance.PlayerHouseInstance(houseStateFor(player));
-    house.owner = player;
-    activeHouses.set(player, house);
-  }
-  if (buildingMode) advertisedHouses.delete(house);
+  if (buildingMode) endAdvert(player);
   if (!house.enterHouse(player, buildingMode)) {
     releaseHouse(player, true);
     player.sendMessage("Unable to load your house.");
@@ -233,148 +305,487 @@ function enterHouse(player, buildingMode, diaryEntryContext = null) {
   player.getPacketSender().sendVarbit(HOUSE_LOCKED_VARBIT, house.save.locked ? 1 : 0);
   syncHouseOptions(player);
   syncKickOption(player);
-  player.sendMessage(buildingMode ? "You enter your house in building mode." : "You enter your house.");
+  if (via === "options") player.sendMessage(buildingMode ? "Building mode is now on." : "Building mode is now off.");
   if (canCreditDiaryTask && house.owner === player && houseFor(player) === house) {
     api.emitCustomEvent("diary:task", { player, diary: "ardougne", task: ARDOUGNE_HARD_POH_TASK });
   }
   return true;
 }
 
-function canVisitHouse(player, house) {
-  const owner = house.owner;
-  const mode = { player, mode: "none" };
-  api.emitCustomEvent("ironman:mode", mode);
-  return (owner === player || !["ironman", "ultimate", "hardcore"].includes(mode.mode))
-    && !!owner && !house.isDestroyed() && !house.buildingMode && !house.save.locked
-    && owner.getRelations().canReceivePrivateMessageFrom(player);
+/** `owner`'s loaded house, loading it first if it isn't (the owner stays where they are). */
+// ---- Server custom (kofi, 2026-11-24): Kofi's house is the server's shared house ----
+// Every Teleport to house (tablet or spell) by anyone else lands in it (as a guest) while it's loaded, and it stays
+// loaded after he logs out (with whoever is in it) until the server restarts; he gets the same house back at login.
+const SHARED_HOUSE_OWNER = "kofi";
+const keptHouses = new Map(); // owner name (lower case) -> the house kept after they logged out
+const isSharedOwner = (player) => String(player?.getUsername?.() ?? "").toLowerCase() === SHARED_HOUSE_OWNER;
+/** The shared house while it's loaded (its owner online with it, or kept since he logged out), else null. */
+function sharedHouse() {
+  const online = World.getPlayerByName(SHARED_HOUSE_OWNER);
+  const live = online ? activeHouses.get(online) : null;
+  if (live && !live.isDestroyed()) return live;
+  const kept = keptHouses.get(SHARED_HOUSE_OWNER);
+  return kept && !kept.isDestroyed() ? kept : null;
 }
 
-function visitHouse(player, name, location = nearbyHouseLocation(player), diaryEntryContext = null) {
-  const owner = World.getPlayerByName(name.trim().replace(/_/g, " "));
-  const house = owner && activeHouses.get(owner);
-  if (owner === player) { enterAtPortal(player, false, location, diaryEntryContext); return; }
-  if (!house || Estate.houseLocation(house.save).id !== location || !canVisitHouse(player, house)) {
-    player.sendMessage("That house is unavailable or its owner is not accepting guests.");
-    return;
+function openHouse(owner) {
+  let house = activeHouses.get(owner);
+  if (house && !house.isDestroyed()) return house;
+  const kept = isSharedOwner(owner) ? keptHouses.get(SHARED_HOUSE_OWNER) : null;
+  if (kept && !kept.isDestroyed()) {
+    keptHouses.delete(SHARED_HOUSE_OWNER);
+    kept.owner = owner;
+    activeHouses.set(owner, kept);
+    return kept;
   }
+  house = new Instance.PlayerHouseInstance(houseStateFor(owner));
+  house.owner = owner;
+  activeHouses.set(owner, house);
+  return house;
+}
+
+/** Each house style has its own loading jingle (house-styles.json `loadingJingle`). */
+function loadingJingle(save) {
+  return Estate.HOUSE_STYLES[Estate.houseStyleIndex(save)]?.loadingJingle ?? DEFAULT_LOADING_JINGLE;
+}
+
+/**
+ * The loading screen: the minimap goes off, the camera resets and poh_loading covers the game.
+ * Portals and visits play the portal's sound with it; `jingle` (a house save) adds that house's
+ * loading jingle and sets `busy`.
+ */
+function showHouseLoading(player, { sound = true, jingle = null } = {}) {
+  const sender = player.getPacketSender();
+  if (sound) sender.sendSound(PORTAL_SOUND, 1, 0);
+  sender.sendVarbit(MINIMAP_STATE_VARBIT, MINIMAP_OFF);
+  sender.sendCameraReset();
+  sender.sendSubInterface(OVERLAY_ATMOSPHERE_UID, LOADING_INTERFACE, 1);
+  if (jingle) playLoadingJingle(player, jingle);
+}
+
+function playLoadingJingle(player, save) {
+  player.getPacketSender().sendJingle(loadingJingle(save));
+  player.getPacketSender().sendVarbit(BUSY_VARBIT, 1);
+}
+
+function hideHouseLoading(player) {
+  const sender = player.getPacketSender();
+  sender.closeSubInterface(OVERLAY_ATMOSPHERE_UID);
+  sender.sendVarbit(MINIMAP_STATE_VARBIT, 0);
+  sender.sendVarbit(BUSY_VARBIT, 0);
+}
+
+function tileOf(player) {
+  const location = player.getLocation();
+  return `${location.getX()},${location.getY()},${location.getZ()}`;
+}
+
+/**
+ * Runs `steps` ({ ticks from now: action }) behind the loading screen, holding the player still
+ * until the last one. A logout cancels it with the player's other tasks; a move its own steps
+ * didn't make (another teleport, a death) cancels it, closes the screen and runs `cancelled`.
+ */
+function loadHouse(player, steps, cancelled = () => {}) {
+  loadingHouses.add(player);
+  const movement = player.getMovementQueue();
+  const wasBlocked = movement.isMovementBlocked();
+  movement.setBlockMovement(true).reset();
+  const last = Math.max(...Object.keys(steps).map(Number));
+  let tick = 0;
+  let anchor = tileOf(player);
+  TaskManager.submit(new (class extends Task {
+    constructor() { super(1, player, false); }
+
+    execute() {
+      if (tileOf(player) !== anchor) { this.stop(); return; }
+      tick++;
+      try {
+        steps[tick]?.();
+      } finally {
+        anchor = tileOf(player);
+        if (tick >= last) this.stop();
+      }
+    }
+
+    stop() {
+      if (loadingHouses.has(player)) {
+        loadingHouses.delete(player);
+        if (!wasBlocked) movement.setBlockMovement(false);
+        if (tick < last) { hideHouseLoading(player); cancelled(); }
+      }
+      super.stop();
+    }
+  })());
+}
+
+/**
+ * A house teleport lands inside at once; the loading screen and jingle cover the next two ticks.
+ * `landing(house)` picks another tile than the entry (a spirit tree's, beside it).
+ */
+function teleportIntoHouse(player, buildingMode, landing = null) {
+  if (!enterHouse(player, buildingMode) || !houseFor(player) || loadingHouses.has(player)) return;
+  const tile = landing?.(houseFor(player));
+  if (tile) player.moveTo(tile);
+  showHouseLoading(player, { sound: false, jingle: houseFor(player).save });
+  loadHouse(player, { 2: () => hideHouseLoading(player) });
+  // A teleport into the house is an entry too; no portal, so `location` is null (the Kebos diary's
+  // Hosidius-portal task stays the portal's).
+  api.emitCustomEvent("poh:entered", { player, location: null });
+}
+
+function hasFollower(player) {
+  const request = { player, pet: null };
+  api.emitCustomEvent("pets:current", request);
+  return !!request.pet;
+}
+
+function ironModeOf(player) {
+  const mode = { player, mode: "none" };
+  api.emitCustomEvent("ironman:mode", mode);
+  return mode.mode;
+}
+
+function isIronman(player) {
+  return IRON_MODES.includes(ironModeOf(player));
+}
+
+/** Wiki (Player-owned house): a Group Ironman may enter a group member's house. */
+function groupMateHouse(player, owner) {
+  if (!GROUP_IRON_MODES.includes(ironModeOf(player))) return false;
+  const query = { player, other: owner, same: false, ironman: false };
+  api.emitCustomEvent("grouping:same-group", query);
+  return query.same === true && query.ironman === true;
+}
+
+/**
+ * Why `player` can't visit `owner`'s house (at portal `location`, when given), or null.
+ * Ours: the line for an owner who is online but not at home in that town.
+ */
+function visitRefusal(player, owner, house, location) {
+  if (!owner || !owner.getRelations().canReceivePrivateMessageFrom(player)) return VISIT_OFFLINE;
+  if (owner !== player && isIronman(player) && !groupMateHouse(player, owner)) return Menu.messageBox(IRONMAN_VISIT);
+  if (!house || house.isDestroyed() || (location != null && Estate.houseLocation(house.save).id !== location)) {
+    return "That house is unavailable or its owner is not accepting guests.";
+  }
+  if (owner === player) return null;
+  if (house.buildingMode) return `${owner.getDisplayName()} is in building mode at the moment.`;
+  // Ours: "her" for a female owner.
+  if (house.save.locked) return `${owner.getDisplayName()} has locked ${owner.getAppearance?.()?.isMale?.() === false ? "her" : "his"} house to visitors.`;
+  return null;
+}
+
+/** The advertisement board's filter: the owner's own house too is listed only while open to guests. */
+function canVisitHouse(player, house) {
+  if (!house.owner || visitRefusal(player, house.owner, house, null)) return false;
+  return house.owner !== player || (!house.buildingMode && !house.save.locked);
+}
+
+/**
+ * Visits `name`'s house. With `loading` (the portal's name prompt, the advertisement board) the
+ * loading screen plays and the guest arrives a tick later; otherwise at once (Scrying's return).
+ */
+function visitHouse(player, name, location = nearbyHouseLocation(player), diaryEntryContext = null, { loading = false } = {}) {
+  const owner = World.getPlayerByName(String(name ?? "").trim().replace(/_/g, " "));
+  // The shared house with its owner logged out: straight in as a guest.
+  if (!owner && String(name ?? "").trim().replace(/_/g, " ").toLowerCase() === SHARED_HOUSE_OWNER) {
+    const kept = sharedHouse();
+    if (kept) { arriveAsGuest(player, kept.owner, kept); return; }
+  }
+  if (owner === player) { enterAtPortal(player, false, location, diaryEntryContext); return; }
+  const house = owner && activeHouses.get(owner);
+  const refusal = visitRefusal(player, owner, house, location);
+  if (refusal) { Menu.refuse(player, refusal); return; }
+  if (houseFor(player) === house) return;
+  if (!loading) { arriveAsGuest(player, owner, house); return; }
+  if (loadingHouses.has(player)) return;
+  showHouseLoading(player, { jingle: house.save });
+  loadHouse(player, {
+    1: () => {
+      // The owner may have left, locked up or gone into building mode since.
+      const current = activeHouses.get(owner);
+      const late = visitRefusal(player, owner, current, location);
+      if (late) { hideHouseLoading(player); Menu.refuse(player, late); return; }
+      arriveAsGuest(player, owner, current);
+    },
+    2: () => hideHouseLoading(player),
+  });
+}
+
+function arriveAsGuest(player, owner, house) {
   if (houseFor(player) === house) return;
   if (houseFor(player)) exitHouse(player);
   if (!house.enterHouse(player, false)) { exitHouse(player); return; }
   api.emitCustomEvent("combat:clear-burn", { target: player });
   lastVisited.set(player, owner.getUsername());
   player.getPacketSender().sendVarbit(HOUSE_LOCKED_VARBIT, house.save.locked ? 1 : 0);
-  player.sendMessage("Welcome to " + owner.getDisplayName() + "'s house.");
 }
 
+/** Friend's house: Ironmen are refused at once (a Group Ironman may still name a group member); anyone else names the host. */
 function promptVisit({ player, objectId, location: portalLocation, sourceLocation, object }) {
+  portalClickTiles.delete(player);
+  if (isIronman(player) && !GROUP_IRON_MODES.includes(ironModeOf(player))) {
+    Menu.refuse(player, Menu.messageBox(IRONMAN_VISIT));
+    return true;
+  }
   const location = nearbyHouseLocation(player, objectId);
   const diaryEntryContext = yanilleHouseEntryContext(objectId, portalLocation, sourceLocation, object);
-  player.setEnteredSyntaxAction({ execute: (name) => visitHouse(player, name, location, diaryEntryContext) });
-  player.getPacketSender().sendEnterInputPrompt("Whose house would you like to visit?");
+  player.setEnteredSyntaxAction({ execute: (name) => visitHouse(player, name, location, diaryEntryContext, { loading: true }) });
+  player.getPacketSender().sendClientScript(NAME_INPUT_SCRIPT, VISIT_PROMPT);
   return true;
 }
 
 function expelGuests(player) {
   const house = activeHouses.get(player);
   if (!house || houseFor(player) !== house || house.owner !== player) return;
-  for (const guest of house.getPlayers().slice()) if (guest !== player) {
+  const guests = house.getPlayers().filter(guest => guest !== player);
+  for (const guest of guests) {
     exitHouse(guest);
     guest.sendMessage("The house owner has expelled you.");
   }
+  if (!guests.length) player.sendMessage("No guests were found in your house.");
+  else if (guests.length === 1) player.sendMessage("Attempted to expel one guest.");
+  // Ours: the line for several guests is our wording.
+  else player.sendMessage(`Attempted to expel ${guests.length} guests.`);
 }
 
-function addAdvertisement({ player, objectId }) {
-  const location = nearbyHouseLocation(player, objectId);
-  if (Estate.houseLocation(houseStateFor(player)).id !== location) {
-    player.sendMessage("Your house is not located here.");
-    return true;
-  }
-  let house = activeHouses.get(player);
-  if (!house || house.isDestroyed() || houseFor(player) !== house) {
-    if (!enterHouse(player, false)) return true;
-    house = activeHouses.get(player);
-  }
-  if (!house || house.buildingMode || house.save.locked || player.getRelations().getStatus() === PrivateChatStatus.OFF) {
-    player.sendMessage("Open your house in normal mode and enable Private chat before advertising.");
-    return true;
-  }
-  advertisedHouses.add(house);
-  player.sendMessage("Your house is now advertised.");
+/** Whether `owner`'s house is on the board. An advert lasts 30 minutes. */
+function isAdvertised(owner) {
+  const advert = adverts.get(owner);
+  if (!advert) return false;
+  if (Date.now() - advert.since < ADVERT_MINUTES * MINUTE_MS) return true;
+  endAdvert(owner);
+  return false;
+}
+
+/** Takes `owner`'s house off the board; false if it wasn't on it. */
+function endAdvert(owner) {
+  if (!adverts.delete(owner)) return false;
+  owner.getPacketSender().sendVarbit(HOUSE_BOARD_ADVERTISING_VARBIT, 0);
   return true;
 }
 
+/** At an inactivity check: someone is inside `owner`'s house and it is not locked. */
+function advertActive(owner) {
+  const house = activeHouses.get(owner);
+  if (!house || house.isDestroyed() || house.save.locked) return false;
+  return house.getPlayers().length > 0;
+}
+
+function advertWarning(minutes) {
+  return `<col=ff0000>Your house advertisement will be removed from the board in ${minutes} minute${minutes === 1 ? "" : "s"} if your house remains inactive or locked.</col>`;
+}
+
+/** The 15-minute check: an inactive or locked house is warned each minute, then taken off if still so at the next check. */
+function checkAdvertActivity(owner, advert) {
+  if (adverts.get(owner) !== advert || advertActive(owner)) return;
+  const warn = (index) => {
+    if (adverts.get(owner) !== advert) return;
+    if (index >= ADVERT_WARNING_MINUTES.length) {
+      if (!advertActive(owner) && endAdvert(owner)) owner.sendMessage("Your house is no longer being advertised.");
+      return;
+    }
+    owner.sendMessage(advertWarning(ADVERT_WARNING_MINUTES[index]));
+    TaskManager.submit(new CountdownTask(advert, ADVERT_WARNING_TICKS, () => warn(index + 1)));
+  };
+  warn(0);
+}
+
+/** A Yes/No question in the chatbox; `onYes` runs on Yes. */
+function askYesNo(player, question, onYes) {
+  player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new OptionDialogue(0, {
+    executeOption(option) {
+      player.getPacketSender().sendInterfaceRemoval();
+      if (Number(option) === 1) onYes(player);
+    },
+  }, "Yes.", "No.").setTitle(question)));
+}
+
+/** Add-House, or Add/Remove House with no advert up: the 30-minute limit, then the question. */
+function offerAdvert({ player }) {
+  const last = lastAdvertised.get(player.getUsername().toLowerCase());
+  const wait = last == null ? 0 : ADVERT_MINUTES * MINUTE_MS - (Date.now() - last);
+  if (wait > 0) {
+    Menu.refuse(player, Menu.messageBox(`You can only advertise once every ${ADVERT_MINUTES} minutes. You have ${Math.ceil(wait / MINUTE_MS)} minutes(s) before you can advertise again.`));
+    return true;
+  }
+  askYesNo(player, "Advertise your house on the board?", placeAdvert);
+  return true;
+}
+
+function placeAdvert(player) {
+  // Ours: the refusals for no house and a Construction level under 50.
+  if (houseStateFor(player).owned === false) { player.sendMessage("You don't have a house to advertise."); return; }
+  if (player.getSkillManager().getMaxLevel(Skill.CONSTRUCTION) < ADVERT_LEVEL) {
+    player.sendMessage(`You need a Construction level of ${ADVERT_LEVEL} to advertise your house.`);
+    return;
+  }
+  const now = Date.now();
+  for (const [name, at] of lastAdvertised) if (now - at >= ADVERT_MINUTES * MINUTE_MS) lastAdvertised.delete(name);
+  const advert = { since: now };
+  adverts.delete(player);
+  adverts.set(player, advert);
+  lastAdvertised.set(player.getUsername().toLowerCase(), now);
+  TaskManager.submit(new CountdownTask(advert, ADVERT_TICKS, () => { if (adverts.get(player) === advert) endAdvert(player); }));
+  TaskManager.submit(new CountdownTask(advert, ADVERT_CHECK_TICKS, () => checkAdvertActivity(player, advert)));
+  player.getPacketSender().sendVarbit(HOUSE_BOARD_ADVERTISING_VARBIT, 1);
+  player.sendMessage("Your house is now being advertised on the noticeboard.");
+  Menu.refuse(player, Menu.messageBox(`Your house is now being advertised on the noticeboard for the next ${ADVERT_MINUTES} minutes. If your house is closed or you log off, your advert will be removed.`));
+}
+
+/** Takes the player's advert down after Yes on "Remove your advert?" (board or exit portal). */
 function removeAdvertisement({ player }) {
-  const house = activeHouses.get(player);
-  if (house) advertisedHouses.delete(house);
-  player.sendMessage("Your house advertisement has been removed.");
+  if (endAdvert(player)) player.sendMessage("Your house is no longer being advertised.");
   return true;
 }
 
-function advertisementRow(house) {
+/**
+ * The exit portal's Remove board advert: only in your own house, and only with an advert up, then
+ * the board's "Remove your advert?" question (rsprox local 1001005 ticks 4693 and 4841; 248 for a guest).
+ */
+function removeAdvertisementAtPortal({ player }) {
+  const house = houseFor(player);
+  if (!house) return false;
+  if (house.owner !== player) { player.sendMessage("This is not your portal to configure."); return true; }
+  if (!isAdvertised(player)) { player.sendMessage("You are not currently advertising your house."); return true; }
+  askYesNo(player, "Remove your advert?", () => removeAdvertisement({ player }));
+  return true;
+}
+
+function advertisementRow(owner) {
+  const save = houseStateFor(owner);
   const furniture = new Set();
-  for (const plane of house.save.rooms) for (const column of plane) for (const room of column) {
+  for (const plane of save.rooms) for (const column of plane) for (const room of column) {
     if (!room) continue;
     for (const key of Object.values(room.furniture)) furniture.add(key);
     for (const saved of Object.values(room.furnitureByLocation ?? {})) furniture.add(saved.buildableKey);
   }
+  const has = (key) => furniture.has(key) ? "Y" : "N";
   const tier = (keys) => {
     for (let i = keys.length - 1; i >= 0; i--) if (furniture.has(keys[i])) return String(i + 1);
-    return "-";
+    return "0";
   };
-  return [house.owner.getUsername(), Estate.houseLocation(house.save).id,
-    house.owner.getSkillManager().getMaxLevel(Skill.CONSTRUCTION),
-    furniture.has("GILDED_ALTAR") ? "Y" : "-",
+  const spellbookAltar = [...furniture].some(key => key.startsWith("OCCULT_ALTAR")) ? "4"
+    : tier(["ANCIENT_ALTAR", "LUNAR_ALTAR", "DARK_ALTAR"]);
+  return [owner.getUsername(), Estate.houseLocation(save).id,
+    owner.getSkillManager().getMaxLevel(Skill.CONSTRUCTION),
+    has("GILDED_ALTAR"),
     tier(["MARBLE_PORTAL_NEXUS", "GILDED_PORTAL_NEXUS", "CRYSTALLINE_PORTAL_NEXUS"]),
     tier(["BASIC_JEWELLERY_BOX", "FANCY_JEWELLERY_BOX", "ORNATE_JEWELLERY_BOX"]),
     tier(["RESTORATION_POOL", "REVITALISATION_POOL", "REJUVENATION_POOL", "FANCY_REJUVENATION_POOL", "ORNATE_REJUVENATION_POOL"]),
-    [...furniture].some(key => key.startsWith("OCCULT_ALTAR")) ? "O" :
-      furniture.has("DARK_ALTAR") ? "D" : furniture.has("LUNAR_ALTAR") ? "L" : furniture.has("ANCIENT_ALTAR") ? "A" : "-",
-    furniture.has("ARMOUR_STAND") ? "Y" : "-"].join("|");
+    spellbookAltar, has("ARMOUR_STAND"), Math.floor(adverts.get(owner).since / MINUTE_MS), ""].join("|");
+}
+
+/**
+ * The owners `viewer` sees on the board: every advertised house, wherever it is (the client
+ * offers Enter House only on rows from the board's own town). An Ironman sees only their own.
+ */
+function listedOwners(viewer) {
+  const ironman = isIronman(viewer);
+  return [...adverts.keys()].filter(owner => isAdvertised(owner) && World.getPlayerByName(owner.getUsername()) === owner
+    && (owner === viewer || !ironman))
+    .slice(0, HOUSE_BOARD_LAST_ROW - 1);
 }
 
 const boardLocations = new WeakMap();
+// The current board opening's reload task, per viewer; a reopened board starts its own count.
+const boardReloads = new WeakMap();
+
+/** Fills rows 1-200; the empty rows clear what an earlier list left. */
+function sendAdvertRows(player, location) {
+  const owners = listedOwners(player);
+  const sender = player.getPacketSender();
+  for (let row = 1; row <= HOUSE_BOARD_LAST_ROW; row++) {
+    const owner = owners[row - 1];
+    sender.sendClientScript(HOUSE_BOARD_ROW_SCRIPT, row, owner ? advertisementRow(owner) : "", location);
+  }
+  sender.sendInterfaceAnimation(HOUSE_BOARD_HOURGLASS, HOURGLASS_ANIMATION);
+  sender.sendInterfaceFlagsRange(HOUSE_BOARD_ROWS, 1, HOUSE_BOARD_LAST_ROW, 1 << 1);
+}
+
+/** While this opening of the board stays open, reloads its rows every 50 ticks. */
+function startBoardReloads(player) {
+  boardReloads.get(player)?.stop();
+  const task = new (class extends Task {
+    constructor() { super(HOUSE_BOARD_RELOAD_TICKS, player, false); }
+
+    execute() {
+      if (boardReloads.get(player) !== this || player.getInterfaceId() !== HOUSE_BOARD_INTERFACE || !player.isRegistered?.()) {
+        this.stop();
+        return;
+      }
+      player.getPacketSender().sendInterfaceAnimation(HOUSE_BOARD_HOURGLASS, NO_ANIMATION);
+      sendAdvertRows(player, boardLocations.get(player));
+    }
+
+    stop() {
+      if (boardReloads.get(player) === this) boardReloads.delete(player);
+      super.stop();
+    }
+  })();
+  boardReloads.set(player, task);
+  TaskManager.submit(task);
+}
 
 function viewAdvertisements(player, location = boardLocations.get(player) ?? nearbyHouseLocation(player)) {
   boardLocations.set(player, location);
-  for (const house of advertisedHouses) if (house.isDestroyed()) advertisedHouses.delete(house);
-  const houses = [...advertisedHouses].filter(house => Estate.houseLocation(house.save).id === location && canVisitHouse(player, house)).slice(0, HOUSE_BOARD_LAST_ROW);
   const sender = player.getPacketSender();
   sender.sendInterfaceRemoval();
   sender.sendVarbit(HOUSE_BOARD_LOCATION_VARBIT, location);
   sender.sendInterface(HOUSE_BOARD_INTERFACE);
-  houses.forEach((house, index) => sender.sendClientScript(HOUSE_BOARD_ROW_SCRIPT, index, location, advertisementRow(house)));
-  // The cache preallocates rows 0..200; the final empty row completes loading and sorts the list.
-  sender.sendClientScript(HOUSE_BOARD_ROW_SCRIPT, HOUSE_BOARD_LAST_ROW, location, "");
-  sender.sendInterfaceFlags((HOUSE_BOARD_INTERFACE << 16) | 23, 1 << 1);
-  sender.sendInterfaceFlags((HOUSE_BOARD_INTERFACE << 16) | 30, 1 << 1);
-  // Native scripts 3111/3125 submit the chosen name through RESUME_NAMEDIALOG.
-  player.setEnteredSyntaxAction({ execute: (name) => {
-    if (player.getInterfaceId() !== HOUSE_BOARD_INTERFACE) return;
-    const house = houses.find(candidate => candidate.owner?.getUsername().toLowerCase() === name.toLowerCase());
-    sender.sendInterfaceRemoval();
-    if (!house || !advertisedHouses.has(house) || !canVisitHouse(player, house)) {
-      player.sendMessage("That house is no longer advertised or is not accepting guests.");
-      return;
-    }
-    visitHouse(player, house.owner.getUsername(), location);
-  } });
+  sendAdvertRows(player, location);
+  startBoardReloads(player);
+  // Enter House: native scripts 3111/3125 submit the row's name through RESUME_NAMEDIALOG.
+  player.setEnteredSyntaxAction({ execute: (name) => enterAdvertisedHouse(player, name, location) });
+}
+
+function enterAdvertisedHouse(player, name, location) {
+  if (player.getInterfaceId() !== HOUSE_BOARD_INTERFACE) return;
+  const owner = listedOwners(player).find(candidate => candidate.getUsername().toLowerCase() === String(name).toLowerCase());
+  player.getPacketSender().sendInterfaceRemoval();
+  if (!owner) {
+    player.sendMessage("That house is no longer advertised or is not accepting guests.");
+    return;
+  }
+  // An advertised house can be visited while its owner is elsewhere.
+  if (owner !== player) openHouse(owner);
+  visitHouse(player, owner.getUsername(), location, null, { loading: true });
 }
 
 function handleAdvertisementInterface(event) {
-  if (event.groupId !== HOUSE_BOARD_INTERFACE || event.player.getInterfaceId() !== HOUSE_BOARD_INTERFACE) return false;
+  const player = event.player;
+  if (event.groupId !== HOUSE_BOARD_INTERFACE || player.getInterfaceId() !== HOUSE_BOARD_INTERFACE) return false;
   if (event.action !== 1) return false;
-  if (event.childId === 23) {
-    const house = activeHouses.get(event.player);
-    if (house && advertisedHouses.has(house)) { removeAdvertisement({ player: event.player }); viewAdvertisements(event.player); }
-    else { event.player.getPacketSender().sendInterfaceRemoval(); addAdvertisement({ player: event.player }); }
+  if (event.childId === HOUSE_BOARD_ADD_REMOVE) {
+    const location = boardLocations.get(player);
+    player.getPacketSender().sendVarbit(HOUSE_BOARD_LOCATION_VARBIT, 0);
+    player.getPacketSender().sendInterfaceRemoval();
+    if (!isAdvertised(player)) return offerAdvert({ player });
+    askYesNo(player, "Remove your advert?", () => {
+      removeAdvertisement({ player });
+      viewAdvertisements(player, location);
+    });
     return true;
   }
-  if (event.childId === 30) { viewAdvertisements(event.player); return true; }
+  if (event.childId === HOUSE_BOARD_REFRESH) { sendAdvertRows(player, boardLocations.get(player)); return true; }
   return false;
 }
 
 function constructionLevel(player) {
   return player.getSkillManager().getCurrentLevel(Skill.CONSTRUCTION);
+}
+
+/**
+ * The level a piece of furniture is built at: the Construction level, plus an invisible boost
+ * carried items give ("construction:level-boost" `{ player, buildable, boost }`, the crystal saw's +3)
+ * to builds that take a saw and a hammer. Wiki (Crystal saw): not rooms, nor garden plants (the
+ * bagged plants and the watering-can builds).
+ */
+function furnitureLevel(player, buildable) {
+  const level = constructionLevel(player);
+  if (buildable?.tool === "watering-can" || (buildable && GardenPlants.isGardenPlant(buildable))) return level;
+  const request = { player, buildable, boost: 0 };
+  api.emitCustomEvent("construction:level-boost", request);
+  return level + Math.max(0, Number(request.boost) || 0);
 }
 
 /** Saves the owner's house after furniture changed in place (no rebuild). */
@@ -391,12 +802,41 @@ function rebuildHouse(player, house) {
   syncHouseOptions(player);
 }
 
+/**
+ * Building, moving or removing a room rebuilds the house behind the loading screen: the screen
+ * and the house style's loading jingle at once, the new house a tick later, and the screen closes
+ * the tick after, when `then` runs (the house viewer opens again).
+ */
+function rebuildRooms(player, house, then = () => {}) {
+  if (loadingHouses.has(player)) { rebuildHouse(player, house); then(); return; }
+  let rebuilt = false;
+  const rebuild = () => {
+    if (rebuilt || houseFor(player) !== house) return;
+    rebuilt = true;
+    rebuildHouse(player, house);
+  };
+  player.getPacketSender().sendInterfaceRemoval();
+  showHouseLoading(player, { sound: false, jingle: house.save });
+  loadHouse(player, {
+    1: rebuild,
+    2: () => {
+      hideHouseLoading(player);
+      if (houseFor(player) === house && isBuildingMode(player)) then();
+    },
+  }, rebuild);
+}
+
 const ROOM_CREATION_INTERFACE = Ids.iface("poh_add_room");
 const pendingRoomMenus = new WeakMap();
+const CANT_AFFORD_ROOM = "You can't afford to build that room.";
 
 function chooseRoom(player, house, target) {
   if (houseFor(player) !== house || !isBuildingMode(player)) return;
   pendingRoomMenus.set(player, { house, target, viewer: player.getInterfaceId() === HOUSE_VIEWER_INTERFACE });
+  sendRoomList(player);
+}
+
+function sendRoomList(player) {
   player.getPacketSender().sendInterface(ROOM_CREATION_INTERFACE)
     .sendInterfaceFlagsRange((ROOM_CREATION_INTERFACE << 16) | 4, 1, 29, 1);
 }
@@ -408,8 +848,15 @@ function selectRoomFromInterface(event) {
   const id = pending.target.plane === 2 && (event.action === 7 || event.action === 9) ? event.action + 1 : event.action;
   const room = Data.CONSTRUCTION_ROOMS.find(candidate => candidate.id === id);
   if (!room) { event.player.sendMessage("That room is not available yet."); return true; }
-  pendingRoomMenus.delete(event.player);
   const copy = pending.house.getOnlyCopy(room);
+  // Too few coins is a chat line, and the room list stays open.
+  if (!copy && !pending.house.canPlaceRoom(room, pending.target, constructionLevel(event.player))
+    && event.player.getInventory().getAmount(COINS_ID) < room.cost) {
+    event.player.sendMessage(CANT_AFFORD_ROOM);
+    sendRoomList(event.player);
+    return true;
+  }
+  pendingRoomMenus.delete(event.player);
   if (copy) return offerRoomMove(event.player, pending.house, pending.target, room, copy, pending.viewer), true;
   if (pending.viewer) previewRoom(event.player, pending.house, pending.target, room);
   else roomMenu(event.player, pending.house, pending.target, room, startingRotation(pending.house, pending.target, room));
@@ -451,7 +898,7 @@ function roomMenu(player, house, target, room, rotation, moving = null) {
 /** rsprox captures (poh_add_room:list): the coins are checked when the room is picked, in the chat. */
 function roomProblem(player, house, target, room) {
   return house.canPlaceRoom(room, target, constructionLevel(player))
-    ?? (player.getInventory().getAmount(COINS_ID) < room.cost ? "You can't afford to build that room." : null);
+    ?? (player.getInventory().getAmount(COINS_ID) < room.cost ? CANT_AFFORD_ROOM : null);
 }
 
 /**
@@ -529,9 +976,10 @@ function buildRoom(player, viewer, reopenViewer = true) {
     if (problem) return Menu.refuse(player, problem);
     player.getInventory().delete(COINS_ID, room.cost);
     house.placeRoom(target, room, rotation);
+    // `construction:room-built` { player, room }: a new room paid for (a league's "Build a room"), not a move.
+    api.emitCustomEvent("construction:room-built", { player, room: room.key ?? room.name ?? null });
   }
-  rebuildHouse(player, house);
-  if (reopenViewer) openHouseViewer(player);
+  rebuildRooms(player, house, reopenViewer ? () => openHouseViewer(player) : undefined);
 }
 
 /**
@@ -540,19 +988,23 @@ function buildRoom(player, viewer, reopenViewer = true) {
  */
 function removeRoomPrompt(player, house, target, onNo = () => {}, onRemoved = () => {}) {
   const room = house.getRoom(target);
-  if (!room) return;
+  if (!room || loadingHouses.has(player)) return;
   const problem = house.canRemoveRoom(target);
   if (problem) return Menu.refuse(player, problem);
-  api.sendMultiChatboxPrompt(player, `Remove the ${Data.ROOM_BY_KEY.get(room.roomKey).name}?`, "Yes", () => {
+  const confirm = () => api.sendMultiChatboxPrompt(player, `Remove the ${Data.ROOM_BY_KEY.get(room.roomKey).name}?`, "Yes", () => {
     if (houseFor(player) !== house || !isBuildingMode(player) || house.getRoom(target) !== room) return;
     const currentProblem = house.canRemoveRoom(target);
     if (currentProblem) return Menu.refuse(player, currentProblem);
     house.removeRoom(target);
-    rebuildHouse(player, house);
     api.emitCustomEvent("construction:room-removed", { player, house, room });
     player.sendMessage("Room deleted!");
-    onRemoved();
+    rebuildRooms(player, house, onRemoved);
   }, "No", onNo);
+  // A room whose loss may cut off a floor, or costs the player something, warns first.
+  const removal = { player, house, position: target, room, warning: null };
+  api.emitCustomEvent("construction:room-removing", removal);
+  if (removal.warning) Menu.warn(player, removal.warning, confirm);
+  else confirm();
 }
 
 /** Build on a door hotspot: a new room through an empty doorway, else removing the room beyond it. */
@@ -560,6 +1012,8 @@ function openRoomDoor(event) {
   const player = event.player;
   const house = houseFor(player);
   if (!house || !isBuildingMode(player)) return false;
+  // The loading screen covers the old house until the new one is drawn.
+  if (loadingHouses.has(player)) return true;
   const target = house.getDoorTarget(event.location);
   if (!target) return false;
   if (!house.getRoom(target)) {
@@ -578,12 +1032,12 @@ function toggleHouseLock(event) {
   const player = event.player;
   const house = houseFor(player);
   if (!house) return false;
-  if (house.owner !== player) { player.sendMessage("Only the owner can lock this portal."); return true; }
+  // Each answer is a message box on the click's tick (rsprox local 1001005, local 1001008; 248 for a guest).
+  if (house.owner !== player) { Menu.refuse(player, Menu.messageBox("You can only lock your own house.")); return true; }
   house.save.locked = !house.save.locked;
-  if (house.save.locked) advertisedHouses.delete(house);
   for (const occupant of house.getPlayers()) occupant.getPacketSender().sendVarbit(HOUSE_LOCKED_VARBIT, house.save.locked ? 1 : 0);
   player.setAttribute(HOUSE_ATTRIBUTE, house.save);
-  player.sendMessage(house.save.locked ? "You lock the house portal." : "You unlock the house portal.");
+  Menu.refuse(player, Menu.messageBox(house.save.locked ? "Your house is now locked to all visitors." : "Visitors can now enter your house."));
   return true;
 }
 
@@ -591,15 +1045,30 @@ function exitHouse(player) {
   const house = houseFor(player);
   if (!house) return false;
   standFromChair(player);
+  Workbench.standUp(player);
   houseViewers.delete(player);
   pendingRoomMenus.delete(player);
-  if (house.owner === player) advertisedHouses.delete(house);
   player.getPacketSender().sendInterfaceRemoval();
   house.exitHouse(player, Estate.houseExit(house.save));
   api.emitCustomEvent("combat:clear-burn", { target: player });
   syncHouseOptions(player);
   syncKickOption(player);
   return true;
+}
+
+function houseExitConnections(request) {
+  const house = houseFor(request.player);
+  if (!house || request.from.area !== house || request.to.area !== null) return;
+  const landing = Estate.houseExit(house.save);
+  request.connections = house.getObjects().filter((object) => object.getId() === EXIT_PORTAL_ID).flatMap((object) => {
+    const definition = api.core.ObjectDefinition.forPlayer(object.getId(), request.player);
+    const option = definition?.getInteractions()?.[0];
+    if (!option) return [];
+    const at = object.getLocation();
+    const x = at.getX(), y = at.getY(), z = at.getZ();
+    return [{ type: "transports", id: object.getId(), menu: `${option} ${definition.getName()}`, ticks: 1,
+      from: [x, y, z], to: [landing.getX(), landing.getY(), landing.getZ()], object: { x, y, z } }];
+  });
 }
 
 function syncKickOption(player) {
@@ -632,7 +1101,7 @@ function syncHouseOptions(player) {
   sender.sendVarbit(OPTIONS_VARBITS.teleportOutside, saved.teleportOutside ? 1 : 0);
   sender.sendVarbit(OPTIONS_VARBITS.defaultBuildingMode, saved.defaultBuildingMode ? 1 : 0);
   sender.sendVarbit(OPTIONS_VARBITS.doors, saved.doorMode ?? 0);
-  if (houseOptionsOpen.has(player)) sender.sendString("Rooms: " + (house?.getRoomCount() ?? saved.rooms.flat(2).filter(Boolean).length),
+  if (houseOptionsOpen.has(player)) sender.sendString("Number of rooms: " + (house?.getRoomCount() ?? saved.rooms.flat(2).filter(Boolean).length),
     (HOUSE_OPTIONS_INTERFACE << 16) | 23);
 }
 
@@ -644,6 +1113,24 @@ function openHouseSettings(player) {
     sender.sendInterfaceFlags((HOUSE_OPTIONS_INTERFACE << 16) | child, 1 << 1);
   }
   syncHouseOptions(player);
+}
+
+/** Puts the Settings tab back in place of House Options. */
+function closeHouseOptions(player) {
+  if (!houseOptionsOpen.delete(player)) return;
+  player.getPacketSender().sendSubInterface(SETTINGS_TARGET_UID, SETTINGS_SIDE_INTERFACE, 1);
+}
+
+function isSeated(player) {
+  const seat = seatedPlayers.get(player);
+  return !!seat && player.getPrivateArea() === seat.house && player.getLocation().equals(seat.sitting ? seat.location : seat.front);
+}
+
+function toggleBuildingMode(player, house, on) {
+  if (house.buildingMode === on) return;
+  closeHouseOptions(player);
+  if (isSeated(player)) { player.sendMessage("You cannot enter or leave building mode while sitting down."); return; }
+  enterHouse(player, on, null, "options");
 }
 
 function closeHouseSettings(event) {
@@ -659,26 +1146,29 @@ function handleHouseOptions(event) {
   if (action !== 1) return false;
   if (groupId === SETTINGS_SIDE_INTERFACE && childId === 31) { openHouseSettings(player); return true; }
   if (groupId !== HOUSE_OPTIONS_INTERFACE || !houseOptionsOpen.has(player)) return false;
-  if (childId === 24) {
-    houseOptionsOpen.delete(player);
-    player.getPacketSender().sendSubInterface(SETTINGS_TARGET_UID, SETTINGS_SIDE_INTERFACE, 1);
-    return true;
-  }
+  if (childId === 24) { closeHouseOptions(player); return true; }
   const saved = houseStateFor(player);
   const house = houseFor(player);
+  const setting = (childId >= 8 && childId <= 9) || (childId >= 11 && childId <= 12) || (childId >= 14 && childId <= 19);
+  if (setting) player.getPacketSender().sendSound(OPTION_SOUND, 1, 0);
   if (childId === 8 || childId === 9) saved.teleportOutside = childId === 9;
   else if (childId === 11 || childId === 12) saved.defaultBuildingMode = childId === 11;
   else if (childId >= 14 && childId <= 19) {
     saved.doorMode = childId <= 15 ? 0 : childId <= 17 ? 1 : 2;
     if (house?.owner === player && !house.buildingMode) house.refreshDoors();
   } else if (childId === 21) {
+    if (houseFor(player)) closeHouseOptions(player);
     if (!exitHouse(player)) player.sendMessage("You are not in a house.");
-  } else if (childId === 22) Servants.callServant(player);
-  else if (!house || house.owner !== player) player.sendMessage("You must be inside your own house to do that.");
-  else if (childId === 5 || childId === 6) {
-    if (house.buildingMode !== (childId === 5)) enterHouse(player, childId === 5);
-  } else if (childId === 20) expelGuests(player);
-  else if (childId === 1) openHouseViewer(player);
+  } else if (childId === 22) {
+    if (Servants.callServantFromOptions(player)) closeHouseOptions(player);
+  } else if ((childId === 5 || childId === 6) && !house) {
+    player.sendMessage("Building mode really only helps if you're in a house.");
+  } else if (childId === 1 && (!house || house.owner !== player || !house.buildingMode)) {
+    player.sendMessage("The layout viewer is only for building mode.");
+  } else if (!house || house.owner !== player) player.sendMessage("You must be inside your own house to do that.");
+  else if (childId === 5 || childId === 6) toggleBuildingMode(player, house, childId === 5);
+  else if (childId === 20) { closeHouseOptions(player); expelGuests(player); }
+  else if (childId === 1) { closeHouseOptions(player); openHouseViewer(player); }
   player.setAttribute(HOUSE_ATTRIBUTE, saved);
   // Also restores the teleport preference after this cache's Default Off listener changes it locally.
   syncHouseOptions(player);
@@ -688,9 +1178,42 @@ function handleHouseOptions(event) {
 /** Cast follows the house's teleport setting; the spell's "Outside" option (`option`) always stays outside. */
 function houseTeleportArrival({ player, name, option }) {
   if (name !== "teleport to house") return;
+  const shared = !isSharedOwner(player) && option !== "outside" && option !== "group" ? sharedHouse() : null;
+  if (shared) { arriveAsGuest(player, shared.owner, shared); return; }
+  if (option === "group") return groupHouseArrival(player);
   const saved = houseStateFor(player);
   if (option === "outside" || saved.teleportOutside) player.moveTo(Estate.houseExit(saved));
-  else enterHouse(player, saved.defaultBuildingMode);
+  else teleportIntoHouse(player, saved.defaultBuildingMode);
+}
+
+/**
+ * "construction:group-house" { player, owner, destination, onArrival, refused }: Teleport to House's
+ * Group options take a Group Ironman to a group mate's house (Update:Group Ironman Improvements:
+ * the owner on the same world, not in building mode, and the house open to them as at its portal).
+ * `destination` is the owner's house portal; arriving (`onArrival`, or the spell's arrival with
+ * option "group") takes them in as a guest. Refused, the reason is shown and `refused` set.
+ */
+function groupHouse(request) {
+  const { player, owner } = request;
+  const refusal = owner === player ? "That's your own house." : visitRefusal(player, owner, owner && activeHouses.get(owner), null);
+  if (refusal) {
+    request.refused = true;
+    Menu.refuse(player, refusal);
+    return;
+  }
+  groupVisits.set(player, owner);
+  request.destination = Estate.houseExit(houseStateFor(owner));
+  request.onArrival = () => groupHouseArrival(player);
+}
+
+/** The group teleport has landed: in as a guest, if the house is still open to them. */
+function groupHouseArrival(player) {
+  const owner = groupVisits.get(player);
+  groupVisits.delete(player);
+  const house = owner && activeHouses.get(owner);
+  const late = visitRefusal(player, owner, house, null);
+  if (late) Menu.refuse(player, late);
+  else arriveAsGuest(player, owner, house);
 }
 
 /**
@@ -700,6 +1223,13 @@ function houseTeleportArrival({ player, name, option }) {
  */
 function houseTablet(request) {
   const { player } = request;
+  // Anyone else's Teleport to house tablet goes to the shared house while it's loaded.
+  const shared = !isSharedOwner(player) ? sharedHouse() : null;
+  if (shared && request.option !== "outside") {
+    request.destination = Estate.houseExit(shared.save);
+    request.onArrival = () => { if (!shared.isDestroyed()) arriveAsGuest(player, shared.owner, shared); };
+    return;
+  }
   const saved = houseStateFor(player);
   if (saved.owned === false) {
     player.sendMessage("You do not own a house. Speak to an Estate agent to buy one.");
@@ -707,7 +1237,64 @@ function houseTablet(request) {
   }
   const outside = request.option === "outside" || (request.option === "break" && !!saved.teleportOutside);
   request.destination = Estate.houseExit(saved);
-  request.onArrival = outside ? null : () => { enterHouse(player, saved.defaultBuildingMode); };
+  request.onArrival = outside ? null : () => { teleportIntoHouse(player, saved.defaultBuildingMode); };
+}
+
+/** The house's own spirit trees: the Spirit tree and the Spiritual fairy tree (superior garden). */
+const SPIRIT_TREE_KEYS = new Set(["SPIRIT_TREE", "SPIRIT_TREE_AND_FAIRY_RING"]);
+
+const isSpiritTree = (furniture) => SPIRIT_TREE_KEYS.has(furniture?.buildableKey ?? furniture);
+
+function hasSpiritTree(save) {
+  return save.rooms.flat(2).some((room) => room && (Object.values(room.furniture ?? {}).some(isSpiritTree)
+    || Object.values(room.furnitureByLocation ?? {}).some(isSpiritTree)));
+}
+
+/**
+ * "construction:spirit-tree" { player, owns, location, built }: the spirit tree network's
+ * "Your house" entry. `location` is where the house stands ("Your house (Yanille)"); the entry
+ * can be travelled to once a spirit tree is built in it.
+ */
+function spiritTreeHouse(request) {
+  if (!request?.player) return;
+  const save = houseStateFor(request.player);
+  request.owns = save.owned !== false;
+  if (!request.owns) return;
+  request.location = Estate.houseLocation(save).name;
+  request.built = hasSpiritTree(save);
+}
+
+/** The tile beside the house's spirit tree: east of its footprint, on its south row. */
+function spiritTreeLanding(house) {
+  const entry = house.furnitureEntries().find(({ furniture, room }) => isSpiritTree(furniture) && house.furnitureObjectId(room, furniture) >= 0);
+  if (!entry) return null;
+  const definition = api.core.CacheDefinitions.getObject(house.furnitureObjectId(entry.room, entry.furniture));
+  const width = (entry.face & 1) ? definition?.sizeY ?? 1 : definition?.sizeX ?? 1;
+  return new api.core.Location(entry.location.getX() + width, entry.location.getY(), entry.location.getZ());
+}
+
+/**
+ * "construction:spirit-tree-travel" { player }: a spirit tree's trip into the house.
+ * The player enters as a house teleport does (its loading screen and jingle) and stands by the tree.
+ */
+function spiritTreeTravel(request) {
+  const { player } = request ?? {};
+  if (!player) return;
+  const saved = houseStateFor(player);
+  if (saved.owned === false || !hasSpiritTree(saved)) return;
+  teleportIntoHouse(player, saved.defaultBuildingMode, spiritTreeLanding);
+}
+
+/**
+ * "construction:exit-house" { player, to, handled }: furniture that teleports the player out (the
+ * superior garden's obelisk) leaves the house the way the portal does, landing at `to`.
+ */
+function exitHouseTo(request) {
+  const { player, to } = request ?? {};
+  const house = player ? houseFor(player) : null;
+  if (!house || !to) return;
+  house.exitHouse(player, to);
+  request.handled = true;
 }
 
 const HOUSE_VIEWER_INTERFACE = Ids.iface("poh_viewer");
@@ -724,7 +1311,7 @@ const houseViewers = new WeakMap();
 function openHouseViewer(player) {
   const house = houseFor(player);
   if (!house || house.owner !== player || !house.buildingMode) {
-    player.sendMessage("The house viewer is only available in building mode.");
+    player.sendMessage("The layout viewer is only for building mode.");
     return;
   }
   player.getPacketSender().sendInterface(HOUSE_VIEWER_INTERFACE);
@@ -850,8 +1437,7 @@ function handleHouseViewer(event) {
         if (problem) { Menu.refuse(player, problem); syncViewerSelection(player, viewer); return true; }
         viewer.house.moveRoom(viewer.selected, viewer.destination, viewer.rotation);
       } else viewer.house.rotateRoom(viewer.selected, viewer.rotation);
-      rebuildHouse(player, viewer.house);
-      openHouseViewer(player);
+      rebuildRooms(player, viewer.house, () => openHouseViewer(player));
       return true;
     } else if (childId === 67 && !viewer.mode) {
       removeRoomPrompt(player, viewer.house, viewer.selected, () => openHouseViewer(player), () => openHouseViewer(player));
@@ -870,19 +1456,21 @@ function formatBuildable(buildable) {
  * What a build takes (item id -> amount), or why it can't happen: a string for the chat, or a
  * Menu.messageBox. rsprox captures (poh_furniture_creation:contents, rev 226-236): the tools line,
  * the upgrade and occupied-hotspot lines (gamemessage), and a message box listing every material
- * with the missing ones in red ("You don't have the right materials: 2 x Plank, <col=ef1020>2 x Nails</col>").
+ * with the missing ones in red, on a line of its own, each amount kept with its name by non-breaking spaces
+ * ("You don't have the right materials:<br>2 x Plank, <col=ef1020>2 x Nails</col>").
  */
 function getBuildMaterials(player, house, target, buildable) {
   if (buildable.invalidLevels) return "This build has an unsupported skill requirement.";
-  if (constructionLevel(player) < buildable.level) return `You need Construction level ${buildable.level} to build that.`;
+  if (furnitureLevel(player, buildable) < buildable.level) return `You need Construction level ${buildable.level} to build that.`;
   for (const requirement of buildable.secondaryLevels ?? []) {
     const skill = Skill.values().find(candidate => candidate.getClientId() === requirement.statId);
     if (!skill || !Number.isInteger(requirement.level) || requirement.level < 1) return "This build has an unsupported skill requirement.";
     // The cache's second skills: Farming (spirit trees), Cooking (the kitchen barrels), Smithing (the armour displays)
     // and Runecraft (the rune cases). Boostable, so the current level counts (Wiki: Beer barrel, Cooking 5; Mithril
     // armour (Construction), Smithing 68; Rune case space, Runecraft 14, 44 and 90).
+    // Skill.getName() says "Runecrafting"; the game's name for the skill is Runecraft (Wiki; level-up lines).
     if (player.getSkillManager().getCurrentLevel(skill) < requirement.level)
-      return `You need ${skill.getName()} level ${requirement.level} to build that.`;
+      return `You need ${skill === Skill.RUNECRAFTING ? "Runecraft" : skill.getName()} level ${requirement.level} to build that.`;
   }
   // Natural teleports use a filled watering can instead (Wiki: Teleport space).
   if (buildable.tool !== "watering-can" && (!hasHammer(player) || !hasSaw(player))) return "You need a saw and a hammer in order to make furniture.";
@@ -916,30 +1504,25 @@ function getBuildMaterials(player, house, target, buildable) {
       const amount = (requiredItems.get(material.itemId) ?? 0) + material.amount;
       requiredItems.set(material.itemId, amount);
       listed.push({ material, missing: player.getInventory().getAmount(material.itemId) + storedAmount(player, material.itemId) < amount });
-    } else if (material.source === "Tool.TINDER_BOX") {
-      if (!player.getInventory().contains(TINDERBOX_ID)) return "You need a tinderbox to build that.";
     } else if (!Data.BUILDABLE_BY_KEY.has(material.source)) return "This build has an unsupported material requirement.";
   }
   if (listed.some(entry => entry.missing)) {
-    return Menu.messageBox(`You don't have the right materials: ${listed.map(({ material, missing }) => {
-      const label = `${material.amount} x ${materialName(material)}`;
+    return Menu.messageBox(`You don't have the right materials:<br>${listed.map(({ material, missing }) => {
+      const label = `${material.amount} x ${materialName(material)}`;
       return missing ? `<col=ef1020>${label}</col>` : label;
     }).join(", ")}`);
   }
   return requiredItems;
 }
 
-/** Wiki (Imcando hammer): either repaired variant works carried or wielded. */
+/** Wiki (Imcando hammer): either repaired variant works carried or wielded (items/Hammers.js). */
 function hasHammer(player) {
-  const equipment = player.getEquipment();
-  const wielded = [Equipment.WEAPON_SLOT, Equipment.SHIELD_SLOT].map(slot => equipment.get(slot)?.getId());
-  return HAMMERS.some(id => player.getInventory().contains(id) || wielded.includes(id));
+  return Hammers.holdsHammer(ConstructionCore, player);
 }
 
-/** A saw, the crystal saw or Amy's saw, carried or (Amy's) in the off-hand. */
+/** A saw, the crystal saw or Amy's saw, carried or wielded (Amy's saw in the weapon slot, its off-hand copy in the shield slot). */
 function hasSaw(player) {
-  const offhand = player.getEquipment().getItems()[Equipment.SHIELD_SLOT]?.getId?.();
-  return SAWS.some(id => player.getInventory().contains(id) || offhand === id);
+  return Saws.holdsSaw(ConstructionCore, player);
 }
 
 /** What a carried container (the plank sack) holds of a material ("storage:amount"). */
@@ -959,9 +1542,11 @@ function useMaterial(player, itemId, amount) {
 /**
  * Uses a build's materials (getBuildMaterials' map), as content may keep some of them
  * ("construction:materials" `{ player, buildable, materials }` as [id, amount] pairs, a league
- * fragment's planks kept): a listener may lower an amount, never raise it.
+ * fragment's planks kept; `buildable` is null for a Mahogany Homes job): a listener may lower an amount, never raise it.
  */
 function useMaterials(player, buildable, materials) {
+  // Wiki (Crystal saw): a charge goes only on a piece the boost was needed for.
+  if (buildable && constructionLevel(player) < buildable.level) api.emitCustomEvent("construction:level-boost-used", { player, buildable });
   const request = { player, buildable, materials: [...materials].map(([itemId, amount]) => [itemId, amount]) };
   api.emitCustomEvent("construction:materials", request);
   for (const [itemId, amount] of request.materials) {
@@ -970,32 +1555,53 @@ function useMaterials(player, buildable, materials) {
   }
 }
 
-/** The hammer: the piece's build animation with synth 938 (rsprox captures, every build). */
-function hammer(player, animationId = BUILD_ANIMATION) {
+/**
+ * The hammer: the piece's build animation with synth 938. The guards and the oubliette's floor
+ * pieces are prayed into place instead (`buildSound: false`): no hammer sound.
+ */
+function hammer(player, animationId = BUILD_ANIMATION, sound = true) {
   if (animationId >= 0) player.performAnimation(new Animation(animationId));
-  player.getPacketSender().sendSound(BUILD_SOUND, 0, 0);
+  if (sound) player.getPacketSender().sendSound(BUILD_SOUND, 0, 0);
 }
 
 /**
  * rsprox captures (poh_furniture_creation:contents, rev 226-239): a piece without nails takes its
  * materials and gives its XP on the pick, and shows a tick later. With nails, nothing goes on the
- * pick; each tick after it hammers in one nail ("You use a nail.", spam), the best nails first
- * (Wiki), with the sound every second tick, and the last nail takes the rest and gives the XP.
- * No build sentence. Nails also bend in live OSRS, at a rate neither the captures nor the Wiki give,
- * so they don't here.
+ * pick; each tick after it hammers in one nail (see hammerNails), and the last nail takes the rest
+ * and gives the XP. No build sentence.
  */
 function buildFurniture(player, house, target, buildable) {
   if (houseFor(player) !== house || !isBuildingMode(player)) return;
   const materials = getBuildMaterials(player, house, target, buildable);
   if (!(materials instanceof Map)) return Menu.refuse(player, materials);
-  if (!GardenPlants.animate(player, buildable)) hammer(player, buildable.buildAnimationId);
-  const nails = buildable.materials.find(material => material.source === "NAILS")?.amount ?? 0;
-  if (nails === 0) return completeFurniture(player, house, target, buildable, materials);
+  if (!GardenPlants.animate(player, buildable)) hammer(player, buildable.buildAnimationId, buildable.buildSound !== false);
+  if (nailsOf(buildable) === 0) return completeFurniture(player, house, target, buildable, materials);
+  hammerNails(player, buildable, {
+    building: () => houseFor(player) === house && isBuildingMode(player),
+    rest: (withoutNails) => getBuildMaterials(player, house, target, withoutNails),
+    complete: (rest) => completeFurniture(player, house, target, buildable, rest),
+  });
+}
+
+function nailsOf(buildable) {
+  return buildable.materials.find(material => material.source === "NAILS")?.amount ?? 0;
+}
+
+/**
+ * Hammers a piece's nails in, one a tick from the tick after the pick: "You use a nail." (spam), the
+ * best nails first (Wiki: Nails), the build animation each time and the hammer sound on every
+ * second nail and on the last. A workbench's last nail (`lastNail: false`) is silent and has no
+ * animation of its own: the workbench takes over from it. Once the last nail is in, `rest` checks
+ * the other materials again and `complete` uses them. Nails also bend in live OSRS, at a rate neither
+ * the captures nor the Wiki give, so they don't here.
+ */
+function hammerNails(player, buildable, { building, rest, complete, lastNail = true }) {
+  const nails = nailsOf(buildable);
   let used = 0;
   TaskManager.submit(new (class extends Task {
     constructor() { super(1, player.getIndex(), false); }
     execute() {
-      if (!player.isRegistered() || houseFor(player) !== house || !isBuildingMode(player)) return this.stop();
+      if (!player.isRegistered() || !building()) return this.stop();
       const nail = NAIL_IDS.find(id => player.getInventory().contains(id));
       if (nail == null) {
         player.sendMessage("You don't have enough nails left.");
@@ -1004,13 +1610,16 @@ function buildFurniture(player, house, target, buildable) {
       player.getInventory().delete(nail, 1);
       player.getPacketSender().sendTypedMessage(ChatType.SPAM, "You use a nail.");
       used++;
-      if (buildable.buildAnimationId >= 0) player.performAnimation(new Animation(buildable.buildAnimationId));
-      if (used % 2 === 0) player.getPacketSender().sendSound(BUILD_SOUND, 0, 0);
-      if (used < nails) return;
+      const last = used >= nails;
+      if (!last || lastNail) {
+        if (buildable.buildAnimationId >= 0) player.performAnimation(new Animation(buildable.buildAnimationId));
+        if (used % 2 === 0 || last) player.getPacketSender().sendSound(BUILD_SOUND, 0, 0);
+      }
+      if (!last) return;
       this.stop();
-      const rest = getBuildMaterials(player, house, target, { ...buildable, materials: buildable.materials.filter(material => material.source !== "NAILS") });
-      if (!(rest instanceof Map)) return Menu.refuse(player, rest);
-      completeFurniture(player, house, target, buildable, rest);
+      const materials = rest({ ...buildable, materials: buildable.materials.filter(material => material.source !== "NAILS") });
+      if (!(materials instanceof Map)) return Menu.refuse(player, materials);
+      complete(materials);
     }
   })());
 }
@@ -1029,7 +1638,8 @@ function completeFurniture(player, house, target, buildable, materials) {
   }
   GardenPlants.complete(player, buildable);
   house.setFurniture(target, buildable);
-  api.emitCustomEvent("construction:furniture-built", { player, buildable });
+  // `key` and `hotspot` flat, for triggers that match a field ("OAK_LARDER" on a kitchen's hotspot).
+  api.emitCustomEvent("construction:furniture-built", { player, buildable, key: buildable.key, hotspot: target.hotspotKey });
   // Keyed to the house, so a click straight after the build doesn't cancel the redraw.
   TaskManager.submit(new CountdownTask(house, 1, () => {
     if (houseFor(player) === house) rebuildHouse(player, house);
@@ -1044,8 +1654,11 @@ function materialName(material) {
 }
 
 function furnitureCreationText(buildable) {
-  // The build menu shows the cache's own name ("Crude wooden chair|Plank: 2<br>Nails: 2<br><br>").
-  const name = buildable.name ?? formatBuildable(buildable);
+  // The build menu shows the cache's own name ("Crude wooden chair|Plank: 2<br>Nails: 2<br><br>"),
+  // sentence-cased: rows "Spice Rack", "Oak Telescope" and "S.T.A.S.H chart" are sent as "Spice rack",
+  // "Oak telescope" and "S.t.a.s.h chart" (rsprox.net recs 271 and 2804, rev 229).
+  const full = buildable.name ?? formatBuildable(buildable);
+  const name = full.charAt(0).toUpperCase() + full.slice(1).toLowerCase();
   const materials = buildable.materials.slice(0, 4).map((material) => `${materialName(material)}: ${material.amount.toLocaleString()}`);
   // Four lines whatever the count: "Oak chair|Oak plank: 2<br><br><br>" (rsprox captures, rev 229).
   return `${name}|${[...materials, "", "", "", ""].slice(0, 4).join("<br>")}`;
@@ -1122,7 +1735,12 @@ function tryRemoveFurniture(event) {
   const house = houseFor(player);
   const type = event.object?.getType?.() ?? 10;
   if (!house || !isBuildingMode(player) || !house.getFurnitureAt(event.location, event.objectId, type)) return false;
-  const problem = house.canRemoveFurniture(event.location, event.objectId, type);
+  return removeFurniturePrompt(player, house, event.location, event.objectId, type);
+}
+
+/** "Really remove it?" for the building-mode owner, then the piece at `location` comes out. */
+function removeFurniturePrompt(player, house, location, objectId, type) {
+  const problem = house.canRemoveFurniture(location, objectId, type);
   if (problem) {
     Menu.refuse(player, problem);
     return true;
@@ -1130,16 +1748,16 @@ function tryRemoveFurniture(event) {
   // rsprox captures ("Remove" on poh_chair1, rev 229): "Really remove it?", and the Yes is silent.
   const confirm = () => api.sendMultiChatboxPrompt(player, "Really remove it?", "Yes", () => {
     if (houseFor(player) !== house || !isBuildingMode(player)) return;
-    const currentProblem = house.canRemoveFurniture(event.location, event.objectId, type);
+    const currentProblem = house.canRemoveFurniture(location, objectId, type);
     if (currentProblem) return Menu.refuse(player, currentProblem);
-    const furniture = house.removeFurniture(event.location, event.objectId, type);
+    const furniture = house.removeFurniture(location, objectId, type);
     if (!furniture) return;
     player.performAnimation(new Animation(REMOVE_ANIMATION));
     rebuildHouse(player, house);
     api.emitCustomEvent("construction:furniture-removed", { player, house, furniture });
   }, "No", () => {});
   // A piece whose removal costs the player something warns first (rsprox captures: the portal nexus).
-  const removal = { player, house, furniture: house.getFurnitureAt(event.location, event.objectId, type), warning: null };
+  const removal = { player, house, furniture: house.getFurnitureAt(location, objectId, type), warning: null };
   api.emitCustomEvent("construction:furniture-removing", removal);
   if (removal.warning) Menu.warn(player, removal.warning, confirm);
   else confirm();
@@ -1174,7 +1792,12 @@ function handleFurnitureAction(event) {
   }
   if (Servants.useServantFurniture(event) || Portals.useHousePortal(event)
     || (["light", "re-light"].includes(action ?? "") && Altars.lightHouseBurner(event))
-    || (["open", "search", "view"].includes(action ?? "") && Storage.openHouseStorage(event))) event.handled = true;
+    || (["preen", "haircut", "shave"].includes(action ?? "") && Bedroom.useHouseMirror(event, action))
+    || (action === "change-clothes" && Bedroom.useHouseWardrobe(event))
+    || (action === "play" && Altars.playHouseInstrument(event))
+    || (action === "open" && Storage.openHouseFurniture(event))
+    || (action === "close" && Storage.closeHouseFurniture(event))
+    || (["search", "view", "jars"].includes(action ?? "") && Storage.openHouseStorage(event))) event.handled = true;
 }
 
 // Cache-native ready poses for the seven parlour chairs, in furniture-menu order.
@@ -1343,27 +1966,71 @@ function isCurrentYanilleHouseEntry(player, context) {
     && isHousePortalReachable(original, context.portalLocation, context.width, context.length);
 }
 
-function enterAtPortal(player, buildingMode, location, diaryEntryContext) {
+function enterAtPortal(player, buildingMode, location, diaryEntryContext, walked = false) {
   if (Estate.houseLocation(houseStateFor(player)).id !== location) {
     player.sendMessage("Your house is not located here.");
     return true;
   }
-  enterHouse(player, buildingMode, diaryEntryContext);
-  if (houseFor(player)) api.emitCustomEvent("poh:entered", { player, location });
+  return loadOwnHouse(player, buildingMode, location, diaryEntryContext, walked);
+}
+
+/**
+ * Home and Build mode: the refusals come at the click, then the loading screen with the house's
+ * jingle; the house loads a tick later and the screen closes the tick after. A player already
+ * standing at the portal gets the screen on the click and the jingle a tick later, and the rest
+ * follows a tick later too.
+ */
+function loadOwnHouse(player, buildingMode, location, diaryEntryContext, walked = false) {
+  if (loadingHouses.has(player) || !ownsAHouse(player)) return true;
+  if (entryRefused(player, buildingMode, "portal", () => loadOwnHouse(player, buildingMode, location, diaryEntryContext))) return true;
+  player.getPacketSender().sendInterfaceRemoval();
+  const save = houseStateFor(player);
+  const enter = () => {
+    enterHouse(player, buildingMode, diaryEntryContext, "portal");
+    if (houseFor(player)) api.emitCustomEvent("poh:entered", { player, location });
+  };
+  if (walked) {
+    showHouseLoading(player, { jingle: save });
+    loadHouse(player, { 1: enter, 2: () => hideHouseLoading(player) });
+  } else {
+    showHouseLoading(player);
+    loadHouse(player, { 1: () => playLoadingJingle(player, save), 2: enter, 3: () => hideHouseLoading(player) });
+  }
   return true;
 }
 
-function enterDefaultHouse({ player, objectId, location, sourceLocation, object }) {
-  const diaryEntryContext = yanilleHouseEntryContext(objectId, location, sourceLocation, object);
-  return enterAtPortal(player, houseStateFor(player).defaultBuildingMode, nearbyHouseLocation(player, objectId), diaryEntryContext);
+/** Notes where the player clicked a house portal from (the object route event). */
+function notePortalClick({ player, objectId, sourceLocation }) {
+  if (!HOUSE_PORTAL_IDS.includes(objectId) || !sourceLocation) return;
+  portalClickTiles.set(player, `${sourceLocation.x},${sourceLocation.y},${sourceLocation.z}`);
 }
-function enterNormalHouse({ player, objectId, location, sourceLocation, object }) {
-  const diaryEntryContext = yanilleHouseEntryContext(objectId, location, sourceLocation, object);
-  return enterAtPortal(player, false, nearbyHouseLocation(player, objectId), diaryEntryContext);
+
+/** Whether the player walked to the portal they're now using; forgets the click. */
+function walkedToPortal({ player, sourceLocation }) {
+  const clicked = portalClickTiles.get(player);
+  portalClickTiles.delete(player);
+  return clicked != null && !!sourceLocation && clicked !== `${sourceLocation.x},${sourceLocation.y},${sourceLocation.z}`;
 }
-function enterBuildingHouse({ player, objectId, location, sourceLocation, object }) {
+
+/** Enter: "Select an option" over the portal's three destinations. */
+function openPortalMenu(event) {
+  portalClickTiles.delete(event.player);
+  api.sendMultiChatboxPrompt(event.player, "Select an option",
+    "Go to your house", () => enterNormalHouse(event, false),
+    "Go to your house (building mode)", () => enterBuildingHouse(event, false),
+    "Go to a friend's house", () => promptVisit(event),
+    "Cancel", () => {});
+  return true;
+}
+function enterNormalHouse(event, walked = walkedToPortal(event)) {
+  const { player, objectId, location, sourceLocation, object } = event;
   const diaryEntryContext = yanilleHouseEntryContext(objectId, location, sourceLocation, object);
-  return enterAtPortal(player, true, nearbyHouseLocation(player, objectId), diaryEntryContext);
+  return enterAtPortal(player, false, nearbyHouseLocation(player, objectId), diaryEntryContext, walked);
+}
+function enterBuildingHouse(event, walked = walkedToPortal(event)) {
+  const { player, objectId, location, sourceLocation, object } = event;
+  const diaryEntryContext = yanilleHouseEntryContext(objectId, location, sourceLocation, object);
+  return enterAtPortal(player, true, nearbyHouseLocation(player, objectId), diaryEntryContext, walked);
 }
 /**
  * Wiki, Player-owned house: deaths anywhere in an active house keep items,
@@ -1387,12 +2054,16 @@ function safeHouseDeath(event) {
   exitHouse(player);
 }
 
-function leaveHouse({ player }) { return exitHouse(player); }
+function leaveHouse({ player }) {
+  if (!houseFor(player)) return false;
+  player.getPacketSender().sendSound(PORTAL_SOUND, 1, 0);
+  return exitHouse(player);
+}
 function showAdvertisements({ player, objectId }) { viewAdvertisements(player, nearbyHouseLocation(player, objectId)); return true; }
 function visitLastHouse({ player }) {
   const name = lastVisited.get(player);
-  if (name) visitHouse(player, name);
-  else player.sendMessage("You have not visited a house yet.");
+  if (name) visitHouse(player, name, undefined, null, { loading: true });
+  else player.sendMessage("You haven't visited anyone this session.");
   return true;
 }
 function houseCommand({ player }) { openHouseSettings(player); }
@@ -1408,10 +2079,26 @@ function loginHouse({ player }) {
     player.sendMessage("Returned from your house after the instance closed.");
   }
 }
-function logoutHouse({ player }) { standFromChair(player); releaseHouse(player, true); }
+function logoutHouse({ player }) {
+  standFromChair(player);
+  endAdvert(player);
+  // The shared house stays loaded (its guests stay in it) until the server restarts.
+  const owned = isSharedOwner(player) ? activeHouses.get(player) : null;
+  if (owned && !owned.isDestroyed()) {
+    if (houseFor(player)) exitHouse(player);
+    owned.buildingMode = false;
+    keptHouses.set(SHARED_HOUSE_OWNER, owned);
+    activeHouses.delete(player);
+    pendingFurnitureMenus.delete(player);
+    if (Instance.PlayerHouseInstance.isAllocationLocation(player.getLocation())) player.moveTo(Estate.houseExit(houseStateFor(player)));
+    return;
+  }
+  releaseHouse(player, true);
+}
 /** Per tick, for players inside a house only (PlayerHouseInstance.process). */
 function processOccupant(player, house) {
   processChair(player);
+  Workbench.processSeat(player, house);
   Servants.processServant(player);
   syncKickOption(player);
   Altars.expireHouseBurners(house);
@@ -1422,8 +2109,8 @@ function processOccupant(player, house) {
 /** PlayerHouseInstance.postLeave, after the player is out of the house. */
 function leftHouse(player, house) {
   standFromChair(player);
+  Workbench.standUp(player);
   syncKickOption(player);
-  if (house.owner === player) advertisedHouses.delete(house);
   GamesRoom.leftGamesRoom(player, house);
   CombatRings.leftCombatRoom(player);
   Tea.leftWithTea(player);
@@ -1442,9 +2129,11 @@ function recordRegionVisit({ player, location }) {
   }
 }
 
-// Vengeance can't be cast in a house (rsprox capture 1074, Wiki: Vengeance).
+// Vengeance can't be cast in a house (rsprox capture 1074, Wiki: Vengeance), nor Vengeance Other (Wiki: Vengeance
+// Other: "unable to cast Vengeance Other inside of a player-owned house").
 function refuseHouseVengeance(event) {
-  if (event.spell !== EffectSpells.VENGEANCE || !houseFor(event.player)) return;
+  const vengeance = event.spell === EffectSpells.VENGEANCE || event.spellId === EffectSpells.VENGEANCE_OTHER.spellId();
+  if (!vengeance || !houseFor(event.player)) return;
   event.player.sendMessage("You can't use this spell inside a player-owned house.");
   event.disabled = true;
 }
@@ -1465,6 +2154,7 @@ function attach(api) {
   Kitchen.attachKitchen(api);
   Workbench.attachWorkbench(api);
   Study.attachStudy(api);
+  Bedroom.attachBedroom(api);
   CombatRoom.attachCombatRoom(api);
   Dungeon.attachDungeon(api);
   ThroneRoom.attachThroneRoom(api);
@@ -1473,29 +2163,37 @@ function attach(api) {
   GamesRoom.attachGamesRoom(api);
   CombatRings.attachCombatRings(api);
   Tea.attachTea(api);
+  Topiary.attachTopiary(api);
   TipJar.attachTipJar(api);
   Bookcase.attachBookcase(api);
+  Storage.attachStorage(api);
+  BossLair.attachBossLair(api);
   Scrying.attachScrying(api);
   CapeHanger.attachCapeHanger(api);
   Trophies.attachTrophies(api);
   MahoganyHomes.attachMahoganyHomes(api);
   CarpenterOutfit.attachCarpenterOutfit(api);
   Nexus.attachNexus(api);
+  require("./Teleports.Construction").attachHouseTeleports(api);
+  ClockworkToys.attachClockworkToys(api);
   api.persistAttribute(HOUSE_ATTRIBUTE, defaultHouse());
-  api.onObjectFirstClick(HOUSE_PORTAL_IDS, enterDefaultHouse);
+  api.onObjectFirstClick(HOUSE_PORTAL_IDS, openPortalMenu);
   api.onObjectSecondClick(HOUSE_PORTAL_IDS, enterNormalHouse);
   api.onObjectThirdClick(HOUSE_PORTAL_IDS, enterBuildingHouse);
   api.onObjectFourthClick(HOUSE_PORTAL_IDS, promptVisit);
-  api.onObjectInteraction("House Advertisement", { View: showAdvertisements, "Add-House": addAdvertisement, "Visit-Last": visitLastHouse });
+  api.onObjectInteraction("House Advertisement", { View: showAdvertisements, "Add-House": offerAdvert, "Visit-Last": visitLastHouse });
   api.onObjectFirstClick(EXIT_PORTAL_ID, leaveHouse);
   api.onObjectSecondClick(EXIT_PORTAL_ID, toggleHouseLock);
-  api.onObjectThirdClick(EXIT_PORTAL_ID, removeAdvertisement);
+  api.onObjectThirdClick(EXIT_PORTAL_ID, removeAdvertisementAtPortal);
   api.registerCommand("house", houseCommand, PlayerRights.NONE, "Open your house options");
   api.registerCommand("hotspots", Commands.listHotspots, PlayerRights.DEVELOPER, "List the Construction hotspots in the room you stand in");
   api.registerCommand("housemats", Commands.houseMaterials, PlayerRights.DEVELOPER, "Spawn the materials to build a piece of furniture or a room");
   api.registerCommand("deletehouse", Commands.deleteHouse, PlayerRights.DEVELOPER, "Delete your house, so you have to buy a new one");
   api.registerCommand("maxhouse", MaxHouse.maxHouse, PlayerRights.DEVELOPER, "Replace your house with one of every room, fully furnished (::restorehouse undoes it)");
-  api.registerCommand("restorehouse", MaxHouse.restoreHouse, PlayerRights.DEVELOPER, "Bring back the house ::maxhouse replaced");
+  api.registerCommand("furnish", MaxHouse.furnish, PlayerRights.DEVELOPER, "Put the best piece on every space in your house's own rooms (::restorehouse undoes it)");
+  api.registerCommand("resethouse", MaxHouse.resetHouse, PlayerRights.DEVELOPER, "Remove every room, back to a new house's garden and parlour (::restorehouse undoes it)");
+  api.registerCommand("restorehouse", MaxHouse.restoreHouse, PlayerRights.DEVELOPER, "Bring back the house ::maxhouse, ::furnish or ::resethouse replaced");
+  api.onCustomEvent("construction:random-house", MaxHouse.randomHouse);
   api.persistAttribute(MaxHouse.BACKUP_ATTRIBUTE, null);
   api.onObjectFirstClick(ROOM_DOOR_HOTSPOT_IDS, openRoomDoor);
   api.onObjectFifthClick(ROOM_DOOR_HOTSPOT_IDS, openRoomDoor);
@@ -1507,6 +2205,7 @@ function attach(api) {
   api.onObjectFifthClick(hotspotIds, onObject);
   api.onObjectInteraction(handleFurnitureAction);
   api.onObjectRoute(routeHouseChair);
+  api.onObjectRoute(notePortalClick);
   api.onItemOnObject(handleHouseItem, { noted: false });
   api.onInterfaceActionClick(handleHouseInterface);
   api.onCustomEvent("player:option-route", kickGuest);
@@ -1515,8 +2214,13 @@ function attach(api) {
   api.onCustomEvent("interface:closed", closeFurnitureMenu);
   api.onCustomEvent("spell:teleport-arrival", houseTeleportArrival);
   api.onCustomEvent("construction:house-tablet", houseTablet);
+  api.onCustomEvent?.("travel:connections", houseExitConnections);
+  api.onCustomEvent("construction:group-house", groupHouse);
   api.onCustomEvent("construction:owns-house", ownsHouse);
   api.onCustomEvent("construction:grant-house", grantHouse);
+  api.onCustomEvent("construction:spirit-tree", spiritTreeHouse);
+  api.onCustomEvent("construction:spirit-tree-travel", spiritTreeTravel);
+  api.onCustomEvent("construction:exit-house", exitHouseTo);
   api.onSpellDisabled(refuseHouseVengeance);
   api.onPlayerBeforeDeath(safeHouseDeath);
   api.onPlayerLogin(loginHouse);
@@ -1525,4 +2229,4 @@ function attach(api) {
   api.onPlayerLogout(logoutHouse);
 }
 
-Object.assign(module.exports, { completeFurniture, enterHouse, visitHouse, storedAmount, houseStateFor, releaseHouse, canVisitHouse, syncHouseOptions, isSeatedForDinner, houseFor, saveHouse, rebuildHouse, removeRoomPrompt, isBuildingMode, constructionLevel, hasHammer, getBuildMaterials, useMaterial, useMaterials, hammer, hotspotChoices, furnitureCreationText, processOccupant, leftHouse, attach });
+Object.assign(module.exports, { sharedHouse, arriveAsGuest, SHARED_HOUSE_OWNER, completeFurniture, enterHouse, visitHouse, storedAmount, houseStateFor, releaseHouse, canVisitHouse, syncHouseOptions, isSeatedForDinner, houseFor, saveHouse, rebuildHouse, removeRoomPrompt, isBuildingMode, constructionLevel, furnitureLevel, hasHammer, hasSaw, getBuildMaterials, useMaterial, useMaterials, hammer, hammerNails, nailsOf, hotspotChoices, chooseFurniture, removeFurniturePrompt, furnitureCreationText, processOccupant, leftHouse, attach });

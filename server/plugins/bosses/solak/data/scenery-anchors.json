@@ -1,0 +1,62 @@
+{
+ "about": "Written by Creator Studio's area port (recipes/solak-arena.json). Arena tiles [x, y] on which a standing piece of this place's scenery is anchored. A fight's own object put on one of these hides that piece for good (the game keeps one object of a shape in a tile's slot), so the fight's script puts it on the tile beside instead.",
+ "region": 8517,
+ "tiles": [
+  [
+   16,
+   34
+  ],
+  [
+   32,
+   34
+  ],
+  [
+   48,
+   18
+  ],
+  [
+   48,
+   34
+  ],
+  [
+   34,
+   43
+  ],
+  [
+   51,
+   23
+  ],
+  [
+   20,
+   10
+  ],
+  [
+   55,
+   5
+  ],
+  [
+   51,
+   9
+  ],
+  [
+   6,
+   9
+  ],
+  [
+   6,
+   26
+  ],
+  [
+   33,
+   42
+  ],
+  [
+   49,
+   26
+  ],
+  [
+   55,
+   4
+  ]
+ ]
+}

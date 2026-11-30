@@ -145,3 +145,55 @@ test("the other 80% reward-currency shops buy back too; Petrified Pete (0%) stil
   assert.equal(miner.getInventory().getAmount(ore), 1);
   assert.equal(miner.messages.at(-1), "You cannot sell to this shop.");
 });
+
+// A shop whose Wiki StoreLines all read buy=N/A buys nothing (shops.json `buysNothing`): Farming Supplies refused a
+// bucket of compost on Value and Sell, "You cannot sell to this shop." (rsprox 231/03030). A coin shop with a "Buys at"
+// still buys: Rok's Chocs Box. pays 65% (Wiki StoreTableHead buymultiplier=650), recorded as 6 coins for a 10-coin
+// chocolate bar (230/00333: "Chocolate bar: shop will buy for 6 coins.").
+test("Farming Supplies and the inns buy nothing; a shop with a Buys at isn't flagged", () => {
+  for (const name of ["Farming Supplies", "Blue Moon Inn", "Rising Sun Inn"]) {
+    assert.equal(ShopDefinition.forId(shopId(name)).getSalesPolicy().buysNothing, true, `${name} buys nothing`);
+  }
+  const p = player();
+  p.getInventory().add(new Item(I.COMPOST, 1), false);
+  ShopManager.open(p, shopId("Farming Supplies"));
+  assert.equal(value(p, I.COMPOST), "You cannot sell to this shop.");
+  sell(p, I.COMPOST);
+  assert.equal(p.messages.at(-1), "You cannot sell to this shop.");
+  assert.equal(p.getInventory().getAmount(I.COMPOST), 1, "the compost stays");
+  assert.equal(p.getInventory().getAmount(I.COINS), 0);
+
+  // Rok's Chocs Box. has a "Buys at", so it isn't flagged: 650 per mille, 6 coins for a 10-coin chocolate bar.
+  const chocs = ShopDefinition.forId(shopId("Rok's Chocs Box.")).getSalesPolicy();
+  assert.equal(chocs.buysNothing, undefined);
+  assert.equal(chocs.buysAt, 650);
+});
+
+test("canonical ticket-shop buy=N/A imports refuse Value and Sell without taking stock", () => {
+  for (const name of ["Agility Arena Store", "Brimhaven Agility Arena Ticket Exchange", "Ranging Guild Ticket Exchange"]) {
+    const definition = ShopDefinition.forId(shopId(name));
+    assert.equal(definition.getSalesPolicy().buysNothing, true, name);
+    const id = definition.getOriginalStock()[0].id;
+    const p = player();
+    p.getInventory().add(new Item(id, 1), false);
+    assert.equal(ShopManager.open(p, definition.getId()), true);
+    assert.equal(value(p, id), "You cannot sell to this shop.", name);
+    sell(p, id);
+    assert.equal(p.messages.at(-1), "You cannot sell to this shop.", name);
+    assert.equal(p.getInventory().getAmount(id), 1, "sale refusal preserves the item");
+  }
+});
+
+// Ten coin shops write "Buys at" 0 (buymultiplier=0) with every StoreLine buy=N/A: they buy nothing either, and say so.
+test("an inn whose Wiki Buys at is 0 refuses a sale as the others do: beer at the Dancing Donkey Inn", () => {
+  const policy = ShopDefinition.forId(shopId("Dancing Donkey Inn")).getSalesPolicy();
+  assert.equal(policy.buysAt, 0);
+  assert.equal(policy.buysNothing, true);
+  const p = player();
+  p.getInventory().add(new Item(I.BEER, 1), false);
+  ShopManager.open(p, shopId("Dancing Donkey Inn"));
+  assert.equal(value(p, I.BEER), "You cannot sell to this shop.");
+  sell(p, I.BEER);
+  assert.equal(p.messages.at(-1), "You cannot sell to this shop.");
+  assert.equal(p.getInventory().getAmount(I.BEER), 1, "the beer stays");
+});

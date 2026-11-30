@@ -4,6 +4,7 @@
 // lobby and countdown, the start, avatars, the obelisk, area control, deaths and barriers,
 // supplies, bones, activity and the end with Zeal.
 const assert = require('node:assert/strict');
+const vm = require('node:vm');
 const { test, before, beforeEach } = require('node:test');
 
 const { Server } = require('../dist/Server');
@@ -62,6 +63,8 @@ before(() => {
     onCanShop: (fn) => { hooks.canShop = fn; },
     onInterfaceActionButton: (ids, fn) => { for (const id of [].concat(ids)) (hooks.buttons ??= new Map()).set(id, fn); },
     sendMultiChatboxPrompt: (player, title, ...args) => hooks.prompts.push({ player, title, args }),
+    getRegionManager: () => RegionManager,
+    getWorld: () => ({ isNpcOccupyingTile: () => false }),
   };
   require('../plugins/minigames/SoulWars.plugin').register(api);
   // Food knows what food is once registered (bots leave theirs behind).
@@ -682,6 +685,76 @@ test('bots: with seeding on, a waiting player is joined by bots up to the minimu
     ticks(1);
     assert.equal(made.length, 2);
     assert.equal(Lobby.waitingPlayers().length, 4);
+  } finally {
+    Bots.engine.create = create;
+    Bots.engine.gear = gear;
+  }
+});
+
+test('an extreme imported lobby minimum cannot freeze bot seeding or exceed world capacity', () => {
+  config = { 'SoulWars:seedBots': true, 'SoulWars:minPlayers': 1e16 };
+  const capacity = core.World.getPlayers().capacityReturn() - 1;
+  assert.equal(Lobby.minPlayers(), capacity);
+  assert.equal(require('../plugins/minigames/SoulWars.plugin').config['SoulWars:minPlayers'].max, capacity);
+  let attempts = 0;
+  const create = Bots.engine.create;
+  Bots.engine.create = () => { attempts++; return null; };
+  try {
+    online.push(fakePlayer());
+    vm.runInNewContext('tick()', { tick: Lobby.tick }, { timeout: 1000 });
+    assert.equal(attempts, capacity - 1, 'failed spawns also stop after the bounded number of attempts');
+    config['SoulWars:minPlayers'] = Infinity;
+    assert.equal(Lobby.minPlayers(), Common.data.minPlayers);
+    config['SoulWars:minPlayers'] = 4.9;
+    assert.equal(Lobby.minPlayers(), 4);
+  } finally {
+    Bots.engine.create = create;
+  }
+});
+
+test('the waiting area is the walled room: exactly the tiles walkable from the barrier without crossing it', () => {
+  RegionManager.loadMapFiles(2190, 2842);
+  const [x0, y0, x1, y1] = Common.data.lobby.waiting;
+  const [bx, by] = Common.data.lobby.barrier;
+  const steps = [[1, 0, 1], [3, -1, 0], [4, 1, 0], [6, 0, -1]];
+  const room = new Set([`${bx - 1},${by}`]);
+  const queue = [new Location(bx - 1, by, 0)];
+  while (queue.length > 0 && room.size < 500) {
+    const at = queue.shift();
+    for (const [direction, dx, dy] of steps) {
+      const x = at.getX() + dx, y = at.getY() + dy;
+      if (x > bx || room.has(`${x},${y}`) || !RegionManager.canMoveIsBlocked(at, direction, null)) continue;
+      room.add(`${x},${y}`);
+      queue.push(new Location(x, y, 0));
+    }
+  }
+  assert.ok(room.size < 500, 'the room is walled in');
+  for (const tile of room) {
+    const [x, y] = tile.split(',').map(Number);
+    assert.ok(x >= x0 && x <= x1 && y >= y0 && y <= y1, `${tile}: a room tile inside the waiting area`);
+  }
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+    const open = !RegionManager.blocked(new Location(x, y, 0), null);
+    assert.equal(room.has(`${x},${y}`), open, `${x},${y}: ${open ? 'open floor outside the room' : 'solid'} in the waiting area`);
+  }
+});
+
+test('bots: seeded bots land on the waiting room open floor, never a corner or pillar', () => {
+  RegionManager.loadMapFiles(2190, 2842);
+  config = { 'SoulWars:seedBots': true, 'SoulWars:minPlayers': 60 };
+  const made = [];
+  const create = Bots.engine.create;
+  const gear = Bots.engine.gear;
+  Bots.engine.create = (username, at) => { const bot = fakeBot({ at }); bot.isRegistered = () => false; made.push(bot); return bot; };
+  Bots.engine.gear = () => true;
+  try {
+    online.push(fakePlayer());
+    ticks(1);
+    assert.ok(made.length > 40);
+    for (const bot of made) {
+      assert.ok(Common.inBox(bot.location, Common.data.lobby.waiting), `${bot.location}: in the waiting area`);
+      assert.equal(RegionManager.blocked(bot.location, null), false, `${bot.location}: open floor`);
+    }
   } finally {
     Bots.engine.create = create;
     Bots.engine.gear = gear;
@@ -1550,4 +1623,121 @@ test('a login with nothing saved mid-game is left alone', () => {
   for (const login of hooks.login ?? []) login({ player: p });
   assert.equal(p.inventory.getAmount(Common.data.items.bandages), 2);
   assert.equal(p.getLocation(), at);
+});
+
+test('the Hard Combat Achievement rewards halve imbue costs, as the cache script 843 shows them (script6931(3))', (t) => {
+  const emit = Common.api.emitCustomEvent;
+  t.mock.method(Common.api, 'emitCustomEvent', (name, event) => {
+    if (name !== 'combat-achievements:tier') return emit.call(Common.api, name, event);
+    event.unlocked = true;
+    event.claimed = true;
+  });
+  const p = fakePlayer();
+  Common.addVarp(p, 'zeal_tokens', 250);
+  p.inventory.add(new core.Item(11864, 1));
+  button('confirm_imbue')({ player: p, slot: 15 });
+  assert.equal(zealTokens(p), 0, 'the Slayer helmet for 250 of its 500 tokens');
+  assert.equal(p.inventory.getItems()[0].getId(), 25177);
+});
+
+test("a Soul Wars barricade sets up for its team, up to ten, and a kill frees the slot", () => {
+  const { game, players } = startGame(4);
+  const p = players[0];
+  const team = game.teamOf(p);
+  const itemId = Common.data.barricades.items[team];
+  const npcId = Common.data.barricades.npcs[team];
+  const setup = hooks.items.get("Barricade:Set-up");
+  const put = () => p.inventory.add(new core.Item(itemId, 1));
+  const start = p.getLocation();
+
+  put();
+  assert.equal(setup({ player: p, itemId }), true);
+  assert.equal(p.inventory.getAmount(itemId), 0, "the item is spent");
+  assert.equal(game.teamBarricadeCount(team), 1);
+  const [npc] = [...game.barricades];
+  assert.equal(npc.getId(), npcId);
+  assert.equal(npc.getDefinition().getHitpoints(), 50);
+  assert.deepEqual(
+    [npc.getLocation().getX(), npc.getLocation().getY(), npc.getLocation().getZ()],
+    [start.getX(), start.getY(), start.getZ()], "it stands on the player's tile");
+
+  const enemy = players.find((other) => game.teamOf(other) !== team);
+  assert.equal(setup({ player: enemy, itemId }), false, "another team's barricade is not this handler's");
+
+  // One barricade a tile: move the player so each of the remaining nine has room.
+  for (let i = 1; i < 10; i++) {
+    place(game, p, start.getX() + i, start.getY());
+    put();
+    assert.equal(setup({ player: p, itemId }), true, `barricade ${i + 1}`);
+  }
+  assert.equal(game.teamBarricadeCount(team), 10);
+  place(game, p, start.getX() + 10, start.getY());
+  put();
+  assert.equal(setup({ player: p, itemId }), true);
+  assert.ok(p.messages.includes("Your team already has 10 barricades set up."));
+  assert.equal(game.teamBarricadeCount(team), 10, "the eleventh is refused");
+
+  for (const handler of hooks.npcDeath ?? []) handler({ npc, npcId: npcId });
+  assert.equal(game.teamBarricadeCount(team), 9, "a destroyed barricade frees a slot");
+});
+
+test("two Set-ups on one tile in the same tick do not stack or spend both items", () => {
+  const { game, players } = startGame(2);
+  const p = players[0];
+  const team = game.teamOf(p);
+  const itemId = Common.data.barricades.items[team];
+  const setup = hooks.items.get("Barricade:Set-up");
+  p.inventory.add(new core.Item(itemId, 2));
+
+  assert.equal(setup({ player: p, itemId }), true);
+  assert.equal(setup({ player: p, itemId }), true, "the second click is refused, not dropped");
+  assert.equal(p.inventory.getAmount(itemId), 1, "only one item is spent");
+  assert.equal(game.teamBarricadeCount(team), 1, "one barricade stands on the tile");
+  assert.ok(p.messages.includes("You can't set up a barricade here."));
+});
+
+test("an unused barricade item leaves with the game", () => {
+  const { game, players } = startGame(2);
+  const p = players[0];
+  const itemId = Common.data.barricades.items[game.teamOf(p)];
+  p.inventory.add(new core.Item(itemId, 2));
+  game.remove(p);
+  assert.equal(p.inventory.getAmount(itemId), 0, "the held barricade is cleared like the bandages");
+});
+
+test("the barricade table gives the team's barricade item", () => {
+  const { game, players } = startGame(2);
+  const p = players[0];
+  const team = game.teamOf(p);
+  const table = { getId: () => 40443 };
+  assert.equal(Supplies.take(p, table, 1), true);
+  assert.equal(p.inventory.getAmount(Common.data.barricades.items[team]), 1);
+});
+
+/** Runs fn with World.getNpcsNear answering from `npcs` (radius and plane honoured) and World.getNpcs() refused. */
+function withNpcsNear(World, npcs, fn) {
+  const { getNpcs, getNpcsNear } = World;
+  World.getNpcs = () => { throw new Error('walked every NPC slot'); };
+  World.getNpcsNear = (at, radius) => npcs.filter((npc) => npc.getLocation().getZ() === at.getZ()
+    && Math.max(Math.abs(npc.getLocation().getX() - at.getX()), Math.abs(npc.getLocation().getY() - at.getY())) <= radius);
+  try {
+    return fn();
+  } finally {
+    World.getNpcs = getNpcs;
+    World.getNpcsNear = getNpcsNear;
+  }
+}
+
+test("the lobby's Nomad is found by a region query over the lobby and takes his transforming form", () => {
+  const nomad = (x, y, index) => {
+    const npc = { transform: -1, getId: () => 10528, getIndex: () => index, getLocation: () => new Location(x, y, 0),
+      setNpcTransformationId: (id) => { npc.transform = id; } };
+    return npc;
+  };
+  const lobby = nomad(2212, 2857, 5);
+  const away = nomad(2020, 5929, 1);
+  const found = withNpcsNear(Common.core.World, [away, lobby], () => Rewards.findNomad());
+  assert.equal(found, false, 'found: the task stops');
+  assert.equal(lobby.transform, 10555);
+  assert.equal(away.transform, -1);
 });

@@ -1,0 +1,29 @@
+{
+  "_about": "Auto-skill: the orb by the minimap opens its window and closes it again (::autoskill opens it too); ::banks lists every bank, nearest first, and walks the player to the one picked; while a run goes on, a panel over the top left of the game view says what it's doing and where, the time, the count, the XP by skill and the loot, with Pause and Resume (a click of the player's own pauses it) and a close box that stops it outright. In the window a player picks a skill first (the left column: the skills there is something for where they stand, that skill's jobs beside it, nothing ticked until they tick it), then what to do in it and where to bank, then does it (rocks, shooting stars, the Motherlode Mine's pay-dirt, trees (and Forestry's events by them), fishing spots, stalls, pockets, Agility courses, butterflies and implings, traps, pitfalls, crab traps, drift nets, Hunter rumours, aerial fishing, falconry, herbiboars, bird houses, farming patches, compost bins, furniture in the player's house in building mode, bones on their house's altar, shipwrecks to salvage from their boat, monsters to fight) with their own clicks; or what their bank makes for that skill, listed under it (cooking and its mixing, smelting, smithing, cannonballs, fletching, herblore and grinding, crafting, firemaking (a bow too, campfires tended), saplings raised, bones and ashes, the Ectofuntus, Ralos' Rise, pyre ships, alching, the Lunar spells, runecrafting at an altar near the bank, with essence pouches and combination runes), made from the bank chosen. scanRadius: how far around the player (in tiles) the window looks for rocks, trees, fishing spots and monsters (30; 15 until 11-13), and how far from where they started the player keeps to. bankRadius: how far (in tiles) a bank may be to be offered. maxBanks: how many banks the dropdown offers. keepTools: items never banked or dropped (tsps item names). When fighting, what's picked up from each monster is the player's pick in a fight's own Loot view (from its drop table; its Food view holds the food and potions a trip takes and the hitpoints it eats at); until they pick, lootMinValue: the least High Level Alchemy value (times the amount) a drop needs to be picked up (stackables always are, bones and ashes when they're buried and scattered). autoBank: a new player's Bank by itself (the run banks for them, keeping their kit; their own tick box after). eatAt: a new player's Eat below (the share of their hitpoints a fight eats at; 20 to 80 in the window, a fight's Food view). lootWorth: a new player's Always take (anything worth this much picked up; 0 off; a fight's Loot view, then their own). buryBones, scatterAshes: a new player's Bury bones and Scatter ashes (a fight's Loot view, then their own): bones and ashes picked up are buried and scattered. alchMinValue: the least High Level Alchemy value an item in the bank needs to be offered for alching; alchRows: how many of the most valuable are offered. wildernessSkilling: true offers what's in the Wilderness to skill at, and its banks, stations and altars (off: kept out, as asked 11-08; fighting there stays out either way). verbose: logs each step.",
+  "enabled": true,
+  "scanRadius": 30,
+  "bankRadius": 120,
+  "maxBanks": 6,
+  "keepTools": [],
+  "lootMinValue": 100,
+  "autoBank": true,
+  "lootWorth": 10000,
+  "eatAt": 50,
+  "buryBones": true,
+  "scatterAshes": true,
+  "alchMinValue": 200,
+  "alchRows": 3,
+  "wildernessSkilling": false,
+  "_wildernessBots": "2026-11-27 (kofi: completely open the wilderness to all progress bots; bots only): true lets player bots skill, use stations and fight in the Wilderness through Auto-skill (not Hardcore Ironman bots). It changes nothing for a person: that is wildernessSkilling, above. false shuts it for the bots again.",
+  "wildernessBots": true,
+  "verbose": false,
+  "timeBank": {
+    "_about": "Auto-skill time, earned by skilling by hand: each XP gained while not auto-skilling adds time, auto-skilling spends it a second a second. An XP is worth 3600 x botSecondsPerPlaySecond / (normal XP an hour) seconds, where normal is the larger of minXpPerHour and xpPerHourPerLevel x the skill's level, at the world's XP rate: about an hour of auto-skilling for an hour of play, at any level. The bank fills to maxHours; a player new to it starts with starterMinutes. enabled false: auto-skilling is free, and nothing is earned or spent (time already earned stays saved). Off since 11-10, his call: the full window needs no time; true brings it back.",
+    "enabled": false,
+    "botSecondsPerPlaySecond": 1,
+    "maxHours": 12,
+    "starterMinutes": 30,
+    "minXpPerHour": 5000,
+    "xpPerHourPerLevel": 1000
+  }
+}

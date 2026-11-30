@@ -4,7 +4,8 @@
  * the main modal with its 24 skill slots (240:0) as pause buttons and writes the title. Picking a
  * skill and pressing Confirm are the cache's own scripts (3804/3806); only the confirmed slot
  * reaches the server, as a resume on 240:0 whose sub is the slot (enum 681, key = slot + 1, gives the stat). The
- * reward's message box follows, the interface closes, and busy clears when the box is dismissed.
+ * reward's message box follows, with its text (line breaks as spaces) in chat as a message box
+ * line, the interface closes, and busy clears when the box is dismissed.
  *
  * Varp 261 is the lowest base level the cache lets a skill be chosen at, and varp 262 the skills
  * it offers, one bit each (enum 81 gives a stat's bit; script 3809 refuses a skill whose bit is
@@ -58,9 +59,42 @@ function skillForSlot(slot) {
   return stat === undefined ? null : Skill.values().find((skill) => skill.getClientId() === stat) ?? null;
 }
 
+/**
+ * Server custom (kofi, 2026-11-24): a player bot has no client to pick a skill on, so it picks at once: its lowest
+ * eligible skill (offered, at or over the minimum level, unlocked, under 99). "xpreward:bot-chose" tells the bots' log.
+ */
+function botChoose(request) {
+  const { player } = request;
+  const manager = player.getSkillManager();
+  const offered = (request.skills ?? Skill.values()).filter((skill) => {
+    try {
+      const level = manager.getMaxLevel(skill);
+      // Server custom (kofi, 2026-11-25): never a skill its build caps (a pure's Defence): the XP would be refused.
+      const cap = player.getAttribute?.("bot:build-caps")?.[String(skill.getName?.() ?? "").toLowerCase()];
+      if (cap != null) return false;
+      return level < 99 && level >= (request.minLevel ?? 0) && !lockedMessage(player, skill);
+    } catch {
+      return false;
+    }
+  });
+  if (!offered.length) return;
+  const skill = offered.reduce((best, next) => (manager.getMaxLevel(next) < manager.getMaxLevel(best) ? next : best));
+  let text = null;
+  try {
+    text = request.onConfirm(skill, statName(skill));
+  } catch {
+    text = null;
+  }
+  pluginApi?.emitCustomEvent("xpreward:bot-chose", { player, skill, name: skill.getName(), text, used: !!text });
+}
+
 function open(request) {
   const { player } = request;
   if (!player || typeof request.onConfirm !== "function") return;
+  if (player.isPlayerBot?.() === true) {
+    botChoose(request);
+    return;
+  }
   pending.set(player, request);
   const sender = player.getPacketSender();
   sender.sendConfig(MIN_LEVEL_VARP, request.minLevel ?? 0);

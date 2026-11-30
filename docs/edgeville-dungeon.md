@@ -9,7 +9,8 @@ The Edgeville Dungeon's monsters, spawns, kill drops and agility shortcuts come 
 - **rsprox captures:**
   - entering the shed with and without the brass key;
   - Obor's gate, his fight and his chest;
-  - Bryophyta's gate, her fight (with growthlings and the logs' axe) and three chest opens.
+  - Bryophyta's gate, her fight (with growthlings and the logs' axe) and three chest opens;
+  - the Bryophyta gate's Check-Count (rsprox.net rec 3275).
 - **The Wiki:** both bosses' stats and max hits; the chest tables (Chest (Obor's lair), Chest (Bryophyta's lair)); the growthling rules; giant bones' 150 Prayer XP.
 - **The cache's map:** the gates, rocks, chests, exits and logs.
 
@@ -38,6 +39,7 @@ Each player gets their own lair: a private area over the lair's real tiles, with
 - **Bryophyta:**
   1. The instanced-area warning, then "Are you sure you wish to open it?".
   2. Then straight in, at 3214,9937, with her attacking at once.
+- **Check-Count (Bryophyta's gate only):** "You have opened Bryophyta's chest a total of N times.", as a chat line and a mesbox, whether or not the gate was ever unlocked (rsprox capture rec 3275, rev 234, tick 21841). Obor's gates have no such option.
 
 **The chest:**
 
@@ -91,13 +93,40 @@ From the capture; stats and rules from the Wiki: 115 HP, max hits 16 (melee) and
   - **Melee:** animation 4658, sometimes poisoning.
   - **Magic:** animation 7173, an earth blast (139) that lands at 46 + 10 client cycles a tile. Its heights are the capture's 172 and 124, stored as 43 and 31 because the server sends projectile heights times 4.
 - **Growthlings:**
-  - Each attack has a 1/5 chance to summon three. Only one batch is alive at a time, at least 20 ticks apart.
+  - After she has lost 25% of her hitpoints, each attack (and each hit on her) has a 1/5 chance to
+    summon three. Only one batch is alive at a time, at least 20 ticks apart. A hit that summons
+    nullifies the rest of that hit's splats (Wiki: use multihit specials above 75%).
   - While any lives, she takes no damage.
-  - A hit with a woodcutting axe or magic secateurs equipped kills one at once: "You prune the Growthling." Battleaxes, the zombie axe and the blessed axe don't count.
+  - A hit with a woodcutting axe or magic secateurs equipped kills one at once: "You prune the
+    Growthling." Battleaxes, the zombie axe and the blessed axe don't count, and the pruning hit
+    costs no attack delay.
   - Any other attack gets "Cut the growthling down with an axe or secateurs." It can hurt the growthling but never kill it: the last hit point stays.
 - **The logs:**
   - With no axe: "You take a bronze axe from the logs." The axe grows back about 49 ticks later.
   - With an axe: "You already have an axe."
+
+## The members' gate to the Wilderness
+
+The gate between the zombies and the chaos druids (`membergatel` 1727 and `membergater` 1728 at
+3131-3132,9917) is a pass-through gate (`PASS_THROUGH_GATES` in `Doors.plugin.js`), from an rsprox capture
+(rev 243, ticks 132-146 going north and 398-401 coming back):
+
+1. On arrival both leaves become invisible walls (38848) and the actionless open leaves (1573, 1574) stand one
+   tile north, with `iron_door_open` (71).
+2. The player walks across on that tick, either way.
+3. Two ticks later the gate is shut.
+
+Going north, the Wilderness warning comes first (`WildernessGate.EdgevilleDungeon.js`, rsprox local 1002252 ticks
+2395-2404 and 1002220): warning 7's own screen, `wilderness_warningscreen` (475), with the gate shut.
+- **No** (pause button 475:1, sub 0) closes it and the gate stays shut; the next Open asks again.
+- **Yes** (sub 1) opens the gate the tick after.
+- Either answer counts a showing (`cws_warning_7`; 3 to 4 recorded on Yes). The Wiki (Doomsayer) says the toggle
+  comes after seven showings and that answering No is a quick way to get it. **Recorded difference:** the one
+  recorded No (local 1002252 tick 2401) left the count unchanged.
+- Once shown 6 times the screen offers its toggle (475:13); toggled off, or going south, the gate opens at once.
+
+North of it, from y 9920, is the Wilderness (single-way). The chaos druids there are in
+[chaos-druids.md](chaos-druids.md).
 
 ## Giant bones
 
@@ -124,7 +153,7 @@ From the capture; stats and rules from the Wiki: 115 HP, max hits 16 (melee) and
 
 - Combat Achievements, and the music unlock lines.
 - The "sneaking suspicion" scroll-box message (no clue system).
-- The Bryophyta gate's "Check-Count" option (its response isn't captured).
+- The singular wording of the gate's Check-Count at 1 chest (only 0 was recorded; the template is kept).
 - Free-to-play drop tables (the members tables are used).
 - The giantsoul amulet's teleport, and changing worlds inside a lair.
 - The steel key ring.

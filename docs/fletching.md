@@ -29,7 +29,7 @@ Status:
   - **Other assembled items:** the mith grapple, the light and heavy ballistae, the webweaver bow (u).
   - **Requirements:**
     - Big Chompy Bird Hunting started (ogre arrows);
-    - Zogre Flesh Eaters: completed for the unstrung comp bow, started for stringing it and for brutal arrows (the Wiki recipes say "Completion" and "Partial completion" respectively);
+    - Zogre Flesh Eaters: started for stringing the comp ogre bow; cutting it once Grish has taught it, and brutal arrows once Sithik has (`taught`, answered by the quest through `"fletching:taught"`; the Wiki: "Partial completion"), either after the quest;
     - the Slayer unlock Broader Fletching (broad arrows, broad bolts, amethyst broad bolts).
   - **Make-X for darts and bolts:** All Settings 316, varbit `option_fletch_dart_or_bolt_makex`. On by default, it offers a menu of up to 10 sets; turning it off makes one set per click. Saved choices take precedence over the default.
   - **The fletching knife:** a tick off each knife action after the first.
@@ -65,6 +65,7 @@ From the captures:
 | Feather on dart tips | On the click's tick: the tier's `human_fletching_add_dart_feathers_*`, "You finish making 10 darts.", tips and feathers out, darts in. No menu. |
 | Feather on unfinished bolts | On the click's tick: `human_fletching_add_bolt_feathers_*`, synth sound 2605, "You fletch 10 bolts.". No menu. |
 | Knife on logs | skillmulti mode 0, "What would you like to make?". `human_fletching` on the choice, the first item 2 ticks later and one every 3, each with the animation and "You carefully cut the wood into 30 arrow shafts." (or "some javelin shafts.", "a shortbow.", "a longbow.", "a crossbow stock."). |
+| Knife on achey logs (Zogre Flesh Eaters capture, ticks 3253-3255 and 3492-3495) | skillmulti "How many logs do you wish to fletch?" labelled "Ogre arrow shafts" and "Unstrung composite bow", both offered without wolf bones. Choosing the bow without them is `objectbox_double` (11) with the logs and the bones and "You need wolf bones and achey tree logs to make the composite ogre bow." (a recipe's `missingMessage` between its `missingItems`); with them, `human_fletching` on the choice and the bow 2 ticks later with "You carefully cut the wood into a composite ogre bow.". |
 | Knife on two logs: a shield | `human_fletching` a tick after the choice, the shield 6 ticks after the choice and one every 7, with "You carefully cut the pieces of wood into a shield.". |
 | Feather on arrow shafts | skillmulti mode 3, "How many sets of 15 do you wish to feather?", offering up to 10 sets. `human_fletching_add_feather` on the choice, a set a tick later and one every 2, each with sound 2605 and "You attach feathers to 15 arrow shafts.". |
 | Arrowtips on headless arrows | skillmulti mode 3, "How many sets of 15 do you wish to complete?". The same timing and sound, "You attach steel arrowtips to 15 headless arrows." ("broad arrowheads" for broad arrows). |
@@ -74,6 +75,8 @@ From the captures:
 | Bow string on an unstrung bow | skillmulti mode 10, "How many would you like to string?", offering what can be made. Nothing on the choice; a bow a tick later and one every 2, each with `stringing_*` and "You add a string to the bow.". A single bow is strung a tick after the click, with no menu. |
 | Crossbow string on the only unstrung crossbow | No menu; on the next tick `xbows_stringing_crossbow_*` and "You add a string to the crossbow.". |
 | Limbs on a stock | Without a hammer: "You'll need a hammer to do that.". With one, on the next tick: `xbows_fletching_*`, synth sound 2922, "You attach the stock to the limbs and create an unstrung crossbow.". |
+| Mith grapple tip on a mithril bolt | No menu. A tick after the click: `human_fletching_add_bolt_tips_mithril`, synth sound 2605, "You add a grapple tip to a mithril bolt.", the tip and one bolt out, the mith grapple in, 11 XP (recording 801, ticks 594-595, an event world paying 15 times: 165). |
+| Rope on the mith grapple | No menu and no animation. A tick after the click: synth sound 2605, "You attach a rope to the mithril grapple.", the grapple and rope out, the roped grapple in, no XP (recording 801, ticks 617-618). |
 
 Every Fletching line is a spam (filterable) message. Every capture of darts and bolts was on Leagues worlds, where a click made 20 or 30. The main game makes one set of 10 per click (Wiki, Darts and Bolts).
 
@@ -86,7 +89,7 @@ From the Wiki recipes:
 - **Darts and bolts in Make-X:** 2 ticks.
 - **Ogre arrow shafts and wolfbone tips:** 2 to 6 per log or bone.
 
-No capture covers javelin timing, the spool or the Varlamore and Sailing recipes, nor messages for the other knife products, crossbows, ogre arrows or kebbit and antler bolts. Their timing follows the Wiki, and the spool's messages are our own. Where no animation is recorded, the generic `human_fletching` plays.
+No capture covers javelin timing, the spool or the Varlamore and Sailing recipes, nor messages for the other knife products, crossbows, ogre arrows or kebbit and antler bolts. Their timing follows the Wiki, and the spool's messages are our own. Where no animation is recorded, the generic `human_fletching` plays; a recipe recorded with none (the grapple's rope) sets `"animation": false`. Two grapple tips (or two grapples and two ropes) at once open the generic make menu: no capture shows more than one held. The rope's tick follows recording 801 (+1); Leagues recording 4308 attached it on the click's own tick, and neither is a main-game world.
 
 ## Testing
 
@@ -97,7 +100,7 @@ No capture covers javelin timing, the spool or the Varlamore and Sailing recipes
 - instant and Make-X darts;
 - feathers;
 - gem tips and tipping;
-- the captured tick, message, sound and menu of knife cuts, shields, menu stringing, arrows, tipping and gem bolt tips;
+- the captured tick, message, sound and menu of knife cuts, shields, menu stringing, arrows, tipping, gem bolt tips and the mith grapple;
 - the Broader Fletching and quest gates;
 - the spool;
 - the fletching knife's timing;

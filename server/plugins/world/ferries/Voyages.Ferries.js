@@ -5,14 +5,19 @@
  * - ship_journey (Monks of Entrana 239/4283, Void Knight squires 237/4012): the player alone on
  *   the ship at sea (an instance of the 3064,3208 chunk), interface 299 with script 1131's route,
  *   song 147 and jingle 172, the side tabs closed; the deck N ticks later with a message box.
- *   PiratesTreasure.Quest.js's Karamja boats are the same voyage.
+ *   (PiratesTreasure.Quest.js's Karamja boats left it for the fade style in rev 227+ captures.)
  * - longship (Jarvald 229/2714, the Sailor 229/2703, Mord and Maria Gunnars 231/3027, 229/2722):
  *   the same ship at sea under misc_shipjourney (224), its model playing the route's animation;
  *   song 147 and jingle 171 on the Waterbirth and Miscellania ships only; no message box.
  * - galleon (Captain Bentley to Lunar Isle, 229/2710): quest_lunar_galleon (431) with its sail
  *   animation and jingle 171 while the player waits on deck, then Lunar Isle 11 ticks later.
  * - fade (Veos's ship 224/1434, Lokar and Bentley's return 231/3024, Torfinn 238/4136, the
- *   barge's Quick-Travel 239/4263): fade_overlay out, the move a few ticks later, back in.
+ *   barge's Quick-Travel 239/4263, Andras's Slepe boat 231/372, the Morytania boats 231/392):
+ *   fade_overlay out, the move a few ticks later (facing the route's `face` tile, if it has one),
+ *   back in. A route may add song 147 with its own `jingle`, an empty `messageBox` held until the
+ *   fade back in, and its `message` on any tick of the trip. A `box` (Kathy Corkat's boat, from a
+ *   video) is a message box with its text and no continue from the click; it gains its continue on
+ *   tick `box.continue`.
  * - rowing (Jeb, 224/1434; Holgart in Sea Slug, 20261110T112750): fade out, then seaslug_boat_travel
  *   (461) over the platform with the route's layer, jingle 172 and the minimap off; six ticks later
  *   (the route's `arriveTick` from the click, when its leg is longer) the message box and fade in.
@@ -95,7 +100,7 @@ function setBusy(player, busy) {
 
 function fade(player, out) {
   const args = out ? [0, 255, 0, 0, FADE_CYCLES] : [0, 0, 0, 255, FADE_CYCLES];
-  sender(player).sendSubInterface(OVERLAY_ATMOSPHERE_UID, FADE_OVERLAY, 1, { postScripts: [{ scriptId: FADE_SCRIPT, args }] });
+  return sender(player).mountSubInterface(OVERLAY_ATMOSPHERE_UID, FADE_OVERLAY, 1, { postScripts: [{ scriptId: FADE_SCRIPT, args }] });
 }
 
 function hold(player, held) {
@@ -115,6 +120,21 @@ function messageBox(player, text) {
   if (text) Common.core.StatementDialogue.send(player, text);
 }
 
+/**
+ * A route's `box`: its text without a continue as a conversation of its own (so a transcript that
+ * started the trip leaves it open), then the same box with its continue. Returns what gives it the
+ * continue, which does nothing once the player has closed it.
+ */
+function heldBox(player, box) {
+  const { ActionDialogue, DialogueChainBuilder, StatementDialogue } = Common.core;
+  const manager = player.getDialogueManager();
+  const held = new ActionDialogue(0, { execute: () => StatementDialogue.send(player, box.text, false) }, true);
+  manager.startDialogues(new DialogueChainBuilder().add(held).add(new StatementDialogue(1, box.text)));
+  return () => {
+    if (manager.getCurrent?.() === held) manager.advance();
+  };
+}
+
 function seaSounds(player, jingle) {
   sender(player).sendSong(SEA_SONG).sendJingle(jingle, 0);
 }
@@ -125,7 +145,7 @@ function closeShipTabs(player) {
   }
 }
 
-/** As PiratesTreasure.Quest.js gives them back: combat, prayer and the spellbook by tab index. */
+/** Combat, prayer and the spellbook come back by tab index. */
 function reopenShipTabs(player) {
   const out = sender(player);
   out.sendTabInterface(0, 593);
@@ -218,33 +238,62 @@ function fadeTrip(player, trip) {
   const out = sender(player);
   const [minimapOff, minimapOn] = trip.minimap ?? [];
   const [busyOn, busyOff] = trip.busy ?? [];
+  const pending = { land: () => { land(); finish(); } };
+  const isCurrent = () => Common.trips.get(player) === pending;
+  let fadeInMount = null;
   const land = () => {
-    if (!Common.travelling(player)) return;
+    if (!isCurrent()) return;
     player.moveTo(Common.toLocation(trip.to));
+    if (trip.face) player.setPositionToFace(Common.toLocation([...trip.face, trip.to[2] ?? 0]));
     Common.arrived(player, trip.routeName);
     if (trip.message?.at === trip.teleport) message(player, trip.message.text, trip.message.spam);
   };
+  // `messageBox`: an empty message box held over the trip, closed as the screen fades back in
+  // (the Morytania boats, 231/392).
+  const box = trip.messageBox != null ? {} : null;
   hold(player, true);
   if (trip.sea) seaSounds(player, SEA_JINGLE);
+  else if (trip.jingle != null) seaSounds(player, trip.jingle);
   if (trip.message?.at === 0) message(player, trip.message.text, trip.message.spam);
   fade(player, true);
-  Common.begin(player, { land: () => { land(); finish(); } });
+  if (box) out.withChatboxOwner(box, () => Common.core.StatementDialogue.send(player, trip.messageBox, false));
+  const allowContinue = trip.box ? heldBox(player, trip.box) : null;
+  Common.begin(player, pending);
   const finish = () => {
-    if (!Common.travelling(player)) return;
+    if (!isCurrent()) return;
     Common.end(player);
     hold(player, false);
+    if (box) out.closeChatboxFor(box);
     if (minimapOn != null) setMinimap(player, false);
     if (busyOff != null) setBusy(player, false);
   };
   const steps = {
     [trip.teleport]: land,
     [trip.fadeIn]: () => {
+      if (!isCurrent()) return;
       if (minimapOn === trip.fadeIn) setMinimap(player, false);
-      fade(player, false);
+      fadeInMount = fade(player, false);
       finish();
     },
-    [trip.close]: () => out.closeSubInterface(OVERLAY_ATMOSPHERE_UID),
+    [trip.close]: () => {
+      // A back-to-back trip can mount its own fade before this delayed close fires. Only
+      // close the mount this trip created; closeSubInterfaceMount refuses another trip's.
+      if (fadeInMount) out.closeSubInterfaceMount(fadeInMount);
+      else out.closeSubInterface(OVERLAY_ATMOSPHERE_UID);
+    },
   };
+  const messageAt = trip.message?.at;
+  if (messageAt > 0 && messageAt !== trip.teleport) {
+    const previous = steps[messageAt];
+    steps[messageAt] = () => {
+      previous?.();
+      if (isCurrent()) message(player, trip.message.text, trip.message.spam);
+    };
+  }
+  if (allowContinue) {
+    const previous = steps[trip.box.continue];
+    steps[trip.box.continue] = () => { previous?.(); allowContinue(); };
+  }
   if (minimapOff != null) {
     const previous = steps[minimapOff];
     steps[minimapOff] = () => { previous?.(); setMinimap(player, true); };

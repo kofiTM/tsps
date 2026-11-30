@@ -99,6 +99,7 @@ function playerAt(x, y, z = 0, { coins = 0, items = {}, area = null } = {}) {
     setAttribute: (key, value) => attributes.set(key, value),
     getLocation: () => new core.Location(x, y, z),
     getPrivateArea: () => area,
+    getArea: () => null, // no area rules here (TeleportHandler.destinationAllowed reads it before a voyage)
     isPlayer: () => true,
     isRegistered: () => true,
     sendMessage: (message) => messages.push(message),
@@ -127,6 +128,18 @@ test("Musa Point ferry credits the Port Sarim task on arrival only", () => {
   assert.equal(done(player).size, 0);
   api.emitCustomEvent("ferries:arrived", { player, route: "musa-point-port-sarim" });
   assert.ok(done(player).has(F.TASK.musaFerry));
+});
+
+test("Seaman Morris's Pandemonium boat to Port Sarim credits the same task once, not the Musa Point leg", () => {
+  const api = diaryBus();
+  const player = playerAt(3680, 2950);
+  api.emitCustomEvent("ferries:arrived", { player, route: "pandemonium-musa-point" });
+  assert.equal(done(player).size, 0);
+  api.emitCustomEvent("ferries:arrived", { player, route: "pandemonium-port-sarim" });
+  assert.ok(done(player).has(F.TASK.musaFerry));
+  assert.equal(done(player).size, 1);
+  api.emitCustomEvent("ferries:arrived", { player, route: "pandemonium-port-sarim" });
+  assert.equal(done(player).size, 1);
 });
 
 test("the Crandor wall and surface route are separate credits", () => {
@@ -253,7 +266,7 @@ test("a cart ride takes the quoted fare and moves to the other cart; a poor play
   assert.equal(poor.getAttribute("moved"), undefined);
 });
 
-test("Vigroy's exported message charges and arrives, without a speech-line event", () => {
+test("Vigroy's ride charges and arrives on its exported action, once: the boxes around it don't ride (rev 242 capture)", () => {
   const api = bus({ quests: { shilo_village: true } });
   Cart.register(api);
   const player = playerAt(2831, 2952, 0, { coins: 500 });
@@ -261,9 +274,14 @@ test("Vigroy's exported message charges and arrives, without a speech-line event
   api.fire("variant", { player, definition });
   const transcript = require("../data/definitions/npc-dialogues.json").Vigroy;
   const variant = transcript.variants[Cart._test.DRIVERS.get(5357).normal];
-  const message = variant[1].options[0].steps[1].steps[0];
-  assert.equal(message.type, "message");
-  api.fire("npc-dialogue:action", { player, definition, kind: message.type, text: message.text });
+  const steps = variant[1].options[0].steps[1].steps;
+  const action = steps.find((step) => step.type === "action");
+  assert.equal(action.text, "The player is transported to Brimhaven");
+  for (const step of steps.filter((entry) => entry.type === "message")) {
+    api.fire("npc-dialogue:action", { player, definition, kind: "message", text: step.text });
+  }
+  assert.equal(player.getAttribute("moved"), undefined, "the boxes alone don't ride");
+  api.fire("npc-dialogue:action", { player, definition, text: action.text });
   assert.equal(player.getAttribute("moved").getY(), 3214);
   assert.equal(player.getInventory().getAmount(core.ItemIdentifiers.COINS), 475);
 });

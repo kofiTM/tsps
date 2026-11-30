@@ -134,7 +134,7 @@ projectile (`spells_thammaron01_travel01`, 2340), with no impact graphic.
 `AccursedSceptre.plugin.js` also runs the sceptre the accursed sceptre is made from (Wiki: Thammaron's sceptre):
 - Max hit `floor(Magic / 3) − 8`, 60 Magic; the built-in spell, speed, range, ether rules, Swap to the (a) version and the Wilderness passive are the accursed sceptre's.
 - No special attack.
-- **Dismantle** on an uncharged one (either version) gives 7,500 revenant ether.
+- **Dismantle** on an uncharged one (either version) gives 7,500 revenant ether. Uncharge and Dismantle ask on the destroy prompt first (see revenant-weapons.md).
 - The messages and the built-in spell's look are the accursed sceptre's; no capture shows Thammaron's sceptre itself.
 
 **Condemn** (Wiki):
@@ -143,6 +143,28 @@ projectile (`spells_thammaron01_travel01`, 2340), with no impact graphic.
 - A successful hit drains Defence and Magic by 15%. Drains don't stack: a target only goes down to 85% of its base level.
 
 It plays `human_special_accursed` (9961) with the built-in spell's projectile. Not captured.
+
+## Sanguinesti staff
+
+Two blood runes a charge, up to 20,000 (Wiki, since the 22 July 2026 update; before it a charge
+took three). Uncharging returns every rune.
+
+Charging (rsprox, the user's recordings local 1001250 tick 724 and local 1001295 tick 4817):
+- Blood runes on the staff ask "How many charges do you want to apply? (Up to N)", N being what
+  the runes in the inventory pay for, capped at the room left. Nothing is spent before the amount
+  is entered.
+- An amount above N applies N (local 1001295: 435,567 typed applied 17,728).
+- The result is an objectbox with the charged staff: "You apply N charges to your Sanguinesti
+  staff." Its text also goes to the chat.
+- The Charge option (both versions) isn't recorded. Ours asks the same, as Tonalztics of Ralos'
+  recorded Charge asks as its material does.
+
+Wield on the uncharged staff is refused, nothing equipped, with the game message "Your Sanguinesti
+staff (uncharged) has no charges! You can use blood runes to power the staff." (local 1001250
+tick 721, op3, rev 231). The Wiki doesn't mention it. Ours: the Holy sanguinesti staff (uncharged)
+refuses the same way with its own name; that isn't recorded.
+
+Check: "Your Sanguinesti staff has N charges remaining." (rsprox 4151 tick 101, 4288 tick 26539).
 
 ## Magic specials' damage
 

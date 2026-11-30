@@ -16,10 +16,12 @@
  * 11 Bouncer defeated, 12 Servils freed / Khazard attacks, 13 Khazard
  * defeated, 14 complete, 15 complete (Khazard defeated).
  * Source: https://github.com/LostCityRS/Content/tree/65b754f768b79b941b21b2a1eb3b0d1ecae3cdfe/scripts/quests/quest_arena
- * Gaps: the cutscenes/camera moves and NPC pathing are not reproduced; the
- * arena's east-side pens cannot be opened (the cache map seals the cage
- * gates), so each fight spawns the beast on the open arena floor, as the
- * reference does when it releases one; the Khazard barman (1214) is indexed
+ * The cutscenes (Sammy's cell, Khazard after the ogre, the scorpion's and
+ * Bouncer's pens, Khazard after Bouncer) and the fights are
+ * fightarena/Scenes.FightArena.js, from the rev 241/242 recordings: each fight
+ * plays in its own copy of the arena, left through its escape door and
+ * re-entered through the arena door ("Return to the arena?").
+ * Gaps: the Khazard barman (1214) is indexed
  * to the "Khazard Barman" page, whose flat transcript has no Khali-brew
  * option, so this plugin plays the Fight Arena barman branch directly
  * through startTranscript once the brew is known.
@@ -35,6 +37,7 @@ module.exports = function registerFightArenaQuest(api) {
     TaskManager,
   } = api.core;
   const { registerQuest, startTranscript, refreshQuestList } = require("../QuestRuntime");
+  const createFightArenaScenes = require("../fightarena/Scenes.FightArena");
 
   const VARP_FIGHT_ARENA = 17;
 
@@ -134,28 +137,25 @@ module.exports = function registerFightArenaQuest(api) {
 
   const PAGE = "Fight Arena";
   const START_HOOK = "quest:fight-arena:start";
-  // "Talking to Sammy Servil after getting the keys": steps 0-3 are the chat before the
-  // cutscene; the cell is unlocked from step 4 ("Alright, the coast is clear.").
+  // "Talking to Sammy Servil after getting the keys": live plays all of it from the keys on
+  // his door (rsprox recording local 1001680 tick 7444), its cutscene from "A cutscene begins.".
   const SAMMY_FREED_VARIANT = "getting-the-keys-talking-to-sammy-servil-after-getting-the-keys";
-  const SAMMY_FREED_FIRST_STEP = 4;
   const KHAZARD_SCENE_DELAY_TICKS = 3;
 
-  // Cell / arena / jail tiles from the reference coords. The arena's east-side
-  // beast pens are sealed in the cache map, so the player only stands on the
-  // open floor west of them and the fight beasts are spawned there. The jail
-  // teleport lands inside Hengrad's cell (Quest Helper's cell zone); the old
-  // 2605,3141 tile is a wall in the cache and is outside the cell.
-  const JAIL_TILE = { x: 2599, y: 3143, z: 0 };
-  const ARENA_TILE = { x: 2603, y: 3156, z: 0 };
+  // The jail teleport lands in Hengrad's cell where live puts the player (7627); 2605,3141 is a
+  // wall outside the cell. The fights' own tiles are in Scenes.FightArena.js.
+  const JAIL_TILE = { x: 2598, y: 3143, z: 0 };
   // The arena's only door (loc 82) sits on this tile; it is the arena's
   // entrance/exit and the only placement of that loc in the cache.
   const ARENA_DOOR_TILE = { x: 2606, y: 3152, z: 0 };
-  const OGRE_TILE = { x: 2604, y: 3163, z: 0 };
-  const SCORPION_TILE = { x: 2603, y: 3161, z: 0 };
-  const BOUNCER_TILE = { x: 2604, y: 3165, z: 0 };
-  const GENERAL_KHAZARD_TILE = { x: 2603, y: 3164, z: 0 };
+  // The re-entry's fade and move, the escape door's in reverse. Ours: no recording re-enters a fight.
+  const REENTER_MOVE_TICKS = 2;
+  const REENTER_FADE_IN_TICKS = 2;
 
   // npc-dialogue:action step ids from the transcript.
+  const CUTSCENE_BEGINS_ID = "xgLOXp";
+  const UNLOCK_CELL_ID = "-GpvYE";
+  const SAMMY_WALKS_OFF_ID = "YGE5n0";
   const BARMAN_BREW_MESSAGE_ID = "Dg8YuY";
   const HAND_BREW_MESSAGE_ID = "tRXEfT";
   const KEYS_GIVEN_MESSAGE_ID = "rUfSrN";
@@ -173,8 +173,6 @@ module.exports = function registerFightArenaQuest(api) {
   ]);
 
   let quest;
-  const generalByPlayer = new Map();
-  const fightBeastByPlayer = new Map();
 
   const held = (player, itemId) => player.getInventory().getAmount(itemId) > 0;
 
@@ -486,60 +484,46 @@ module.exports = function registerFightArenaQuest(api) {
     player.moveTo(new api.core.Location(tile.x, tile.y, tile.z));
   }
 
-  function spawnGeneralKhazard(player) {
-    if (generalByPlayer.has(player)) return;
-    const npc = api.spawnNpc({
-      id: NpcIdentifiers.GENERAL_KHAZARD,
-      x: GENERAL_KHAZARD_TILE.x,
-      y: GENERAL_KHAZARD_TILE.y,
-      z: GENERAL_KHAZARD_TILE.z,
-      wanderRadius: 0,
-      owner: player,
-      ownerOnly: true,
-    });
-    if (npc) {
-      npc.__skipDefaultRespawn = true;
-      generalByPlayer.set(player, npc);
-    }
-  }
-
-  function removeGeneralKhazard(player) {
-    const npc = generalByPlayer.get(player);
-    if (npc) api.removeNpc(npc);
-    generalByPlayer.delete(player);
-  }
-
-  /** The east-side pens are sealed, so the fight beast is spawned on the open floor. */
-  function spawnFightBeast(player, npcId, tile) {
-    removeFightBeast(player);
-    const npc = api.spawnNpc({
-      id: npcId,
-      x: tile.x,
-      y: tile.y,
-      z: tile.z,
-      wanderRadius: 0,
-      owner: player,
-      ownerOnly: true,
-    });
-    if (npc) {
-      npc.__skipDefaultRespawn = true;
-      fightBeastByPlayer.set(player, npc);
-    }
-  }
-
-  function removeFightBeast(player) {
-    const npc = fightBeastByPlayer.get(player);
-    if (npc) api.removeNpc(npc);
-    fightBeastByPlayer.delete(player);
-  }
-
-  /** Sammy runs into the arena and the ogre attacks: bring the player in and start the fight. */
+  /**
+   * Sammy runs into the arena and the ogre attacks: bring the player in and start the fight.
+   * Runs from the follow step (10) and again from the ogre step (12), so closing the chatbox
+   * between them still leaves the player in the arena with the ogre; the second call keeps
+   * the fight already open.
+   */
   function startOgreFight(player) {
-    if (quest.getStage(player) < STAGE_ENTERED_OGRE_FIGHT) {
-      quest.setStage(player, STAGE_ENTERED_OGRE_FIGHT);
+    enterOgreFight(player);
+    if (scenes.inFight(player)) return;
+    scenes.fight(player, "ogre");
+  }
+
+  /** Stage 6, as the ogre hits Justin: the cell keys go with it (rev 241 tick 7509). */
+  function enterOgreFight(player) {
+    if (quest.getStage(player) >= STAGE_ENTERED_OGRE_FIGHT) return;
+    quest.setStage(player, STAGE_ENTERED_OGRE_FIGHT);
+    if (held(player, KHAZARD_CELL_KEYS)) player.getInventory().deleteNumber(KHAZARD_CELL_KEYS, 1);
+  }
+
+  /** The stage each fight is fought at. */
+  const FIGHT_STAGES = { scorpion: STAGE_SENT_JAIL, bouncer: STAGE_DEFEATED_SCORPION, khazard: STAGE_FREED_SERVILS };
+
+  /** A scene's end: the fight's copy, with the player and the beast where live's fight starts them. */
+  function startFight(player, kind) {
+    if (kind === "ogre") return startOgreFight(player);
+    if (kind === "jail") return teleport(player, JAIL_TILE);
+    // A stale step (the fight already won) has no fight to open: the player waits outside the arena door.
+    if (quest.getStage(player) !== FIGHT_STAGES[kind]) {
+      const [x, y, z] = scenes.ESCAPE_TILE;
+      return teleport(player, { x, y, z });
     }
-    teleport(player, ARENA_TILE);
-    spawnFightBeast(player, NpcIdentifiers.KHAZARD_OGRE, OGRE_TILE);
+    scenes.fight(player, kind);
+  }
+
+  function sentToJail(player) {
+    if (quest.getStage(player) < STAGE_SENT_JAIL) quest.setStage(player, STAGE_SENT_JAIL);
+  }
+
+  function khazardAttacks(player) {
+    if (quest.getStage(player) < STAGE_FREED_SERVILS) quest.setStage(player, STAGE_FREED_SERVILS);
   }
 
   /** Item hand-outs and teleports hidden in transcript message/action steps. */
@@ -587,14 +571,33 @@ module.exports = function registerFightArenaQuest(api) {
       event.end = true;
       return;
     }
-    if (stepId === FOLLOW_INTO_ARENA_ID) {
-      teleport(player, ARENA_TILE);
+    // The cell cutscene's steps play its moments when it is up; without it (a fixture, or the
+    // conversation replayed outside the scene) they fall back to the plain moves below.
+    if (stepId === CUTSCENE_BEGINS_ID) {
       event.handled = true;
+      if (quest.getStage(player) === STAGE_GIVEN_KHALI_BREW && held(player, KHAZARD_CELL_KEYS)) scenes.cellScene(player);
+      return;
+    }
+    if (stepId === UNLOCK_CELL_ID) {
+      event.handled = true;
+      scenes.unlockCell(player);
+      return;
+    }
+    if (stepId === SAMMY_WALKS_OFF_ID) {
+      event.handled = true;
+      scenes.sammyRuns(player);
+      return;
+    }
+    if (stepId === FOLLOW_INTO_ARENA_ID) {
+      event.handled = true;
+      if (scenes.followSammy(player)) return;
+      if (quest.getStage(player) < STAGE_DEFEATED_OGRE) startOgreFight(player);
       return;
     }
     if (stepId === OGRE_ATTACKS_ID) {
-      startOgreFight(player);
       event.handled = true;
+      if (scenes.ogreAttacks(player)) return;
+      startOgreFight(player);
       return;
     }
     if (stepId === OGRE_DEFEAT_JAIL_TELEPORT_ID) {
@@ -609,17 +612,17 @@ module.exports = function registerFightArenaQuest(api) {
       return;
     }
     if (stepId === JAIL_TELEPORT_ID) {
-      if (quest.getStage(player) < STAGE_SENT_JAIL) quest.setStage(player, STAGE_SENT_JAIL);
-      teleport(player, JAIL_TILE);
       event.handled = true;
+      if (scenes.takenToJail(player)) return;
+      sentToJail(player);
+      teleport(player, JAIL_TILE);
       return;
     }
     if (stepId === ARENA_TELEPORT_ID) {
-      teleport(player, ARENA_TILE);
-      if (quest.getStage(player) >= STAGE_SENT_JAIL && quest.getStage(player) < STAGE_DEFEATED_SCORPION) {
-        spawnFightBeast(player, NpcIdentifiers.KHAZARD_SCORPION, SCORPION_TILE);
-      }
       event.handled = true;
+      if (quest.getStage(player) !== STAGE_SENT_JAIL) return;
+      if (scenes.scorpionScene(player)) return;
+      startFight(player, "scorpion");
       return;
     }
     if (stepId === JAIL_RETURN_TELEPORT_ID) {
@@ -640,9 +643,10 @@ module.exports = function registerFightArenaQuest(api) {
       return;
     }
     if (stepId === KHAZARD_ATTACKS_ID) {
-      if (quest.getStage(player) < STAGE_FREED_SERVILS) quest.setStage(player, STAGE_FREED_SERVILS);
-      spawnGeneralKhazard(player);
       event.handled = true;
+      if (scenes.khazardAttacks(player)) return;
+      khazardAttacks(player);
+      if (quest.getStage(player) === STAGE_FREED_SERVILS && !scenes.inFight(player)) startFight(player, "khazard");
     }
   }
 
@@ -720,7 +724,76 @@ module.exports = function registerFightArenaQuest(api) {
     if (objectId === SAMMY_CELL_DOOR || objectId === PRISON_DOOR) {
       event.handled = true;
       player.sendMessage("The gate is securely locked.");
+      return;
     }
+    if (objectId === escapeDoorId()) {
+      // Only a fight's copy has this door; anywhere else it does nothing.
+      event.handled = true;
+      const option = event.option ?? event.definition?.getInteractions?.()[event.clickType - 1];
+      scenes.escape(player, String(option).toLowerCase() === "quick-escape");
+    }
+  }
+
+  let escapeDoor = null;
+  function escapeDoorId() {
+    return escapeDoor ??= api.core.CacheDefinitions.getLocId(scenes.ESCAPE_DOOR_NAME);
+  }
+
+  /**
+   * "Return to the arena?" (the Wiki's "Re-entering the arena"): the fight the player left, or the scene that
+   * leads to it when that scene was never played through.
+   */
+  function reenterArena(player) {
+    // A death already under way keeps the player: its respawn decides where they go.
+    if (dying(player)) return false;
+    const stage = quest.getStage(player);
+    if (stage === STAGE_DEFEATED_OGRE) return scenes.ogreDied(player);
+    if (stage === STAGE_SENT_JAIL && scenes.scorpionScene(player)) return true;
+    if (stage === STAGE_DEFEATED_SCORPION && scenes.scorpionDied(player)) return true;
+    if (stage === STAGE_DEFEATED_BOUNCER) return scenes.bouncerDied(player);
+    const kind = stage === STAGE_ENTERED_OGRE_FIGHT ? "ogre"
+      : stage === STAGE_SENT_JAIL ? "scorpion"
+        : stage === STAGE_DEFEATED_SCORPION ? "bouncer" : null;
+    if (!kind) return false;
+    // Ours: the escape door's fade and timing in reverse.
+    player.getMovementQueue().reset().setBlockMovement(true);
+    scenes.Scenes.fade(player, true);
+    scenes.Scenes.later(player, REENTER_MOVE_TICKS, () => {
+      if (player.isRegistered?.() === false) return;
+      // Died in the dark (a poison tick, a hit already queued): no copy opens, the screen comes back for the
+      // death animation, and the death keeps the player's controls until its respawn.
+      if (dying(player)) return scenes.Scenes.fade(player, false);
+      if (quest.getStage(player) !== stage) {
+        scenes.Scenes.fade(player, false);
+        player.getMovementQueue().setBlockMovement(false);
+        return;
+      }
+      startFight(player, kind);
+      scenes.Scenes.later(player, REENTER_FADE_IN_TICKS, () => {
+        if (player.isRegistered?.() === false) return;
+        scenes.Scenes.fade(player, false);
+        if (!dying(player)) player.getMovementQueue().setBlockMovement(false);
+      });
+    });
+    return true;
+  }
+
+  const dying = (player) => player.isDyingReturn?.() === true;
+
+  function askToReenter(player) {
+    const { DialogueChainBuilder, OptionDialogue } = api.core;
+    player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new OptionDialogue(0, {
+      executeOption(option) {
+        scenes.closeMenu(player);
+        if (Number(option) === 1) reenterArena(player);
+      },
+    }, "Yes.", "No.").setTitle("Return to the arena?")));
+  }
+
+  /** The door's outer side: east of it, or south of it, where the escape door leaves the player. */
+  function outsideArena(player) {
+    const at = player.getLocation();
+    return at.getX() > ARENA_DOOR_TILE.x || at.getY() < ARENA_DOOR_TILE.y;
   }
 
   /** Doors.plugin owns the Door/Open hook; answer its door:toggle event first. */
@@ -737,9 +810,23 @@ module.exports = function registerFightArenaQuest(api) {
     const y = location?.y ?? location?.getY?.();
     if (x !== ARENA_DOOR_TILE.x || y !== ARENA_DOOR_TILE.y) return;
     const { player } = event;
-    if (!player || quest.getStage(player) >= STAGE_ENTERED_OGRE_FIGHT) return;
+    if (!player) return;
+    const stage = quest.getStage(player);
+    if (stage >= STAGE_COMPLETE) return;
+    // On the real arena floor (a save from before the fights had copies) the door only lets the player out.
+    if (stage >= STAGE_ENTERED_OGRE_FIGHT && !outsideArena(player)) return;
     event.handled = true;
-    player.sendMessage("The door is securely locked.");
+    if (stage < STAGE_ENTERED_OGRE_FIGHT) {
+      player.sendMessage("The door is securely locked.");
+      return;
+    }
+    // Once Khazard attacks there is no way back in (Wiki quick guide): a guard by the door turns on the player.
+    if (stage >= STAGE_FREED_SERVILS) {
+      startTranscript(api, player, NpcIdentifiers.KHAZARD_GUARD, PAGE,
+        "the-battles-upon-killing-bouncer-opening-the-door-to-the-arena-after-khazard-attacks");
+      return;
+    }
+    askToReenter(player);
   }
 
   function handleItemOnObject(event) {
@@ -753,10 +840,9 @@ module.exports = function registerFightArenaQuest(api) {
         return;
       }
       if (stage === STAGE_GIVEN_KHALI_BREW) {
-        // The wiki plays this as a cutscene with chatbox dialogue; the ogre fight
-        // starts from the transcript's own action steps.
-        startTranscript(api, player, NpcIdentifiers.SAMMY_SERVIL, PAGE, SAMMY_FREED_VARIANT,
-          (steps) => steps.slice(SAMMY_FREED_FIRST_STEP));
+        // The whole keys conversation, its cutscene from "A cutscene begins."; the ogre
+        // fight starts from the transcript's own action steps.
+        startTranscript(api, player, NpcIdentifiers.SAMMY_SERVIL, PAGE, SAMMY_FREED_VARIANT);
         return;
       }
       if (stage < STAGE_DEFEATED_BOUNCER) {
@@ -788,60 +874,63 @@ module.exports = function registerFightArenaQuest(api) {
     const player = event.killer ?? event.player;
     if (!player) return;
     const { npcId } = event;
+    // A hit landing after the player chose to escape: the fight is over, its copy about to go.
+    if (scenes.leaving(player)) return;
     const stage = quest.getStage(player);
+    // Each kill plays its scene the tick the beast goes (rev 241 ticks 7568, 7723, 7892); the
+    // plain Khazard conversation is what is left without one.
     if (KHAZARD_OGRE_IDS.has(npcId) && stage >= STAGE_ENTERED_OGRE_FIGHT && stage < STAGE_DEFEATED_OGRE) {
-      fightBeastByPlayer.delete(player);
       quest.setStage(player, STAGE_DEFEATED_OGRE);
-      playKhazardScene(player, "the-battles-upon-killing-the-khazard-ogre");
+      if (!scenes.ogreDied(player)) playKhazardScene(player, "the-battles-upon-killing-the-khazard-ogre");
       return;
     }
     if (KHAZARD_SCORPION_IDS.has(npcId) && stage >= STAGE_SENT_JAIL && stage < STAGE_DEFEATED_SCORPION) {
-      fightBeastByPlayer.delete(player);
       quest.setStage(player, STAGE_DEFEATED_SCORPION);
-      playKhazardScene(player, "the-battles-upon-killing-the-scorpion",
-        () => spawnFightBeast(player, NpcIdentifiers.BOUNCER, BOUNCER_TILE));
+      if (scenes.scorpionDied(player)) return;
+      // Bouncer's pen already seen: Khazard calls for him and he comes into the same fight.
+      playKhazardScene(player, "the-battles-upon-killing-the-scorpion", () => scenes.nextBeast(player, "bouncer"));
       return;
     }
     if (BOUNCER_IDS.has(npcId) && stage >= STAGE_DEFEATED_SCORPION && stage < STAGE_DEFEATED_BOUNCER) {
-      fightBeastByPlayer.delete(player);
       quest.setStage(player, STAGE_DEFEATED_BOUNCER);
-      playKhazardScene(player, "the-battles-upon-killing-bouncer");
+      if (!scenes.bouncerDied(player)) playKhazardScene(player, "the-battles-upon-killing-bouncer");
       return;
     }
     if (GENERAL_KHAZARD_NPC_IDS.has(npcId) && stage >= STAGE_FREED_SERVILS && stage < STAGE_DEFEATED_KHAZARD) {
-      generalByPlayer.delete(player);
       quest.setStage(player, STAGE_DEFEATED_KHAZARD);
       playKhazardScene(player, "the-battles-upon-defeating-general-khazard");
     }
   }
 
-  /** Relogging mid-fight loses the owner-only beast; respawn the required one. */
-  function restoreFight(player) {
-    const stage = quest.getStage(player);
-    if (stage >= STAGE_ENTERED_OGRE_FIGHT && stage < STAGE_DEFEATED_OGRE) {
-      spawnFightBeast(player, NpcIdentifiers.KHAZARD_OGRE, OGRE_TILE);
-      return;
-    }
-    if (stage >= STAGE_SENT_JAIL && stage < STAGE_DEFEATED_SCORPION) {
-      spawnFightBeast(player, NpcIdentifiers.KHAZARD_SCORPION, SCORPION_TILE);
-      return;
-    }
-    if (stage >= STAGE_DEFEATED_SCORPION && stage < STAGE_DEFEATED_BOUNCER) {
-      spawnFightBeast(player, NpcIdentifiers.BOUNCER, BOUNCER_TILE);
-    }
-  }
-
+  /**
+   * A logout in a fight saves the player at the arena door outside (the copy goes with it); the door's "Return
+   * to the arena?" takes them back in, so nothing is spawned at login.
+   */
   function handleLogin({ player }) {
-    restoreFight(player);
+    scenes.login(player);
     refreshQuestList(player);
   }
 
   function handleLogout({ player }) {
     if (player) {
-      removeGeneralKhazard(player);
-      removeFightBeast(player);
+      scenes.logout(player);
     }
   }
+
+  /** A line of a cutscene's conversation: its chathead, and a pen's release on its continue. */
+  function handleLine(event) {
+    if (event?.player) scenes.line(event);
+  }
+
+  const scenes = createFightArenaScenes(api, {
+    startFight,
+    ogreFight: enterOgreFight,
+    jailed: sentToJail,
+    khazardAttacks,
+    stage: (player) => quest.getStage(player),
+    STAGE_SENT_JAIL,
+    HENGRAD_NPC_ID: NpcIdentifiers.HENGRAD,
+  });
 
   quest = registerQuest(api, {
     key: "fight_arena",
@@ -865,6 +954,7 @@ module.exports = function registerFightArenaQuest(api) {
   api.onNpcDialogueCondition(answerCondition);
   api.onCustomEvent("npc-dialogue:hook", handleStartHook);
   api.onCustomEvent("npc-dialogue:action", handleAction);
+  api.onCustomEvent("npc-dialogue:line", handleLine);
   api.onCustomEvent("door:toggle", handleDoorToggle);
   api.onNpcInteraction(handleNpcInteraction);
   api.onObjectInteraction(handleObjectInteraction);

@@ -6,7 +6,7 @@ import { Misc } from "../../../../util/Misc";
 import { Mobile } from "../../../entity/impl/Mobile";
 import { BonusManager } from "../../../model/equipment/BonusManager";
 import { Skill } from "../../../model/Skill";
-import { withHitVictim, hitVictimOf, applyCombatEffectiveLevelModifiers, applyMeleeAttackAccuracyModifiers, applyRangedAttackAccuracyModifiers, applyMagicAttackAccuracyModifiers, applyMeleeDefenseModifiers, applyRangedDefenseModifiers, applyMagicDefenseModifiers } from "../EquipmentEffects";
+import { withHitVictim, hitVictimOf, applyCombatEffectiveLevelModifiers, applyMeleeAttackAccuracyModifiers, applyRangedAttackAccuracyModifiers, applyMagicAttackAccuracyModifiers, applyMagicAccuracyPercentModifiers, applyMeleeDefenseModifiers, applyRangedDefenseModifiers, applyMagicDefenseModifiers } from "../EquipmentEffects";
 import type { Player } from '../../../entity/impl/player/Player';
 import { World } from "../../../World";
 import { PluginManager } from "../../../../plugins/PluginManager";
@@ -110,6 +110,24 @@ export class AccuracyFormulasDpsCalc {
         return entity.getAsNpc().getCurrentDefinition().getStats()[slot] ?? 0;
     }
 
+    /**
+     * The player defence bonus an NPC's melee hit rolls against: its one melee style among the dump's
+     * attack types (NpcDefinition.getMeleeAttackStyle). No single stab, slash or crush style, or an
+     * NPC without a definition, falls back to 3, the best of stab, slash and crush in defenseMeleeRoll.
+     */
+    private static npcMeleeBonusIndex(entity: Mobile): number {
+        switch (entity.getAsNpc().getCurrentDefinition?.()?.getMeleeAttackStyle?.()) {
+            case "stab":
+                return BonusManager.ATTACK_STAB;
+            case "slash":
+                return BonusManager.ATTACK_SLASH;
+            case "crush":
+                return BonusManager.ATTACK_CRUSH;
+            default:
+                return 3;
+        }
+    }
+
     private static meleeAttackPrayerPercent(player: Player): number {
         if (PrayerHandler.isActivated(player, PrayerHandler.CLARITY_OF_THOUGHT)) {
             return 105;
@@ -148,7 +166,16 @@ export class AccuracyFormulasDpsCalc {
             && fightType.getStyle() == FightStyle.ACCURATE;
     }
 
+    /**
+     * Wiki (Deadeye, Mystic Vigour): +5% Defence, the only Defence boosts that stack with the skin
+     * prayers; multiple prayers' Defence boosts add up.
+     */
     private static defencePrayerPercent(player: Player): number {
+        const upgradeBonus = (PrayerHandler.deadeyeActive(player) || PrayerHandler.mysticVigourActive(player)) ? 5 : 0;
+        return AccuracyFormulasDpsCalc.baseDefencePrayerPercent(player) + upgradeBonus;
+    }
+
+    private static baseDefencePrayerPercent(player: Player): number {
         if (PrayerHandler.isActivated(player, PrayerHandler.THICK_SKIN)) {
             return 105;
         } else if (PrayerHandler.isActivated(player, PrayerHandler.ROCK_SKIN)) {
@@ -174,7 +201,7 @@ export class AccuracyFormulasDpsCalc {
         } else if (PrayerHandler.isActivated(player, PrayerHandler.HAWK_EYE)) {
             return 110;
         } else if (PrayerHandler.isActivated(player, PrayerHandler.EAGLE_EYE)) {
-            return 115;
+            return PrayerHandler.deadeyeActive(player) ? 118 : 115; // Wiki: Deadeye
         } else if (PrayerHandler.isActivated(player, PrayerHandler.RIGOUR)) {
             return 120;
         }
@@ -187,7 +214,7 @@ export class AccuracyFormulasDpsCalc {
         } else if (PrayerHandler.isActivated(player, PrayerHandler.MYSTIC_LORE)) {
             return 110;
         } else if (PrayerHandler.isActivated(player, PrayerHandler.MYSTIC_MIGHT)) {
-            return 115;
+            return PrayerHandler.mysticVigourActive(player) ? 118 : 115; // Wiki: Mystic Vigour
         } else if (PrayerHandler.isActivated(player, PrayerHandler.AUGURY)) {
             return 125;
         }
@@ -230,6 +257,9 @@ export class AccuracyFormulasDpsCalc {
      * `defenceType` is the per-method override used by attacks that roll one
      * style's accuracy against another style's defence (Kree'arra's ranged
      * magic); special traits still win over it when declared.
+     *
+     * Preview keeps the shared gear/prayer/level formulas but skips hit-time plugin hooks.
+     * Those hooks may roll procs, emit chat or consume encounter state even without a hit.
      */
     public static specialRolls(
         entity: any,
@@ -237,7 +267,8 @@ export class AccuracyFormulasDpsCalc {
         style: any,
         defenceType?: CombatType,
         rangedDefenceType?: "light" | "standard" | "heavy",
-        projectedDefenceLevel?: number
+        projectedDefenceLevel?: number,
+        preview = false
     ): { attack: number; defence: number } | null {
         const traits: WeaponSpecialTraits | null = CombatSpecial.activeTraitsFor(entity);
         const attackStyle = resolveSpecialAttackType(traits?.rollAttackType) ?? style;
@@ -247,9 +278,10 @@ export class AccuracyFormulasDpsCalc {
             if (attackStyle === CombatType.MELEE) {
                 return AccuracyFormulasDpsCalc.attackMeleeRoll(entity);
             } else if (attackStyle === CombatType.RANGED) {
-                return PluginManager.modifyRangedAttackRoll(entity, enemy, AccuracyFormulasDpsCalc.attackRangedRoll(entity));
+                const roll = AccuracyFormulasDpsCalc.attackRangedRoll(entity);
+                return preview ? roll : PluginManager.modifyRangedAttackRoll(entity, enemy, roll);
             } else if (attackStyle === CombatType.MAGIC) {
-                return AccuracyFormulasDpsCalc.attackMagicRoll(entity, enemy);
+                return AccuracyFormulasDpsCalc.attackMagicRoll(entity, enemy, preview);
             }
             return null;
         };
@@ -263,7 +295,7 @@ export class AccuracyFormulasDpsCalc {
         let defRoll: number;
         if (defenceStyle === CombatType.MELEE) {
             const meleeIndex = traits?.meleeAttackBonusIndex
-                ?? (entity.isNpc() ? 3 : entity.getAsPlayer().getFightType().getBonusType());
+                ?? (entity.isNpc() ? AccuracyFormulasDpsCalc.npcMeleeBonusIndex(entity) : entity.getAsPlayer().getFightType().getBonusType());
             const defenceIndex = traits?.meleeDefenceBonusIndex ?? meleeIndex;
             defRoll = AccuracyFormulasDpsCalc.defenseMeleeRoll(enemy, defenceIndex);
         } else if (defenceStyle === CombatType.RANGED) {
@@ -285,10 +317,15 @@ export class AccuracyFormulasDpsCalc {
         if (enemy.isNpc()) {
             defRoll = Math.floor(defRoll * enemy.getAsNpc().getDefenceRollFactor());
         }
-        if (attackStyle === CombatType.MAGIC && defenceStyle === CombatType.MAGIC) {
+        if (!preview && attackStyle === CombatType.MAGIC && defenceStyle === CombatType.MAGIC) {
             defRoll = AccuracyFormulasDpsCalc.magicDefenceRollEvent(entity, enemy, defRoll);
         }
 
+        const defenceRequest = { attacker: entity, target: enemy, combatType: defenceStyle, defenceRoll: defRoll };
+        if (!preview) PluginManager.emitCustomEvent("combat:defence-roll", defenceRequest);
+        if (Number.isFinite(defenceRequest.defenceRoll) && defenceRequest.defenceRoll >= 0) {
+            defRoll = Math.floor(defenceRequest.defenceRoll);
+        }
         attRoll = Math.floor(attRoll * AccuracyFormulasDpsCalc.scopedAccuracyScale);
 
         return { attack: attRoll, defence: defRoll };
@@ -685,7 +722,7 @@ export class AccuracyFormulasDpsCalc {
         return cache.defenseMagicRoll;
     }
 
-    public static attackMagicRoll(entity: Mobile, targetOverride?: Mobile): number {
+    public static attackMagicRoll(entity: Mobile, targetOverride?: Mobile, preview = false): number {
         const cache = this.getRollCache(entity);
         let accuracyBonus = (entity.isNpc()
             ? AccuracyFormulasDpsCalc.npcAttackBonus(entity, 7)
@@ -695,6 +732,11 @@ export class AccuracyFormulasDpsCalc {
         const baseAttackRoll = cache.attackMagicRoll ??= Math.floor(AccuracyFormulasDpsCalc.effectiveMagicLevel(entity) * (accuracyBonus + 64));
         let attRoll = baseAttackRoll;
         if (entity.isPlayer()) {
+            // The Wiki DPS calculator adds these percentages up, then scales the roll once.
+            const percent = applyMagicAccuracyPercentModifiers(entity, entity.getCombat().getSelectedSpell());
+            if (percent !== 0) {
+                attRoll = Math.floor((attRoll * (100 + percent)) / 100);
+            }
             attRoll = Math.floor(applyMagicAttackAccuracyModifiers(entity, attRoll));
         }
 
@@ -710,6 +752,7 @@ export class AccuracyFormulasDpsCalc {
             attRoll = AccuracyFormulasDpsCalc.scaleSpecial(attRoll, demonbaneMultiplier);
         }
 
+        if (preview) return Math.floor(attRoll);
         const request = { attacker: entity, target: targetOverride ?? entity.getCombat().getTarget(),
             spell: entity.getCombat().getSelectedSpell(), context: Spell.getCalculationContext(entity, entity.getCombat().getSelectedSpell()),
             baseAttackRoll, attackRoll: Math.floor(attRoll) };

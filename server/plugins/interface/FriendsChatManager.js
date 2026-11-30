@@ -34,6 +34,10 @@ const MAIN_MODAL_TARGET_UID = (161 << 16) | 16;
 const SOCIAL_TAB_TARGET_UID = (161 << 16) | 85;
 // Cache241 toplevel_redraw907 reads friends_panel to select the social tab icon.
 const FRIENDS_PANEL_VARBIT = 6516;
+/** 1 while the social tab shows the ignore list; kept across logins (rsprox 227/00242 logs in on it). */
+const FRIENDS_PANEL_ATTRIBUTE = "friends-list:panel";
+const FRIENDS_LIST_GROUP = 429;
+const IGNORE_LIST_GROUP = 432;
 const RANK_OPTIONS = [
     "Anyone",
     "Any friends",
@@ -110,7 +114,7 @@ function rankLabel(rank) {
 class FriendsChatManager {
     static getOwnedChannel(player) {
         const owner = accountName(player.getUsername());
-        return owner ? this.channels.get(owner.key) : undefined;
+        return owner && !this.systemProfiles.has(owner.key) ? this.channels.get(owner.key) : undefined;
     }
     static recruitBot(owner, bot) {
         if (!bot.isPlayerBot() || owner.isPlayerBot())
@@ -137,8 +141,62 @@ class FriendsChatManager {
     static pendingJoins = new Map();
     /** Owner key -> the setup the channel takes when its delay ends. */
     static pendingSetups = new Map();
+    /**
+     * Channels a plugin runs that no player owns (Grouping's activity and group channels), by key.
+     * Their key wins over an account of the same name, nobody holds the Owner rank in them, a
+     * profile's `admits(player)` decides who may enter, and a login rejoins them by key. Keys are
+     * compared as names are (DisplayNames.key): the cache writes "osrs ba" with a no-break space,
+     * and a typed name has an ordinary one.
+     */
+    static systemProfiles = new Map();
+    /**
+     * Registers or updates a system channel: { ownerName, channelName, entryRank, talkRank, kickRank,
+     * admits(player), rankOf(player) }. rankOf, when given, is each member's rank (else Unranked).
+     */
+    static registerSystemChannel(rawKey, fields) {
+        const key = DisplayNames.key(rawKey);
+        const profile = {
+            system: true,
+            ownerKey: key,
+            ownerName: fields.ownerName,
+            channelName: fields.channelName,
+            entryRank: fields.entryRank ?? FriendsChatRank.Unranked,
+            talkRank: fields.talkRank ?? FriendsChatRank.Unranked,
+            kickRank: fields.kickRank ?? FriendsChatRank.Owner,
+            friends: new Set(),
+            ignores: new Set(),
+            friendRanks: new Map(),
+            admits: fields.admits,
+            rankOf: fields.rankOf,
+            // Server custom (kofi, 2026-11-22): names listed as members though not in it (the boss
+            // bots in a Grouping channel), and a hook on every message said in it ("/lft").
+            extraMembers: fields.extraMembers,
+            onChat: fields.onChat,
+        };
+        this.systemProfiles.set(key, profile);
+        const channel = this.channels.get(key);
+        if (channel) {
+            channel.profile = profile;
+            this.broadcastChannel(key);
+        }
+    }
+    /** Ends a system channel: its members are removed, as from a disabled channel. */
+    static removeSystemChannel(rawKey) {
+        const key = DisplayNames.key(rawKey);
+        this.systemProfiles.delete(key);
+        const channel = this.channels.get(key);
+        if (channel)
+            this.closeChannel({ key }, channel);
+    }
+    /** The system channel a typed or stored name means, if any. */
+    static systemOwner(raw) {
+        const key = DisplayNames.key(String(raw ?? ""));
+        const profile = this.systemProfiles.get(key);
+        return profile ? { key, display: profile.ownerName, system: true } : undefined;
+    }
     static onLogin(player) {
-        // encodeGameframeBootstrap mounts Friends429 on every login.
+        // encodeGameframeBootstrap mounts Friends429 on every login; restorePanel swaps in the
+        // ignore list after it when that was the last one shown.
         player.getPacketSender().sendVarbit(FRIENDS_PANEL_VARBIT, 0);
         this.offlinePlayerIds.delete(player.getIndex());
         const filters = player.getAttribute(CHAT_FILTERS_ATTRIBUTE);
@@ -150,8 +208,7 @@ class FriendsChatManager {
         this.refreshFriendWatchers(player.getLongUsername(), player);
         const lastOwner = player.getRelations().getFriendsChatLastOwner();
         if (lastOwner) {
-            this.notification(player, "Attempting to join chat-channel...");
-            this.join(player, lastOwner, true);
+            this.join(player, lastOwner, true, { rejoin: true });
         }
     }
     static onLogout(player) {
@@ -250,21 +307,81 @@ class FriendsChatManager {
             }
             member.getSession().sendClientPacket(encodeChatMessage("channel", text, player.getDisplayName(), channel.profile.channelName, player.getIndex(), FRIENDS_CHAT_MESSAGE_TYPE));
         }
+        if (typeof channel.profile.onChat === "function") {
+            try {
+                channel.profile.onChat(player, text);
+            }
+            catch (error) {
+                console.warn("[social] channel chat hook failed", error);
+            }
+        }
+    }
+    /** A system channel's extra names (extraMembers), Unranked on world 1, not already listed. */
+    static extraMembersOf(channel, listed) {
+        if (typeof channel.profile.extraMembers !== "function")
+            return [];
+        let names = [];
+        try {
+            names = channel.profile.extraMembers() ?? [];
+        }
+        catch (error) {
+            console.warn("[social] channel extra members failed", error);
+        }
+        const have = new Set(listed.map((member) => String(member.name).toLowerCase()));
+        const extras = [];
+        for (const name of names) {
+            const key = String(name ?? "").toLowerCase();
+            if (!key || have.has(key))
+                continue;
+            have.add(key);
+            extras.push({ name: String(name), world: 1, rank: FriendsChatRank.Unranked });
+        }
+        return extras.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    /** A line said in a system channel by `name` (a boss bot answering /lft), to everyone in it. */
+    static systemSay(rawKey, name, rawText) {
+        const channel = this.channels.get(DisplayNames.key(rawKey));
+        const text = this.cleanMessage(rawText, 160);
+        if (!channel || !text)
+            return false;
+        for (const member of channel.members.values()) {
+            if (this.offlinePlayerIds.has(member.getIndex()))
+                continue;
+            member.getSession().sendClientPacket(encodeChatMessage("channel", text, String(name), channel.profile.channelName, -1, FRIENDS_CHAT_MESSAGE_TYPE));
+        }
+        return true;
+    }
+    /** Every system channel's member list sent again (its extra names changed). */
+    static refreshSystemChannel(rawKey) {
+        this.broadcastChannel(DisplayNames.key(rawKey));
+    }
+    /**
+     * Live logs in on the list last shown (rsprox 227/00242: friends_panel 1 and ignore (432) in
+     * side9, and again after the welcome screen). Every mount of Friends429 comes here after it.
+     */
+    static restorePanel(player) {
+        if (player.getAttribute(FRIENDS_PANEL_ATTRIBUTE) !== 1)
+            return;
+        player.getPacketSender()
+            .sendVarbit(FRIENDS_PANEL_VARBIT, 1)
+            .sendSubInterface(SOCIAL_TAB_TARGET_UID, IGNORE_LIST_GROUP, 1);
     }
     static handleWidgetAction(player, groupId, componentId, rawOption, rawOpId) {
         const option = String(rawOption ?? "").trim() ||
             optionFromWidget(groupId, componentId, Math.trunc(rawOpId)) || "";
         const normalized = option.toLowerCase();
-        if (groupId === 429 && normalized === "view ignore list") {
+        if (groupId === FRIENDS_LIST_GROUP && normalized === "view ignore list") {
+            player.setAttribute(FRIENDS_PANEL_ATTRIBUTE, 1);
             player.getPacketSender()
                 .sendVarbit(FRIENDS_PANEL_VARBIT, 1)
-                .sendSubInterface(SOCIAL_TAB_TARGET_UID, 432, 1);
+                .sendSubInterface(SOCIAL_TAB_TARGET_UID, IGNORE_LIST_GROUP, 1);
             return true;
         }
-        if (groupId === 432 && normalized === "view friends list") {
+        if (groupId === IGNORE_LIST_GROUP && normalized === "view friends list") {
+            player.setAttribute(FRIENDS_PANEL_ATTRIBUTE, 0);
             player.getPacketSender()
                 .sendVarbit(FRIENDS_PANEL_VARBIT, 0)
-                .sendSubInterface(SOCIAL_TAB_TARGET_UID, 429, 1);
+                .sendSubInterface(SOCIAL_TAB_TARGET_UID, FRIENDS_LIST_GROUP, 1);
             return true;
         }
         if (groupId === 7) {
@@ -360,6 +477,7 @@ class FriendsChatManager {
                 }))
                     .sort((a, b) => a.name.localeCompare(b.name)),
             };
+            snapshot.channel.members.push(...this.extraMembersOf(channel, snapshot.channel.members));
         }
         player.getSession().sendClientPacket(encodeFriendsChatSnapshot(snapshot));
     }
@@ -388,7 +506,7 @@ class FriendsChatManager {
         this.sendSnapshot(player);
         this.refreshFriendWatchers(player.getLongUsername(), player);
         const ownerKey = accountName(player.getUsername())?.key;
-        if (ownerKey) {
+        if (ownerKey && !this.systemProfiles.has(ownerKey)) {
             this.refreshOwnedChannel(player);
             if (action.action === "add_ignore" && !wasIgnored && relations.hasIgnore(target.encoded)) {
                 const channel = this.channels.get(ownerKey);
@@ -416,11 +534,17 @@ class FriendsChatManager {
             if (this.pendingJoins.get(index) !== player)
                 return;
             this.pendingJoins.delete(index);
-            this.join(player, DisplayNames.resolve(String(rawOwnerName ?? "")) ?? "", true);
+            // A system channel's name is never someone's display name.
+            const system = this.systemOwner(rawOwnerName);
+            this.join(player, system ? system.key : DisplayNames.resolve(String(rawOwnerName ?? "")) ?? "", true);
         });
     }
-    static join(player, rawOwnerName, notify) {
-        const ownerName = accountName(rawOwnerName);
+    /**
+     * Puts a player in a chat-channel. `rejoin` marks the return to their last channel at login, which
+     * `memberAdded` passes on so a listener can tell it from a join the player made.
+     */
+    static join(player, rawOwnerName, notify, { rejoin = false } = {}) {
+        const ownerName = this.systemOwner(rawOwnerName) ?? accountName(rawOwnerName);
         if (!ownerName) {
             if (notify)
                 this.notification(player, "The channel you tried to join does not exist.");
@@ -433,10 +557,12 @@ class FriendsChatManager {
                 this.notification(player, "The channel you tried to join does not exist.");
             return false;
         }
+        if (rejoin)
+            this.notification(player, "Attempting to join chat-channel...");
         const memberName = accountName(player.getUsername());
         const rank = this.memberRank(profile, player);
         const privileged = rank === FriendsChatRank.JagexModerator;
-        if (!privileged && profile.ignores.has(memberName.encoded)) {
+        if (!privileged && (profile.ignores.has(memberName.encoded) || (profile.admits && !profile.admits(player)))) {
             if (notify)
                 this.notification(player, "You are not allowed to join this user's chat-channel.");
             return false;
@@ -480,13 +606,15 @@ class FriendsChatManager {
         channel.members.set(player.getIndex(), player);
         player.setAttribute(CLAN_CHAT_ATTRIBUTE, channel);
         this.membershipByPlayer.set(player.getIndex(), ownerName.key);
-        player.getRelations().setFriendsChatLastOwner(profile.ownerName);
+        // A system channel is found again by its key, which may be no one's name.
+        player.getRelations().setFriendsChatLastOwner(profile.system ? ownerName.key : profile.ownerName);
         this.persist(player);
         if (notify) {
             this.notification(player, `Now talking in chat-channel ${profile.channelName}`);
             this.notification(player, "To talk, start each line of chat with the / symbol.");
         }
         this.broadcastChannel(ownerName.key);
+        this.memberAdded?.(player, ownerName.key, { rejoin });
         return true;
     }
     static leave(player, notify) {
@@ -576,7 +704,7 @@ class FriendsChatManager {
     static setOwnChannelName(player, rawName) {
         const name = channelName(rawName);
         if (!name) {
-            this.notification(player, "Chat-channel names must contain 1 to 12 valid characters.");
+            this.notification(player, "Invalid chat-channel name entered!");
             return;
         }
         if (this.setupIsLive(player)) {
@@ -679,7 +807,7 @@ class FriendsChatManager {
     static refreshOwnedChannel(player) {
         const owner = accountName(player.getUsername());
         const channel = owner ? this.channels.get(owner.key) : undefined;
-        if (!owner || !channel)
+        if (!owner || !channel || this.systemProfiles.has(owner.key))
             return;
         const { channelName: name, entryRank, talkRank, kickRank } = channel.profile;
         channel.profile = this.profileFromPlayer(player, owner);
@@ -689,11 +817,15 @@ class FriendsChatManager {
         this.broadcastChannel(owner.key);
     }
     static loadOwnerProfile(owner) {
+        const system = this.systemProfiles.get(owner.key);
+        if (system)
+            return system;
         const online = this.onlinePlayer(owner);
         if (online)
             return this.profileFromPlayer(online, owner);
         try {
-            const save = GameConstants.PLAYER_PERSISTENCE.load(owner.display);
+            // The owner this world means: the league character on a league world (docs/leagues.md).
+            const save = GameConstants.PLAYER_PERSISTENCE.load(owner.display, GameConstants.WORLD_PROFILE);
             return save ? this.profileFromSave(save, owner) : undefined;
         }
         catch {
@@ -753,6 +885,8 @@ class FriendsChatManager {
     static memberRank(profile, player) {
         if ((player.getRights()?.getId?.() ?? 0) > 0)
             return FriendsChatRank.JagexModerator;
+        if (profile.system)
+            return profile.rankOf?.(player) ?? FriendsChatRank.Unranked;
         if (player.getLongUsername() === accountName(profile.ownerName)?.encoded)
             return FriendsChatRank.Owner;
         if (!profile.friends.has(player.getLongUsername()))
@@ -831,4 +965,4 @@ class FriendsChatManager {
     }
 }
 
-module.exports = { FriendsChatManager, FriendsChatRank, CHAT_FILTERS_ATTRIBUTE, CLAN_CHAT_ATTRIBUTE };
+module.exports = { FriendsChatManager, FriendsChatRank, CHAT_FILTERS_ATTRIBUTE, CLAN_CHAT_ATTRIBUTE, accountName, typedAccount, FRIENDS_PANEL_ATTRIBUTE };

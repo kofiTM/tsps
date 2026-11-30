@@ -1,3 +1,7 @@
+import { ObjStackability } from "../rs/config/objtype/ObjStackability";
+import { GearTextureLoader } from "../custom/items/GearTextureLoader";
+import { subscribePluginMessages } from '../network/serverConnection/domain/pluginMessages';
+import { receiveActorVisual } from '../render/gfx/ActorVisuals';
 import { AGILITY_HELPER_HIGHLIGHT_OBSTACLES_ENABLED, HELPER_AGILITY_HIGHLIGHTED_COURSE } from "@runelite/api/gameval/VarbitID";
 import { retainedInventory, stopInventoryTransmit } from "./sync/InventoryStopTransmit";
 import { openClientUrl } from "../common/openUrl";
@@ -8,9 +12,10 @@ import { initializeWidgetItemModel } from "../widgets/WidgetItemModel";
 import { LISTENED_CLAN_TYPE, OWN_CLAN_TYPE } from "../common/social/Clans";
 import type { MinimapGeometry, SceneGeometry } from "./scene/SceneGeometry";
 import { vec3 } from "gl-matrix";
-import { closeOpenModal } from "./widgets/input/widgetKeyboardInput";
+import { closeOpenModal, hasOpenModal } from "./widgets/input/widgetKeyboardInput";
 import { getNpcMenuActions } from "./menu/WorldMenuBuilder";
 import { handleCommandShortcut } from "./chat/commandShortcuts";
+import { handleChatIconsPluginMessage, redrawChatInputLine } from "./chat/liveChatIcons";
 
 import { directionToDelta } from "../common/Direction";
 import { ChatMessageType } from "../common/chat/ChatMessageType";
@@ -55,6 +60,7 @@ import {
     VARBIT_ACTIVE_SPELLBOOK,
     VARBIT_FOLLOWEROPS_DEPRIORITISED,
     VARBIT_HOTKEY_CANNOT_CLOSE_SIDEPANEL,
+    VARBIT_KEYBINDING_ESC_TO_CLOSE,
     VARBIT_MOUSECAM_DISABLED,
     VARBIT_WORLDSWITCHER_DISABLE_CONFIRMATION,
     VARBIT_STAMINA_ACTIVE,
@@ -195,6 +201,7 @@ import {
     ArchiveMapElementTypeLoader,
     type MapElementTypeLoader,
 } from "../rs/config/meltype/MapElementTypeLoader";
+import type { NpcType } from "../rs/config/npctype/NpcType";
 import { NpcTypeLoader } from "../rs/config/npctype/NpcTypeLoader";
 import { ObjModelLoader } from "../rs/config/objtype/ObjModelLoader";
 import { ObjTypeLoader, PostProcessedObjTypeLoader } from "../rs/config/objtype/ObjTypeLoader";
@@ -205,14 +212,16 @@ import type { SeqSoundEffect, SeqType } from "../rs/config/seqtype/SeqType";
 import { SeqTypeLoader } from "../rs/config/seqtype/SeqTypeLoader";
 import { SpotAnimTypeLoader } from "../rs/config/spotanimtype/SpotAnimTypeLoader";
 import { VarManager } from "../rs/config/vartype/VarManager";
-import { chatHistory } from "../rs/cs2/ChatHistory";
+import { chatHistory, isOverheadChatFiltered } from "../rs/cs2/ChatHistory";
 import { addExaminePriceLine, EXAMINE_PRICE_ALCH_VARBIT, EXAMINE_PRICE_GE_VARBIT } from "./examinePrice";
 import { alchemyValues, guidePrice, itemPricesPending } from "../network/serverConnection/domain/itemPrices";
 import { FriendLoginUpdates, friendLoginNoticesShown } from "./chat/FriendLoginUpdates";
 import { Cs2Vm, ScriptArgMagic, type ScriptEvent, createScriptEvent } from "../rs/cs2/Cs2Vm";
+import { orderSocialSnapshot } from "../rs/cs2/SocialSort";
 import { setSpawnSearch } from "../rs/cs2/spawnSearch";
 import { Opcodes as Cs2Opcodes } from "../rs/cs2/Opcodes";
 import { BitmapFont } from "../rs/font/BitmapFont";
+import { breakTextLines } from "../rs/font/breakTextLines";
 import { resolveTextTemplates } from "../rs/font/textTemplates";
 import { encodeInteractionIndex } from "../rs/interaction/InteractionIndex";
 import { Inventory, InventorySlotInput } from "../rs/inventory/Inventory";
@@ -251,7 +260,10 @@ import { isDropTarget, isWidgetUseTarget } from "../widgets/WidgetFlags";
 import { markWidgetInteractionDirty } from "../widgets/WidgetInteraction";
 import { WidgetManager } from "../widgets/WidgetManager";
 import { WidgetSessionManager } from "../widgets/WidgetSessionManager";
-import { runWidgetJsOp } from "../widgets/custom/dynamicWidgets";
+import { runWidgetJsOp, setAction } from "../widgets/custom/dynamicWidgets";
+import { LOGOUT_GROUP, LOGOUT_TAB, WORLDSWITCHER_GROUP, WorldSwitcher } from "./worldswitcher/WorldSwitcher";
+import { isCurrentServer } from "./worldswitcher/worldList";
+import { readLocalStorageItem, writeLocalStorageItem } from "../common/utils/localStorage";
 import { cleanupInterfaceClickTargets, cleanupWidgetClickTarget } from "../widgets/gl/widgets-gl";
 import { layoutWidgets } from "../widgets/layout/WidgetLayout";
 import { sanitizeText } from "../widgets/menu/utils";
@@ -358,6 +370,7 @@ import {
 import { initPlayerSyncHuffman } from "./sync/HuffmanProvider";
 import { NpcUpdateDecoder } from "./sync/NpcUpdateDecoder";
 import { baseNpcTypeId, registerNpcModelOverride } from "../custom/npcs/NpcModelOverrideRegistry";
+import type { NpcModelOverride, NpcTypeCustomisation } from "../custom/npcs/NpcModelOverrideRegistry";
 import { applyNpcExactMove } from "./sync/NpcExactMove";
 import { applyNpcFaceTile } from "./sync/NpcFaceTile";
 import { PlayerSyncManager } from "./sync/PlayerSyncManager";
@@ -374,6 +387,7 @@ import { NotificationDisplay } from "./widgets/NotificationDisplay";
 import { PlayerDesignController } from "./widgets/PlayerDesignController";
 import { SpellSelectionController } from "./widgets/SpellSelectionController";
 import { applyWildernessHudLayout } from "./widgets/WildernessHud";
+import { fitAllSettingsBesideSidePanel } from "./widgets/MobileHudLayout";
 import {
     type SelectedSpellInfo,
     type SpellSelectionState,
@@ -385,7 +399,7 @@ import { WidgetTransmitProcessor } from "./widgets/WidgetTransmitProcessor";
 import { CustomInterfaceRuntime } from "../widgets/custom/CustomInterfaceRuntime";
 import { PendingInterfaceUpdates } from "../widgets/custom/PendingInterfaceUpdates";
 import { HeldWidgetProperties } from "../widgets/HeldWidgetProperties";
-import { setCustomInterface } from "../common/gamemode/GamemodeContentStore";
+import { getCustomInterface, setCustomInterface } from "../common/gamemode/GamemodeContentStore";
 import {
     fetchInterfaceDefinition,
     fetchContent,
@@ -411,9 +425,17 @@ const TAB_SWITCH_SCRIPT = 914;
 // The side-panel switch script 914 calls: (display enum, tab, the open tab's key closes it, 0).
 const TAB_OPEN_SCRIPT = 71;
 const AGILITY_OBSTACLE_HIGHLIGHTS_SCRIPT = 5167;
+/** Varc MESLAYERMODE (VarClientID): the chatbox input mode. */
+const VARC_MESLAYERMODE = 5;
+/** Script 2068 (toplevel_keypress): in these chatbox input modes Esc does nothing to the side panel. */
+const ESC_IGNORED_MESLAYER_MODES: ReadonlySet<number> = new Set([11, 14, 17, 18]);
+/** Script 1205: dismisses an open pop-up (enum_1310's list), returning whether one was there. */
+const ESC_POPUP_DISMISS_SCRIPT = 1205;
+/** toplevel_osrs_stretch:floater (161:18), where the world map and floating panels mount. */
+const FLOATER_CHILD = 18;
 /** Server-set widget properties held while their cache interface is not loaded. */
 const HELD_WIDGET_ACTIONS: ReadonlySet<string> = new Set([
-    "set_text", "set_hidden", "set_model", "set_angle", "set_colour", "set_position", "set_item",
+    "set_text", "set_actions", "set_hidden", "set_model", "set_angle", "set_colour", "set_position", "set_item",
     "set_npc_head", "set_animation", "set_player_head", "set_rotate_speed",
 ]);
 const DEFAULT_ROOT_INTERFACE = 161;
@@ -458,6 +480,13 @@ const DEFAULT_LOD_DISTANCE = deriveLodDistanceFromRenderDistance(DEFAULT_RENDER_
 const VARBIT_ACCOUNT_TYPE = 1777;
 const VARBIT_POPOUT_OPEN = 13090;
 const VARBIT_POPOUT_PANEL_DESKTOP_DISABLED = 13982;
+/** The varp holding popout_panel_mobile_enabled (13981) and popout_panel_desktop_disabled (13982). */
+const VARP_POPOUT_PANEL_SETTINGS = 3417;
+/** Cache script 3938 lays the popout panel out for the mobile toplevel (via 909 and 5355). */
+const SCRIPT_MOBILE_POPOUT_LAYOUT = 3938;
+/** The popout interface (728) root, mounted at toplevel_osm:popout (601:131). */
+const POPOUT_ROOT_UID = (728 << 16) | 0;
+const MOBILE_ROOT_INTERFACE_ID = 601;
 const VARC_CHATBOX_SELECTED_TAB = 41;
 /** VarClientID.OSM_CHATBOX_DISABLED: the mobile chatbox is toggled off. */
 const VARC_OSM_CHATBOX_DISABLED = 1220;const ACCOUNT_TYPE_MAIN = 0;
@@ -477,10 +506,21 @@ const CHATBOX_INPUT_UIDS: ReadonlySet<number> = new Set([(162 << 16) | 39, (162 
 const ACCOUNT_TYPE_VARBIT = 1777;
 const ACCOUNT_TYPE_ICON_ENUM = 1894;
 
-/** logout:world_switcher (182:3). */
-const LOGOUT_WORLD_SWITCHER_UID = (182 << 16) | 3;
-/** The logout tab's stone (stone10) in the modern, classic and fixed layouts (rsprox captures). */
-const LOGOUT_STONE_UIDS = new Set([(161 << 16) | 46, (164 << 16) | 34, (548 << 16) | 51]);
+/** toplevel_osrs_stretch's pane for the logout tab (161:86), where the World Switcher opens. */
+const LOGOUT_TAB_PANE_UID = (161 << 16) | 86;
+/** chatbox:chatmodal (162:568), where a dialogue mounts, and the options dialogue (chatmenu, 219). */
+const CHATBOX_MODAL_UID = (162 << 16) | 568;
+const CHATMENU_GROUP = 219;
+const CHATMENU_OPTIONS_UID = (CHATMENU_GROUP << 16) | 1;
+/** chatmodal_unclamp: the chatbox modal takes the size of the dialogue in it. */
+const VARBIT_CHATMODAL_UNCLAMP = 10670;
+/** What the server runs to show an options dialogue: reset the chatbox's background, then fill the options. */
+const SCRIPT_CHATBOX_RESET_BACKGROUND = 2379;
+const SCRIPT_CHATMENU_OPTIONS = 58;
+/** The varp the World Switcher's scripts watch (its sort column and favourites). */
+const VARP_WORLDSWITCHER = 477;
+/** The varp of "World Switcher confirmation" (varbit 4100 is its bit 26), as the world keeps it. */
+const VARP_WORLDSWITCHER_CONFIRMATION = 3075;
 
 const PLAYER_MADE_FIRES = new Set([
     FIRE,
@@ -655,6 +695,12 @@ export class OsrsClient {
     loginState: LoginState = new LoginState();
     /** Login screen renderer */
     loginRenderer: LoginRenderer = new LoginRenderer();
+    /** The World Switcher in the side panel (game/worldswitcher). */
+    readonly worldSwitcher: WorldSwitcher = this.createWorldSwitcher();
+    /** The logout tab as the server mounted it, kept while the World Switcher is in its pane. */
+    private logoutTabMount: any;
+    /** The answer to the question the client itself is asking in the chatbox, while it asks. */
+    private chatboxQuestion: ((option: number) => void) | undefined;
 
     mapFileIndex!: MapFileIndex;
 
@@ -667,6 +713,7 @@ export class OsrsClient {
 
     // Browser scenery budget in tiles; HD supports up to 160, standard rendering 90.
     renderDistance: number = DEFAULT_RENDER_DISTANCE;
+    editorRenderDistance?: number;
     // Map square radius around player to keep loaded (0 = 1 map, 1 = 3x3 grid, 2 = 5x5 grid)
     mapRadius: number = DEFAULT_MAP_RADIUS;
     // OSRS top-level map loader expanded loading level (0..5), 8-tile steps.
@@ -916,6 +963,11 @@ export class OsrsClient {
      * server's Hitpoints XP Rate plugin. A Hitpoints gain divided by it is the OSRS-rate gain.
      */
     hitpointsXpRate = 1;
+    /**
+     * Hitpoints XP the server paid without the rates since the XP drops last read it (a league
+     * relic's bonus), which a predicted hit leaves out.
+     */
+    hitpointsXpUnmultiplied = 0;
     playerEcs: PlayerEcs = new PlayerEcs();
     private continuousMovement?: ContinuousMovement;
     playerAnimController!: PlayerAnimController;
@@ -1188,11 +1240,22 @@ export class OsrsClient {
         if (this.pruneBurningLogMeshes()) this.refreshGroundItemMeshes();
     }
 
+    private editorGroundItemPreview: ClientGroundItemStack[] = [];
+
+    setEditorGroundItemPreview(stacks: ClientGroundItemStack[]): void {
+        this.editorGroundItemPreview = stacks;
+        this.refreshGroundItemMeshes();
+    }
+
     /** Mesh input only. Menus, labels and plugins continue to read the ground item store. */
     getGroundItemMeshStacks(): ClientGroundItemStack[] {
         this.pruneBurningLogMeshes();
         const stacks = this.groundItems.getAllStacks();
         for (const { stack } of this.burningLogMeshes.values()) stacks.push(stack);
+        for (const preview of this.editorGroundItemPreview) {
+            if (!this.groundItems.getStacksAt(preview.tile.x, preview.tile.y, preview.tile.level)
+                .some((stack) => stack.itemId === preview.itemId)) stacks.push(preview);
+        }
         return stacks;
     }
 
@@ -1238,8 +1301,12 @@ export class OsrsClient {
     private readonly npcInstances: NpcInstanceFlushController;
     /** Overhead icons the server set on NPCs, by server index (they override the type's own). */
     readonly npcHeadIcons = new Map<number, Array<{ archiveId: number; spriteId: number }>>();
-    /** Server NPC id -> synthetic render type id for its model customisation (enrage legs). */
+    /** Server NPC id -> synthetic render type id for its model and type customisations. */
     private readonly npcModelOverrides = new Map<number, number>();
+    /** Server NPC id -> its model customisation (slot swaps, enrage legs). */
+    private readonly npcSlotOverrides = new Map<number, NpcModelOverride[]>();
+    /** Server NPC id -> its type customisation (models, recolours, name, level: an Echo boss). */
+    private readonly npcTypeCustomisations = new Map<number, NpcTypeCustomisation>();
 
     /** The icon the cache's chat scripts show for the account type (varbit 1777), or -1. */
     private getAccountTypeChatIcon(): number {
@@ -1312,6 +1379,12 @@ export class OsrsClient {
                     (event.key.length === 1 || ["Enter", "Backspace", "Escape", "Tab", "PageUp", "PageDown"].includes(event.key))) {
                     this.inputManager.onKeyDown(event, true);
                     this.widgetInputController.handleConstructionKeyboardInput();
+                    event.stopImmediatePropagation();
+                    return;
+                }
+                // An open custom panel's declared hotkeys (e.g. F1-F6) come before the side-panel keys.
+                if (this.isLoggedIn() && this.customInterfaces?.handleHotkey(event)) {
+                    event.preventDefault();
                     event.stopImmediatePropagation();
                     return;
                 }
@@ -1456,7 +1529,8 @@ export class OsrsClient {
         }
     }
 
-    private resolveNpcExamineTypeId(serverId: number): number | undefined {
+    /** Visible cache type for an NPC examine, including transforms and custom type aliases. */
+    resolveNpcExamineTypeId(serverId: number): number | undefined {
         const normalizedServerId = serverId | 0;
         if (normalizedServerId < 0) {
             return undefined;
@@ -1465,7 +1539,9 @@ export class OsrsClient {
         if (ecsId === undefined) {
             return undefined;
         }
-        const baseTypeId = this.npcEcs.getNpcTypeId(ecsId) | 0;
+        // A customised NPC (an Echo boss, Araxxor's enrage) renders a synthetic type: the server
+        // knows only the cache type it stands for.
+        const baseTypeId = baseNpcTypeId(this.npcEcs.getNpcTypeId(ecsId) | 0);
         if (baseTypeId < 0) {
             return undefined;
         }
@@ -1595,21 +1671,31 @@ export class OsrsClient {
         return isCloseOnOutsideClickModalTarget(standardTargetUid, type);
     }
 
-    /** True while a main or side modal is open, so a world click should close it. */
+    /** Whether a click outside a modal should send the global IF_CLOSE. */
     public hasCloseOnOutsideClickModal(): boolean {
         if (!this.widgetManager) return false;
+        let close = false;
         for (const parent of this.widgetManager.interfaceParents.values()) {
-            if (parent.closeOnOutsideClick) return true;
+            if (!parent.closeOnOutsideClick) continue;
+            // The server's world-action path closes transient modals alongside a persistent panel.
+            const definition = getCustomInterface(parent.group);
+            if (definition?.lifecycle?.persistOnWorldInteraction === true) return false;
+            close = true;
         }
-        return false;
+        return close;
     }
 
-    /** Mounts a sub-interface and runs everything the open packet asked for. */
-    private mountSubInterface(payload: any): void {
+    /**
+     * Mounts a sub-interface and runs everything the open packet asked for. `remount` mounts
+     * an open again after a root change, which the server does not resend the contents of.
+     */
+    private mountSubInterface(payload: any, remount = false): void {
         if (!this.widgetManager) {
             return;
         }
         const standardTargetUid = Number(payload.targetUid) | 0;
+        // Whatever mounts in the chatbox takes the place of a question the client is asking.
+        if (standardTargetUid === CHATBOX_MODAL_UID) this.forgetChatboxQuestion();
         // Keep the server address even when this layout has no corresponding pane.
         this.serverSubInterfaces.set(standardTargetUid, { payload: { ...payload } });
         const targetUid = this.mapGameframeTargetUid(standardTargetUid);
@@ -1655,7 +1741,7 @@ export class OsrsClient {
                 this.widgetManager.invalidateWidgetRender(w);
             }
         }
-        this.customInterfaces.onInterfaceOpened(payload.groupId | 0);
+        this.customInterfaces.onInterfaceOpened(payload.groupId | 0, remount);
     }
 
     /**
@@ -1682,7 +1768,11 @@ export class OsrsClient {
     private initCustomInterfaces(): void {
         this.customInterfaces = new CustomInterfaceRuntime({
             widgetManager: this.widgetManager,
+            getPointer: () => this.menuOpen || this.inputManager.mouseX < 0 || this.inputManager.mouseY < 0
+                ? undefined : { x: this.inputManager.mouseX, y: this.inputManager.mouseY },
             getCacheSystem: () => this.cacheSystem,
+            examineItem: (itemId) => { this.examineWidgetItem({ itemId, itemQuantity: 1 }); },
+            showInfo: (text) => this.addGameMessage(text),
             runWidgetScopedClientScript: (widgetUid, scriptId, args, phase) =>
                 this.runWidgetScopedClientScript(widgetUid, scriptId, args, phase),
             fetchContent,
@@ -1734,6 +1824,9 @@ export class OsrsClient {
             getCustomInterfaces: () => this.customInterfaces,
             getPlayerDesign: () => this.playerDesign,
             getObjTypeLoader: () => this.objTypeLoader,
+            getLeftClickOpensMenu: () => this.settings.leftClickOpensMenu,
+            openWidgetMenuAt: (canvasX, canvasY) =>
+                (this.renderer?.canvas as any)?.__inputBridge?.openMenuAt?.(canvasX, canvasY),
             getInventory: () => this.inventory,
             getMinimapZoomEnabled: () => this.minimapZoomEnabled,
             getMenuOpen: () => this.menuOpen,
@@ -1745,7 +1838,10 @@ export class OsrsClient {
             executeScriptListener: (widget, listener, eventContext) =>
                 this.executeScriptListener(widget, listener, eventContext),
             handleWidgetAction: (event) => this.handleWidgetAction(event),
-            handlePluginWidgetAction: (event) => this.clientPlugins.handleWidgetAction(event),
+            // A left click runs a button's own script before anything else is asked, and the
+            // World Switcher's buttons are answered in place of theirs (WorldSwitcher.ts).
+            handlePluginWidgetAction: (event) =>
+                this.clientPlugins.handleWidgetAction(event) || this.worldSwitcher?.handleSwitcherAction(event) === true,
             handleTradeWidgetAction: (widget, event, groupId, childId) =>
                 this.handleTradeWidgetAction(widget, event, groupId, childId),
             handleInventorySlotMove: (from, to) => this.handleInventorySlotMove(from, to),
@@ -1879,6 +1975,7 @@ export class OsrsClient {
             clanRank: 0,
             friendsChatMinKick: 0,
             sendFriendsChatAction,
+            invTypeLoader: this.loaderFactory.getInvTypeLoader(),
             paramTypeLoader: this.loaderFactory.getParamTypeLoader(),
             enumTypeLoader: this.loaderFactory.getEnumTypeLoader(),
             structTypeLoader: this.loaderFactory.getStructTypeLoader(),
@@ -1939,6 +2036,7 @@ export class OsrsClient {
             requestLogout: () => {
                 self.performLogout();
             },
+            worldList: self.worldSwitcher?.worldList,
             sendIfClose: () => {
                 const pkt = createPacket(ClientPacketId.IF_CLOSE);
                 queuePacket(pkt);
@@ -2097,40 +2195,14 @@ export class OsrsClient {
                     }
                 }
                 const font = this.fontCache.get(fontId);
-                const measure = (s: string) =>
-                    this.chatTextMetrics.measureTextWidthOsrsMarkup(s, font);
-
-                // Handle <br> tags and newlines first
-                const normalized = resolveTextTemplates(text).replace(/<br\s*\/?>/gi, "\n");
-                const paragraphs = normalized.split(/\n/);
-                const lines: string[] = [];
-
-                const effectiveWidth = maxWidth;
-
-                for (const para of paragraphs) {
-                    if (!para.trim()) {
-                        lines.push("");
-                        continue;
-                    }
-                    const words = para.split(/\s+/);
-                    let currentLine = "";
-
-                    for (const word of words) {
-                        if (!word) continue;
-                        const testLine = currentLine ? `${currentLine} ${word}` : word;
-                        if (measure(testLine) <= effectiveWidth || !currentLine) {
-                            currentLine = testLine;
-                        } else {
-                            lines.push(currentLine);
-                            currentLine = word;
-                        }
-                    }
-                    if (currentLine) {
-                        lines.push(currentLine);
-                    }
-                }
-
-                return lines.length > 0 ? lines : [""];
+                // OSRS's own line breaking (see breakTextLines). A newline character never
+                // occurs in the game's text; ours may carry one, and it reads as <br>.
+                return breakTextLines(resolveTextTemplates(text).replace(/\n/g, "<br>"), maxWidth, {
+                    advance: (ch) => (font ? font.advances[ch] || font.widths[ch] || 0 : 6),
+                    kerning: (prev, ch) => font?.kerning?.[(prev << 8) + ch] || 0,
+                    iconWidth: (id) =>
+                        id >= 0 ? this.chatTextMetrics.measureTextWidthOsrsMarkup(`<img=${id}>`, font) : undefined,
+                });
             },
             // Local player name - accessed dynamically as it arrives via handshake after cs2Vm creation
             get localPlayerName() {
@@ -2403,6 +2475,9 @@ export class OsrsClient {
             setDeviceOption: (optionId: number, value: number) => {
                 const storedValue = value;
                 self.deviceOptions.set(optionId, storedValue);
+                // The mobile client saves its interface scale separately from the desktop one.
+                const mobileClient = isMobileClient(self.widgetManager?.rootInterface) ||
+                    self.varManager?.getVarbit(6352) === 1;
                 // Handle specific device options
                 switch (optionId) {
                     case 19: // Master volume (enhanced client, 0-100 from enum_981)
@@ -2413,7 +2488,7 @@ export class OsrsClient {
                         self.audioVarp.applyMasterVolume();
                         break;
                     case DEVICE_OPTION_INTERFACE_SCALING:
-                        self.audioVarp.applyInterfaceScalingPercentDeviceOption(storedValue);
+                        self.audioVarp.applyInterfaceScalingPercentDeviceOption(storedValue, mobileClient);
                         break;
                     case DEVICE_OPTION_SCREEN_BRIGHTNESS:
                         self.applyScreenBrightness(storedValue);
@@ -2429,6 +2504,11 @@ export class OsrsClient {
             // Callback for cc_resume_pausebutton / if_resume_pausebutton
             // Sends RESUME_PAUSEBUTTON packet to server for dialog continuation
             sendResumePauseButton: (widgetUid: number, childIndex: number) => {
+                // The client's own question (the World Switcher's) is answered here.
+                if (self.chatboxQuestion && (widgetUid | 0) === CHATMENU_OPTIONS_UID) {
+                    self.chatboxQuestion(childIndex - 1);
+                    return;
+                }
                 let w = self.widgetManager?.getWidgetByUid(widgetUid);
                 if (
                     w &&
@@ -2758,6 +2838,9 @@ export class OsrsClient {
                 } catch {}
             },
             overheadChatText: (serverId, text) => {
+                const isLocal = (serverId | 0) === (this.controlledPlayerServerId | 0);
+                // No text means nothing is drawn over the player.
+                if (isOverheadChatFiltered(this.cs2Vm?.messageFilter, text, isLocal)) return "";
                 const ecsIndex = this.playerEcs.getIndexForServerId(serverId | 0);
                 const name = ecsIndex === undefined ? "" : (this.playerEcs.getName(ecsIndex) ?? "");
                 return this.clientPlugins.overheadChatText(name, text);
@@ -2841,8 +2924,9 @@ export class OsrsClient {
                         ? new Map<number, number>() : undefined;
                     const transferredTargets = new Set<number>();
                     if (transfers) {
+                        const parents = this.widgetManager.interfaceParents;
                         // Nested mounts keep their component address when their containing pane moves.
-                        for (const [target] of this.widgetManager.interfaceParents) {
+                        for (const [target] of parents) {
                             if ((target >>> 16) !== previousRoot) transfers.set(target, target);
                         }
                         for (const [standardTargetUid, entry] of previousMounts) {
@@ -2852,6 +2936,18 @@ export class OsrsClient {
                                 this.widgetManager.getSubInterface(source)?.group === entry.payload.groupId) {
                                 transfers.set(source, target);
                                 transferredTargets.add(standardTargetUid);
+                            }
+                        }
+                        // ...but not when that pane is dropped: a mount inside it closes with it (and is
+                        // announced as closed), however deep, instead of staying mounted out of sight.
+                        for (let pruned = true; pruned;) {
+                            pruned = false;
+                            const keptGroups = new Set([...transfers.keys()].map((target) => parents.get(target)?.group));
+                            for (const source of [...transfers.keys()]) {
+                                if ((source >>> 16) === previousRoot || keptGroups.has(source >>> 16)) continue;
+                                transfers.delete(source);
+                                transferredTargets.delete(source);
+                                pruned = true;
                             }
                         }
                     }
@@ -2895,10 +2991,14 @@ export class OsrsClient {
                     // panes previously absent from the layout need initialization.
                     for (const [standardTargetUid, entry] of previousMounts) {
                         if (transferredTargets.has(standardTargetUid)) continue;
+                        // A nested mount comes back with its pane (opened before it), not into an unmounted one.
+                        const container = (standardTargetUid >>> 16) & 0xffff;
+                        if (!gameframes.includes(container) &&
+                            this.widgetManager.getContainerUidForGroup(container) === undefined) continue;
                         this.mountSubInterface({
                             ...entry.payload,
                             targetUid: standardTargetUid,
-                        });
+                        }, true);
                     }
                     // Trigger initial onVarTransmit for root interface widgets
                     this.triggerInitialVarTransmitForGroup(payload.groupId);
@@ -2952,9 +3052,8 @@ export class OsrsClient {
                         this.mountSubInterface(payload);
                     } else {
                         // A server-defined interface the client has not seen yet: fetch its
-                        // definition, then mount. This costs one round trip on the first
-                        // open of a session, so a server should not send component updates
-                        // in the same batch as that open - they would land before the
+                        // definition, then mount. Updates for it that arrive in the meantime
+                        // (its contents, sent with the open) are held and applied once its
                         // widgets exist.
                         const pendingGroupId = payload.groupId | 0;
                         const pendingTargetUid = payload.targetUid | 0;
@@ -2986,6 +3085,7 @@ export class OsrsClient {
                 this.widgetManager?.triggerOnDialogAbort();
             } else if (payload?.action === "close_sub") {
                 const standardTargetUid = Number(payload.targetUid) | 0;
+                if (standardTargetUid === CHATBOX_MODAL_UID) this.forgetChatboxQuestion();
                 this.cancelPendingInterfaceOpen(standardTargetUid);
                 this.serverSubInterfaces.delete(standardTargetUid);
                 const targetUid = this.mapGameframeTargetUid(standardTargetUid);
@@ -3024,9 +3124,17 @@ export class OsrsClient {
                         this.widgetManager.invalidateWidgetRender(w);
                     }
                 }
+            } else if (payload?.action === "set_actions") {
+                const w = this.widgetManager?.getWidgetByUid(Number(payload.uid) | 0);
+                if (w && Array.isArray(payload.actions)) {
+                    w.actions = payload.actions.slice(0, 32).map((action: unknown) => String(action ?? ""));
+                    markWidgetInteractionDirty(w);
+                    this.widgetManager.invalidateWidgetRender(w);
+                }
             } else if (payload?.action === "set_hidden") {
                 const uid = Number(payload.uid) | 0;
                 const hidden = !!payload.hidden;
+                if (this.customInterfaces.handleSetHidden?.(uid, hidden)) return;
                 const w = this.widgetManager?.getWidgetByUid(uid);
                 if (w && this.widgetManager && (w.hidden !== hidden || w.isHidden !== hidden)) {
                     w.isHidden = hidden;
@@ -3065,7 +3173,7 @@ export class OsrsClient {
                 // IF_SETROTATESPEED: yaw speed in the high short, x speed in the low, per cycle.
                 const w = this.widgetManager?.getWidgetByUid(Number(payload.uid) | 0);
                 if (w) {
-                    w.modelRotationSpeed = ((Number(payload.speedY) | 0) & 0xffff) << 16 | ((Number(payload.speedX) | 0) & 0xffff);
+                    w.modelRotationSpeed = (((Number(payload.speedY) | 0) & 0xffff) << 16) | ((Number(payload.speedX) | 0) & 0xffff);
                     this.widgetManager.invalidateWidgetRender(w, "server-set-rotate-speed");
                 }
             } else if (payload?.action === "set_colour") {
@@ -3238,7 +3346,7 @@ export class OsrsClient {
                     }
                 }
             } else if (payload?.action === "inventory_stop_transmit") {
-                stopInventoryTransmit(inventoriesMap, payload.inventoryId);
+                stopInventoryTransmit(inventoriesMap, payload.inventoryId, this.serverSentInventoryIds);
             } else if (payload?.action === "run_script") {
                 // RUNCLIENTSCRIPT packet - run a CS2 script with arguments
                 const scriptId = Number(payload.scriptId) | 0;
@@ -3358,13 +3466,31 @@ export class OsrsClient {
         this.unsubscribeNpcSpecificEffects = subscribeNpcSpecificEffects(effect => {
             if (effect.kind === "headicon") {
                 applyNpcSpecificHeadIcon(this.npcEcs, this.npcHeadIcons,
-                    typeId => this.npcTypeLoader?.load(typeId), effect);
+                    typeId => this.headIconNpcType(typeId), effect);
             } else {
                 applyNpcSpecificEffect(this.npcEcs, this.renderer, effect, getClientCycle());
             }
         });
         // Subscribe to server-side GFX (spot) messages and forward to renderer
         try {
+            const unsubVisual=subscribePluginMessages(message => {
+                if (
+                    handleChatIconsPluginMessage(message, {
+                        getLocalChatIcons: () => this.localChatNameIcons,
+                        setLocalChatIcons: (icons) => {
+                            this.localChatNameIcons = icons;
+                        },
+                        markChatTransmit,
+                        widgetManager: this.widgetManager,
+                        executeScriptListener: (widget, listener) =>
+                            this.executeScriptListener(widget as any, listener),
+                    })
+                ) {
+                    return;
+                }
+                const renderer=this.renderer as any;
+                receiveActorVisual(message,renderer?.gfxManager??renderer?.actors?.getActorGfxManager?.());
+            });
             const unsubSpot = subscribeSpot((payload: SpotAnimationPayload) => {
                 try {
                     // spot animation delay is in client cycles (Client.cycle units).
@@ -3408,7 +3534,7 @@ export class OsrsClient {
                     }
                 } catch {}
             });
-            this.unsubscribeSpot = unsubSpot;
+            this.unsubscribeSpot = () => { unsubSpot(); unsubVisual(); };
         } catch {}
         // Subscribe to server-side sound messages and play them
         try {
@@ -3555,10 +3681,15 @@ export class OsrsClient {
             this.unsubscribeFriendsChat = subscribeFriendsChat((snapshot) => {
                 this.friendLoginUpdates.update(snapshot.friends);
                 const channel = snapshot.channel;
-                this.cs2Vm.context.friendList = snapshot.friends.map((friend) => ({ ...friend }));
-                this.cs2Vm.context.ignoreList = snapshot.ignores.map((ignored) => ({ ...ignored }));
-                this.cs2Vm.context.clanMembers =
-                    channel?.members.map((member) => ({ ...member })) ?? [];
+                // The lists arrive in server order; keep the order the sort scripts asked for.
+                const ordered = orderSocialSnapshot(
+                    snapshot.friends.map((friend) => ({ ...friend })),
+                    snapshot.ignores.map((ignored) => ({ ...ignored })),
+                    channel ? channel.members.map((member) => ({ ...member })) : null,
+                );
+                this.cs2Vm.context.friendList = ordered.friends;
+                this.cs2Vm.context.ignoreList = ordered.ignores;
+                this.cs2Vm.context.clanMembers = ordered.members;
                 this.cs2Vm.context.clanName = channel?.name ?? "";
                 this.cs2Vm.context.clanOwner = channel?.owner ?? "";
                 this.cs2Vm.context.clanRank = channel?.localRank ?? 0;
@@ -3868,13 +3999,23 @@ export class OsrsClient {
                             // Set varbit 8119 (has_displayname_transmitter) to 1 so chat scripts know we have a name
                             this.varManager.setVarbit(8119, 1);
                         }
-                        this.localChatNameIcons = Array.isArray(chatIcons)
+                        const nextChatIcons = Array.isArray(chatIcons)
                             ? chatIcons
                                   .map((icon) => Number(icon))
                                   .filter((icon) => Number.isFinite(icon) && icon >= 0)
                                   .map((icon) => icon | 0)
                             : [];
-                        this.localChatNamePrefix = typeof chatPrefix === "string" ? chatPrefix : "";
+                        const nextChatPrefix = typeof chatPrefix === "string" ? chatPrefix : "";
+                        const chatIdentityChanged =
+                            nextChatPrefix !== this.localChatNamePrefix ||
+                            nextChatIcons.length !== this.localChatNameIcons.length ||
+                            nextChatIcons.some((icon, idx) => icon !== this.localChatNameIcons[idx]);
+                        this.localChatNameIcons = nextChatIcons;
+                        this.localChatNamePrefix = nextChatPrefix;
+                        if (chatIdentityChanged) {
+                            markChatTransmit();
+                            redrawChatInputLine(this);
+                        }
                         this.localPlayerIsAdmin =
                             typeof isAdmin === "boolean"
                                 ? isAdmin
@@ -4279,6 +4420,8 @@ export class OsrsClient {
         // Send MOVE_GAMECLICK via binary packet writer.
         // Server computes path; packet contains world coords + ctrl modifier (run invert).
         if (isServerConnected()) {
+            // Walking off leaves a question the client asked (the World Switcher's), as it does a dialogue.
+            this.worldSwitcher?.dismissQuestion();
             const node = createPacket(ClientPacketId.MOVE_GAMECLICK);
             node.packetBuffer.writeShortAddLE(worldY);
             node.packetBuffer.writeByteNeg(ctrlShiftHeld ? 2 : ctrlHeld ? 1 : 0);
@@ -4350,14 +4493,10 @@ export class OsrsClient {
     private handleNativeWidgetAction(event: Parameters<WidgetActionRouter["handleWidgetAction"]>[0]): void {
         if (runWidgetJsOp(event)) return;
         if (this.clientPlugins.handleWidgetAction(event)) return;
-        const uid = event.widget?.uid | 0;
         // The logout tab's "World Switcher" button, and the same option on the logout tab's
-        // stone (stone10 of each layout), open the server list.
-        const worldSwitcherOption = (event.option ?? "").replace(/<[^>]*>/g, "").trim() === "World Switcher";
-        if (uid === LOGOUT_WORLD_SWITCHER_UID || (worldSwitcherOption && LOGOUT_STONE_UIDS.has(uid))) {
-            this.processLoginAction({ type: "open_server_list" });
-            return;
-        }
+        // stone (stone10 of each layout), open the World Switcher in the side panel; what is
+        // pressed in it is the client's to answer (game/worldswitcher/WorldSwitcher.ts).
+        if (this.worldSwitcher?.handleAction(event)) return;
         this.widgetActionRouter.handleWidgetAction(event);
     }
 
@@ -4405,25 +4544,148 @@ export class OsrsClient {
      */
     private switchToServer(index: number, confirmed: boolean): void {
         const server = this.loginRenderer.serverList[index];
-        const transport = server?.transport ?? "websocket";
-        const isCurrent =
-            transport === this.loginState.serverTransport &&
-            (transport === "webrtc"
-                ? server?.worldId === this.loginState.serverWorldId &&
-                  server?.signalUrl === this.loginState.serverSignalUrl
-                : server?.address === this.loginState.serverAddress &&
-                  server?.secure === this.loginState.serverSecure);
-        if (isCurrent) {
+        if (!server || isCurrentServer(server, this.loginState)) {
             this.processLoginAction({ type: "close_server_list" });
             return;
         }
         if (!confirmed && this.varManager?.getVarbit(VARBIT_WORLDSWITCHER_DISABLE_CONFIRMATION) !== 1) {
-            this.loginState.serverSwitchConfirm = server ?? null;
+            this.worldSwitcher.confirm(server);
             return;
         }
 
         this.loginState.serverListOpen = false;
         this.performLogout(() => this.processLoginAction({ type: "select_server", index }));
+    }
+
+    /** What the World Switcher needs of the game (game/worldswitcher/WorldSwitcher.ts). */
+    private createWorldSwitcher(): WorldSwitcher {
+        return new WorldSwitcher({
+            servers: () => this.loginRenderer.serverList,
+            current: () => this.loginState,
+            listLoaded: () => this.loginRenderer.serverListFetched && this.loginRenderer.probed,
+            refreshList: () => this.loginRenderer.fetchServerList().then(() => this.loginRenderer.refreshServerList()),
+            mountedGroup: () => {
+                const pane = this.widgetManager ? this.mapGameframeTargetUid(LOGOUT_TAB_PANE_UID) : -1;
+                return pane < 0 ? undefined : this.widgetManager.getSubInterface(pane)?.group ?? -1;
+            },
+            // Mounted as the server's own interfaces are, so a change of layout carries it over.
+            mountSwitcher: (hidden) => {
+                const mounted = this.serverSubInterfaces.get(LOGOUT_TAB_PANE_UID)?.payload;
+                if (mounted && (mounted.groupId | 0) !== WORLDSWITCHER_GROUP) this.logoutTabMount = mounted;
+                this.mountSubInterface({ targetUid: LOGOUT_TAB_PANE_UID, groupId: WORLDSWITCHER_GROUP, type: mounted?.type ?? 1, hiddenUids: hidden });
+            },
+            mountLogoutTab: () =>
+                this.mountSubInterface(this.logoutTabMount ?? { targetUid: LOGOUT_TAB_PANE_UID, groupId: LOGOUT_GROUP, type: 1 }, true),
+            showLogoutTab: () => this.switchToTab(LOGOUT_TAB, true),
+            runOp: (widget, opIndex) => {
+                const node = widget as any;
+                const context = { opIndex, mouseX: 0, mouseY: 0 };
+                const ran = node.eventHandlers?.onOp ? this.cs2Vm?.invokeEventHandler(node, "onOp", context) : false;
+                if (!ran && node.onOp) this.executeScriptListener(node, node.onOp, context);
+            },
+            rebuild: () => markVarTransmit(VARP_WORLDSWITCHER),
+            getVarbit: (id) => this.varManager?.getVarbit(id) ?? 0,
+            setVarbit: (id, value) => {
+                this.varManager?.setVarbit(id, value);
+            },
+            playSound: (id) => this.soundEffectSystem?.playSoundEffect(id, { loops: 0, delayMs: 0 }),
+            switchToServer: (index, confirmed) => this.switchToServer(index, confirmed),
+            stopConfirming: () => new Promise<void>((resolve) => {
+                const vars = this.varManager;
+                if (!vars) return resolve();
+                vars.setVarbit(VARBIT_WORLDSWITCHER_DISABLE_CONFIRMATION, 1);
+                if (!isServerConnected()) return resolve();
+                // Sent whole, as the varps of All Settings' other rows are; the world keeps this
+                // row's bit from it (server/plugins/interface/Settings.plugin.js).
+                sendVarpTransmit(VARP_WORLDSWITCHER_CONFIRMATION, vars.getVarp(VARP_WORLDSWITCHER_CONFIRMATION));
+                // The world acts on it on the player's next turn, but on a logout at once
+                // (IMMEDIATE_PACKETS, server net/NetworkBuilder.ts): the hop's logout waits until
+                // three ticks have come back, by when the world has taken it.
+                let ticks = 0;
+                const done = () => {
+                    unsubscribe();
+                    clearTimeout(timer);
+                    resolve();
+                };
+                const unsubscribe = subscribeTick(() => {
+                    if (++ticks >= 3) done();
+                });
+                const timer = setTimeout(done, 5000);
+            }),
+            logout: () => this.performLogout(),
+            askInChatbox: (title, options, answer) => this.askInChatbox(title, options, answer),
+            closeChatboxQuestion: () => this.closeChatboxQuestion(),
+            account: () => this.loginState.username,
+            load: (key) => readLocalStorageItem(key) ?? null,
+            save: (key, value) => {
+                writeLocalStorageItem(key, value);
+            },
+        });
+    }
+
+    /**
+     * A question the client itself asks, in the game's own options dialogue (chatmenu, 219)
+     * in the chatbox, opened as the server opens one (OptionDialogue.send). The options answer
+     * here and not to the world: they are not made its "continue" buttons, a click runs `answer`
+     * with the option's place (from 0), and so does the option's number key.
+     */
+    private askInChatbox(title: string, options: string[], answer: (option: number) => void): void {
+        const apply = this.handleWidgetPayload;
+        if (!apply || !this.widgetManager) return;
+        // A dialogue of the world's is in the chatbox: closed there too, as when walking away from it.
+        if (!this.chatboxQuestion && this.serverSubInterfaces.has(CHATBOX_MODAL_UID)) queuePacket(createPacket(ClientPacketId.IF_CLOSE));
+        apply({ action: "run_script", scriptId: SCRIPT_CHATBOX_RESET_BACKGROUND, args: [] });
+        apply({ action: "set_varbits", varbits: { [VARBIT_CHATMODAL_UNCLAMP]: 1 } });
+        apply({ action: "set_hidden", uid: CHATBOX_MODAL_UID, hidden: false });
+        apply({ action: "open_sub", targetUid: CHATBOX_MODAL_UID, groupId: CHATMENU_GROUP, type: 0 });
+        apply({ action: "run_script", scriptId: SCRIPT_CHATMENU_OPTIONS, args: [title, options.join("|")] });
+        // The script lists the options as the layer's children 1 to n (child 0 is the question).
+        const rows = this.widgetManager.getWidgetByUid(CHATMENU_OPTIONS_UID)?.children ?? [];
+        options.forEach((_, option) => {
+            const row = rows[option + 1] as any;
+            if (!row) return;
+            // "Continue", as an option of a dialogue reads in the menu; the op is what makes it clickable.
+            row.jsListeners = { ...(row.jsListeners ?? {}), onOp: () => this.chatboxQuestion?.(option) };
+            row.hasListener = true;
+            setAction(row, 0, "Continue");
+        });
+        this.chatboxQuestion = answer;
+    }
+
+    private closeChatboxQuestion(): void {
+        this.chatboxQuestion = undefined;
+        const apply = this.handleWidgetPayload;
+        if (!apply || this.widgetManager?.getSubInterface(CHATBOX_MODAL_UID)?.group !== CHATMENU_GROUP) return;
+        apply({ action: "close_sub", targetUid: CHATBOX_MODAL_UID });
+        apply({ action: "set_hidden", uid: CHATBOX_MODAL_UID, hidden: true });
+        apply({ action: "set_varbits", varbits: { [VARBIT_CHATMODAL_UNCLAMP]: 0 } });
+    }
+
+    /** Something else took the chatbox, or the game was left: the question is no longer asked. */
+    private forgetChatboxQuestion(): void {
+        if (!this.chatboxQuestion) return;
+        this.chatboxQuestion = undefined;
+        this.worldSwitcher.questionReplaced();
+    }
+
+    private mobilePopoutLayoutQueued = false;
+
+    /**
+     * The cache lays the mobile popout panel out only at login and on layout passes; its own
+     * listener watches varp 1021 (which popout is open), not the Popout panel (mobile) setting
+     * (3417), so toggling the setting showed or hid nothing until a relog. Re-run the cache's
+     * layout script once, after whatever script changed the varbit has finished.
+     */
+    private scheduleMobilePopoutLayout(): void {
+        if (this.mobilePopoutLayoutQueued) return;
+        this.mobilePopoutLayoutQueued = true;
+        setTimeout(() => {
+            this.mobilePopoutLayoutQueued = false;
+            const widgets = this.widgetManager;
+            if (!widgets || widgets.rootInterface !== MOBILE_ROOT_INTERFACE_ID) return;
+            if (!widgets.getWidgetByUid(POPOUT_ROOT_UID)) return;
+            this.runClientScriptWithInts(SCRIPT_MOBILE_POPOUT_LAYOUT, []);
+        }, 0);
     }
 
     runClientScriptWithInts(scriptId: number, args: number[]): void {
@@ -4439,6 +4701,9 @@ export class OsrsClient {
         if (!this.isLoggedIn() || event.repeat || shortcut === undefined) {
             return;
         }
+        if ((event.key === "Escape" || event.code === "Escape") && this.escapeLeavesSidePanel()) {
+            return;
+        }
 
         // A hotkey, Esc included, closes its own open side panel unless "Side panel can be
         // closed by the hotkeys" is off (script 907 binds the cache's own key handler the same way).
@@ -4446,6 +4711,39 @@ export class OsrsClient {
         this.switchToTab(shortcut, false, !keepsPanelOpen);
         event.preventDefault();
         if (event.key !== "Escape") event.stopImmediatePropagation();
+    }
+
+    /**
+     * Script 2068 (toplevel_keypress) before Esc reaches the side panel: nothing in chatbox input
+     * modes 11, 14, 17 and 18; with "Esc closes current interface" on, script 1205 dismisses a
+     * pop-up, and an open floater, a modal Esc closes, or a dismissed pop-up is all Esc does.
+     */
+    private escapeLeavesSidePanel(): boolean {
+        if (ESC_IGNORED_MESLAYER_MODES.has(this.varManager?.getVarcInt(VARC_MESLAYERMODE) ?? 0)) return true;
+        if ((this.varManager?.getVarbit(VARBIT_KEYBINDING_ESC_TO_CLOSE) ?? 0) === 0) return false;
+        const dismissedPopup = this.runEscapePopupDismiss();
+        const manager = this.widgetManager;
+        if (manager) {
+            const floater = this.mapGameframeTargetUid((STANDARD_GAMEFRAME_ROOT << 16) | FLOATER_CHILD);
+            if (floater !== -1 && manager.interfaceParents?.has(floater)) return true;
+            if (hasOpenModal(manager)) return true;
+        }
+        return dismissedPopup;
+    }
+
+    /** Runs script 1205 and returns its boolean; false when the VM is busy or the script is missing. */
+    private runEscapePopupDismiss(): boolean {
+        const vm = this.cs2Vm;
+        if (!vm || vm.isRunning?.()) return false;
+        const script = vm.context?.loadScript?.(ESC_POPUP_DISMISS_SCRIPT);
+        if (!script) return false;
+        try {
+            vm.run(script, [], []);
+        } catch (error) {
+            console.warn("[OsrsClient] script 1205 failed", error);
+            return false;
+        }
+        return (vm.intStackSize ?? 0) > 0 && (vm.intStack[0] | 0) === 1;
     }
 
     /** Resolve a keydown to a side-panel tab using the All Settings keybindings. */
@@ -4503,7 +4801,7 @@ export class OsrsClient {
     private runWidgetScopedClientScript(
         widgetUid: number,
         scriptId: number,
-        args: (number | string)[],
+        args: unknown[],
         phase: "pre" | "post" | "run_script",
     ): void {
         if (!this.cs2Vm || !this.widgetManager) return;
@@ -4511,10 +4809,12 @@ export class OsrsClient {
         if (!script) return;
 
         const intArgs: number[] = [];
-        const strArgs: string[] = [];
+        // Strings and array arguments (Cs2ArrayObject) both go on the object stack.
+        const strArgs: any[] = [];
         for (const arg of args ?? []) {
             if (typeof arg === "number") intArgs.push(arg | 0);
             else if (typeof arg === "string") strArgs.push(arg);
+            else if (arg !== null && typeof arg === "object") strArgs.push(arg);
         }
 
         const prevActiveWidget = this.cs2Vm.activeWidget;
@@ -4587,6 +4887,9 @@ export class OsrsClient {
                 }
             }
         }
+
+        // After the layout above, so the cache's width test reads the sizes now on screen.
+        fitAllSettingsBesideSidePanel(widgetManager, (id) => this.runClientScriptWithInts(id, []));
 
     }
 
@@ -5005,7 +5308,7 @@ export class OsrsClient {
                 serverId = options.npcServerId | 0;
                 const ecsId = this.npcEcs.getEcsIdForServer(serverId);
                 if (ecsId !== undefined) {
-                    npcTypeId = this.npcEcs.getNpcTypeId(ecsId) | 0;
+                    npcTypeId = baseNpcTypeId(this.npcEcs.getNpcTypeId(ecsId) | 0);
                 }
             } else if (typeof options.npcTypeId === "number" && options.npcTypeId >= 0) {
                 npcTypeId = options.npcTypeId | 0;
@@ -5180,7 +5483,13 @@ export class OsrsClient {
         }
         // Sync equipment inventory for CS2 scripts if this is for the local player. A transformed
         // player's appearance carries the NPC, not the items: the server sends inventory 94 then.
-        if (syncEquipment && !(Number(payload?.npcTransformationId) >= 0)) {
+        // Once the server has sent the worn inventory (94) itself this session, it owns the tab:
+        // the appearance may then show other items than are worn (a cosmetic outfit, a carpet ride).
+        if (
+            syncEquipment &&
+            !(Number(payload?.npcTransformationId) >= 0) &&
+            !this.serverSentInventoryIds.has(94)
+        ) {
             this.syncEquipmentInventory(equip, equipQty);
         }
         const appearance = new PlayerAppearance(gender, colors, kits, equip, headIcons, payload?.npcTransformationId);
@@ -5657,7 +5966,7 @@ export class OsrsClient {
                 // Look up npcTypeId from ECS for fallback dialogue
                 const ecsId = this.npcEcs.getEcsIdForServer(serverId);
                 if (ecsId !== undefined) {
-                    npcTypeId = this.npcEcs.getNpcTypeId(ecsId) | 0;
+                    npcTypeId = baseNpcTypeId(this.npcEcs.getNpcTypeId(ecsId) | 0);
                 }
             } else if (typeof options.npcTypeId === "number" && options.npcTypeId >= 0) {
                 npcTypeId = options.npcTypeId | 0;
@@ -5694,8 +6003,25 @@ export class OsrsClient {
 
     // URL/search params are not supported
 
-    init(): void {
+    /** Resolve the selected world's appearance alongside the cache download. */
+    prepareLoginScreen(): Promise<void> {
+        setServerUrl(
+            `${this.loginState.serverSecure ? "wss" : "ws"}://${this.loginState.serverAddress}`,
+            this.loginState.serverTransport === "webrtc" &&
+                this.loginState.serverSignalUrl &&
+                this.loginState.serverWorldId
+                ? {
+                      signalUrl: this.loginState.serverSignalUrl,
+                      worldId: this.loginState.serverWorldId,
+                      iceServers: this.loginState.serverIceServers,
+                  }
+                : null,
+        );
         void this.loginState.refreshServerName();
+        return this.loginRenderer.refreshClientBackground();
+    }
+
+    init(): void {
         // Initialize default controlled player if not set by server
         if (this.controlledPlayerServerId === -1) {
             this.controlledPlayerServerId = 0; // Default server ID
@@ -5804,19 +6130,6 @@ export class OsrsClient {
             try {
                 this.inputManager.flushInput();
             } catch {}
-            // Apply persisted server URL so sendLogin connects to the right place
-            setServerUrl(
-                `${this.loginState.serverSecure ? "wss" : "ws"}://${this.loginState.serverAddress}`,
-                this.loginState.serverTransport === "webrtc" &&
-                    this.loginState.serverSignalUrl &&
-                    this.loginState.serverWorldId
-                    ? {
-                          signalUrl: this.loginState.serverSignalUrl,
-                          worldId: this.loginState.serverWorldId,
-                          iceServers: this.loginState.serverIceServers,
-                      }
-                    : null,
-            );
         }
 
         if (newState === GameState.CONNECTING) {
@@ -5835,8 +6148,8 @@ export class OsrsClient {
         // This ensures this.gameState returns the new state when callbacks fire
         this.stateMachine.transition(newState, true);
 
-        if (newState === GameState.LOGIN_SCREEN && !this.loginState.titleMusicDisabled) {
-            this.scheduleLoginMusicStart(100);
+        if (newState === GameState.LOGIN_SCREEN) {
+            if (!this.loginState.titleMusicDisabled) this.scheduleLoginMusicStart(100);
         }
 
         // AFTER transition: set up callbacks that depend on the new state
@@ -6350,6 +6663,7 @@ export class OsrsClient {
                               }
                             : null,
                     );
+                    void this.loginRenderer.refreshClientBackground();
                     void this.loginState.refreshServerName();
                     this.loginState.saveLastServer();
                     this.loginState.showRememberedLogin();
@@ -6509,6 +6823,7 @@ export class OsrsClient {
                 // Clear widgets
                 this.widgetManager?.clear();
                 this.heldWidgetProperties.clear();
+                this.forgetChatboxQuestion();
 
                 // Reset login state
                 this.loginState.reset();
@@ -6911,7 +7226,7 @@ export class OsrsClient {
             initPlayerSyncHuffman(this.cacheSystem);
             this.loaderFactory = getCacheLoaderFactory(cache.info, this.cacheSystem);
 
-            this.textureLoader = this.loaderFactory.getTextureLoader();
+            this.textureLoader = new GearTextureLoader(this.loaderFactory.getTextureLoader());
             this.modelLoader = this.loaderFactory.getModelLoader();
             this.seqTypeLoader = this.loaderFactory.getSeqTypeLoader();
             this.seqFrameLoader = this.loaderFactory.getSeqFrameLoader();
@@ -6956,6 +7271,8 @@ export class OsrsClient {
                         gePrice,
                         haPrice,
                         tradeable: obj?.isTradable === true,
+                        cost: obj?.price ?? 0,
+                        stackable: obj?.stackability === ObjStackability.ALWAYS,
                     };
                 } catch {
                     return {
@@ -7020,6 +7337,7 @@ export class OsrsClient {
                     markVarTransmit(varpId);
                 }
                 this.applyAudioVarpChange(varpId, newValue);
+                if (varpId === VARP_POPOUT_PANEL_SETTINGS) this.scheduleMobilePopoutLayout();
                 this.renderer?.onVarpChange(varpId);
                 if (!this._serverVarpSync && TRANSMIT_VARPS.has(varpId) && isServerConnected()) {
                     try {
@@ -7114,8 +7432,9 @@ export class OsrsClient {
             // Phase 9: Preparing interface
             await showPhase(90, "Preparing interface...");
             this.widgetManager = new WidgetManager(this.cacheSystem);
+            // The cache scripts test this varc for exactly 1; it reads -1 until the toggle is first used.
             this.widgetManager.isMobileChatDisabled = () =>
-                (this.varManager.getVarcInt(VARC_OSM_CHATBOX_DISABLED) ?? 0) !== 0;
+                this.varManager.getVarcInt(VARC_OSM_CHATBOX_DISABLED) === 1;
             try {
                 const initialMinimapState = this.varManager.getVarbit(MINIMAP_STATE);
                 if (initialMinimapState !== undefined) {
@@ -7376,6 +7695,8 @@ export class OsrsClient {
             }
         }
 
+        // Sent again after a stop-transmit: getItemContainer(BANK) answers for it again.
+        this.serverSentInventoryIds.add(95);
         // Mark inv cycle for bank (95) - handlers fire during processWidgetTransmits()
         markInvTransmit(95);
 
@@ -7436,6 +7757,10 @@ export class OsrsClient {
         // A bag snapshot replaces this registry entry with its 28-slot container.
         // Rebind the shop's retained container before publishing stock/transmits.
         this.cs2Vm?.context?.inventories?.set(516, this.shopInventory);
+        // A shop the server opens under its live inventory id (Farming Supplies: farmer_supplies, 894) is
+        // drawn by the cache scripts from that id, whose enums say whether its stock is infinite (no counts).
+        const inventoryId = typeof state.inventoryId === "number" && state.inventoryId > 0 ? state.inventoryId : 516;
+        if (inventoryId !== 516) this.cs2Vm?.context?.inventories?.set(inventoryId, this.shopInventory);
 
         // Clear existing items and populate with shop stock
         this.shopInventory.clear();
@@ -7453,6 +7778,7 @@ export class OsrsClient {
 
         // Mark inv cycle for shop (516) - handlers fire during processWidgetTransmits()
         markInvTransmit(516);
+        if (inventoryId !== 516) markInvTransmit(inventoryId);
     }
 
     /**
@@ -7583,7 +7909,7 @@ export class OsrsClient {
         // Helper to compute distance and update best match
         const consider = (serverId: number, ecsId: number) => {
             if (!this.npcEcs.isActive(ecsId)) return;
-            if ((this.npcEcs.getNpcTypeId(ecsId) | 0) !== (npcTypeId | 0)) return;
+            if (baseNpcTypeId(this.npcEcs.getNpcTypeId(ecsId) | 0) !== baseNpcTypeId(npcTypeId | 0)) return;
 
             let dist = 0;
             if (targetTile) {
@@ -7764,10 +8090,6 @@ export class OsrsClient {
 
     private applyDisplayDefaults(): void {
         this.renderDistance = clampRenderDistance(this.renderDistance);
-        // CS2 mobile_setfps can leave targetFps stuck at ~20; desktop must not keep that.
-        if (!isMobileMode && this.targetFps > 0 && this.targetFps < 60) {
-            this.targetFps = DEFAULT_FPS_LIMIT;
-        }
         try {
             if (this.renderer) {
                 this.renderer.fpsLimit = this.targetFps;
@@ -7787,11 +8109,7 @@ export class OsrsClient {
     }
 
     setTargetFps(limit: number): void {
-        let next = Number.isFinite(limit) ? Math.max(0, limit | 0) : 0;
-        // Ignore CS2/mobile battery caps on desktop (values like 20 pin the limiter).
-        if (!isMobileMode && next > 0 && next < 60) {
-            next = DEFAULT_FPS_LIMIT;
-        }
+        const next = Number.isFinite(limit) ? Math.max(0, limit | 0) : 0;
         this.targetFps = next;
         try {
             if (this.renderer) {
@@ -8159,7 +8477,7 @@ export class OsrsClient {
                     // Keep ECS map ownership in sync with movement state so map-bucketed systems
                     // (raycast/menu/projectiles/overlays) continue to see this NPC after crossing.
                     this.npcEcs.rebaseToMapSquare(ecsId, nextMapX, nextMapY);
-                    const typeId = this.npcEcs.getNpcTypeId(ecsId) | 0;
+                    const typeId = baseNpcTypeId(this.npcEcs.getNpcTypeId(ecsId) | 0);
                     if (typeId >= 0) {
                         this.upsertNpcInstanceFromBinary(
                             serverId,
@@ -8188,12 +8506,22 @@ export class OsrsClient {
             applyGlobalNpcHeadIcons(this.npcHeadIcons, serverId, block.headIcons);
         }
 
+        // First, so model customisation in the same block applies to the new type.
+        if (typeof block.transformTypeId === "number" && ecsId !== undefined) {
+            this.transformNpcBinary(serverId, ecsId, block.transformTypeId | 0);
+        }
+
         if (ecsId !== undefined) {
             if (block.exactMove) {
                 applyNpcExactMove(this.npcEcs, ecsId, block.exactMove, getClientCycle() | 0);
             }
             if (block.faceTile) {
                 applyNpcFaceTile(this.npcEcs, ecsId, block.faceTile);
+            }
+            if (block.faceAngle) {
+                // Instant sets the drawn angle too: the only way to turn an NPC whose turn speed is 0.
+                this.npcEcs.setTargetRot(ecsId, block.faceAngle.angle);
+                if (block.faceAngle.instant) this.npcEcs.setRotation(ecsId, block.faceAngle.angle);
             }
             if (typeof block.faceEntity === "number") {
                 this.npcEcs.setInteractionIndex(ecsId, block.faceEntity | 0);
@@ -8243,6 +8571,10 @@ export class OsrsClient {
             this.applyNpcModelCustomisation(serverId, block.modelCustomisation);
         }
 
+        if (block.typeCustomisation) {
+            this.applyNpcTypeCustomisation(serverId, block.typeCustomisation);
+        }
+
         if (Array.isArray(block.baseAnimations) && ecsId !== undefined) {
             this.npcEcs.setBaseAnimations(ecsId, block.baseAnimations);
         }
@@ -8287,28 +8619,79 @@ export class OsrsClient {
     }
 
     /**
-     * A server model customisation for one NPC: register the overrides under a synthetic
-     * type id and re-point the NPC's render instance at it (or back at the cache type on a
-     * reset). The square reload rebuilds the geometry with the new models.
+     * An NPC changing type in place (OSRS npc transformation): its model, size, turn speed and
+     * animations come from the new type, while its tile, path and facing are kept.
      */
+    private transformNpcBinary(serverId: number, ecsId: number, typeId: number): void {
+        let npcType: any;
+        try {
+            npcType = this.npcTypeLoader?.load(typeId | 0);
+        } catch {}
+        if (npcType) {
+            this.npcEcs.setSizeAndTurnSpeed(
+                ecsId,
+                Math.max(1, npcType.size | 0),
+                Math.max(0, npcType.rotationSpeed | 0),
+            );
+        }
+        const instance = this.npcInstances.instanceMap.get(`sid:${serverId | 0}`);
+        const state = this.npcEcs.getServerState(ecsId);
+        const tileX = state ? state.tileX | 0 : instance?.x;
+        const tileY = state ? state.tileY | 0 : instance?.y;
+        const level = state ? state.plane | 0 : instance?.level;
+        if (tileX === undefined || tileY === undefined || level === undefined) {
+            this.npcEcs.setNpcTypeId(ecsId, typeId | 0);
+            return;
+        }
+        this.upsertNpcInstanceFromBinary(
+            serverId,
+            typeId | 0,
+            tileX,
+            tileY,
+            level,
+            this.npcEcs.getWorldViewId(ecsId) | 0,
+        );
+    }
+
+    /** A server model customisation (slot swaps) for one NPC; an empty list resets it. */
     private applyNpcModelCustomisation(
         serverId: number,
         entries: Array<{ slot: number; modelId: number }>,
     ): void {
         const sid = serverId | 0;
-        const key = `sid:${sid}`;
-        const instance = this.npcInstances.instanceMap.get(key);
-        console.info("[npc-models] customisation for", sid, "entries", entries.length, "instance?", !!instance);
+        console.info("[npc-models] customisation for", sid, "entries", entries.length);
+        if (entries.length === 0) this.npcSlotOverrides.delete(sid);
+        else this.npcSlotOverrides.set(sid, entries.map((entry) => ({ slot: entry.slot | 0, modelId: entry.modelId | 0 })));
+        this.refreshNpcTypeOverride(sid);
+    }
+
+    /** A server type customisation (models, recolours, name, level) for one NPC; no fields resets it. */
+    private applyNpcTypeCustomisation(serverId: number, custom: NpcTypeCustomisation): void {
+        const sid = serverId | 0;
+        if (Object.keys(custom).length === 0) this.npcTypeCustomisations.delete(sid);
+        else this.npcTypeCustomisations.set(sid, custom);
+        this.refreshNpcTypeOverride(sid);
+    }
+
+    /**
+     * Registers the NPC's customisations under one synthetic type id and re-points its render
+     * instance at it (or back at the cache type when it has none). The square reload rebuilds
+     * the geometry with the new models; menus read the synthetic type's name and level.
+     */
+    private refreshNpcTypeOverride(sid: number): void {
+        const instance = this.npcInstances.instanceMap.get(`sid:${sid}`);
         if (!instance) return;
         const baseId = baseNpcTypeId(instance.typeId);
-        if (entries.length === 0) {
+        const slots = this.npcSlotOverrides.get(sid) ?? [];
+        const type = this.npcTypeCustomisations.get(sid);
+        if (slots.length === 0 && !type) {
             this.npcModelOverrides.delete(sid);
             delete instance.modelOverride;
         } else {
-            const syntheticId = registerNpcModelOverride(baseId, entries);
+            const syntheticId = registerNpcModelOverride(baseId, slots, type);
             this.npcModelOverrides.set(sid, syntheticId);
             // The worker is another thread: the override rides the instance to it.
-            instance.modelOverride = { baseId, models: entries.map((entry) => ({ slot: entry.slot | 0, modelId: entry.modelId | 0 })) };
+            instance.modelOverride = { baseId, models: slots, ...(type ? { type } : {}) };
         }
         const nextTypeId = this.npcModelOverrides.get(sid) ?? baseId;
         // The WebGPU actor renderer resolves each NPC's model per frame from the
@@ -8342,11 +8725,22 @@ export class OsrsClient {
                     : undefined
                 : prev?.worldViewId;
         const owner = this.npcOwnerMap(worldTileX, worldTileY);
-        // A model override only rides its own base type: a transformation (the corpse) drops it.
-        const override = this.npcModelOverrides.get(sid);
+        // Slot swaps only ride their own base type: a transformation (the corpse) drops them. A
+        // type customisation (an Echo boss's models, name and level) carries over to the new form.
+        let override = this.npcModelOverrides.get(sid);
+        let carried: NpcInstance["modelOverride"];
         if (override !== undefined && baseNpcTypeId(override) !== (typeId | 0)) {
             this.npcModelOverrides.delete(sid);
+            this.npcSlotOverrides.delete(sid);
             if (prev) delete (prev as { modelOverride?: unknown }).modelOverride;
+            override = undefined;
+            const type = this.npcTypeCustomisations.get(sid);
+            if (type) {
+                override = registerNpcModelOverride(typeId | 0, [], type);
+                this.npcModelOverrides.set(sid, override);
+                carried = { baseId: typeId | 0, models: [], type };
+                if (prev) prev.modelOverride = carried;
+            }
         }
         const renderTypeId = override !== undefined && baseNpcTypeId(override) === (typeId | 0) ? override : typeId | 0;
         // Keep the ECS render type authoritative alongside the instance snapshot
@@ -8363,6 +8757,7 @@ export class OsrsClient {
             level: level | 0,
             ...(nextWorldViewId !== undefined ? { worldViewId: nextWorldViewId } : {}),
             ...(owner.instance ? { ownerMapId: getMapSquareId(owner.mapX, owner.mapY) } : {}),
+            ...(carried ? { modelOverride: carried } : {}),
         };
         const mapId = this.getNpcInstanceRenderMapId(nextInstance);
 
@@ -8394,6 +8789,21 @@ export class OsrsClient {
         this.npcInstances.scheduleFlush();
     }
 
+    /**
+     * The type whose head icons a specific-headicon packet starts from: the transformed one, as the
+     * head-icon renderer draws (getEffectiveNpcType), so a transformed NPC keeps its own defaults.
+     */
+    private headIconNpcType(typeId: number): NpcType | undefined {
+        if ((typeId | 0) < 0) return undefined;
+        try {
+            const base = this.npcTypeLoader?.load(typeId | 0);
+            if (!base?.transforms) return base;
+            return base.transform(this.varManager, this.npcTypeLoader);
+        } catch {
+            return undefined;
+        }
+    }
+
     private despawnNpcBinary(serverId: number): void {
         const sid = serverId | 0;
         if (sid <= 0) return;
@@ -8404,6 +8814,8 @@ export class OsrsClient {
         // The ECS unmap callback owns head-icon cleanup. A remove/re-add in the same
         // NPC_INFO can change this NPC's type without ending its customized icon lifetime.
         this.npcModelOverrides.delete(sid);
+        this.npcSlotOverrides.delete(sid);
+        this.npcTypeCustomisations.delete(sid);
         try {
             (this.renderer as any)?.clearNpcHealthBars?.(sid);
         } catch {}
@@ -8595,7 +9007,23 @@ export class OsrsClient {
         this.worldMap.markWorldMapImageTextureUploaded(key);
     }
 
+    /** The current area's whole-map picture, drawn under its tiles. */
+    getWorldMapCompositeTexture(): { key: string; pixels: Uint8Array; width: number; height: number } | undefined {
+        return this.worldMap.getWorldMapCompositeTexture();
+    }
+
     getWorldMapIcons(mapX: number, mapY: number, level: number = 0): MinimapIcon[] | undefined {
+        // Edited regions draw their minimap picture on the world map; use its icons too.
+        if (
+            this.worldMap.worldMapState.getCurrentMapAreaId() === 0 &&
+            (this.renderer as any)?.mapRegionReplacements?.has(((mapX & 0xff) << 8) | (mapY & 0xff))
+        ) {
+            const icons = (this.renderer as any)?.getMinimapIcons?.(mapX, mapY, level) as MinimapIcon[] | undefined;
+            if (icons) return icons;
+            // Its minimap picture is loaded, so no icons means the edit has none (the renderer
+            // drops empty icon sets); don't bring back the archive's stale ones.
+            if (this.minimapImageUrls.has(this.getMinimapImageKey(mapX, mapY, level))) return undefined;
+        }
         return this.worldMap.getWorldMapIcons(mapX, mapY, level);
     }
 
@@ -8608,6 +9036,12 @@ export class OsrsClient {
         }>,
     ): void {
         this.worldMap.retainWorldMapImageTiles(tiles);
+    }
+
+    prefetchWorldMapImageTiles(
+        tiles: Array<{ mapX: number; mapY: number; level?: number; sourceTile?: { mapX: number; mapY: number; level?: number } }>,
+    ): void {
+        this.worldMap.prefetchWorldMapImageTiles(tiles);
     }
 
     clearWorldMapImages(): void {
@@ -8793,7 +9227,8 @@ export class OsrsClient {
     /**
      * Forget the extra inventories the last session sent: ids no longer count as sent, VM entries
      * the server added are dropped, and the startup-seeded trade/shop/collection ones are put back
-     * to their empty seeded state. INV/WORN/BANK are left alone.
+     * to their empty seeded state. INV/WORN/BANK keep their objects; the bank counts as unsent
+     * until the server sends it again.
      */
     private forgetSentInventories(): void {
         this.serverSentInventoryIds.clear();
@@ -8858,7 +9293,10 @@ export class OsrsClient {
         } catch (err) {
             console.warn("[OsrsClient] WidgetManager clear error:", err);
         }
+        this.customInterfaces?.resetSession();
         this.serverSubInterfaces.clear();
+        this.logoutTabMount = undefined;
+        this.forgetChatboxQuestion();
         this.forgetSentInventories();
 
         // Clear ground items

@@ -28,10 +28,20 @@ const DWARF_ANIMATION = 105;
 const DWARF_HIC_SOUND = 2297;
 const GENIE_ARRIVAL_SOUND = 2301;
 const MAYBE_LATER = "Maybe later.";
+// Dismissing an event makes its owner play one of these at random, with a short delay: No, Wave,
+// Yawn, Angry and Ya boo sucks. The same for every event NPC with a Dismiss option.
+const DISMISS_EMOTES = [856, WAVE_ANIMATION, 2111, 859, 2110];
+const DISMISS_EMOTE_DELAY = 10;
 const CHECK_INTERVAL_MS = 5 * 60_000;
 const MAX_INTERVAL_MS = 120 * 60_000;
 const NEXT_EVENT_ATTRIBUTE = "random-events:next-at";
 const MAX_DISTANCE = 15;
+// Live (rsprox 242, e.g. 911896 ticks 14010 and 14020): an event NPC whose owner ran off is teleported
+// to the owner on its next 10-tick beat, with no graphic or sound, and it never leaves for being far.
+// Over ~320 recordings, beats with the NPC exactly 5 tiles away never jumped and every beat at 6 or more
+// did, so it jumps when more than 5 tiles away. An owner that teleports or changes plane has it re-placed
+// the tick after arrival instead of on the next beat (241/911521 lines 11701-11796, 242/911712 line 230053).
+const CATCH_UP_DISTANCE = 6;
 const DEFINITIONS_EVENT = "random-events:definitions";
 const Locations = require("./Locations.RandomEvents");
 const Gift = require("./GiftRewards.RandomEvents");
@@ -169,17 +179,23 @@ function eligible(player, forCommand = false) {
     !(player.getNpcTransformationId?.() >= 0);
 }
 
-function spawn(player, state, now, definition = null) {
+/**
+ * LostCity uses a line-of-walk square beside the player; the local collision
+ * manager's traversal check rejects walls as well as blocked destination tiles.
+ * Any of the eight squares around a standing player, diagonals too (live spawn offsets).
+ */
+function tilesBeside(player) {
   const origin = player.getLocation();
   const { Location } = api.core;
-  // LostCity uses a line-of-walk square beside the player; the local collision
-  // manager's traversal check rejects walls as well as blocked destination tiles.
-  // Any of the eight squares around a standing player, diagonals too (live spawn offsets).
   const candidates = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
   const region = api.getRegionManager();
-  const tiles = candidates.map(([dx, dy]) => new Location(origin.getX() + dx, origin.getY() + dy, origin.getZ()))
+  return candidates.map(([dx, dy]) => new Location(origin.getX() + dx, origin.getY() + dy, origin.getZ()))
     .filter((location) => !region.blocked(location, player.getPrivateArea?.()) &&
       region.canMovestart(origin, location, 1, 1, player.getPrivateArea?.()));
+}
+
+function spawn(player, state, now, definition = null) {
+  const tiles = tilesBeside(player);
   if (!tiles.length) return false;
   definition ??= events[Math.floor(Math.random() * events.length)];
   const underwater = Locations.underwater(player);
@@ -196,7 +212,8 @@ function spawn(player, state, now, definition = null) {
   if (!npc) return false;
   const active = {
     player, npc, definition, startedAt: now, expiresAt: now + (definition.lifetimeMs ?? EVENT_LIFETIME_MS),
-    nextNagAt: now + NAG_INTERVAL_MS, greeted: !definition.greet,
+    nextNagAt: now + NAG_INTERVAL_MS, nextCatchUpAt: now + NAG_INTERVAL_MS,
+    ownerSerial: player.getTeleportSerial?.(), greeted: !definition.greet,
     foodIndex,
     trayOpen: false,
   };
@@ -246,28 +263,99 @@ function spawnCommand(event) {
     player.sendMessage(`Usage: ::randevt [id] (0-${events.length - 1}; omit id for random).`);
     return;
   }
-  if (!eligible(player, true) || !eventAvailable(events[index], player)) {
-    player.sendMessage("Random events cannot appear here or while you are busy.");
-    return;
-  }
-  login({ player }); // Replace the previous owned event and re-arm its cooldown.
+  const result = start(player, index);
+  if (result === "busy") player.sendMessage("Random events cannot appear here or while you are busy.");
+  else if (result === "started") player.sendMessage(`Spawned random event ${index} (${events[index].kind}).`);
+  else player.sendMessage("No traversable square is available beside you.");
+}
+
+/**
+ * Starts event `index` on `player` now, replacing their own event and re-arming the cooldown.
+ * "started", "busy" (not eligible here or now), "blocked" (no square beside them) or "invalid".
+ * `forCommand` (the default) lets the one who asked start it in a duel; false keeps the natural rule.
+ */
+function start(player, index, forCommand = true) {
+  if (!Number.isInteger(index) || index < 0 || index >= events.length) return "invalid";
+  if (!eligible(player, forCommand) || !eventAvailable(events[index], player)) return "busy";
+  login({ player });
   const state = players.get(player);
   state.nextAt = nextEventAt(Date.now());
   player.setAttribute(NEXT_EVENT_ATTRIBUTE, state.nextAt);
-  if (spawn(player, players.get(player), Date.now(), events[index])) {
-    player.sendMessage(`Spawned random event ${index} (${events[index].kind}).`);
-  } else {
-    player.sendMessage("No traversable square is available beside you.");
-  }
+  return spawn(player, state, Date.now(), events[index]) ? "started" : "blocked";
 }
 
-function valid(active, player, now = Date.now()) {
+/**
+ * "random-events:list" { events: [] }: each event's index and the name of the NPC that brings it,
+ * with its kind added where several events share one NPC (the Mysterious Old Man's).
+ */
+function listEvents(request) {
+  if (!Array.isArray(request?.events)) return;
+  const names = events.map((definition) => {
+    const id = definition.ids?.[0] ?? definition.id;
+    try { return api.core.CacheDefinitions.getNpc(id)?.name || definition.kind; } catch { return definition.kind; }
+  });
+  names.forEach((name, index) => {
+    const shared = names.indexOf(name) !== names.lastIndexOf(name);
+    request.events.push({ index, name: shared ? `${name} (${events[index].kind})` : name });
+  });
+}
+
+/**
+ * "random-events:start" { player, index, forCommand, result }: start() for another plugin (the Rotten potato).
+ * `forCommand: false` for a player who didn't ask for it.
+ */
+function startEvent(request) {
+  if (!request?.player) return;
+  request.result = start(request.player, request.index, request.forCommand !== false);
+}
+
+/**
+ * `following`: the per-tick check of an event that follows its owner, which stays through any distance
+ * or plane (catchUp brings it back) and ends only for the other reasons. Talking and serving need it near.
+ */
+function valid(active, player, now = Date.now(), following = false) {
   if (!active || active.player !== player || active.npc.getOwner() !== player ||
       players.get(player)?.active !== active || now >= active.expiresAt ||
       !player.isRegistered() || player.getHitpoints() <= 0) return false;
   const a = player.getLocation(), b = active.npc.getLocation();
-  return player.getPrivateArea?.() == null && a.getZ() === b.getZ() && a.getDistance(b) <= MAX_DISTANCE &&
+  const near = (following && !active.definition.stationary) || (a.getZ() === b.getZ() && a.getDistance(b) <= MAX_DISTANCE);
+  return player.getPrivateArea?.() == null && near &&
     !disallowedLocation(player) && Locations.available(api, active.definition, player, true);
+}
+
+/**
+ * On each 10-tick beat, or the tick after its owner teleports, a follower on another plane or
+ * CATCH_UP_DISTANCE or more tiles from its owner (ran off, or can't walk there) is teleported onto a
+ * walkable square beside them; with none free it tries again on the next beat. A jump clears the follow
+ * (moveTo drops the interaction, and the queue drops a follower whose owner was far or teleporting), so
+ * it is set again here, and on any later tick it was cleared while the owner is within reach.
+ */
+function catchUp(active, now) {
+  const { npc, player, definition } = active;
+  if (definition.stationary) return;
+  const serial = player.getTeleportSerial?.();
+  // The teleport finishes before this runs, on the owner's arrival tick; live re-adds the NPC the tick after.
+  const teleported = active.teleportPending === true;
+  active.teleportPending = serial !== active.ownerSerial;
+  active.ownerSerial = serial;
+  const beat = now >= active.nextCatchUpAt;
+  while (active.nextCatchUpAt <= now) active.nextCatchUpAt += NAG_INTERVAL_MS;
+  const a = player.getLocation(), b = npc.getLocation();
+  const sameLevel = a.getZ() === b.getZ();
+  if ((beat || teleported) && (!sameLevel || a.getDistance(b) >= CATCH_UP_DISTANCE)) {
+    const tiles = tilesBeside(player);
+    if (tiles.length) {
+      npc.moveTo(tiles[Math.floor(Math.random() * tiles.length)]);
+      npc.setFollowing(null); // so the follow takes the owner's new teleport serial
+      npc.setFollowing(player);
+      npc.setMobileInteraction(player);
+      return;
+    }
+  }
+  if (sameLevel && a.getDistance(b) <= MAX_DISTANCE && npc.getFollowing?.() !== player) {
+    npc.setFollowing(player);
+    npc.setMobileInteraction(player);
+  }
 }
 
 function closeInterface(active) {
@@ -347,7 +435,8 @@ function processPlayer({ player }) {
       expire(active, now);
       return;
     }
-    if (!valid(active, player, now)) { finish(active); return; }
+    if (!valid(active, player, now, true)) { finish(active); return; }
+    catchUp(active, now);
     const username = player.getDisplayName();
     if (!active.greeted) {
       if (now - active.startedAt >= TICK_MS / 2) {
@@ -486,6 +575,8 @@ function chooseSandwich(event) {
   if (event.action !== TRAY_SELECT_ACTION || !active?.trayOpen || active.definition.kind !== "sandwich" ||
       player.getInterfaceId() !== TRAY_GROUP || !valid(active, player)) return;
   if (active.trayOrder[index] !== active.foodIndex) {
+    // `random-events:sandwich-lady-cross` { player }: the wrong food taken ("Make the Sandwich lady quite cross").
+    api.emitCustomEvent("random-events:sandwich-lady-cross", { player });
     leave(active);
     Flow.chat(api, { player, npcId: active.npc.getId(), lines: ["Hey, I didn't say you could have that!"] });
     return;
@@ -495,9 +586,15 @@ function chooseSandwich(event) {
   if (serve(active, [id])) rewardDialogue(active);
 }
 
+function dismissEmote(player) {
+  const id = DISMISS_EMOTES[Math.floor(Math.random() * DISMISS_EMOTES.length)];
+  player.performAnimation(new api.core.Animation(id, DISMISS_EMOTE_DELAY));
+}
+
 function dismiss({ player, npc }) {
   const active = eventsByNpc.get(npc);
   if (!active) return false;
+  if (player === active.player) dismissEmote(player);
   if (active.leaving) {
     // Told to go while waiting for his beat. A wilting plant is already going at its own pace.
     if (player === active.player && active.definition.witherTicks == null) finish(active);
@@ -554,9 +651,10 @@ function advanceTime({ player, ms, handledBy }) {
     state.active.startedAt -= ms;
     state.active.expiresAt -= ms;
     state.active.nextNagAt -= ms;
+    state.active.nextCatchUpAt -= ms;
   }
   for (const active of state.leaving ?? []) active.removeAt -= ms;
   handledBy.push("RandomEvents");
 }
 
-module.exports = { DEFINITIONS_EVENT, leave, initialize, login, processPlayer, spawnCommand, talk, chooseSandwich, chooseCerter, dismiss, cleanup, logoutCleanup, shutdown, activeFor, finish, serve, valid, advanceTime };
+module.exports = { DEFINITIONS_EVENT, leave, initialize, login, processPlayer, spawnCommand, listEvents, startEvent, talk, chooseSandwich, chooseCerter, dismiss, cleanup, logoutCleanup, shutdown, activeFor, finish, serve, valid, advanceTime };

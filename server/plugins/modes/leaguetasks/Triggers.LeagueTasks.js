@@ -13,7 +13,9 @@
  * a kill reported both ways counts once and several kills in one tick all count. A kill with an
  * `area` counts only on the areas plugin's map there (`league:area-at`; the death's tile, or the
  * player's for a credited kill); one marked `credited` (a minigame's completion) only the credited
- * event, not a death of the same name.
+ * event, not a death of the same name. A `credited` kill that is also `solo` ("Defeat the Royal
+ * Titans solo") counts only an event whose `solo` is true: the encounter says whether the player had
+ * it to themselves, which a death's damagers cannot (a partner may join, or leave before the kill).
  *
  * A kill may also carry conditions, kept in a separate list and read off the killing blow when the
  * NPC dies (`onCombatHitResolved` records the last hit each player landed, keyed by the NPC, and
@@ -110,7 +112,9 @@ function levelReached(player, trigger) {
     case "any-level":
       return [...skills()].some(([name, skill]) => !(trigger.excluding ?? []).includes(name) && manager.getMaxLevel(skill) >= trigger.level);
     case "total-level":
-      return manager.getTotalLevel() >= trigger.level;
+      // The league's skills only (their 2277 is 23 x 99): Sailing came after the first two, and Demonic Pacts left it
+      // out (Wiki: "Sailing was not included in the Demonic Pacts League").
+      return [...skills()].reduce((sum, [name, skill]) => sum + (name === "SAILING" ? 0 : manager.getMaxLevel(skill)), 0) >= trigger.level;
     case "base-level":
       // Every skill of the leagues' day: Sailing came after both.
       return [...skills()].every(([name, skill]) => name === "SAILING" || manager.getMaxLevel(skill) >= trigger.level);
@@ -202,7 +206,8 @@ function checkAchievements(player) {
     } else if (trigger.kind === "ca-bosses") {
       reached = finished.size >= trigger.count;
     } else if (trigger.kind === "ca-boss") {
-      reached = finished.has(monsterKey(trigger.monster));
+      // `monsters`: a group the Wiki's task names, every one of them finished ("all three Dagannoth Kings").
+      reached = (trigger.monsters ?? [trigger.monster]).every((monster) => finished.has(monsterKey(monster)));
     }
     if (reached) Complete.complete(player, task.id, type);
   }
@@ -269,6 +274,7 @@ function npcName(npc) {
  * How long a death and its plugin's own report of that kill are one kill. Araxxor's corpse reports 5 ticks after the
  * death and Skotizo's report comes about 15 ticks before it, so a same-tick merge counted both. Within the window each
  * source still adds up on its own (two deaths are two kills), so only a death paired with its own report collapses.
+ * The window is measured from the task's latest death or report.
  */
 const CREDIT_WINDOW_TICKS = 20;
 
@@ -287,7 +293,7 @@ function articleSwapped(key) {
 function conditionalKill(trigger) {
   return trigger.weapon !== undefined || trigger.weapons !== undefined || trigger.spell !== undefined || trigger.spells !== undefined
     || trigger.style !== undefined || trigger.worn !== undefined || trigger.oneHit === true || trigger.noDamage === true
-    || trigger.solo === true || trigger.window !== undefined;
+    || (trigger.solo === true && trigger.credited !== true) || trigger.window !== undefined;
 }
 
 /** NPC -> Map(player -> the last hit the player landed on it; its killing blow at death). */
@@ -452,10 +458,10 @@ function creditAnyOne(player, type, name, at) {
 /**
  * `amount` kills of the NPC `name` from `source` ("deaths" or "events") for the character's open
  * kill tasks that accept it: each task's progress takes the window's larger count, then any task
- * that reached its count completes.
+ * that reached its count completes. `solo` is the credited event's own word that the player fought
+ * the encounter alone.
  */
-
-function credit(player, type, name, source, amount, tile = null) {
+function credit(player, type, name, source, amount, tile = null, solo = false) {
   const kills = indexOf(type).kills;
   const keys = Array.isArray(name) ? name : [name];
   const tasks = keys.flatMap((each) => {
@@ -467,7 +473,7 @@ function credit(player, type, name, source, amount, tile = null) {
   // A `credited` task (a minigame's completion: "Complete the TzHaar Fight Cave") counts only the
   // credited event: the same NPC can die elsewhere (TzTok-Jad in TzHaar-Ket-Rak's Challenges).
   const open = tasks.filter((task) => !done.has(task.id) && inArea(task, type, tile ?? tileOf(player))
-    && !(task.trigger.credited && source !== "events"));
+    && !(task.trigger.credited && source !== "events") && !(task.trigger.solo === true && solo !== true));
   if (!open.length) return;
   const tick = Common.core.World.getProcessCycle?.() ?? 0;
   let perTask = tickCredit.get(player);
@@ -478,6 +484,8 @@ function credit(player, type, name, source, amount, tile = null) {
     if (!entry || tick - entry.tick > CREDIT_WINDOW_TICKS || tick < entry.tick) {
       perTask.set(task.id, (entry = { tick, deaths: 0, events: 0, credited: 0 }));
     }
+    // The window runs from the latest event: a second kill inside it opens its own window for its report.
+    entry.tick = tick;
     entry[source] += amount;
     const due = Math.max(entry.deaths, entry.events) - entry.credited;
     if (due <= 0) continue;
@@ -581,6 +589,7 @@ function watchNoLeavePlaces(api) {
 }
 
 function npcDeath(event) {
+  if (event?.npc?.getAttribute?.("echo-boss:encounter")) return;
   const player = event?.killer;
   if (!player?.isPlayer?.() && !player?.getPacketSender) return;
   const type = Common.leagueOf(player);
@@ -594,12 +603,15 @@ function npcDeath(event) {
   creditEach(player, type, name, at ?? tileOf(player));
 }
 
-/** `combat-achievements:kill` { player, monster, amount? }: a credited kill, from a death or a scripted ending. */
+/**
+ * `combat-achievements:kill` { player, monster, amount?, solo? }: a credited kill, from a death or a
+ * scripted ending; `solo` when the encounter had no other player in it.
+ */
 function creditedKill(request) {
   const player = request?.player;
   if (!player) return;
   const type = Common.leagueOf(player);
-  if (type !== null) credit(player, type, request.monster, "events", Number(request.amount ?? 1));
+  if (type !== null) credit(player, type, request.monster, "events", Number(request.amount ?? 1), null, request.solo === true);
 }
 
 function questCompleted({ player, quest }) {

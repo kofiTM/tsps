@@ -92,7 +92,10 @@ function charge(player, amulet) {
   }
   const most = chargeable(player, amulet);
   if (most <= 0) {
-    player.sendMessage("You need 1 law rune and 1 big bone to charge the Giantsoul amulet.");
+    // Recorded as an objectbox with the charged amulet (rsprox_transcripts/235/03398.txt).
+    const { DialogueChainBuilder, ItemStatementDialogue } = core;
+    player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new ItemStatementDialogue(0, ids().charged,
+      "You need 1 law rune and 1 big bone to charge the<br>Giantsoul amulet.")));
     return;
   }
   if (most === 1) {
@@ -139,7 +142,8 @@ function teleport(player, amulet, lair) {
     if (charges(carried) <= 0) return;
     // Equipping during the animation clones the item, so pay before it can move.
     useCharge(player, carried);
-    TeleportHandler.teleport(player, target, TeleportType.NORMAL, false);
+    // `giantsoul-amulet:teleported` { player, lair } on the landing (the league's "teleport to the Royal Titans").
+    TeleportHandler.teleport(player, target, TeleportType.NORMAL, false, () => api.emitCustomEvent("giantsoul-amulet:teleported", { player, lair: lair.wornOption }));
   }, WILDERNESS_LEVEL, { item: amulet });
 }
 
@@ -182,6 +186,11 @@ function itemAction(event) {
   event.handled = true;
 }
 
+function describeTeleports({ list }) {
+  for (const destination of LAIRS) list.push({ path: ["Jewellery", "Giantsoul amulet"],
+    key: destination.label, name: destination.label, tile: [...destination.tile] });
+}
+
 module.exports = {
   name: "GiantsoulAmulet",
   description: "Charges the giantsoul amulet with big bones and law runes and teleports to Bryophyta's, Obor's or the Royal Titans' lairs, one charge each.",
@@ -190,6 +199,7 @@ module.exports = {
     api = pluginApi;
     core = pluginApi.core;
     api.onItemAction(itemAction);
+    api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
     api.onItemOnItem(chargeWithItems);
   },
   CHARGES_META_KEY,

@@ -30,5 +30,6 @@ module.exports = {
     require("./toa/Summary.TombsOfAmascut")(api);
     require("./toa/Items.TombsOfAmascut")(api);
     require("./toa/Commands.TombsOfAmascut")(api);
+    require("./toa/Bots.TombsOfAmascut")(api);
   },
 };

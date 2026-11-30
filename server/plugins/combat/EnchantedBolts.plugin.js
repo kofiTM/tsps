@@ -123,7 +123,9 @@ const EFFECTS = {
       const { player, target } = shot;
       if (!shot.pvp) {
         // A tenth of the monster's Ranged level is drained; the shooter gets an eighth of it.
-        restorePrayer(player, Math.floor(Math.floor(target.getAsNpc().getBaseAttack(core.CombatType.RANGED) / 10) / 8));
+        const npc = target.getAsNpc();
+        pluginApi.emitCustomEvent("combat:clear-mind", { player, npc });
+        restorePrayer(player, Math.floor(Math.floor(npc.getBaseAttack(core.CombatType.RANGED) / 10) / 8));
         return;
       }
       // A twentieth of the shooter's Ranged level, at most the target's remaining hitpoints.
@@ -246,6 +248,8 @@ function landBoltEffect({ hit }) {
   const effects = landing.get(hit);
   if (!effects) return;
   landing.delete(hit);
+  // A hit whose after-hit effects are off (Spear Wall's immunity) lands no bolt effect either.
+  if (hit.getHandleAfterHitEffects?.() === false) return;
   for (const { effect, shot, damage } of effects) {
     effect.land(shot, damage.getDamage());
   }

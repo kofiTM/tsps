@@ -49,11 +49,7 @@ function portalLoc(direction) {
 }
 
 function tamara() {
-  const id = Shared.npc(TAMARA);
-  for (const npc of Shared.core().World.getNpcs()) {
-    if (npc && npc.getId?.() === id && Shared.inTemple(npc.getLocation())) return npc;
-  }
-  return null;
+  return Shared.templeNpc(Shared.npc(TAMARA));
 }
 
 function portalOpened({ direction }) {
@@ -133,7 +129,7 @@ function climbRubble({ player, objectId }) {
     { sound: RUBBLE_SOUND, loops: 6, delay: 19 },
     { move: [target.x, target.y], speed: [0, 90], dir: "west", ticks: 3 },
     { sound: RUBBLE_LANDING_SOUND },
-  ]);
+  ], { agility: true });
   return true;
 }
 

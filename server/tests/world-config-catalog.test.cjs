@@ -26,7 +26,7 @@ const layers = (shipped = {}, local = {}, localHash = 'h') => ({ shipped, local,
 
 test('a plugin switched off still appears, disabled, with its option owner disabled', () => {
   const dir = fixture({
-    'skills/On.plugin.js': plugin('On'),
+    'skills/On.plugin.js': plugin('On', "category: '@ Ghost Plugins @',"),
     'skills/Off.plugin.js': plugin('Off'),
     'quests/Dependent.plugin.js': plugin('Dependent', "dependsOn: ['Off'],"),
     'quests/Members.plugin.js': plugin('Members', 'members: true,'),
@@ -39,6 +39,8 @@ test('a plugin switched off still appears, disabled, with its option owner disab
     assert.equal(byName.On.enabled, true);
     assert.equal(byName.On.loaded, true);
     assert.equal(byName.On.area, 'skills');
+    assert.equal(byName.On.category, '@ Ghost Plugins @');
+    assert.equal(byName.Off.category, undefined);
     assert.equal(byName.On.description, 'About On.');
     assert.equal(byName.Off.enabled, false);
     assert.equal(byName.Off.loaded, false);
@@ -105,25 +107,31 @@ test('the catalog is cached per layers hash', () => {
   }
 });
 
-test('imported source is listed from its manifest until the runtime loads it', () => {
+test('an imported manifest exposes settings before the runtime loads its source', () => {
   const entry = 'imported/welcome/Welcome.plugin.js';
   const dir = fixture({
     [entry]: plugin('Welcome'),
-    'imported/welcome/plugin.json': JSON.stringify({ format: 1, id: 'welcome', name: 'Welcome', version: '1.0.0', description: 'Uploaded welcome message.' }),
+    'imported/welcome/plugin.json': JSON.stringify({
+      category: '@ Ghost Plugins @', format: 1, id: 'welcome', name: 'Welcome', version: '1.0.0', description: 'Uploaded welcome message.',
+      config: { 'Welcome:opt': { ...OPT, default: false }, 'Welcome:broken': { type: 'enum' } },
+    }),
   });
   const file = require.resolve(path.join(dir, entry));
   try {
     const first = WorldConfigCatalog.build(dir, layers());
     assert.equal(first.plugins[0].description, 'Uploaded welcome message.');
+    assert.equal(first.plugins[0].category, '@ Ghost Plugins @');
     assert.equal(first.plugins[0].awaitingLoad, true);
     assert.equal(first.plugins[0].packageId, 'welcome');
     assert.equal(first.plugins[0].loaded, false);
+    const offlineOptions = first.options.filter(option => option.owner === 'Welcome');
+    assert.deepEqual(offlineOptions.map(option => [option.key, option.decl.default]), [['Welcome:opt', false]]);
     assert.equal(require.cache[file], undefined);
     require(file);
     WorldConfigCatalog.invalidate();
     const loaded = WorldConfigCatalog.build(dir, layers());
     assert.equal(loaded.plugins[0].loaded, true);
-    assert.ok(loaded.options.some(option => option.owner === 'Welcome'));
+    assert.equal(loaded.options.find(option => option.owner === 'Welcome').decl.default, true);
   } finally {
     delete require.cache[file];
     fs.rmSync(dir, { recursive: true, force: true });
@@ -184,6 +192,42 @@ test('plugins report world.json and world.local.json switches so the page can se
     const legacy = WorldConfigCatalog.build(dir, layers({ disabledPlugins: ['Listed'] }, { plugins: { LocalOnly: false } }, 'legacy'));
     assert.equal(legacy.plugins.find((p) => p.name === 'LocalOnly').localSwitch, undefined);
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("in the running server, loaded is what the loader registered: not the bots under --disablePlayerBots, not a plugin whose register() threw", () => {
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const dir = fixture({
+    'skills/Good.plugin.js': plugin('Good'),
+    'skills/Thrower.plugin.js': plugin('Thrower').replace('register() {}', "register() { throw new Error('boom'); }"),
+    'bots/PlayerBots.plugin.js': plugin('PlayerBots'),
+  });
+  const saved = { initialized: PluginManager.initialized, loadedPlugins: PluginManager.loadedPlugins, bots: process.env.DISABLE_PLAYER_BOTS };
+  const quiet = { warn: console.warn, info: console.info, error: console.error };
+  try {
+    const before = Object.fromEntries(WorldConfigCatalog.build(dir, layers({}, {}, 'rule')).plugins.map((p) => [p.name, p.loaded]));
+    assert.deepEqual(before, { PlayerBots: true, Good: true, Thrower: true }, 'without a loader run the catalog applies the loader rule');
+
+    PluginManager.initialized = false;
+    PluginManager.loadedPlugins = [];
+    process.env.DISABLE_PLAYER_BOTS = '1';
+    console.warn = console.info = console.error = () => {};
+    PluginManager.loadFromDirectory(dir);
+    Object.assign(console, quiet);
+    const data = WorldConfigCatalog.build(dir, layers({}, {}, 'rule'));
+    const byName = Object.fromEntries(data.plugins.map((p) => [p.name, p]));
+    assert.equal(byName.Good.loaded, true);
+    assert.equal(byName.Thrower.enabled, true);
+    assert.equal(byName.Thrower.loaded, false, "register() threw, so it is not running");
+    assert.equal(byName.PlayerBots.loaded, false, 'left out by --disablePlayerBots');
+    assert.equal(data.options.find((o) => o.key === 'Thrower:opt').ownerEnabled, false);
+    assert.equal(data.options.find((o) => o.key === 'Good:opt').ownerEnabled, true);
+  } finally {
+    Object.assign(console, quiet);
+    PluginManager.initialized = saved.initialized;
+    PluginManager.loadedPlugins = saved.loadedPlugins;
+    if (saved.bots === undefined) delete process.env.DISABLE_PLAYER_BOTS; else process.env.DISABLE_PLAYER_BOTS = saved.bots;
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

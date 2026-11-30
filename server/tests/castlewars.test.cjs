@@ -82,6 +82,11 @@ function enterPortal(player, portalId) {
   objectHandler({ player, object: lobbyObject(portalId), clickType: 1, handled: false });
 }
 
+function enterLegacyPortal(player, portalId) {
+  PluginManager.pluginConfigCache[Lobby._test.LEGACY_BOT_PROMPT_CONFIG_KEY] = true;
+  enterPortal(player, portalId);
+}
+
 function mapObject(id) {
   for (const list of MapObjects.mapObjects.values()) {
     for (const object of list) if (object.getId() === id) return object;
@@ -92,7 +97,7 @@ function mapObject(id) {
 before(() => {
   CachePipeline.initialize();
   // The entry check asks the Food plugin, which reads item names from the cache.
-  require('../plugins/items/Food.plugin').register({ core, persistAttribute() {}, onPlayerLogin() {}, onItemAction() {} });
+  require('../plugins/items/Food.plugin').register({ core, persistAttribute() {}, onPlayerLogin() {}, onItemAction() {}, onCustomEvent() {} });
   RegionManager.init();
   RegionManager.loadMapFiles(2436, 3089);
   RegionManager.loadMapFiles(2381, 9489);
@@ -172,15 +177,15 @@ test('capes block entry before the teleport', () => {
   assert.equal(player.moves.length, 0);
   // rsprox 3233 (rev 232): the reason in chat, then the message box.
   assert.deepEqual(player.messages, ["You can't wear capes in the arena."]);
-  assert.deepEqual(player.typed, [[115, 'Some items are stopping you from entering the Castle Wars waiting area. See the chat for details.']]);
+  // The box logs its own mesbox chat line as it opens; nothing is sent by hand.
+  assert.deepEqual(player.typed, []);
   assert.equal(player.statements.length, 1);
 });
 
 test('modern Castle Wars allows helmets when entering a portal', () => {
   const player = fakePlayer({ head: core.ItemIdentifiers.RUNE_FULL_HELM });
   enterPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
-  assert.ok(prompt);
-  prompt.options[3].pick();
+  assert.equal(prompt, null, 'default portal entry needs no bot choice');
   assert.notEqual(game.getTeamId(player), null);
   assert.equal(player.moves.length, 1);
 });
@@ -190,7 +195,25 @@ test('food carried in the inventory blocks entry', () => {
   enterPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
   assert.equal(game.getTeamId(player), null);
   assert.equal(player.moves.length, 0);
-  assert.deepEqual(player.messages, ['You may not bring your own consumables inside Castle Wars.']);
+  assert.deepEqual(player.messages, ["You can't take non-combat items into the arena."]);
+});
+
+// Wiki (Castle Wars): only tickets, potions, runes and combat items, no Dwarf multicannon. Recorded
+// (rsprox_transcripts/232/03233.txt): a hammer, rope, specimen brush and jar and a hard scroll box were carried.
+test('recorded non-combat tools, a cannon part and noted ones block entry; potions, runes and gear do not', () => {
+  const I = core.ItemIdentifiers;
+  const noted = (id) => core.ItemDefinition.forId(id).getNoteId();
+  for (const id of [I.HAMMER, I.ROPE, I.SPECIMEN_BRUSH, I.SPECIMEN_JAR, I.SCROLL_BOX_HARD_, I.CANNON_BASE, noted(I.HAMMER), noted(I.SHARK)]) {
+    const player = fakePlayer({ inventory: [id] });
+    enterPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
+    assert.equal(game.getTeamId(player), null, `item ${id} blocks entry`);
+    assert.deepEqual(player.messages, ["You can't take non-combat items into the arena."], `item ${id}`);
+  }
+  const player = fakePlayer({ inventory: [I.SUPER_RESTORE_4_, I.DEATH_RUNE, I.RUNE_SCIMITAR, I.TINDERBOX] });
+  enterPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
+  assert.match(player.messages[0], /You have been added to/);
+  assert.equal(prompt, null);
+  assert.notEqual(game.getTeamId(player), null);
 });
 
 test('the bot seeding gate is off unless the world config turns it on', () => {
@@ -238,7 +261,7 @@ test("leaving a waiting room restores stats (Wiki) but keeps the player's own sk
   Areas({
     core,
     registerArea: (area) => registered.push(area),
-    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {},
+    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {}, onSpellDisabled: () => {},
     onPlayerDeath: () => {}, onShouldDropItemsOnDeath: () => {}, onPlayerBeforeDeath: () => {}, onCustomEvent: () => {},
   }, island);
   const waitingRoom = registered.find((area) => area.getName().includes('waiting room'));
@@ -260,6 +283,52 @@ test("leaving a waiting room restores stats (Wiki) but keeps the player's own sk
   assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 70, 'Prayer restored');
   assert.equal(skills.getCurrentLevel(core.Skill.STRENGTH), 109, 'a boost stays');
   assert.equal(p.getRunEnergy(), 100, 'run energy restored');
+});
+
+test("leaving the game restores stats as the waiting room does, up to a skill's resting level (Wiki)", () => {
+  const { Player } = require('../dist/game/entity/impl/player/Player');
+  const { SkillManager } = require('../dist/game/content/skill/SkillManager');
+  const registered = [];
+  const island = {
+    data, BOT_KEY: {}, TRANSITION_KEY: {},
+    getTeamData: (team) => data.TEAM_DATA[team], getTeamId: () => TEAM.SARADOMIN, setTeamId: () => {},
+    closeOverlay: () => {}, clearBraceletEffect: () => {}, equipTeamColours: () => {}, dropCarriedFlag: () => {},
+    clearCastleWarsItems: () => {}, returnToLobby: () => {}, releaseSeededBots: () => false, checkTeamsRemain: () => {},
+    beginStartCountdown: () => {}, startSecondsLeft: () => 0, checkStartCountdown: () => {},
+  };
+  Areas({
+    core,
+    registerArea: (area) => registered.push(area),
+    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {}, onSpellDisabled: () => {},
+    onPlayerDeath: () => {}, onShouldDropItemsOnDeath: () => {}, onPlayerBeforeDeath: () => {}, onCustomEvent: () => {},
+  }, island);
+  const gameArea = registered.find((area) => area.getName() === 'Castle Wars');
+  const waitingRoom = registered.find((area) => area.getName().includes('waiting room'));
+  const boosted = new WeakSet();
+  // A permanent resting boost (as League Pacts give Defence): +10 for the marked players only.
+  SkillManager.registerRestingLevelModifier((player, skill, level) => (boosted.has(player) && skill === core.Skill.DEFENCE ? level + 10 : level));
+  for (const [name, area] of [['game', gameArea], ['waiting room', waitingRoom]]) {
+    for (const logout of [false, true]) {
+      const p = new Player(null);
+      p.getSession = () => ({ sendClientPacket: () => true, write: () => true });
+      boosted.add(p);
+      const skills = p.getSkillManager();
+      skills.setMaxLevels(core.Skill.HITPOINTS, 99, false).setCurrentLevel(core.Skill.HITPOINTS, 10, false);
+      skills.setMaxLevels(core.Skill.PRAYER, 70, false).setCurrentLevel(core.Skill.PRAYER, 5, false);
+      skills.setMaxLevels(core.Skill.DEFENCE, 99, false).setCurrentLevel(core.Skill.DEFENCE, 60, false);
+      skills.setMaxLevels(core.Skill.STRENGTH, 90, false).setCurrentLevel(core.Skill.STRENGTH, 109, false);
+      p.setPoisonDamage(6);
+      p.setRunEnergy(10);
+      area.postLeave(p, logout);
+      const where = `${name}, logout ${logout}`;
+      assert.equal(skills.getCurrentLevel(core.Skill.HITPOINTS), 99, `Hitpoints restored (${where})`);
+      assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 70, `Prayer restored (${where})`);
+      assert.equal(skills.getCurrentLevel(core.Skill.DEFENCE), 109, `drained Defence back to its resting level (${where})`);
+      assert.equal(skills.getCurrentLevel(core.Skill.STRENGTH), 109, `a boost stays (${where})`);
+      assert.equal(p.getRunEnergy(), 100, `run energy restored (${where})`);
+      assert.equal(p.getPoisonDamage(), 6, `still poisoned (${where})`);
+    }
+  }
 });
 
 test('both waiting rooms release seeded bots on leave and honour the transition path', () => {
@@ -284,7 +353,7 @@ test('both waiting rooms release seeded bots on leave and honour the transition 
   Areas({
     core,
     registerArea: (area) => registered.push(area),
-    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {},
+    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {}, onSpellDisabled: () => {},
     onPlayerDeath: () => {}, onShouldDropItemsOnDeath: () => {}, onPlayerBeforeDeath: () => {}, onCustomEvent: () => {},
   }, island);
 
@@ -294,7 +363,7 @@ test('both waiting rooms release seeded bots on leave and honour the transition 
     const real = {
       getAsPlayer: () => real, getAttribute: () => false, isPlayerBot: () => false, isPlayer: () => true, isNpc: () => false,
       // Leaving restores stats (restoreStats): the skills, run energy and prayers it touches.
-      getSkillManager: () => ({ getCurrentLevel: () => 1, getMaxLevel: () => 1, setCurrentLevel() {} }),
+      getSkillManager: () => ({ getCurrentLevel: () => 1, getRestingLevel: () => 1, setCurrentLevel() {} }),
       setRunEnergy() {}, getPrayerActive: () => [],
       getQuickPrayers: () => ({ setEnabled() {} }), getPacketSender: () => ({ sendQuickPrayersState() {} }),
     };
@@ -318,9 +387,18 @@ test('both waiting rooms release seeded bots on leave and honour the transition 
   }
 });
 
-test('a real player joining an empty lobby is prompted to pick a bot tier', () => {
+test('normal portals join an empty lobby directly and spawn no bots', () => {
   const player = fakePlayer();
-  enterPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
+  enterPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
+  assert.equal(prompt, null);
+  assert.equal(player.moves.length, 1);
+  assert.equal(game.getTeamId(player), TEAM.SARADOMIN);
+  assert.equal(World.getAddPlayerQueue().length, 0);
+});
+
+test('legacy opt-in worlds can still prompt for a bot tier', () => {
+  const player = fakePlayer();
+  enterLegacyPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
   assert.ok(prompt, 'the empty-lobby prompt was shown');
   assert.equal(prompt.title, 'The Castle Wars lobby is empty. Which bots should populate the game?');
   assert.deepEqual(prompt.options.map((option) => option.text), ['Novice', 'Intermediate', 'Veteran', 'None', 'Practice settings (Lanthus)']);
@@ -337,8 +415,8 @@ test('picking a tier populates both teams with the 12/6/5 mix plus the specialis
   assert.equal(game.BOT_ROLE_KEY, 'castlewars:bot-role');
   assert.equal(game.BOT_TIER_KEY, 'castlewars:bot-tier');
   const player = fakePlayer();
-  enterPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
-  assert.ok(prompt, 'the empty-lobby prompt was shown');
+  enterLegacyPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
+  assert.ok(prompt, 'the opt-in empty-lobby prompt was shown');
   prompt.options[2].pick();
 
   assert.equal(player.moves.length, 1, 'the player joins the team they asked for');
@@ -403,7 +481,7 @@ test("a practice match's settings stay with it: the next public game has no team
   const counts = t.mock.method(game, 'queueCounts', () => ({ [TEAM.SARADOMIN]: 0, [TEAM.ZAMORAK]: 0 }));
   World.getAddPlayerQueue().splice(0);
   const first = fakePlayer();
-  enterPortal(first, core.ObjectIdentifiers.SARADOMIN_PORTAL);
+  enterLegacyPortal(first, core.ObjectIdentifiers.SARADOMIN_PORTAL);
   prompt.options[2].pick();
   assert.equal(game.practice, false, 'a join that is not "Join practice" starts a public match');
   counts.mock.restore();
@@ -418,6 +496,28 @@ test("a practice match's settings stay with it: the next public game has no team
   assert.ok(!third.messages?.includes?.('That Castle Wars team is full.'), 'no cap outside practice');
   assert.equal(game.getTeamId(third), TEAM.SARADOMIN);
   game.settings = { ...Settings._test.DEFAULTS };
+});
+
+test("an abandoned practice's bots still logging out don't count: the next human gets an empty lobby and a public match", () => {
+  game.settings = { teamSize: 1, opponent: 'none', barricades: 10, botTier: 'veteran' };
+  game.joinFromLobby(fakePlayer(), TEAM.SARADOMIN, null, TEAM.SARADOMIN, false, true);
+  assert.equal(game.practice, true);
+  // The practice player left; the released bots are queued for removal but still in the waiting rooms this tick.
+  const departing = [fakePlayer({ bot: true }), fakePlayer({ bot: true })];
+  game.waitingAreas[TEAM.SARADOMIN].players.push(departing[0]);
+  game.waitingAreas[TEAM.ZAMORAK].players.push(departing[1]);
+  World.getRemovePlayerQueue().push(...departing);
+  try {
+    assert.deepEqual(game.queueCounts(), { [TEAM.SARADOMIN]: 0, [TEAM.ZAMORAK]: 0 }, 'departing bots are not queued');
+    const next = fakePlayer();
+    enterPortal(next, core.ObjectIdentifiers.SARADOMIN_PORTAL);
+    assert.equal(prompt, null);
+    assert.equal(next.moves.length, 1);
+    assert.equal(game.practice, false, 'the abandoned practice flag does not stick');
+  } finally {
+    for (const bot of departing) World.getRemovePlayerQueue().splice(World.getRemovePlayerQueue().indexOf(bot), 1);
+    game.settings = { ...Settings._test.DEFAULTS };
+  }
 });
 
 test('practice menus join from every portal through the real prompt dispatcher without losing settings or team choice', (t) => {
@@ -456,7 +556,7 @@ test('practice menus join from every portal through the real prompt dispatcher w
     t.mock.method(player, 'smartMove', (location) => moves.push(location));
     assert.equal(player.getDialogueManager().startStaticDialogue(DialogueIdentifiers.TEST), true);
     assert.equal(player.getDialogueManager().isActive(), true);
-    enterPortal(player, portalId);
+    enterLegacyPortal(player, portalId);
     pick(player, 'Practice settings (Lanthus)');
     pick(player, 'Teams:');
     pick(player, '1 vs 1');
@@ -503,7 +603,7 @@ test('Lanthus maxed practice fills both sides with complementary selected roles'
 
 test('a Guthix tier choice rechecks team balance if another player joined while the prompt was open', () => {
   const player = fakePlayer();
-  enterPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
+  enterLegacyPortal(player, core.ObjectIdentifiers.GUTHIX_PORTAL);
   const join = prompt.options.find((option) => option.text === 'None').pick;
   game.waitingAreas[TEAM.ZAMORAK].players.push(fakePlayer());
   join();
@@ -543,9 +643,83 @@ test('only Castle Wars bots in the waiting rooms shorten the start countdown to 
   }
 });
 
+test('a bot logging out of a waiting room neither shortens the start countdown nor is moved into the game', (t) => {
+  const unrelatedWorldBot = fakePlayer({ bot: true });
+  t.mock.method(World, 'getPlayers', () => [unrelatedWorldBot]);
+  const { Player } = require('../dist/game/entity/impl/player/Player');
+  const real = (bot) => {
+    const player = new Player(null, new core.Location(2440, 3089));
+    const sender = new Proxy({}, { get: () => () => sender });
+    t.mock.method(player, 'getPacketSender', () => sender);
+    player.moves = [];
+    t.mock.method(player, 'smartMove', (location) => player.moves.push(location));
+    if (bot) player.setAttribute(game.BOT_KEY, true);
+    return player;
+  };
+  const humans = [real(false), real(false)];
+  const departing = real(true);
+  game.waitingAreas[TEAM.SARADOMIN].players.push(humans[0]);
+  game.waitingAreas[TEAM.ZAMORAK].players.push(humans[1], departing);
+  World.getRemovePlayerQueue().push(departing);
+  registry.emitCustomEvent = () => {};
+  try {
+    game.beginStartCountdown();
+    assert.equal(game.startSecondsLeft(), 120, 'the departing bot does not make it a bot game');
+    submittedTasks.at(-1).execute();
+    assert.equal(game.getPhase(), game.PHASE.ACTIVE);
+    assert.equal(departing.moves.length, 0, 'the departing bot stays out of the start room');
+    assert.ok(humans.every((human) => human.moves.length === 1), 'the humans are moved in');
+  } finally {
+    World.getRemovePlayerQueue().splice(World.getRemovePlayerQueue().indexOf(departing), 1);
+    for (const area of Object.values(game.waitingAreas)) area.players.length = 0;
+    if (game.getPhase() === game.PHASE.ACTIVE) game.endGame();
+    delete registry.emitCustomEvent;
+  }
+});
+
+test('a team bot logging out in the lobby is not moved into the start room at the start (PR #5384 review)', (t) => {
+  const { Player } = require('../dist/game/entity/impl/player/Player');
+  const real = (bot) => {
+    const player = new Player(null, new core.Location(2440, 3089));
+    const sender = new Proxy({}, { get: () => () => sender });
+    t.mock.method(player, 'getPacketSender', () => sender);
+    player.moves = [];
+    t.mock.method(player, 'smartMove', (location) => player.moves.push(location));
+    t.mock.method(player, 'moveTo', (location) => player.moves.push(location));
+    if (bot) player.setAttribute(game.BOT_KEY, true);
+    return player;
+  };
+  const humans = [real(false), real(false)];
+  const departing = real(true);
+  const staying = real(true);
+  game.waitingAreas[TEAM.SARADOMIN].players.push(humans[0]);
+  game.waitingAreas[TEAM.ZAMORAK].players.push(humans[1]);
+  // Two bots that missed the waiting room: one logging out this tick, one not.
+  game.setTeamId(departing, TEAM.ZAMORAK);
+  game.setTeamId(staying, TEAM.SARADOMIN);
+  game.lobbyArea.players.push(departing, staying);
+  World.getRemovePlayerQueue().push(departing);
+  registry.emitCustomEvent = () => {};
+  try {
+    game.beginStartCountdown();
+    submittedTasks.at(-1).execute();
+    assert.equal(game.getPhase(), game.PHASE.ACTIVE);
+    assert.equal(departing.moves.length, 0, 'the departing lobby bot stays out of the start room');
+    assert.equal(staying.moves.length, 1, 'a lobby bot still in the world is moved in');
+  } finally {
+    World.getRemovePlayerQueue().splice(World.getRemovePlayerQueue().indexOf(departing), 1);
+    game.lobbyArea.players.length = 0;
+    for (const area of Object.values(game.waitingAreas)) area.players.length = 0;
+    if (game.getPhase() === game.PHASE.ACTIVE) game.endGame();
+    game.setTeamId(departing, null);
+    game.setTeamId(staying, null);
+    delete registry.emitCustomEvent;
+  }
+});
+
 test('a stale bot tier prompt cannot populate a game that has already started', (t) => {
   const player = fakePlayer();
-  enterPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
+  enterLegacyPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
   const chooseVeteran = prompt.options[2].pick;
   t.mock.method(game, 'getPhase', () => game.PHASE.ACTIVE);
   chooseVeteran();
@@ -555,7 +729,7 @@ test('a stale bot tier prompt cannot populate a game that has already started', 
 
 test('a carrier whose banner was stripped before the drop hook still drops the flag', () => {
   const player = fakePlayer();
-  enterPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
+  enterLegacyPortal(player, core.ObjectIdentifiers.SARADOMIN_PORTAL);
   prompt.options[0].pick();
   const carrier = World.getAddPlayerQueue().find((bot) => game.getTeamId(bot) === TEAM.ZAMORAK);
   assert.ok(carrier, 'a Zamorak bot was spawned');
@@ -587,7 +761,7 @@ test('a carrier who logs out drops the flag before the banner is stripped, as a 
   Areas({
     core,
     registerArea: (area) => registered.push(area),
-    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {},
+    onServerStartup: () => {}, onPlayerLogin: () => {}, onCanEquip: () => {}, onCanUnequip: () => {}, onSpellDisabled: () => {},
     onPlayerDeath: () => {}, onShouldDropItemsOnDeath: () => {}, onPlayerBeforeDeath: () => {}, onCustomEvent: () => {},
   }, island);
   const { Player } = require('../dist/game/entity/impl/player/Player');
@@ -639,7 +813,7 @@ test('Castle Wars deaths keep gear and supplies, drop flags but no bones; other 
     resetIdleTicks: () => {},
   };
   Areas({
-    core, registerArea() {}, onServerStartup() {}, onPlayerLogin() {}, onCanEquip() {}, onCanUnequip() {}, onCustomEvent: deathApi.onCustomEvent,
+    core, registerArea() {}, onServerStartup() {}, onPlayerLogin() {}, onCanEquip() {}, onCanUnequip() {}, onSpellDisabled() {}, onCustomEvent: deathApi.onCustomEvent,
     onShouldDropItemsOnDeath: (handler) => { deathPolicy = handler; },
     onPlayerBeforeDeath: (handler) => { beforeDeath = handler; },
     onPlayerDeath: (handler) => { respawn = handler; },
@@ -653,14 +827,20 @@ test('Castle Wars deaths keep gear and supplies, drop flags but no bones; other 
   t.mock.method(PluginManager, 'emitPlayerDefeated', () => {});
   const bones = t.mock.method(ItemOnGroundManager, 'registerLocation', () => {});
   const drop = t.mock.method(PlayerDeathTask, 'dropItems', () => []);
+  const announced = [];
   function victim(bot, area = island.gameArea) {
     const gear = new core.Item(core.ItemIdentifiers.DRAGON_WARHAMMER, 1);
     const player = {
+      // The respawn tick says "Oh dear, you are dead!" with jingle 90 (PlayerDeathTask, 0277f01c0).
+      sendMessage: (message) => announced.push(message),
+      getPacketSender: () => ({ sendJingle: (id) => announced.push('jingle:' + id) }),
       isPlayerBot: () => bot,
       getArea: () => area,
       getLocation: () => new core.Location(2420, 3075),
       getCombat: () => ({ getRecentDamagerEntries: () => [], getKiller: () => null }),
       getInventory: () => ({ getItems: () => [gear] }),
+      // The death pipeline dismisses owned thralls and asks persistence to save.
+      getAttribute: (key) => key === 'bot-skip-persistence' ? true : null,
       resetAttributes() {},
       moveTo() {},
       smartMoves: (bounds) => { assert.equal(bounds, data.TEAM_DATA[TEAM.SARADOMIN].respawnBounds); },
@@ -678,6 +858,8 @@ test('Castle Wars deaths keep gear and supplies, drop flags but no bones; other 
     }
   }
   assert.equal(bones.mock.callCount(), 0, 'Castle Wars players and bots leave no bones in the arena or waiting rooms');
+  assert.deepEqual(announced, Array.from({ length: announced.length / 2 }, () => ['Oh dear, you are dead!', 'jingle:90']).flat());
+  assert.equal(announced.length, 2 * 2 * (1 + Object.values(island.waitingAreas).length), 'every death is announced');
   assert.equal(drop.mock.callCount(), 0);
   assert.deepEqual(calls, ['flag', data.DEATH_REMOVE_ITEM_IDS, 'flag', data.DEATH_REMOVE_ITEM_IDS]);
   for (const area of Object.values(island.waitingAreas)) {
@@ -735,6 +917,28 @@ test('Castle Wars deaths keep gear and supplies, drop flags but no bones; other 
   const after = { player: ending, shouldDrop: null };
   deathPolicy(after);
   assert.equal(after.shouldDrop, null, 'a later lobby death follows the world rules');
+
+});
+
+test('a mark whose death never reached the death hook does not keep a later death outside Castle Wars safe', () => {
+  let deathPolicy;
+  let beforeDeath;
+  const deathApi = PluginManager.createApi('Castle Wars stale death mark');
+  const island = { ...game };
+  Areas({
+    core, registerArea() {}, onServerStartup() {}, onPlayerLogin() {}, onCanEquip() {}, onCanUnequip() {}, onSpellDisabled() {}, onCustomEvent: deathApi.onCustomEvent,
+    onShouldDropItemsOnDeath: (handler) => { deathPolicy = handler; },
+    onPlayerBeforeDeath: (handler) => { beforeDeath = handler; },
+    onPlayerDeath() {},
+  }, island);
+  let area = island.gameArea;
+  const player = { getArea: () => area };
+  beforeDeath({ player }); // a death in the game that another death hook handled first
+  area = island.lobbyArea;
+  beforeDeath({ player }); // a later death in the lobby
+  const later = { player, shouldDrop: null };
+  deathPolicy(later);
+  assert.equal(later.shouldDrop, null, 'the world rules, not an old mark');
 });
 
 test('the arena is multi-combat: several enemies may hit one player, the lobby and waiting rooms are not', (t) => {
@@ -749,7 +953,7 @@ test('the arena is multi-combat: several enemies may hit one player, the lobby a
   const registered = [];
   Areas({
     core, registerArea: (area) => registered.push(area), onServerStartup() {}, onPlayerLogin() {}, onCanEquip() {},
-    onCanUnequip() {}, onCustomEvent() {}, onShouldDropItemsOnDeath() {}, onPlayerBeforeDeath() {}, onPlayerDeath() {},
+    onCanUnequip() {}, onSpellDisabled() {}, onCustomEvent() {}, onShouldDropItemsOnDeath() {}, onPlayerBeforeDeath() {}, onPlayerDeath() {},
   }, island);
   AreaManager.areas.push(...registered);
   t.after(() => {

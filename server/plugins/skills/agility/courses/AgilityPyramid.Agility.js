@@ -278,6 +278,18 @@ function syncPyramidTop({ player }) {
   player.getPacketSender().sendVarbit(PYRAMID_TOP_VARBIT, 1);
 }
 
+/**
+ * agility_pyramid_level again at login: live sends it in the login varbits (rsprox_transcripts/230/02933.txt, a login
+ * on floor 3 at 3370,2840: 0 -> 3), so the floor's moving blocks show after a relog. Sent from the floor stood on;
+ * off the pyramid it stays 0 (live keeps the last floor there, which nothing off the course reads).
+ */
+function syncPyramidLevel({ player }) {
+  const location = player.getLocation?.();
+  if (!onPyramid(location)) return;
+  const level = pyramidLevel([location.getX(), location.getY(), location.getZ()]);
+  if (level > 0) player.getPacketSender().sendVarbit(PYRAMID_LEVEL_VARBIT, level);
+}
+
 /** Off the pyramid with the top taken, by any way but the doorway: it can be taken again (see syncPyramidTop). */
 function clearPyramidTop(player) {
   if (player.getAttribute(PYRAMID_TOP_ATTRIBUTE) !== true || onPyramid(player.getLocation?.())) return;
@@ -318,7 +330,12 @@ function stairs(object, delta) {
     object,
     level: 30,
     xp: 0,
-    startsLap: ({ pos }) => delta > 0 && pos.z === 0,
+    // CUSTOM(autoskill): the way back down, so something running the pyramid by itself (0-tsps-autoskill's
+    // scan.js, which picks the nearest obstacle on a course whose floors go in any order) doesn't climb the
+    // stairs it just came up, over and over. Nothing of tsps's own reads it.
+    back: delta < 0,
+    // The other ground-plane copy of these stairs is in the upper floors' map.
+    startsLap: ({ pos, obj }) => delta > 0 && pos.z === 0 && STAIRS_UP_LANDINGS.has(`${obj.x},${obj.y},${obj.z}`),
     steps: ({ obj, pos }) => {
       const tile = delta > 0
         ? STAIRS_UP_LANDINGS.get(`${obj.x},${obj.y},${obj.z}`) ?? higherTile(pos.x, pos.y + 3, pos.z)
@@ -401,10 +418,11 @@ function stoneBlocks({ varbit, block: [bx, by, bz, face], fall }) {
 }
 
 module.exports = {
-  PYRAMID_TOP_ATTRIBUTE, syncPyramidTop, clearPyramidTop, takePyramidTop, leavePyramid,
+  PYRAMID_TOP_ATTRIBUTE, syncPyramidTop, syncPyramidLevel, clearPyramidTop, takePyramidTop, leavePyramid,
   key: "pyramid",
   name: "Agility Pyramid",
   helper: 6, // the Agility helper's course (enum 3507: "Agility Pyramid")
+  lootSource: 17, // the loot tracker's source (enum 4976)
   lapXp: 0,
   // Each floor has its own mix of the obstacles; the lap runs from the stairs to the doorway.
   anyOrder: true,

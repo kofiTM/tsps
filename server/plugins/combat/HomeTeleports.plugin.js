@@ -4,13 +4,17 @@
  * Home teleports (https://oldschool.runescape.wiki/w/Home_Teleport): the standard, Ancient, Lunar
  * and Arceuus spellbooks' free teleport home. It plays the long home teleport cast
  * (HomeTeleportSequence) and has one 30-minute cooldown shared by all four, kept as the minute
- * of the last one (varp 892, as OSRS sends varp 888 for the minigame teleports).
+ * of the last one (varp 892, as OSRS sends varp 888 for the minigame teleports). The world.json
+ * `pluginConfig` setting `HomeTeleports:cooldownMinutes` changes the cooldown.
  */
 
 const { CacheDefinitions } = require("../../src/main/typescript/elvarg/game/cache/CacheDefinitions");
 const { startHomeTeleport, dateMinutes, TOGGLES_ATTRIBUTE } = require("./HomeTeleportSequence");
 
+const COOLDOWN_CONFIG = "HomeTeleports:cooldownMinutes";
 const COOLDOWN_MINUTES = 30;
+/** The client greys the spell until 30 minutes after the minute in varp 892 (CS2 2614). */
+const CLIENT_COOLDOWN_MINUTES = 30;
 const LAST_HOME_TELEPORT_VARP = 892;
 const LAST_HOME_TELEPORT_ATTRIBUTE = "home-teleport:last-minute";
 // Cache: animation_picker, CS2 7707/1196/1197, home_tele_anim_toggle_list.
@@ -23,6 +27,8 @@ const ANIMATION_CATEGORY_VARP = 4559;
 const HOME_ANIMATION_CATEGORY = 4093;
 const HOME_ANIMATION_TOGGLES_VARP = 4560;
 const UNLOCKED_ATTRIBUTE = "home-teleport:animations-unlocked";
+/** `magic:home-teleport-landed` { player, to }: a home teleport arrived, whichever spellbook's or league's. */
+const HOME_TELEPORT_LANDED = "magic:home-teleport-landed";
 
 /**
  * The league scrolls (Read): picker bit (CS2 7758), unlock varbit, read animation, and the Wiki's
@@ -39,13 +45,36 @@ const SCROLLS = [
 
 /** Destinations (Wiki): a tile, or a random tile in an area. */
 const HOMES = new Map([
-  ["lumbridge home teleport", { x: 3222, y: 3218, members: false }],
-  ["edgeville home teleport", { x: 3087, y: 3501, width: 4, height: 4 }],
-  ["lunar home teleport", { x: 2094, y: 3913 }],
-  ["arceuus home teleport", { x: 1698, y: 3880, width: 5, height: 5 }],
+  // Server custom: for staff, casting it opens the ::teleports menu (which has Lumbridge) instead.
+  ["lumbridge home teleport", { book: "Standard spellbook", x: 3222, y: 3218, members: false, opensTeleportMenu: true }],
+  ["edgeville home teleport", { book: "Ancient spellbook", x: 3087, y: 3501, width: 4, height: 4 }],
+  ["lunar home teleport", { book: "Lunar spellbook", x: 2094, y: 3913 }],
+  ["arceuus home teleport", { book: "Arceuus spellbook", x: 1698, y: 3880, width: 5, height: 5 }],
 ]);
 
+// Server custom: staff, whose Lumbridge Home Teleport opens the teleport menu, see it named for that
+// menu. The spellbook's scripts name and describe each spell from its spell item's params 601 and
+// 602 (oc_param), so the client is sent those (GamemodeContentStore objParamOverrides).
+const SPELL_NAME_PARAM = 601;
+const SPELL_DESCRIPTION_PARAM = 602;
+const TELEPORT_MENU_SPELL_NAME = "Developers Teleports";
+const TELEPORT_MENU_SPELL_DESCRIPTION = "Developer teleports - opens the teleport menu: every boss, minigame, skilling spot and city. No runes, no cooldown.";
+const OBJ_PARAM_OVERRIDES_DATASET = "objParamOverrides";
+
 let core;
+let pluginApi;
+
+/** Moderator and up; everyone else casts the spell as normal. */
+function isStaff(player) {
+  return (player.getRights?.()?.getId?.() ?? 0) >= core.PlayerRights.MODERATOR.getId();
+}
+
+/** Asks TeleportInterface to open its menu; false when nothing opened it (plugin disabled). */
+function openTeleportMenu(player) {
+  const request = { player, opened: false };
+  pluginApi.emitCustomEvent("teleport-interface:open", request);
+  return request.opened;
+}
 
 function spellName(event) {
   const itemId = event.itemId ?? -1;
@@ -61,6 +90,20 @@ function destinationFor(home) {
   const dx = home.width ? Math.floor(Math.random() * home.width) : 0;
   const dy = home.height ? Math.floor(Math.random() * home.height) : 0;
   return new core.Location(home.x + dx, home.y + dy, 0);
+}
+
+/** The configured cooldown in minutes: 30 as in OSRS, 0 for none. */
+function cooldownMinutes() {
+  const configured = Number(pluginApi?.getPluginConfig(COOLDOWN_CONFIG, COOLDOWN_MINUTES));
+  return Number.isInteger(configured) && configured >= 0 ? configured : COOLDOWN_MINUTES;
+}
+
+/**
+ * The minute to send in varp 892 for a home teleport cast at `minute`: shifted by the difference
+ * from the client's 30 minutes, so the spell greys out for the configured cooldown. Unchanged at 30.
+ */
+function clientMinute(minute, cooldown = cooldownMinutes()) {
+  return minute - (CLIENT_COOLDOWN_MINUTES - cooldown);
 }
 
 /** Minutes left of the cooldown that started at `lastMinute`; 0 when it has passed. */
@@ -85,7 +128,8 @@ function castHomeTeleport(event) {
     return;
   }
   if (op !== 1) return;
-  const left = minutesLeft(Number(player.getAttribute(LAST_HOME_TELEPORT_ATTRIBUTE)), COOLDOWN_MINUTES);
+  if (home.opensTeleportMenu && isStaff(player) && openTeleportMenu(player)) return;
+  const left = minutesLeft(Number(player.getAttribute(LAST_HOME_TELEPORT_ATTRIBUTE)), cooldownMinutes());
   if (left > 0) {
     player.sendMessage(`You need to wait another ${left} minutes to cast this spell.`);
     return;
@@ -106,9 +150,11 @@ function castHomeTeleport(event) {
       return;
     }
     startHomeTeleport(core, player, destination, () => {
+      // The landing: the league's "Cast Home Teleport" completes here (rsprox 237/1098 tick 4444).
+      core.PluginManager?.emitCustomEvent?.(HOME_TELEPORT_LANDED, { player, to: destination });
       const minute = dateMinutes();
       player.setAttribute(LAST_HOME_TELEPORT_ATTRIBUTE, minute);
-      player.getPacketSender().sendConfig(LAST_HOME_TELEPORT_VARP, minute);
+      player.getPacketSender().sendConfig(LAST_HOME_TELEPORT_VARP, clientMinute(minute));
     });
   });
 }
@@ -162,18 +208,45 @@ function toggleAnimation(event) {
 
 function sendLastHomeTeleport({ player }) {
   const minute = Number(player.getAttribute(LAST_HOME_TELEPORT_ATTRIBUTE) ?? 0);
-  if (minute > 0) player.getPacketSender().sendConfig(LAST_HOME_TELEPORT_VARP, minute);
+  if (minute > 0) player.getPacketSender().sendConfig(LAST_HOME_TELEPORT_VARP, clientMinute(minute));
   player.getPacketSender().sendConfig(HOME_ANIMATION_TOGGLES_VARP, toggles(player));
   for (const scroll of SCROLLS) {
     if (unlocked(player) & (1 << scroll.bit)) player.getPacketSender().sendVarbit(scroll.varbit, 1);
   }
 }
 
+/** Staff get the menu's name and description; everyone else an empty set, clearing any a staff login left in the client. */
+function nameTeleportMenuSpell({ player }) {
+  if (!player.getSession?.()) return;
+  const spell = isStaff(player) ? CacheDefinitions.getSpellByName("Lumbridge Home Teleport") : null;
+  player.getPacketSender().sendContentData("server", [{
+    key: OBJ_PARAM_OVERRIDES_DATASET,
+    rows: !spell ? [] : [{
+      objId: spell.itemId,
+      params: { [SPELL_NAME_PARAM]: TELEPORT_MENU_SPELL_NAME, [SPELL_DESCRIPTION_PARAM]: TELEPORT_MENU_SPELL_DESCRIPTION },
+    }],
+  }]);
+}
+
+function describeTeleports({ list }) {
+  for (const [key, home] of HOMES) {
+    list.push({ path: ["Spellbooks", home.book], key,
+      name: home.width || home.height ? `${key} (landing area origin)` : key, tile: [home.x, home.y, 0] });
+  }
+}
+
 module.exports = {
   name: "HomeTeleports",
   description: "The free home teleport of the standard, Ancient, Lunar and Arceuus spellbooks, with the long cast and one shared 30-minute cooldown.",
+  config: {
+    "HomeTeleports:cooldownMinutes": {
+      type: "number", label: "Home teleport cooldown (minutes)", default: 30, min: 0, integer: true,
+      help: "Minutes between home teleports, shared by every spellbook. 30 as in OSRS; 0 removes the cooldown. The spellbook greys the spell for the same time.",
+    },
+  },
   register(api) {
     core = api.core;
+    pluginApi = api;
     api.persistAttribute(LAST_HOME_TELEPORT_ATTRIBUTE);
     api.persistAttribute(UNLOCKED_ATTRIBUTE, 0);
     api.persistAttribute(TOGGLES_ATTRIBUTE, 1);
@@ -183,7 +256,9 @@ module.exports = {
     api.onItemAction("Trailblazer teleport scroll", { Read: readScroll });
     api.onItemAction("Shattered teleport scroll", { Read: readScroll });
     api.onPlayerLogin(sendLastHomeTeleport);
+    api.onPlayerLogin(nameTeleportMenuSpell);
+    api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
   },
 };
 
-module.exports._test = { castHomeTeleport, minutesLeft, HOMES, LAST_HOME_TELEPORT_ATTRIBUTE };
+module.exports._test = { castHomeTeleport, minutesLeft, clientMinute, sendLastHomeTeleport, HOMES, LAST_HOME_TELEPORT_ATTRIBUTE };

@@ -46,6 +46,7 @@ import {
   encodePlaySong,
   encodeProjectiles,
   encodeRunClientScript,
+  type ScriptArg,
   encodeCameraShake,
   encodeCameraMoveTo,
   encodeCameraLookAt,
@@ -70,6 +71,7 @@ import {
   encodeSkillsSnapshot,
   encodeSound,
   encodeSystemUpdate,
+  encodeUrlOpen,
   encodeVarbit,
   encodeVarp,
   encodeVarpLong,
@@ -94,6 +96,7 @@ import {
   encodeWidgetSetPlayerHead,
   encodeWidgetSetRoot,
   encodeWidgetSetText,
+  encodeWidgetSetActions,
   type ScriptInventorySnapshot,
   MAIN_INVENTORY_GROUP_ID,
   MAIN_INVENTORY_SLOT_FLAGS,
@@ -109,6 +112,7 @@ import {
 } from "../protocol/WorldMapProtocol";
 import { CacheDefinitions } from "../../game/cache/CacheDefinitions";
 import { applyRunEnergyStatusModifiers } from "../../game/content/combat/EquipmentEffects";
+import { lazyRequire } from "../../util/LazyRequire";
 const CHATBOX_MODAL_TARGET_UID = (162 << 16) | 568;
 const CHATMODAL_UNCLAMP_VARBIT = 10670;
 const MAIN_MODAL_TARGET_UID = (161 << 16) | 16;
@@ -163,6 +167,16 @@ export const CREATION_MENU_MAX_QUANTITY = 28;
 // last (clientscript 2046 reads it for every menu whose enum 3623 entry is 1, the default).
 export const CREATION_MENU_LAST_ITEM_VARP = 2673;
 export const CREATION_MENU_LAST_ITEM_ATTRIBUTE = "creation-menu:last-item";
+// Clientscript 2046 looks up its first argument (the menu's mode) in this enum (default 1) and
+// gives the space key to the remembered item only when it is 1. The cache's one entry is 34 -> 0,
+// the Vale Totems carving menu: live keeps the other menus' last choice through a carve (issue 6841).
+const CREATION_MENU_REMEMBERS_LAST_ENUM = 3623;
+
+/** Whether a pick in a menu of this mode is the one the next menus' space key goes to. */
+export function creationMenuRemembersLastItem(mode: unknown): boolean {
+  const key = Number.isInteger(mode) ? mode as number : 0;
+  return CacheDefinitions.getEnumValues(CREATION_MENU_REMEMBERS_LAST_ENUM).get(key) !== 0;
+}
 // Widget transmit flags: bit (opIndex+1) must be set for that op to reach the server (see
 // WidgetActionRouter.shouldTransmitAction on the client) - ops 1-5 are Make 1/5/10/X/All.
 const CREATION_MENU_OP_FLAGS = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 5);
@@ -181,7 +195,29 @@ export interface SubInterfaceMount {
 /** OSRS's worn-equipment inventory. */
 const WORN_INVENTORY_ID = 94;
 
+type CameraTarget = Parameters<typeof encodeCameraTarget>[0];
+export type CameraState = { mode: "follow" } | { mode: "target"; target: CameraTarget } | { mode: "controlled" };
+
+// Loaded lazily (load-time cycles through the containers); resolved once.
+const getBank = lazyRequire(() =>
+  (require("../../game/model/container/impl/Bank") as typeof import("../../game/model/container/impl/Bank")).Bank);
+const getShopManager = lazyRequire(() =>
+  (require("../../game/model/container/shop/ShopManager") as typeof import("../../game/model/container/shop/ShopManager")).ShopManager);
+
 export class PacketSender {
+  // Last server-requested mode, not the client's unreported yaw/pitch or an
+  // in-flight cinematic position. Controlled scenes cannot be suspended safely.
+  private cameraState: CameraState = { mode: "follow" };
+  getCameraState(): CameraState {
+    return this.cameraState.mode === "target"
+      ? { mode: "target", target: { ...this.cameraState.target } } : { ...this.cameraState };
+  }
+  restoreCameraState(state: CameraState): this {
+    if (state.mode === "controlled") throw new Error("Cannot resume an in-flight camera scene");
+    this.sendCameraReset();
+    if (state.mode === "target") this.sendCameraTarget(state.target);
+    return this;
+  }
   /** Viewer-only slot customization, delivered after this viewer's NPC info. */
   sendNpcHeadIconSpecific(npc: NPC, slot: number, archive: number, frame: number): this {
     this.player.getSession()?.queueNpcSpecificEffect(npc,
@@ -206,11 +242,19 @@ export class PacketSender {
   /** The spell unlock states go out with the session's first spellbook mount only. */
   private spellUnlocksSent = false;
   private subInterfaceTargets = new Map<number, SubInterfaceMount>();
+  private interruptibleInterfaceOpens = 0;
   /** Last interface owning each transmitted client container; never authoritative contents. */
   private inventoryOwners = new Map<number, number>();
+  /** The worn inventory (94) went to this client by itself; a browser client then stops reading it from the appearance. */
+  private wornInventorySent = false;
   private chatboxGroupId = -1;
+  /** A main modal that live marks busy (varbit 12393) is open; cleared with the interface. */
+  private busyModal = false;
+  private busyModalHeld = false;
   private chatboxUnclamped = false;
   private chatboxOwner: object | undefined;
+  /** Components of the open chatbox whose pause button (IF_SETEVENTS bit 0) was turned off: a held box. */
+  private readonly chatboxPauseOff = new Set<number>();
   private presentingChatboxOwner: object | undefined;
   private player: any;
   constructor(player: any) {
@@ -226,6 +270,12 @@ export class PacketSender {
   sendSystemUpdate(remainingCentis: number): this {
     this.player.getSession().sendClientPacket(encodeSystemUpdate(remainingCentis));
     return this;
+    return this;
+  }
+
+  /** Opens [url] in the player's web browser (OSRS url_open). */
+  sendUrlOpen(url: string): this {
+    this.player.getSession().sendClientPacket(encodeUrlOpen(url));
     return this;
   }
 
@@ -428,10 +478,12 @@ export class PacketSender {
   // opens the numeric "enter amount" prompt (resolved via resume_countdialog), runClientScript(110,
   // title, mode) opens the free-text prompt (resolved via resume_namedialog/resume_stringdialog).
   public sendEnterAmountPrompt(title: string): PacketSender {
+    this.interruptibleInterfaceOpens++;
     return this.sendClientScript(108, title);
   }
 
   public sendEnterInputPrompt(title: string): PacketSender {
+    this.interruptibleInterfaceOpens++;
     return this.sendClientScript(110, title, 0);
   }
 
@@ -592,6 +644,7 @@ export class PacketSender {
     const previous = this.chatboxGroupId;
     this.chatboxOwner = this.presentingChatboxOwner;
     this.chatboxGroupId = id;
+    this.chatboxPauseOff.clear();
     if (previous >= 0 && previous !== id) this.emitInterfaceClosed(previous);
     // A (re)mounted group starts with its cache text, so resend everything written to it. The
     // client also rewrites some itself (a dialogue's "Click here to continue" becomes "Please
@@ -671,13 +724,7 @@ export class PacketSender {
     id: number,
     actions: Array<string | null | undefined>
   ): PacketSender {
-    const out = new PacketBuilder(125, PacketType.VARIABLE);
-    out.putInt(id);
-    out.put(Math.max(0, Math.min(255, actions?.length ?? 0)));
-    for (const action of actions ?? []) {
-      out.putString(String(action ?? ""));
-    }
-    this.player.getSession().write(out);
+    this.player.getSession().sendClientPacket(encodeWidgetSetActions(id, actions));
     return this;
   }
 
@@ -840,9 +887,7 @@ export class PacketSender {
   }
 
   sendBankSnapshot(): this {
-    const { Bank } = require(
-      "../../game/model/container/impl/Bank"
-    ) as typeof import("../../game/model/container/impl/Bank");
+    const Bank = getBank();
     const slots: BankSlotView[] = Bank.layout(this.player).map(({ tab, item }, slot) => ({
       slot, itemId: Bank.displayItemId(item), quantity: item.getAmount(), tab,
     }));
@@ -857,16 +902,43 @@ export class PacketSender {
     return this;
   }
 
-  private resetInterfaceState(): number {
+  /**
+   * Opens or ends a busy main modal: varbit 12393 ("busy"), which live sets while the diary
+   * journal, the CA overview or the equipment screen is open, and the server state it stands
+   * for: a repeating gathering action waits while it is open and starts over after it closes
+   * (rsprox 227/00555 t24898-24920, 227/00562 t153-182; SkillActions.modalPause;
+   * docs/busy-modals.md). Every close route ends it (resetInterfaceState).
+   * Cutscenes and teleports send 12393 themselves and do not pause anything.
+   */
+  setBusyModal(open: boolean): this {
+    if (this.busyModal === open || (!open && this.busyModalHeld)) return this;
+    this.busyModal = open;
+    return this.sendVarbit(12393, open ? 1 : 0);
+  }
+
+  isBusyModal(): boolean {
+    return this.busyModal;
+  }
+
+  /**
+   * Runs `swap` (closing one busy modal to open the next, as the CA screens do) without ending
+   * busy in between: live keeps 12393 at 1 across them (rsprox 237/1001305 t5413-5434).
+   */
+  holdBusyModal(swap: () => void): this {
+    const held = this.busyModalHeld;
+    this.busyModalHeld = true;
+    try { swap(); } finally { this.busyModalHeld = held; }
+    return this;
+  }
+
+  private resetInterfaceState(preserveMainInterface = false): number {
     const interfaceId = this.player.getInterfaceId?.() ?? -1;
-    this.releaseInterfaceInventories(interfaceId);
-    if (interfaceId === 12) {
-      this.sendConfig(548, 0).sendVarbit(12393, 0);
+    if (!preserveMainInterface) {
+      this.releaseInterfaceInventories(interfaceId);
+      if (interfaceId === 12) this.sendConfig(548, 0).sendVarbit(12393, 0);
     }
-    const { ShopManager } = require(
-      "../../game/model/container/shop/ShopManager"
-    ) as typeof import("../../game/model/container/shop/ShopManager");
-    ShopManager.close(this.player);
+    this.setBusyModal(false);
+    getShopManager().close(this.player);
     // Keep client/server interface state aligned with Java behavior.
     // A no-op here can leave stale inventory context active client-side, which
     // affects default left-click item actions (e.g. "Drop" appearing as primary).
@@ -874,7 +946,7 @@ export class PacketSender {
     this.abortInputPrompt();
     this.player.getDialogueManager?.()?.reset?.();
     this.player.setAttribute?.("destroy-item:pending", -1);
-    this.player.setInterfaceId?.(-1);
+    if (!preserveMainInterface) this.player.setInterfaceId?.(-1);
     this.player.setCreationMenu?.(null);
     this.player.setSearchingBank?.(false);
     this.player.setTeleportInterfaceOpen?.(false);
@@ -885,8 +957,7 @@ export class PacketSender {
   /** Capture (bank search): once the bank closes, by any route, a search typed in the chatbox ends too. */
   private endBankSearch(closedInterfaceId: number): void {
     if (closedInterfaceId !== 12) return;
-    const { Bank } = require("../../game/model/container/impl/Bank") as typeof import("../../game/model/container/impl/Bank");
-    Bank.closeSearch(this.player);
+    getBank().closeSearch(this.player);
   }
 
   /**
@@ -900,20 +971,24 @@ export class PacketSender {
     PluginManager.emitCustomEvent("interface:closed", { player: this.player, interfaceId });
   }
 
-  private closeTrackedInterfaces(): boolean {
-    const closable = [...this.subInterfaceTargets.entries()]
-      .filter(([, entry]) => entry.type === 0 || entry.type === 3);
-    const targets = new Set(closable.map(([, entry]) => entry.targetUid));
-    const chatbox = this.chatboxGroupId;
-    const hadChatbox = chatbox >= 0;
-    if (hadChatbox) {
-      targets.add(CHATBOX_MODAL_TARGET_UID);
-      this.chatboxGroupId = -1;
+  private closeTrackedInterfaces(preservedGroupId?: number): boolean {
+    const targets = new Set<number>();
+    for (const [groupId, entry] of this.subInterfaceTargets) {
+      if (groupId !== preservedGroupId && (entry.type === 0 || entry.type === 3)) targets.add(entry.targetUid);
     }
+    const chatbox = this.chatboxGroupId;
+    if (chatbox >= 0 && chatbox !== preservedGroupId) targets.add(CHATBOX_MODAL_TARGET_UID);
     if (targets.size === 0) return false;
+    const closesChatbox = targets.has(CHATBOX_MODAL_TARGET_UID);
+    if (closesChatbox) {
+      this.chatboxGroupId = -1;
+      this.chatboxOwner = undefined;
+    }
     for (const target of targets) this.closeSubInterface(target);
-    if (hadChatbox) this.player.getSession().sendClientPacket(encodeWidgetSetHidden(CHATBOX_MODAL_TARGET_UID, true));
-    if (hadChatbox) this.emitInterfaceClosed(chatbox);
+    if (closesChatbox) {
+      this.player.getSession().sendClientPacket(encodeWidgetSetHidden(CHATBOX_MODAL_TARGET_UID, true));
+      this.emitInterfaceClosed(chatbox);
+    }
     return true;
   }
 
@@ -957,24 +1032,26 @@ export class PacketSender {
     return groupId === this.chatboxGroupId;
   }
 
-  public hasInterruptibleInterface(): boolean {
-    return this.chatboxGroupId >= 0 || [...this.subInterfaceTargets.values()]
-      .some((entry) => entry.type === 0 || entry.type === 3);
+  /** This open chatbox component was sent with its continue turned off (a held box, "" for its text). */
+  public isChatboxPauseOff(uid: number): boolean {
+    return uid >>> 16 === this.chatboxGroupId && this.chatboxPauseOff.has(uid);
   }
 
-  closeInterruptibleInterfaces(): this {
-    const interfaceId = this.resetInterfaceState();
-    const closed = this.closeTrackedInterfaces();
-    this.endBankSearch(interfaceId);
-    this.emitInterfaceClosed(interfaceId);
-    if (closed) {
-      if (interfaceId === 300 || interfaceId === 334 || interfaceId === 335) {
-        this.sendSubInterface((161 << 16) | 79, MAIN_INVENTORY_GROUP_ID, 1);
-      }
-      return this;
-    }
-    if (interfaceId >= 0) this.player.getSession().sendClientPacket(encodeWidgetClose(interfaceId));
-    return this;
+  public hasInterruptibleInterface(): boolean {
+    return this.hasModalInterface();
+  }
+
+  public hasModalInterface(ignoredMainGroupId?: number): boolean {
+    return this.chatboxGroupId >= 0 || [...this.subInterfaceTargets]
+      .some(([groupId, entry]) => groupId !== ignoredMainGroupId && (entry.type === 0 || entry.type === 3));
+  }
+
+  public getInterruptibleInterfaceOpens(): number {
+    return this.interruptibleInterfaceOpens;
+  }
+
+  closeInterruptibleInterfaces(worldInteraction = false): this {
+    return this.sendInterfaceRemoval(worldInteraction);
   }
 
   closeInterface(groupId: number): this {
@@ -992,7 +1069,17 @@ export class PacketSender {
     return this;
   }
 
-  sendInterfaceRemoval(): this {
+  /** World interactions preserve an opted-in main panel while closing transient interfaces. */
+  sendInterfaceRemoval(worldInteraction = false): this {
+    if (worldInteraction) {
+      const { CustomInterfaceRegistry } = require("../../game/interfaces/CustomInterfaceRegistry") as typeof import("../../game/interfaces/CustomInterfaceRegistry");
+      const groupId = this.player.getInterfaceId?.() ?? -1;
+      if (CustomInterfaceRegistry.get(groupId)?.lifecycle?.persistOnWorldInteraction === true) {
+        this.resetInterfaceState(true);
+        this.closeTrackedInterfaces(groupId);
+        return this;
+      }
+    }
     const interfaceId = this.resetInterfaceState();
     const closed = this.closeTrackedInterfaces();
     this.endBankSearch(interfaceId);
@@ -1047,6 +1134,10 @@ export class PacketSender {
         this.player.getSession().sendClientPacket(
           encodeWidgetRunScript(-1, [], undefined, undefined, { [WORN_INVENTORY_ID]: { capacity, slots } })
         );
+      } else if (this.wornInventorySent || this.player.getDisplayedEquipment?.()) {
+        // The appearance shows other items than are worn (or did this session): the browser then
+        // takes its worn tab from this inventory and no longer from the appearance.
+        container.sendWornInventory?.();
       }
       return this;
     }
@@ -1093,26 +1184,31 @@ export class PacketSender {
   }
 
   sendCameraShake(slot: number, randomAmplitude: number, sineAmplitude = 0, sineFrequency = 0): this {
+    // Shake is additive; starting or stopping an axis does not change the base camera mode.
     this.player.getSession().sendClientPacket(encodeCameraShake(slot, randomAmplitude, sineAmplitude, sineFrequency));
     return this;
   }
 
   sendCameraMoveTo(x: number, y: number, height: number, motion: boolean | CameraMovementOptions = true): this {
+    this.cameraState = { mode: "controlled" };
     this.player.getSession().sendClientPacket(encodeCameraMoveTo(x, y, height, motion));
     return this;
   }
 
   sendCameraLookAt(x: number, y: number, height: number, motion: boolean | CameraMovementOptions = true): this {
+    this.cameraState = { mode: "controlled" };
     this.player.getSession().sendClientPacket(encodeCameraLookAt(x, y, height, motion));
     return this;
   }
 
   sendCameraRotateBy(pitch: number, yaw: number, cycles: number, easing: CameraEasing = "linear"): this {
+    this.cameraState = { mode: "controlled" };
     this.player.getSession().sendClientPacket(encodeCameraRotateBy(pitch, yaw, cycles, easing));
     return this;
   }
 
   sendCameraRotateToCoordinate(x: number, y: number, height: number, cycles: number, easing: CameraEasing = "linear"): this {
+    this.cameraState = { mode: "controlled" };
     this.player.getSession().sendClientPacket(encodeCameraRotateToCoordinate(x, y, height, cycles, easing));
     return this;
   }
@@ -1120,11 +1216,13 @@ export class PacketSender {
   /** cam_moveto_arc: swings the camera to (x, y) around (centreX, centreY) over client cycles. */
   sendCameraMoveArc(centreX: number, centreY: number, x: number, y: number, height: number, cycles: number,
     easing: CameraEasing = "linear", ignoreTerrain = false): this {
+    this.cameraState = { mode: "controlled" };
     this.player.getSession().sendClientPacket(encodeCameraMoveArc(centreX, centreY, x, y, height, cycles, easing, ignoreTerrain));
     return this;
   }
 
   sendCameraUnlock(unlock: boolean): this {
+    // cam_unlock changes only the scripted pitch constraint, not follow/target/scene ownership.
     this.player.getSession().sendClientPacket(encodeCameraUnlock(unlock));
     return this;
   }
@@ -1136,6 +1234,7 @@ export class PacketSender {
   }
 
   sendCameraTranslate(dx: number, dy: number): this {
+    this.cameraState = { mode: "controlled" };
     this.player.getSession().sendClientPacket(encodeCameraTranslate(dx, dy));
     return this;
   }
@@ -1174,12 +1273,17 @@ export class PacketSender {
   sendCameraTarget(
     target: { x: number; y: number; level: number; cycles?: number } | { player: number } | { npc: number } | { worldEntity: number },
   ): this {
+    // A timed tile target interpolates from client-only camera coordinates.
+    // Keep it controlled until an explicit reset or untimed target replaces it.
+    this.cameraState = "cycles" in target && target.cycles !== undefined && target.cycles > 0
+      ? { mode: "controlled" } : { mode: "target", target: { ...target } };
     this.player.getSession().sendClientPacket(encodeCameraTarget(target));
     return this;
   }
 
   /** Resets the camera, ending any shake. */
   sendCameraReset(): this {
+    this.cameraState = { mode: "follow" };
     this.player.getSession().sendClientPacket(encodeCameraReset());
     return this;
   }
@@ -1529,10 +1633,6 @@ export class PacketSender {
     type = 1,
     options: Parameters<typeof encodeWidgetOpenSub>[3] = {}
   ): SubInterfaceMount {
-    const existing = this.subInterfaceTargets.get(groupId);
-    if (existing && existing.targetUid !== targetUid) {
-      this.player.getSession().sendClientPacket(encodeWidgetCloseSub(existing.targetUid));
-    }
     const mount = this.rememberSubInterface(targetUid, groupId, type);
     // A (re)mounted group starts with its cache text, so resend everything written to it.
     this.player.getFrameUpdater().clearGroup(groupId);
@@ -1546,8 +1646,16 @@ export class PacketSender {
     return mount;
   }
 
-  /** Include legacy native mounts without changing their packet or event sequence. */
+  /**
+   * Track a mount (the tab and chatbox paths too). A group lives at one target, so one still
+   * mounted at another is closed there first.
+   */
   private rememberSubInterface(targetUid: number, groupId: number, type: number): SubInterfaceMount {
+    if (type === 0 || type === 3) this.interruptibleInterfaceOpens++;
+    const existing = this.subInterfaceTargets.get(groupId);
+    if (existing && existing.targetUid !== targetUid) {
+      this.player.getSession().sendClientPacket(encodeWidgetCloseSub(existing.targetUid));
+    }
     for (const [mountedGroupId, mounted] of this.subInterfaceTargets) {
       if (mounted.targetUid === targetUid) {
         this.subInterfaceTargets.delete(mountedGroupId);
@@ -1665,6 +1773,10 @@ export class PacketSender {
    * ops 11-32 - the bank's op 11 Examine.
    */
   sendInterfaceFlagsRange(uid: number, fromSlot: number, toSlot: number, flags: number, ops?: number): this {
+    if (this.chatboxGroupId >= 0 && uid >>> 16 === this.chatboxGroupId && fromSlot === -1) {
+      if ((flags & 1) !== 0) this.chatboxPauseOff.delete(uid);
+      else this.chatboxPauseOff.add(uid);
+    }
     this.player.getSession().sendClientPacket(ops === undefined
       ? encodeWidgetSetFlagsRange(uid, fromSlot, toSlot, flags)
       : encodeWidgetSetFlagsRangeV2(uid, fromSlot, toSlot, flags, ops));
@@ -1697,6 +1809,7 @@ export class PacketSender {
     ownerGroupId?: number
   ): this {
     if (ownerGroupId !== undefined) this.inventoryOwners.set(inventoryId, ownerGroupId);
+    if (inventoryId === WORN_INVENTORY_ID) this.wornInventorySent = true;
     const slots = Array.from({ length: capacity }, (_, slot) => ({
       slot,
       itemId: items[slot]?.id ?? -1,
@@ -1719,7 +1832,8 @@ export class PacketSender {
     }
   }
 
-  sendClientScript(scriptId: number, ...args: (number | string)[]): this {
+  /** RUNCLIENTSCRIPT. A number[] or string[] argument is one of the cache's array arguments. */
+  sendClientScript(scriptId: number, ...args: ScriptArg[]): this {
     this.player.getSession().sendClientPacket(encodeRunClientScript(scriptId, args));
     return this;
   }

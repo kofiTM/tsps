@@ -4,6 +4,7 @@ const { CanAttackResponse } = require("../../../../../src/main/typescript/elvarg
 
 class PvpValidateEngagementNode {
   constructor(options = {}) {
+    this.api = options.api; // CUSTOM(population): for the plugin event in retaliate
     this.AreaManager = options.api.getAreaManager();
     this.CombatFactory = options.api.getCombatFactory();
     this.behaviorMode = options.behaviorMode;
@@ -19,6 +20,10 @@ class PvpValidateEngagementNode {
   }
 
   retaliate(context) {
+    // CUSTOM(population): a plugin may answer an attacker itself.
+    const request = { node: this, context, handled: false };
+    this.api?.emitCustomEvent?.("player-bots:pvp-retaliate", request);
+    if (request.handled) return;
     const { player, state, nowMs } = context ?? {};
     const pvp = state?.pvp;
     if (!player || !pvp || pvp.retreat) return;

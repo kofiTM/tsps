@@ -414,6 +414,51 @@ test('a shop split into versions opens the version a plugin picks, else its Defa
   assert.deepEqual(opened, [1249, 1250]);
 });
 
+test('a pub dialogue whose step names the shops dump key still opens its shop (#6654)', () => {
+  // "Auburn Pub shop opens." and "Atlazora's Rest shop opens." were open_interface steps that did nothing;
+  // the dumper now retags them open_shop. The Auburn step's target is the dump key "Auburn Pub", while
+  // shops.json shows the recorded title "The Auburn Pub".
+  const shops = JSON.parse(fs.readFileSync(path.join(__dirname, '../data/definitions/shops.json'), 'utf8'));
+  const find = (nodes) => {
+    for (const node of nodes ?? []) {
+      if (node.action === 'open_shop') return node;
+      const nested = find(node.steps) ?? find((node.options ?? []).flatMap((option) => option.steps ?? []));
+      if (nested) return nested;
+    }
+    return undefined;
+  };
+  const { ShopDefinition } = require('../dist/game/definition/ShopDefinition');
+  const { ShopManager } = require('../dist/game/model/container/shop/ShopManager');
+  const all = ShopDefinition.all;
+  const open = ShopManager.open;
+  const opened = [];
+  ShopDefinition.all = () => shops.map((shop) => ({ getName: () => shop.name, getId: () => shop.id, getSource: () => 'core' }));
+  ShopManager.open = (player, id) => { opened.push(id); return true; };
+  try {
+    const player = {
+      getDialogueManager: () => ({ reset() {}, startDialogues(chain) { for (const entry of chain.getDialogues().values()) try { entry.send(player); } catch { /* unwired */ } } }),
+      getPacketSender: () => ({ sendInterfaceRemoval() {} }),
+      sendMessage() {},
+    };
+    const expected = [
+      ['Bartender (Auburn Pub)', 'Auburn Pub', "The Auburn Pub"],
+      ["Bartender (Atlazora's Rest)", "Atlazora's Rest", "Atlazora's Rest"],
+      ['Spike', "Spike's Spikes", "Spike's Spikes"],
+    ];
+    for (const [page, target, shopName] of expected) {
+      const step = find(talk(page));
+      assert.equal(step?.target, target, page);
+      const definition = { getName: () => 'Bartender', getId: () => 14660 };
+      const event = { player, npc: { getId: () => 14660 }, npcId: 14660, definition };
+      startDialogue({ emitCustomEvent() {} }, event, [step], {}, { player, npc: event.npc, npcId: 14660, definition, pages: [] });
+      assert.deepEqual(opened.splice(0), [shops.find((shop) => shop.name === shopName).id], page);
+    }
+  } finally {
+    ShopDefinition.all = all;
+    ShopManager.open = open;
+  }
+});
+
 test('"previous" on the first menu replays it instead of ending the dialogue', () => {
   // Ulsquire's "What did you find out about the remains?" ends in {{tact|previous}}:
   // the player must land back on the question menu, not have the chat closed.
@@ -643,16 +688,35 @@ test('Lumbridge tutors hand out what their transcripts say', () => {
   const { ItemIdentifiers: I } = require('../dist/util/ItemIdentifiers');
   const { NpcIdentifiers: N } = require('../dist/util/NpcIdentifiers');
   const hooks = {};
+  const { ItemOnGround, State } = require('../dist/game/entity/impl/grounditem/ItemOnGround');
+  const { ItemOnGroundManager } = require('../dist/game/entity/impl/grounditem/ItemOnGroundManager');
+  const { Location } = require('../dist/game/model/Location');
+  const TUTOR_TILE = new Location(3218, 3238, 0);
+  const onGround = [];
+  // A real unowned ground stack at the ranged tutor, visible to whoever stands there.
+  const groundStack = (item) => {
+    const groundItem = new ItemOnGround(State.SEEN_BY_EVERYONE, undefined, TUTOR_TILE.clone(), item, false, -1, null);
+    onGround.push(groundItem);
+    return groundItem;
+  };
   require('../plugins/npcs/Tutors.plugin').register({
     core: {
       Skill, ItemIdentifiers: I, NpcIdentifiers: N, ItemDefinition: { forId: () => ({ getName: () => 'Thing' }) },
       Equipment: require('../dist/game/model/container/impl/Equipment').Equipment,
       Sounds: { sendSound() {} }, Sound: { PICK_UP_ITEM: 0 },
-      ItemOnGroundManager: { deregister(groundItem) { groundItem.deregistered = true; } },
+      World: { getItems: () => onGround },
+      ItemOnGroundManager: {
+        canSee: (p, groundItem) => ItemOnGroundManager.canSee(p, groundItem),
+        deregister(groundItem) { groundItem.deregistered = true; onGround.splice(onGround.indexOf(groundItem), 1); },
+      },
     },
     persistAttribute() {}, onNpcDialogueVariant() {}, onItemOnNpc() {}, onPlayerLogin() {},
     onNpcDialogueCondition(handler) { hooks.condition = handler; },
-    onCustomEvent(name, handler) { hooks[name] = handler; },
+    // Every handler of an event runs, in registration order, as PluginManager.emitCustomEvent does.
+    onCustomEvent(name, handler) {
+      const previous = hooks[name];
+      hooks[name] = previous ? (event) => { previous(event); handler(event); } : handler;
+    },
     onNpcInteraction(name, actions) { hooks[name] = actions; },
     onGroundItemPickup(handler) { hooks.pickup = handler; },
     emitCustomEvent(name, request) {
@@ -673,7 +737,8 @@ test('Lumbridge tutors hand out what their transcripts say', () => {
     return { inventory, messages: [], getInventory: () => inventory, getEquipment: () => container(), getBanks: () => [container(bank)],
       getAttribute: (key) => attributes[key], setAttribute: (key, value) => { attributes[key] = value; },
       getPacketSender: () => ({ getVarbit: (id) => varbits[id] ?? 0, sendVarbit: (id, value) => { varbits[id] = value; } }),
-      sendMessage(text) { this.messages.push(text); }, getSkillManager: () => ({ getMaxLevel: () => 1 }) };
+      sendMessage(text) { this.messages.push(text); }, getSkillManager: () => ({ getMaxLevel: () => 1 }),
+      getUsername: () => 'tutored', getLocation: () => TUTOR_TILE, getPrivateArea: () => null };
   };
   // Plays a transcript the way startDialogue drives the hooks, taking the menu option `pick`.
   const play = (p, npcId, steps, pick) => {
@@ -726,17 +791,17 @@ test('Lumbridge tutors hand out what their transcripts say', () => {
     get: (slot) => slot === Equipment.AMMUNITION_SLOT ? ammoSlot : new Item(-1, 0),
     refreshItems() {},
   });
-  const matching = { player: ranger, groundItemId: I.BRONZE_ARROW, groundItem: { getItem: () => new Item(I.BRONZE_ARROW, 3) }, handled: false };
+  const matching = { player: ranger, groundItemId: I.BRONZE_ARROW, groundItem: groundStack(new Item(I.BRONZE_ARROW, 3)), handled: false };
   hooks.pickup(matching);
   assert.equal(matching.handled, true);
   assert.equal(matching.groundItem.deregistered, true);
   assert.equal(ammoSlot.getAmount(), 8);
-  const wrongAmmo = { player: ranger, groundItemId: I.IRON_ARROW, groundItem: { getItem: () => new Item(I.IRON_ARROW, 1) }, handled: false };
+  const wrongAmmo = { player: ranger, groundItemId: I.IRON_ARROW, groundItem: groundStack(new Item(I.IRON_ARROW, 1)), handled: false };
   hooks.pickup(wrongAmmo);
   assert.equal(wrongAmmo.handled, false, 'different ammo stays on the normal inventory pickup path');
   hooks['npc-dialogue:choice']({ player: ranger, npcId: N.RANGED_COMBAT_TUTOR, option: 'Place it in my inventory.' });
   assert.equal(hooks.settings.value, 0);
-  const disabled = { player: ranger, groundItemId: I.BRONZE_ARROW, groundItem: { getItem: () => new Item(I.BRONZE_ARROW, 3) }, handled: false };
+  const disabled = { player: ranger, groundItemId: I.BRONZE_ARROW, groundItem: groundStack(new Item(I.BRONZE_ARROW, 3)), handled: false };
   hooks.pickup(disabled);
   assert.equal(disabled.handled, false);
 });
@@ -875,6 +940,78 @@ test('Quest transcripts preserve each named speaker instead of borrowing the cli
   assert.equal(lines[0][0],13511);
   assert.ok(lines.some(([id,text])=>id===13543&&text.includes('Glad to have you')));
   assert.ok(lines.some(([id,text])=>id===13540&&text.includes('theology')));
+});
+
+test('Short speaker labels take the head of the participant the export resolved them to', () => {
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const { startTranscript } = require('../plugins/quests/QuestRuntime');
+  const KING = 1897, HRAFN = 1898, JATIZSO_GUARD = 1949;
+  // The cache calls the cat "HRH Hrafn" and has no "King Sorvott IV"; "Guard" names about 170 NPCs.
+  const names = new Map([[KING, 'King Gjuki Sorvott IV'], [HRAFN, 'HRH Hrafn'], [JATIZSO_GUARD, 'Guard'], [397, 'Guard']]);
+  const api = {
+    core: { ...PluginManager.getCoreApi(), NpcDefinition: { forId: id => ({ getId: () => id, getName: () => names.get(id) || 'null' }) } },
+    emitCustomEvent() {},
+  };
+  const play = (clicked, variant) => {
+    const lines = [];
+    const player = { getUsername: () => 'Test', getDialogueManager: () => ({ reset() {}, startDialogues: chain => {
+      for (const e of chain.getDialogues().values()) if (e.getNpcId) lines.push([e.getNpcId(), e.getText()]);
+    } }) };
+    assert.equal(startTranscript(api, player, clicked, 'The Fremennik Isles', variant), true);
+    return lines;
+  };
+  const audience = play(KING, 'starting-off-talking-to-king-sorvott-iv');
+  const heads = text => audience.filter(([, line]) => line.includes(text)).map(([id]) => id);
+  // The cat is not drawn with the head of the king who was clicked.
+  assert.deepEqual(heads('Meeow?'), [HRAFN]);
+  assert.deepEqual(heads('Behave Hrafn!'), [KING]);
+  // The Jatizso guard, not whichever NPC the cache lists first under that name.
+  assert.deepEqual(heads('This is'), [JATIZSO_GUARD]);
+});
+
+test('The Border Guard\'s "Guard" lines show the clicked guard\'s head (#6762)', () => {
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const { startTranscript } = require('../plugins/quests/QuestRuntime');
+  const { NpcDefinition } = require('../dist/game/definition/NpcDefinition');
+  const BORDER_GUARD = 4287, BORDER_GUARD_2 = 4288;
+  // The cache names the guards "Border Guard"; "Guard" is ~170 other NPCs.
+  const names = new Map([[BORDER_GUARD, 'Border Guard'], [BORDER_GUARD_2, 'Border Guard'], [397, 'Guard']]);
+  const forId = id => ({ getId: () => id, getName: () => names.get(id) || 'null' });
+  const original = NpcDefinition.forId;
+  NpcDefinition.forId = forId;
+  try {
+    const api = { core: { ...PluginManager.getCoreApi(), NpcDefinition: { forId } }, emitCustomEvent() {} };
+    for (const clicked of [BORDER_GUARD, BORDER_GUARD_2]) {
+      let chain;
+      const sent = [], sender = new Proxy({}, { get: (_target, key) => (...args) => { sent.push([key, ...args]); return sender; } });
+      const player = { getUsername: () => 'Test', getDisplayName: () => 'Test', getPacketSender: () => sender,
+        getDialogueManager: () => ({ reset() {}, startDialogues: value => { chain = value; } }) };
+      assert.equal(startTranscript(api, player, clicked, 'Border Guard', 'before-completing-prince-ali-rescue-quest'), true);
+      const toll = [...chain.getDialogues().values()].find(e => e.getNpcId && e.getText().includes('pay a toll'));
+      assert.ok(toll, 'the toll line plays');
+      toll.send(player);
+      // rsprox 1001336 t3099: if_setnpchead chat_left:head borderguard1. The name stays the Wiki's
+      // "Guard" (live: "Border Guard", a recorded difference in docs/al-kharid-toll-gate.md).
+      assert.ok(sent.some(row => row[0] === 'sendNpcHeadOnInterface' && row[1] === clicked && row[2] === (231 << 16 | 2)));
+      assert.ok(sent.some(row => row[0] === 'sendString' && row[1] === 'Guard' && row[2] === (231 << 16 | 4)));
+    }
+  } finally {
+    NpcDefinition.forId = original;
+  }
+});
+
+test('A listed speaker the quest or cache names keeps that id; only an unnamed one takes the first', () => {
+  const { listedSpeakerId } = require('../plugins/npcs/NpcDialogues.plugin');
+  const zorgoth = { speaker: 'Zorgoth', speaker_ids: [8135, 8136, 8167] };
+  const dallas = { getId: () => 12137 };
+  // 8135 is the headless cutscene variant; the name lookup finds the Zorgoth with a head.
+  assert.equal(listedSpeakerId(zorgoth, dallas, new Map([['Zorgoth', 8136]])), 8136);
+  assert.equal(listedSpeakerId(zorgoth, dallas, new Map()), 8135);
+  // A mapped id the export does not list is ignored.
+  assert.equal(listedSpeakerId(zorgoth, dallas, new Map([['Zorgoth', 397]])), 8135);
+  // The clicked NPC still wins when listed.
+  assert.equal(listedSpeakerId(zorgoth, { getId: () => 8167 }, new Map([['Zorgoth', 8136]])), 8167);
+  assert.equal(listedSpeakerId({ speaker: 'X' }, dallas, new Map()), undefined);
 });
 
 test('The BMR preparation transcript indexes its distinct Mysterious Vampyre speaker', () => {

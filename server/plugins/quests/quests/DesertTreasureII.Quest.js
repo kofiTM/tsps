@@ -7,7 +7,7 @@ module.exports = function registerDesertTreasureII(api) {
     if (typeof inventory.getAddableAmount === "function") return inventory.getAddableAmount(new Item(itemId, 1)) >= 1;
     return (inventory.getFreeSlots?.() ?? 1) > 0;
   }
-  const { registerQuest, startTranscript } = require("../QuestRuntime");
+  const { registerQuest, startTranscript, questStartMessage } = require("../QuestRuntime");
   const PAGE = "Desert Treasure II - The Fallen Empire";
   const { findBestPickaxe } = require("../../skills/Mining.plugin");
   const WAR_ROOM_GOLEM_LOC = 49511; // Cache multiloc bases are the actual map objects.
@@ -135,8 +135,6 @@ module.exports = function registerDesertTreasureII(api) {
     sucellus: ghorrockProgress,
     whisperer: (player) => lassarProgress(player.getAttribute(LASSAR) ?? {}),
   };
-  // A chapter's varbit value. Before the chapters open it is 0; a placed medallion, the finale
-  // and completion read the chapter's done value (post-quest logins: 56/48/70/50, rsprox 3285).
   /** "desert-treasure-ii:boss-defeated" { player, boss: chapter key }: whether the quest's fight is won. */
   function answerBossDefeated(request) {
     const chapter = CHAPTERS[request?.boss];
@@ -144,6 +142,8 @@ module.exports = function registerDesertTreasureII(api) {
     if (chapterValue(request.player, request.boss) >= chapter.killed) request.defeated = true;
   }
 
+  // A chapter's varbit value. Before the chapters open it is 0; a placed medallion, the finale
+  // and completion read the chapter's done value (post-quest logins: 56/48/70/50, rsprox 3285).
   function chapterValue(player, key) {
     const s = stage(player);
     const chapter = CHAPTERS[key];
@@ -480,7 +480,11 @@ module.exports = function registerDesertTreasureII(api) {
   const KASONDE_EXPLOSIVE_PROJECTILE = 2526;
   const KASONDE_ACID_POOL = 48747;
   const KASONDE_EXPLOSIVE_POOL = 48749;
-  const ASSASSIN_RANGED_ATTACK_ANIMATION = 7617; // Recorded for NPC 12328 in npc-captured-animations.json.
+  // Every recorded ranged shot of 12328 plays human_bow with mithril_arrow_launch at height 102
+  // (rsprox_transcripts/226/01703.txt:370901, 10 shots).
+  const ASSASSIN_RANGED_ATTACK_ANIMATION = "human_bow";
+  const ASSASSIN_RANGED_LAUNCH_GRAPHIC = "mithril_arrow_launch";
+  const ASSASSIN_RANGED_LAUNCH_HEIGHT = 102;
   class FinalAssassinCombat extends api.core.RangedCombatMethod {
     attackDistance(npc) {
       return npc.__dt2FinalWightNextRanged === true || npc.__dt2FinalWightRangedInFlight === true
@@ -491,9 +495,11 @@ module.exports = function registerDesertTreasureII(api) {
       npc.__dt2FinalWightNextRanged = false;
       npc.__dt2FinalWightRangedInFlight = ranged;
       if (!ranged) return new api.core.MeleeCombatMethod().start(npc, target);
-      // shortcut: the Assassin's projectile is unmapped; retain the core NPC fallback until a capture identifies it.
+      // The core NPC shot with its recorded mithril arrow and flight (npc-combat-defs.json, rsprox_transcripts/226/01703.txt).
       super.start(npc, target);
-      npc.performAnimation(new api.core.Animation(ASSASSIN_RANGED_ATTACK_ANIMATION));
+      npc.performAnimation(new api.core.Animation(api.core.CacheDefinitions.getSeqId(ASSASSIN_RANGED_ATTACK_ANIMATION)));
+      npc.performGraphic(api.core.Graphic.atHeight(api.core.CacheDefinitions.getSpotanimId(ASSASSIN_RANGED_LAUNCH_GRAPHIC),
+        ASSASSIN_RANGED_LAUNCH_HEIGHT));
     }
     hits(npc, target) {
       if (npc.__dt2FinalWightRangedInFlight) {
@@ -1756,6 +1762,8 @@ module.exports = function registerDesertTreasureII(api) {
       guardian.setOwnerOnly?.(true);
       guardian.__skipDefaultRespawn = true;
       guardian.setScriptedMovement?.(true);
+      // Wiki (Ancient Guardian (Desert Treasure II)): "the guardian is immune to freezes from the spells themselves".
+      guardian.setFlag?.("combat:unfreezable");
       guardian.setMaxHitpoints?.(200);
       guardian.setHitpoints?.(200);
       const cycle = api.core.World.getProcessCycle?.() ?? 0;
@@ -2033,7 +2041,7 @@ module.exports = function registerDesertTreasureII(api) {
     if (stage(p) !== 0) return;
     quest.setStage(p, S.STARTED);
     p.setAttribute(ATTR_SMITH_INTRO, false);
-    p.sendMessage(`You've started a new quest: <col=081190>${PAGE}</col>`);
+    p.sendMessage(questStartMessage(p, PAGE));
     const { DialogueChainBuilder, StatementDialogue, ActionDialogue } = api.core;
     p.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0, VAULT_DOOR_TOUCH))
       .add(new ActionDialogue(1, { execute() { p.getDialogueManager().reset(); enterVault(p); } })));
@@ -2404,7 +2412,7 @@ module.exports = function registerDesertTreasureII(api) {
     // inferred playable cadence and should be calibrated against a live capture.
     const boss = spawned.get(player)?.finalWight;
     if (!boss?.isRegistered?.() || boss.getHitpoints?.() <= 0 || boss.getOwner?.() !== player || boss.getArea?.() !== area) return;
-    // Wight healing is scripted; keep generic idle regeneration out of the active trial.
+    // Wight healing is scripted; keep the combat stopwatch fresh during the active trial.
     boss.getCombat?.().getLastAttack?.().reset?.();
     boss.__dt2FinalWightTicks = (boss.__dt2FinalWightTicks ?? 0) + 1;
     boss.__dt2FinalWightPending ??= [];
@@ -2991,10 +2999,10 @@ module.exports = function registerDesertTreasureII(api) {
     return npc;
   }
 
+  /** Banked in any tab (not the search tab, which repeats them; placeholders hold 0). */
   function hasBankedItem(player, itemId) {
-    const bank = player.getBank?.(0);
-    return (bank?.getAmount?.(itemId) ?? bank?.getItems?.().reduce((amount, item) =>
-      amount + (item?.getId?.() === itemId ? item.getAmount?.() ?? 0 : 0), 0) ?? 0) > 0;
+    return (player.getBanks?.() ?? []).some((bank, tab) =>
+      tab !== api.core.Bank.BANK_SEARCH_TAB_INDEX && Number(bank?.getAmount?.(itemId) ?? 0) > 0);
   }
 
   function recoverLostSucellusKey(player) {
@@ -4031,7 +4039,6 @@ module.exports = function registerDesertTreasureII(api) {
         state = { ...state, inShadow: false, whispererStarted: false };
       }
       setLassar(p, state);
-      ensurePrescott(p);
     }
     // Logging out of Ghorrock Prison leaves the player at its exit (instanceExit); only a
     // login there resumes the prison, since another chapter may be in progress elsewhere.
@@ -5169,6 +5176,9 @@ module.exports = function registerDesertTreasureII(api) {
   }
   const setStage = (p, v) => { if (stage(p) < v) quest.setStage(p, v); };
   const has = (p, id) => p.getInventory().getAmount(id) > 0;
+  const BLACKSTONE_FRAGMENTS = [I.BLACKSTONE_FRAGMENT, I.BLACKSTONE_FRAGMENT_2, I.BLACKSTONE_FRAGMENT_3];
+  /** Ketla's fragment is replaced only when none is carried or banked. */
+  const ownsBlackstoneFragment = (p) => BLACKSTONE_FRAGMENTS.some((id) => has(p, id) || hasBankedItem(p, id));
   function talk(p, npcId, variant, next) {
     const select = variant === "the-desert-treasure-aftermath" ? (steps) => {
       const selected = steps.slice();
@@ -5828,7 +5838,6 @@ module.exports = function registerDesertTreasureII(api) {
       markMedallionFound(p, "whisperer");
       syncWhispererRemains(p, { ...state, medallion: true });
       // Rsprox 1703 t16262 (341501-341515): the mesbox chat line, then an item box (objectbox 193) with the medallion.
-      p.getPacketSender().sendTypedMessage(api.core.ChatType.MESBOX, "You find a medallion amongst the entrails.");
       p.getDialogueManager().startDialogues(new api.core.DialogueChainBuilder().add(
         new api.core.ItemStatementDialogue(0, I.WHISPERERS_MEDALLION, "You find a medallion amongst the entrails.")));
       return true;
@@ -6507,6 +6516,16 @@ module.exports = function registerDesertTreasureII(api) {
       syncNativeProgress(p);
       if (index === undefined) openVaultPlaque(p);
       else statement(p, `The statue looks like it's meant to be holding something. A plaque on it reads: '${STATUE_TITLES[index]}'`);
+      return true;
+    }
+    // Once its medallion is back, and for all four after the quest (rsprox 1827, 3168 at the
+    // vault's statues 49499 and 49501): "The statue is holding a medallion."
+    if (STATUES.has(objectId)) {
+      const index = STATUES.get(objectId);
+      const holding = s >= S.COMPLETE || (placedMask(p) & (1 << index)) !== 0;
+      statement(p, holding
+        ? `The statue is holding a medallion. A plaque on it reads: '${STATUE_TITLES[index]}'`
+        : `The statue looks like it's meant to be holding something. A plaque on it reads: '${STATUE_TITLES[index]}'`);
       return true;
     }
     if (vaultTile && ([O.VAULT_DOOR, O.VAULT_DOOR_2, O.VAULT_DOOR_3].includes(objectId)
@@ -7830,7 +7849,7 @@ module.exports = function registerDesertTreasureII(api) {
         }
         if (state.escapedVision && state.perfectTorchSchematic)
           return talk(p, npcId, "the-whisperer-inspecting-the-totem-in-the-cistern-talking-to-ketla-again");
-        if (state.cameTo && (state.ringShown || state.blackstone) && ![I.BLACKSTONE_FRAGMENT, I.BLACKSTONE_FRAGMENT_2, I.BLACKSTONE_FRAGMENT_3].some(id => has(p, id))) {
+        if (state.cameTo && (state.ringShown || state.blackstone) && !ownsBlackstoneFragment(p)) {
           return talk(p, npcId, "the-whisperer-talking-to-ketla-with-the-ring-of-visibility-reclaiming-the-blackstone-fragment");
         }
         if (state.cameTo && !state.blackstone && has(p, I.RING_OF_VISIBILITY)) {
@@ -7894,14 +7913,6 @@ module.exports = function registerDesertTreasureII(api) {
     return true;
   }
 
-  function ensurePrescott(p) {
-    if (!inChapter(p, "whisperer") || !(p.getAttribute(LASSAR) ?? {}).ramarno) return null;
-    let owned = spawned.get(p);
-    if (!owned) spawned.set(p, owned = {});
-    if (owned.prescott?.isRegistered?.()) return owned.prescott;
-    owned.prescott = api.spawnNpc({ id: N.PRESCOTT, x: 2975, y: 5794, z: 0, wanderRadius: 0, owner: p, ownerOnly: true });
-    return owned.prescott;
-  }
 
   function ensureLassarKetla(p) {
     let owned = spawned.get(p);
@@ -8019,7 +8030,7 @@ module.exports = function registerDesertTreasureII(api) {
     const attackType = attacker.getAsPlayer?.().getFightType?.()?.getBonusType?.();
     if (!Number.isInteger(attackType)) return;
     const style = attackType === 3 ? 3 : attackType === 4 ? 4 : 0;
-    if (npc.__dt2FinalFigurePrayer === style) {
+    if (npc.__dt2FinalFigurePrayer === style && !hit.bypassesProtectionPrayer?.()) {
       for (const damage of hit.getHits?.() ?? []) damage.setDamage(0);
       hit.updateTotalDamage?.();
     }
@@ -8338,7 +8349,7 @@ module.exports = function registerDesertTreasureII(api) {
     if (["5mQjA2", "FLyW0o", "WWa1TU"].includes(stepId) && inChapter(p, "whisperer")) {
       const current = p.getAttribute(LASSAR) ?? {};
       if (!current.cameTo || !current.ringShown && !current.blackstone) return;
-      if (!has(p, I.BLACKSTONE_FRAGMENT) && !has(p, I.BLACKSTONE_FRAGMENT_2) && !has(p, I.BLACKSTONE_FRAGMENT_3)) p.getInventory().adds(I.BLACKSTONE_FRAGMENT, 1);
+      if (!ownsBlackstoneFragment(p)) p.getInventory().adds(I.BLACKSTONE_FRAGMENT, 1);
       setLassar(p, { ...current, blackstone: true });
     }
     if (stepId === "tOep7b" && inChapter(p, "whisperer")) {
@@ -8429,8 +8440,8 @@ module.exports = function registerDesertTreasureII(api) {
     // when the player actually chooses the archaeologist question.
     if (!inChapter(p, "whisperer") || option !== "Have you seen any archeologists around here?") return;
     const state = p.getAttribute(LASSAR) ?? {};
+    // Varbit 15126 reaching 2 shows the world's Helena and Prescott (cache multinpcs 3579/6149).
     if (!state.ramarno) setLassar(p, { ...state, ramarno: true });
-    ensurePrescott(p);
   }
 
   function handleLassarObject(event, visibleId, option) {

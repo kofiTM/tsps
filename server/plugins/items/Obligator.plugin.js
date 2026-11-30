@@ -47,6 +47,8 @@ const SMASH_ANIMATION = { male: 15122, female: 15130 };
 const THRUST_GRAPHIC = { charged: { male: 4423, female: 4425 }, uncharged: { male: 4424, female: 4426 } };
 
 let core;
+/** The area registry, for multicombat (api.getAreaManager(): api.core has no AreaManager). */
+let areas = null;
 let method = null;
 let chargedId = -1;
 let unchargedId = -1;
@@ -135,7 +137,7 @@ function occupies(mobile, tiles) {
 
 /** The additional targets a thrust reaches, nearest the main target first. */
 function reachedTargets(character, target) {
-  if (!core.CombatFactory.multiCombatBetween(character, target)) return [];
+  if (!core.CombatFactory.areaAttackSpreads(character, target)) return [];
   // Wiki (Obligator): the extra reach "does not apply if the main target is praying protect from melee"
   // (the 11 November 2026 hotfix: it "will not pierce enemies behind the primary target").
   const { PrayerHandler } = core;
@@ -303,6 +305,7 @@ module.exports = {
   members: true,
   register(api) {
     core = api.core;
+    areas = api.getAreaManager?.() ?? null;
     api.onServerStartup(initializeIds);
     api.onItemAction("Obligator", { Check: checkCharges, Charge: chargeOption, Uncharge: uncharge });
     api.onItemAction("Obligator (uncharged)", { Charge: chargeOption });

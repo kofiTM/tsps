@@ -48,6 +48,7 @@ function player(cooking, carried) {
     getAttribute: (key) => attributes.get(key),
     setAttribute: (key, value) => attributes.set(key, value),
     getInventory: () => inventory,
+    getStatus: () => null,
     getPacketSender: () => packet,
     getEquipment: () => ({ getItems: () => [] }),
     getSkillManager: () => ({ getCurrentLevel: () => cooking }),
@@ -59,6 +60,8 @@ function player(cooking, carried) {
 function cooker(name) {
   return {
     getId: () => 1,
+    getType: () => 10,
+    getFace: () => 0,
     getDefinition: () => ({ getName: () => name, getInteractions: () => name === "Fire" ? [] : ["Cook"] }),
     getLocation: () => new core.Location(3222, 3218, 0),
     getPrivateArea: () => null,
@@ -83,7 +86,9 @@ test("the captured success and burn lines", () => {
   for (const name of ["spider on stick", "spider on shaft"]) {
     const spider = [...Cooking.COOKABLE_BY_RAW.values()].find((cookable) => cookable.name === name);
     assert.equal(Cooking._test.successMessage(spider), "You cook a spider.", name);
-    assert.equal(spider.stopBurn, 48, name);
+    // Its Wiki chart (91, 438 on a fire or range) stops burning at that level.
+    assert.equal(Cooking._test.stopBurnLevel({}, spider, undefined, "fire"), 48, name);
+    assert.equal(Cooking._test.stopBurnLevel({}, spider, undefined, "range"), 48, name);
   }
   assert.equal(Cooking._test.burnMessage(Cooking.COOKABLE_BY_RAW.get(ItemIds.RAW_HERRING)), "You accidentally burn the herring.");
   assert.equal(Cooking._test.burnMessage(Cooking.COOKABLE_BY_RAW.get(ItemIds.RAW_KARAMBWAN)), "You accidentally burn the karambwan.");
@@ -103,9 +108,15 @@ test("burnt items are the captured and Wiki ones", () => {
 });
 
 test("fires and the house's stoves play human_firecooking, other ranges and ovens human_cooking", () => {
-  const seq = (name) => Cooking._test.cookAnimationFor(name).getId();
-  for (const name of ["Fire", "Firepit with hook", "Small oven"]) assert.equal(seq(name), core.CacheDefinitions.getSeqId("human_firecooking"), name);
-  for (const name of ["Range", "Cooking range", "Oven"]) assert.equal(seq(name), core.CacheDefinitions.getSeqId("human_cooking"), name);
+  core.ObjectDefinition.init();
+  const locId = (name) => core.CacheDefinitions.getLocId(name);
+  const { FIREPIT_WITH_HOOK, SMALL_OVEN } = core.ObjectIdentifiers;
+  const fires = [[locId("fire"), "Fire"], [FIREPIT_WITH_HOOK, "Firepit with hook"], [SMALL_OVEN, "Small oven"]];
+  const ranges = [[locId("fai_varrock_range"), "Range"], [locId("cooksquestrange"), "Cooking range"], [locId("fortis_stove"), "Oven"]];
+  const seq = (id) => Cooking._test.cookAnimationFor(core.ObjectDefinition.forId(id)).getId();
+  for (const [id, name] of [...fires, ...ranges]) assert.equal(core.ObjectDefinition.forId(id).getName(), name, String(id));
+  for (const [id, name] of fires) assert.equal(seq(id), core.CacheDefinitions.getSeqId("human_firecooking"), name);
+  for (const [id, name] of ranges) assert.equal(seq(id), core.CacheDefinitions.getSeqId("human_cooking"), name);
 });
 
 test("one raw food opens the how-many menu on the raw item; several open the what menu on the cooked ones", () => {
@@ -227,6 +238,60 @@ test("pies and pizzas bake on a range with the captured lines, never on a fire",
   assert.deepEqual(onRange.sent.menu.getItems(), [obj("uncooked_apple_pie")]);
 });
 
+test("a lit fireplace cooks like a fire (Wiki: Fireplace; rsprox capture 1001621 tick 627)", () => {
+  core.ObjectDefinition.init();
+  core.RegionManager.init();
+  const id = core.CacheDefinitions.getLocId("fireplace");
+  assert.equal(id, 24969);
+  // The Draynor Village fireplace the capture cooks raw shrimps on.
+  const placed = core.MapObjects.get(id, new core.Location(3100, 3256, 0), null);
+  assert.ok(placed, "fireplace 24969 at 3100,3256");
+  const definition = placed.getDefinition();
+  assert.equal(definition.getName(), "Fireplace");
+  assert.equal(Cooking.isCooker(definition), true);
+  const fireplace = {
+    getId: () => id, getType: () => 10, getFace: () => 0, getDefinition: () => definition,
+    getLocation: () => new core.Location(3100, 3256, 0), getPrivateArea: () => null,
+  };
+  const use = hooks.itemOnObject.find(({ filter }) => !filter.fallback).handler;
+
+  const shrimps = player(18, [[ItemIds.RAW_SHRIMPS, 9]]);
+  const event = { player: shrimps, object: fireplace, itemId: ItemIds.RAW_SHRIMPS, handled: false };
+  use(event);
+  assert.equal(event.handled, true);
+  assert.equal(shrimps.sent.menu.getTitle(), "How many would you like to cook?");
+  assert.deepEqual(shrimps.sent.menu.getItems(), [ItemIds.RAW_SHRIMPS]);
+  assert.equal(Cooking._test.cookAnimationFor(definition).getId(), core.CacheDefinitions.getSeqId("human_firecooking"));
+  // A fire's burn rates, not a range's.
+  const trout = Cooking.COOKABLE_BY_RAW.get(ItemIds.RAW_TROUT);
+  assert.equal(Cooking._test.stopBurnLevel({}, trout, id), Cooking._test.stopBurnLevel({}, trout, undefined, "fire"));
+
+  // No range food (Wiki: no bread, stews, cakes, pies or pizzas), and no sinew from meat.
+  const pie = player(99, [[obj("uncooked_apple_pie"), 1]]);
+  const pieEvent = { player: pie, object: fireplace, itemId: obj("uncooked_apple_pie"), handled: false };
+  use(pieEvent);
+  assert.equal(pieEvent.handled, false, "left to the fallback's \"You can't cook that.\"");
+  const beef = player(99, [[obj("raw_beef"), 1]]);
+  use({ player: beef, object: fireplace, itemId: obj("raw_beef"), handled: false });
+  assert.equal(beef.sent.menu, null, "one raw beef cooks straight away, without the range's Sinew choice");
+  Cooking._test.activeSessions.clear();
+
+  // The op-less pot over the Lumbridge farmhouse fireplace cooks as a fire too (captures 911358, 1001342).
+  const pot = core.ObjectDefinition.forId(core.CacheDefinitions.getLocId("fireplacecookingpot"));
+  assert.equal(pot.getName(), "Cooking pot");
+  assert.equal(Cooking.isCooker(pot), true);
+  assert.equal(Cooking.isFire(pot), true);
+  assert.equal(Cooking.isCooker(core.ObjectDefinition.forId(core.CacheDefinitions.getLocId("fai_varrock_shanty_cookingpot"))), false);
+
+  // Every listed gameval resolves, to a "Fireplace" or the pot.
+  for (const name of Cooking._test.FIRE_LOC_GAMEVALS) {
+    assert.match(core.ObjectDefinition.forId(core.CacheDefinitions.getLocId(name)).getName(), /^(Fireplace|Cooking pot)$/, name);
+  }
+
+  // Misthalin Mystery's riddle fireplace and the unlit ones stay out.
+  for (const other of [30136, 30137, 9441, 61732]) assert.equal(Cooking.isCooker(core.ObjectDefinition.forId(other)), false, String(other));
+});
+
 /** A player whose inventory really changes, for the item-on-item recipes. */
 function maker(cooking, carried) {
   const p = player(cooking, []);
@@ -240,6 +305,7 @@ function maker(cooking, carried) {
     getAmount: amount,
     contains: (id) => amount(id) > 0,
     getFreeSlots: () => slots.filter((slot) => !slot).length,
+    full: () => { p.sent.spam.push(["normal", "Not enough space in your inventory."]); return inventory; },
     deleteNumber: (id, count) => { for (let i = 0; i < slots.length && count > 0; i++) if (slots[i]?.getId() === id) { slots[i] = null; count--; } },
     addItem: (added) => { for (let i = 0; i < added.getAmount(); i++) slots[slots.indexOf(null)] = item(added.getId()); },
     setItem: (slot, added) => { slots[slot] = item(added.getId()); },
@@ -257,6 +323,7 @@ function maker(cooking, carried) {
     getLocation: () => new core.Location(3221, 3218, 0),
     getPrivateArea: () => null,
     getInventory: () => inventory,
+    getStatus: () => null,
     getBanks: () => [],
     getSkillManager: () => ({ getCurrentLevel: () => cooking, addExperiences: (_skill, gained) => xp.push(gained) }),
     performAnimation: (animation) => effects.push(["seq", animation.getId()]),
@@ -364,6 +431,40 @@ test("the gnome chocolate-bomb steps use the Wiki materials, XP and four-tick ba
   assert.equal(p.xp.at(-1), 110);
 });
 
+test("flour on swamp tar makes raw swamp paste and leaves the empty pot", () => {
+  const p = maker(1, [[obj("pot_flour"), 1], [obj("swamp_tar"), 1]]);
+  assert.equal(useItems(p, "pot_flour", "swamp_tar").handled, true);
+  ticks(1);
+  assert.equal(p.getInventory().getAmount(obj("rawswamppaste")), 1, "raw swamp paste");
+  assert.equal(p.getInventory().getAmount(obj("pot_empty")), 1, "the pot is left");
+  assert.equal(p.getInventory().getAmount(obj("swamp_tar")), 0);
+  assert.equal(p.getInventory().getAmount(obj("pot_flour")), 0);
+});
+
+test("flour on a swamp tar stack refuses when the empty pot would not fit", () => {
+  const p = maker(1, [[obj("pot_flour"), 1], [obj("swamp_tar"), 5]]);
+  for (let slot = 6; slot < 28; slot++) p.getInventory().setItem(slot, { getId: () => obj("logs") });
+  assert.equal(p.getInventory().getFreeSlots(), 0, "full inventory");
+  useItems(p, "pot_flour", "swamp_tar");
+  ticks(1);
+  assert.equal(p.getInventory().getAmount(obj("rawswamppaste")), 0, "nothing made");
+  assert.equal(p.getInventory().getAmount(obj("pot_flour")), 1, "flour is kept");
+  assert.equal(p.getInventory().getAmount(obj("swamp_tar")), 5, "tar is kept");
+  assert.ok(p.sent.spam.some(([, text]) => text === "Not enough space in your inventory."));
+});
+
+test("flour on the last swamp tar still fits with no free slot", () => {
+  const p = maker(1, [[obj("pot_flour"), 1], [obj("swamp_tar"), 1]]);
+  for (let slot = 2; slot < 28; slot++) p.getInventory().setItem(slot, { getId: () => obj("logs") });
+  assert.equal(p.getInventory().getFreeSlots(), 0, "full inventory");
+  useItems(p, "pot_flour", "swamp_tar");
+  ticks(1);
+  assert.equal(p.getInventory().getAmount(obj("rawswamppaste")), 1, "the two freed slots hold the paste and pot");
+  assert.equal(p.getInventory().getAmount(obj("pot_empty")), 1);
+  assert.equal(p.getInventory().getAmount(obj("swamp_tar")), 0);
+  assert.equal(p.getInventory().getAmount(obj("pot_flour")), 0);
+});
+
 test("a pizza base needs 35 Cooking", () => {
   const p = maker(20, [[obj("pot_flour"), 1], [obj("jug_water"), 1]]);
   useItems(p, "jug_water", "pot_flour");
@@ -405,6 +506,148 @@ test("the pizza steps have the captured lines; a topping gives its XP", () => {
   useItems(p, "pineapple_ring", "plain_pizza"); ticks(1);
   assert.equal(p.getInventory().getAmount(obj("pineapple_pizza")), 1);
   assert.deepEqual(p.xp, [45]);
+});
+
+test("butter on a baked potato: the captured line two ticks after the use, 40 XP (recording 1105)", () => {
+  const p = maker(39, [[obj("potato_baked"), 1], [obj("pot_of_butter"), 1]]);
+  assert.equal(useItems(p, "potato_baked", "pot_of_butter").handled, true);
+  assert.equal(p.sent.menu, null, "one potato makes without a menu");
+  ticks(1); assert.equal(p.getInventory().getAmount(obj("potato_butter")), 0);
+  ticks(1);
+  assert.equal(p.getInventory().getAmount(obj("potato_butter")), 1);
+  assert.equal(p.getInventory().getAmount(obj("potato_baked")), 0);
+  assert.equal(p.getInventory().getAmount(obj("pot_of_butter")), 0);
+  assert.deepEqual(p.sent.spam.map(([, text]) => text), ["You add the butter to the potato."]);
+  assert.deepEqual(p.xp, [40]);
+  assert.deepEqual(p.effects, [], "no animation");
+});
+
+test("not garlic butter butters a potato too; several open the how-many menu and go every 2 ticks", () => {
+  const p = maker(39, [[obj("potato_baked"), 3], [obj("pot_of_not_garlic_butter"), 3]]);
+  useItems(p, "pot_of_not_garlic_butter", "potato_baked");
+  assert.equal(p.sent.menu.getTitle(), "How many do you wish to make?");
+  assert.deepEqual(p.sent.menu.getItems(), [obj("potato_butter")]);
+  p.sent.menu.execute(obj("potato_butter"), 3);
+  const made = () => p.getInventory().getAmount(obj("potato_butter"));
+  ticks(2); assert.equal(made(), 1);
+  ticks(1); assert.equal(made(), 1);
+  ticks(1); assert.equal(made(), 2);
+  ticks(2); assert.equal(made(), 3);
+});
+
+test("potato toppings: the Wiki's levels and XP; the bowl toppings give the bowl back", () => {
+  const toppings = [
+    ["cheese", "potato_cheese", 47, 40, false],
+    ["bowl_chilli+carne", "potato_chilli+carne", 41, 15, true],
+    ["bowl_egg+tomato", "potato_egg+tomato", 51, 45, true],
+    ["bowl_mushroom+onion", "potato_mushroom+onion", 64, 55, true],
+    ["bowl_tuna+sweetcorn", "potato_tuna+sweetcorn", 68, 10, true],
+  ];
+  for (const [topping, product, level, xp, bowl] of toppings) {
+    const low = maker(level - 1, [[obj("potato_butter"), 1], [obj(topping), 1]]);
+    useItems(low, topping, "potato_butter"); ticks(2);
+    assert.equal(low.getInventory().getAmount(obj(product)), 0, `${product} needs ${level}`);
+    assert.match(statementText(low.sent.statements[0]), new RegExp(`Cooking level of ${level} `));
+    const p = maker(level, [[obj("potato_butter"), 1], [obj(topping), 1]]);
+    useItems(p, "potato_butter", topping); ticks(2);
+    assert.equal(p.getInventory().getAmount(obj(product)), 1, product);
+    assert.equal(p.getInventory().getAmount(obj("potato_butter")), 0);
+    assert.equal(p.getInventory().getAmount(obj("bowl_empty")), bowl ? 1 : 0, `${product} bowl`);
+    assert.deepEqual(p.xp, [xp], product);
+  }
+});
+
+const KNIFE = ItemIds.KNIFE;
+
+test("a knife chops onion, mushroom, tomato, garlic, tuna, meat and ugthanki into a bowl: no level, no XP, knife kept", () => {
+  const chops = [
+    ["onion", "bowl_onion"], ["bittercap_mushroom", "bowl_mushroom_raw"], ["tomato", "bowl_tomato"],
+    ["garlic", "bowl_garlic"], ["tuna", "bowl_tuna"], ["cooked_meat", "bowl_carne"], ["cooked_ugthanki_meat", "bowl_ugthanki"],
+  ];
+  for (const [food, product] of chops) {
+    const p = maker(1, [[KNIFE, 1], [obj(food), 1], [obj("bowl_empty"), 1]]);
+    assert.equal(useItems(p, "bowl_empty", food).handled, true, product);
+    assert.equal(p.sent.menu, null, "one bowl makes without a menu");
+    ticks(1);
+    assert.equal(p.getInventory().getAmount(obj(product)), 1, product);
+    assert.equal(p.getInventory().getAmount(obj(food)), 0, food);
+    assert.equal(p.getInventory().getAmount(obj("bowl_empty")), 0, `${product} uses the bowl`);
+    assert.equal(p.getInventory().getAmount(KNIFE), 1, "the knife stays");
+    assert.deepEqual(p.xp, [], product);
+    assert.deepEqual(p.sent.spam, [], `${product}: no Wiki line`);
+  }
+});
+
+test("without a knife a bowl and an onion do nothing here", () => {
+  const p = maker(99, [[obj("onion"), 1], [obj("bowl_empty"), 1]]);
+  assert.equal(useItems(p, "onion", "bowl_empty").handled, false);
+  ticks(2);
+  assert.equal(p.getInventory().getAmount(obj("bowl_onion")), 0);
+  assert.equal(p.getInventory().getAmount(obj("onion")), 1);
+  const sauce = maker(99, [[obj("bowl_chilli"), 1], [obj("cooked_meat"), 1]]);
+  assert.equal(useItems(sauce, "bowl_chilli", "cooked_meat").handled, false, "cooked meat needs a knife for chilli");
+});
+
+test("potato topping bowls and kebab mix: the Wiki's levels, XP, knives and returned bowls", () => {
+  // [used, used with, product, level, xp, knife, bowl back]
+  const mixes = [
+    ["bowl_garlic", "gnome_spice", "bowl_chilli", 9, 25, false, false],
+    ["bowl_chilli", "cooked_meat", "bowl_chilli+carne", 11, 0, true, false],
+    ["bowl_chilli", "bowl_carne", "bowl_chilli+carne", 11, 0, false, true],
+    ["tomato", "bowl_egg_scrambled", "bowl_egg+tomato", 23, 0, false, false],
+    ["bowl_mushroom_fried", "bowl_onion_fried", "bowl_mushroom+onion", 57, 0, false, true],
+    ["bowl_sweetcorn", "tuna", "bowl_tuna+sweetcorn", 67, 0, true, false],
+    ["bowl_sweetcorn", "bowl_tuna", "bowl_tuna+sweetcorn", 67, 0, false, true],
+    ["sweetcorn_cooked", "bowl_tuna", "bowl_tuna+sweetcorn", 67, 0, false, false],
+    ["sweetcorn_cooked", "bowl_empty", "bowl_sweetcorn", 1, 0, false, false],
+    ["bowl_onion", "tomato", "bowl_oniontomato", 1, 0, true, false],
+    ["bowl_tomato", "onion", "bowl_oniontomato", 1, 0, true, false],
+    ["bowl_onion", "cooked_ugthanki_meat", "bowl_ugthankionion", 1, 0, true, false],
+    ["bowl_ugthanki", "onion", "bowl_ugthankionion", 1, 0, true, false],
+    ["bowl_tomato", "cooked_ugthanki_meat", "bowl_ugthankitomato", 1, 0, true, false],
+    ["bowl_ugthanki", "tomato", "bowl_ugthankitomato", 1, 0, true, false],
+    ["bowl_oniontomato", "cooked_ugthanki_meat", "bowl_oniontomugthanki", 1, 0, true, false],
+    ["bowl_ugthankionion", "tomato", "bowl_oniontomugthanki", 1, 0, true, false],
+    ["bowl_ugthankitomato", "onion", "bowl_oniontomugthanki", 1, 0, true, false],
+  ];
+  for (const [used, usedWith, product, level, xp, knife, bowl] of mixes) {
+    const carried = (lvl) => maker(lvl, [...(knife ? [[KNIFE, 1]] : []), [obj(used), 1], [obj(usedWith), 1]]);
+    if (level > 1) {
+      const low = carried(level - 1);
+      useItems(low, used, usedWith); ticks(2);
+      assert.equal(low.getInventory().getAmount(obj(product)), 0, `${product} needs ${level}`);
+      assert.match(statementText(low.sent.statements[0]), new RegExp(`Cooking level of ${level} `));
+    }
+    const p = carried(level);
+    assert.equal(useItems(p, usedWith, used).handled, true, `${usedWith} on ${used}`);
+    ticks(1);
+    assert.equal(p.getInventory().getAmount(obj(product)), 1, product);
+    assert.equal(p.getInventory().getAmount(obj(used)), 0, used);
+    assert.equal(p.getInventory().getAmount(obj(usedWith)), 0, usedWith);
+    assert.equal(p.getInventory().getAmount(obj("bowl_empty")), bowl ? 1 : 0, `${product} from ${usedWith}: bowl`);
+    assert.deepEqual(p.xp, xp ? [xp] : [], product);
+  }
+});
+
+test("chilli con carne goes every tick (Wiki: 1 tick); chopping every 2 and stops when the knife goes", () => {
+  const chilli = maker(11, [[obj("bowl_chilli"), 3], [obj("bowl_carne"), 3]]);
+  useItems(chilli, "bowl_chilli", "bowl_carne");
+  chilli.sent.menu.execute(obj("bowl_chilli+carne"), 3);
+  const made = () => chilli.getInventory().getAmount(obj("bowl_chilli+carne"));
+  ticks(1); assert.equal(made(), 1);
+  ticks(1); assert.equal(made(), 2);
+  ticks(1); assert.equal(made(), 3);
+  const p = maker(1, [[KNIFE, 1], [obj("onion"), 3], [obj("bowl_empty"), 3]]);
+  useItems(p, "onion", "bowl_empty");
+  assert.deepEqual(p.sent.menu.getItems(), [obj("bowl_onion")]);
+  p.sent.menu.execute(obj("bowl_onion"), 3);
+  const chopped = () => p.getInventory().getAmount(obj("bowl_onion"));
+  ticks(1); assert.equal(chopped(), 1);
+  ticks(1); assert.equal(chopped(), 1);
+  p.getInventory().deleteNumber(KNIFE, 1);
+  ticks(1); assert.equal(chopped(), 1, "no knife, no more chopping");
+  ticks(4); assert.equal(chopped(), 1);
+  assert.equal(p.getInventory().getAmount(obj("onion")), 2);
 });
 
 test("wine: a jug every 2 ticks with the captured animation, graphic and sound; the line on the last", () => {
@@ -593,6 +836,52 @@ test("wine's success chance is the Wiki's: about 60% at 35, sure at 68; stacks r
 
 // Native cache, Player/inventory, named cooker dispatch and the registered cooking
 // task consume the same canonical row used by range menus and gathering plugins.
+test('Gnome cooker accepts native item use and Cook like an ordinary range', async t => {
+  const { Player } = require('../dist/game/entity/impl/player/Player');
+  const { PlayerSession } = require('../dist/net/PlayerSession');
+  const { ClientConnection } = require('../dist/net/NetworkBuilder');
+  const { UseItemPacketListener } = require('../dist/net/packet/impl/UseItemPacketListener');
+  const players = [], tasks = new Set(), errors = [];
+  const previousSubmit = core.TaskManager.submit, previousError = console.error;
+  core.TaskManager.submit = function(task, ...args) { tasks.add(task); return previousSubmit.call(this, task, ...args); };
+  console.error = (...args) => { errors.push(args.map(String).join(' ')); previousError(...args); };
+  t.after(() => {
+    try {
+      for (const p of players) if (p.isRegistered()) core.World.getPlayers().removes(p);
+      for (const task of tasks) if (task.isRunning()) task.stop();
+      core.World.process();
+    } finally { core.TaskManager.submit = previousSubmit; console.error = previousError; }
+    assert.deepEqual(errors, [], 'no required gameplay/cleanup hook errors');
+  });
+  Cooking._test.activeSessions.clear(); // retire the legacy recording fixtures above
+  Cooking.register(PluginManager.createApi('NativeGnomeCooking'));
+  const priorRunner = submittedCookingTasks.find(task => Number.isInteger(task.cycle));
+  if (priorRunner) { tasks.add(priorRunner); core.TaskManager.submit(priorRunner); }
+  core.RegionManager.init();
+  const cookerId = core.CacheDefinitions.getLocId('aluft_gnome_cooker');
+  const cooker = core.MapObjects.get(cookerId, new core.Location(2447, 3510, 1), null);
+  const ordinary = core.MapObjects.get(core.CacheDefinitions.getLocId('range'), new core.Location(2482, 3479, 1), null);
+  assert.ok(cooker); assert.equal(cooker.getDefinition().getName(), 'Gnome cooker');
+  assert.ok(ordinary); assert.equal(ordinary.getDefinition().getName(), 'Range');
+  for (const [object, mode] of [[ordinary, 'use'], [cooker, 'use'], [cooker, 'Cook']]) await t.test(`${object.getDefinition().getName()} ${mode}`, async () => {
+    const channel = { kind: 'test', remoteAddress: '127.0.0.1', isOpen: () => true, send: () => true, close() {}, onData() {}, onError() {}, onClose() {} };
+    const session = new PlayerSession(channel), p = new Player(session); session.setPlayer(p);
+    const client = new ClientConnection(channel); client.player = p;
+    p.setUsername('cookalias' + players.length); p.setLongUsername(core.Misc.stringToLongBigInt(p.getUsername()));
+    p.setAttribute('bot-skip-persistence', true); p.setLocation(object.getLocation().clone().add(object === ordinary ? -1 : 1, 0));
+    players.push(p); assert.equal(core.World.getPlayers().add(p), true); p.needsPlacement = false;
+    p.getSkillManager().setExperiences(core.Skill.COOKING, core.SkillManager.getExperienceForLevel(99), false);
+    p.getSkillManager().setMaxLevel(core.Skill.COOKING, 99); p.getSkillManager().setCurrentLevels(core.Skill.COOKING, 99);
+    p.getInventory().adds(9579, 1); const beforeXp = p.getSkillManager().getExperience(core.Skill.COOKING), at = object.getLocation();
+    if (mode === 'use') UseItemPacketListener.itemOnObject(p, core.Inventory.INTERFACE_ID, object.getId(), 9579, 0, at.getX(), at.getY());
+    else { await client.dispatch([{ type: 'object_option', id: object.getId(), x: at.getX(), y: at.getY(), clickType: 1 }]); client.processTurnPackets(); }
+    for (let tick = 0; tick < 20 && p.getInventory().getAmount(9580) === 0; tick++) core.World.process();
+    assert.equal(p.getInventory().getAmount(9580), 1, 'native path produced the unfinished dish');
+    assert.equal(p.getInventory().getAmount(9579), 0); assert.equal(p.getInventory().getAmount(obj('crunchy_tray')), 1);
+    assert.equal(p.getSkillManager().getExperience(core.Skill.COOKING), beforeXp, 'second bake gives no XP');
+  });
+});
+
 test('Brutus t-bone steaks cook on native ranges and fires with the correct level, products and XP', async t => {
   const { Player } = require('../dist/game/entity/impl/player/Player');
   const { PlayerSession } = require('../dist/net/PlayerSession');

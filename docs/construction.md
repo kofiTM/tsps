@@ -22,7 +22,7 @@ covers something, this page says so.
 | `Bookcase`, `TipJar`, `Scrying`, `CapeHanger`, `Trophies` | Bookcases, tip jars, the scrying pool, the cape hanger, skill hall trophy displays |
 | `CombatRings` | Boxing, fencing and combat rings, ranging pedestals, racks, the balance beam |
 | `GamesRoom` with `Prizes`, `RangingGames`, `Hangman`, `ElementalBalance`, `AttackStone`, `Jester`, `TreasureHunt` | The games room |
-| `Menagerie` | Pet houses, the pet list, roaming pets |
+| `Menagerie` | Pet houses, the pet list, roaming pets, the desert habitat's cactus |
 | `Dungeon`, `ThroneRoom` | Guards, traps, doors, treasure, oubliette; the throne room lever, trapdoors and cages, challenge mode |
 | `MahoganyHomes` | Contractors, contracts, the clients' homes, the reward shop |
 | `Menu`, `Commands` | The generic option menu (script 217); `::hotspots` |
@@ -135,7 +135,23 @@ give each destination's name, runes, Magic level and alternate). The player's sl
   faces the portal and leaves two ticks after arriving, with `poh_nexus_id` set (captures,
   revisions 228-239).
 - **Teleport Menu** opens `telenexus_teleport` (17); a row teleports at once, and the second
-  list gives the Grand Exchange, Seers' Village and Yanille (landings from captures).
+  list gives the Grand Exchange, Seers' Village and Yanille. Landings are the spell's: a standard
+  spellbook teleport lands anywhere in its 5x5 square (captures of Varrock, Lumbridge, Falador and
+  the left-click Grand Exchange), as do the Grand Exchange and Seers' Village alternates; Yanille
+  keeps its one captured tile. Framed portals in the portal chamber land the same way. Both ask
+  SpellTeleports for the tile (`spell:landing-tile`).
+- **Scry Mode** (captures 2899, 2901, 2854, 425, 1579; revisions 225-232): the menu's Scry Mode
+  button (`options_layer` sub 3) sets `poh_nexus_tele_scry_mode` to 1, and the menu opens again
+  with the nexus icon (`nexus_model`) clickable. A pick then views the destination as the scrying
+  pool does ("You view Lumbridge...", the overlay), the icon views the house's portal ("You view
+  the Yanille portal..."), and continuing says "You see N adventurers in the area." ("You see no
+  adventurers in the area.") and returns the player to the house. In building mode a pick is
+  refused with "You cannot use the scrying function while in building mode." A Wilderness
+  destination (Ghorrock, captured) gives only the adventurers line and no view (Wiki: Portal
+  nexus). Ours: sub 2 turns the mode off, the mode is kept across logins, "in the area" is 15
+  tiles, the line for one player reads "1 adventurer", and views other than Lumbridge, Falador,
+  the Grand Exchange, Seers' Village and Arceuus Library (captured view tiles) look from the
+  landing tile.
 - **Configuration** opens `telenexus` (19). Dragging a slot onto the portal makes it the
   left-click destination and its options pick it or its alternate; Done saves (captured). Adding
   a destination (dragging it from the available list), reordering and removing slots aren't
@@ -148,8 +164,9 @@ give each destination's name, runes, Magic level and alternate). The player's sl
   usual "Really remove it?". The recordings end at the warning, so that order is the generic
   remove flow's, not captured. Confirming Remove, or removing the room the nexus stands in,
   clears the player's slots and left-click destination, so the runes are paid again when a nexus
-  is rebuilt (Wiki, Portal Nexus). Upgrading a tier keeps them (Wiki). Room removal has no
-  capture of a warning, so none is shown.
+  is rebuilt (Wiki, Portal Nexus). Upgrading a tier keeps them (Wiki). Removing the room warns
+  first: "Warning: If you remove this room you will have to pay for your teleports to be used in
+  the nexus again." (recording 2904).
 
 ### Floors
 
@@ -171,7 +188,9 @@ the generic Ladders plugin's `ladders:climb`, which otherwise claims every Climb
   missing-materials message is inferred from the captured ones.
 - **Workbench:** Work-at opens the flatpack categories (enum 3526), then the category's
   furniture; a pick makes the flatpack with the furniture's materials and experience, up to the
-  bench's level. Using a flatpack on a hotspot installs it in building mode.
+  bench's level. The player sits down on the bench's stool as the flatpack is finished and works
+  from it (captures); moving or any other action gets them up again, and the stool is drawn
+  back. Using a flatpack on a hotspot installs it in building mode.
 - **Armour repair stand:** Barrows repair at Bob's price x (1 - Smithing / 200) (Wiki), through
   the `barrows:repair` event.
 - **Larders, shelves:** "Select an option", four at a time with More... (captures; contents
@@ -204,18 +223,47 @@ the generic Ladders plugin's `ladders:climb`, which otherwise claims every Climb
   telescope's accuracy (Wiki: oak 24, teak 9, mahogany 2 minutes), via
   `shooting-stars:forecast`. Which regions take "the" is inferred beyond the captured
   "the Kharidian Desert".
+- **S.T.A.S.H chart:** the wall chart space's fourth chart (furniture row 5790,
+  `poh_wallchart_4`): Construction 40, a bolt of cloth and a S.T.A.S.H blueprint, 16 experience,
+  `human_poh_build_wall` and synth 938 (rsprox.net rec 2804, rev 229, ticks 4949 and 5330). View
+  opens the same STASH units chart as Watson's noticeboard (ticks 5337-5338; see
+  [treasure-trails.md](treasure-trails.md)). The blueprint is Watson's (500 coins, rec 2804
+  tick 5098); his sale is not wired yet.
+- **Build menu names:** the furniture row's name, sentence-cased ("Spice Rack" is sent as
+  "Spice rack", "Oak Telescope" as "Oak telescope"; recs 271 and 2804).
 - **Crystal ball, elemental sphere, crystal of power:** change an elemental staff's element;
   battlestaffs cost 100 and mystic staffs 1,000 runes of the new element (Wiki).
 - **Bookcases:** `poh_bookcase` (910) lists enum 5210's books and shows the found ones from
   varps 805, 261-266 and 1037 (cache scripts 7834-7843); a click takes a copy with the captured
-  messages. A book counts as found once the player has carried or banked it when they search a
-  bookcase (the live game marks it when the book is obtained).
+  messages. Successful additions to the player's actual inventory immediately remember catalog
+  books, including when the last copy is dropped before the first Search. Planning inventories,
+  save snapshots, failed additions and bank placeholders do not discover books. Login/Search
+  also remember positive quantities already carried or banked by older saves; previously lost,
+  unrecorded history cannot be reconstructed.
+  [Book on chemicals](https://oldschool.runescape.wiki/w/Book_on_chemicals?oldid=15282307),
+  [Translation book](https://oldschool.runescape.wiki/w/Translation_book?oldid=15282283) and
+  [Beaten book](https://oldschool.runescape.wiki/w/Beaten_book) become recoverable only after
+  The Dig Site, The Grand Tree and Elemental Workshop II respectively. Both the displayed
+  found state and Take enforce these requirements, including for older premature saved flags;
+  acquisition history itself is retained. Original recovery sources remain separate, including
+  the Exam Centre. These three requirements do not constitute an audit of every catalog entry.
+  Grand Exchange collection uses its committed receipt event, since it stages items on a copy
+  before replacing the inventory or bank contents. A failed collection discovers nothing.
+  `tests/poh-bookcase-discovery.test.cjs` exercises real shop purchase, native Drop/Take, the
+  existing Exam Centre quest source, all three registered quest gates, GE/Bank/pickup/trade
+  transfers, item identity/metadata, partial/clamped additions, capacity and a save round trip.
+  Capture 230/02922 also supplies Take's spam channel and sound 2582 with delay 5, and the
+  full-inventory refusal; duplicate and capacity refusals do not play the Take sound.
+  Search enables the captured Take/Check and Examine actions on every interactive catalog row;
+  the range follows the cache enum so the actual client can transmit these clicks.
 - **Tip jars:** guests tip coins or platinum tokens (amount prompt ours); the owner sees the
   captured contents box and takes them to the inventory or bank; Setup shows and switches
   notifications and banking on logout. One balance per house; Ironmen can't tip (Wiki).
 - **Scrying pool:** Scry offers the room's directed portals and the entrance, places the player
-  at the destination with the captured overlay and "You view ...", and brings them back to the
-  pool when they continue. The live game hides the scrying player; tsps has no hidden players.
+  at the destination with the captured overlay and "You view ..." ("You view the Yanille
+  portal..." for the entrance), and when they continue says how many players are there ("You see
+  no adventurers in the area.", "You see 2 adventurers in the area.") and brings them back to the
+  pool (capture 2854). The live game hides the scrying player; tsps has no hidden players.
 - **Garden plants:** furniture planted from a bagged plant (the `poh_sapling_*` objs: trees,
   plants, flowers, hedges, the topiary bush and the Zen theme) waters in, as rsprox captures
   show (rev 230-234, recordings 2856, 3267, 3275). The pick plays `farming_watering` with
@@ -225,6 +273,21 @@ the generic Ladders plugin's `ladders:climb`, which otherwise claims every Climb
   water in order to plant garden plants." The menagerie's habitats water in too but give no
   Farming experience (Wiki: Pet house). The hammer and saw are still asked for; the captures
   don't show a planting without them.
+- **Topiary bush:** Clip, on the plain bush or any shape, needs secateurs or magic secateurs
+  (carried; magic secateurs also wielded): without them "You'll need some secateurs to clip the
+  topiary bush." (rsprox.net recs 2581 tick 295, 2884 tick 10243). With them it opens menu 187
+  "Choose a shape" (None, Kraken, Zulrah, Kalphite Queen, Cerberus, Abyssal Sire, Skotizo,
+  Vorkath, Alchemical Hydra, The Nightmare). A pick plays `pruning_all` and synth 2440, and three
+  ticks later the animation resets and the bush becomes that shape's `poh_topiary_*` loc, saved
+  with the house (rec 2884, rev 230, ticks 12577-12725). No message or experience. Picking the
+  shape the bush already has opens a mesbox, "It's already in that form.", and prunes nothing
+  (rec 2884 tick 12537, None on the plain bush). Each shape
+  needs that boss killed once (Wiki: Topiary bush), read from Combat Achievements' kill counts,
+  so Phosani's Nightmare doesn't unlock The Nightmare. The Wiki asks for the post-quest Vorkath;
+  Combat Achievements also counts the Dragon Slayer II one (npc `vorkath_quest`), so the shape
+  needs a recorded death of npc `vorkath` (`construction:topiary-vorkath-killed`); a kill count
+  alone can't tell them apart. Ours: the refusal "You need to have killed <boss> to clip that shape.",
+  owner-only reshaping, and None giving the plain bush back.
 - **Cape hanger:** cape and hood mount as their `poh_mounted_*` loc; Take, Admire and, for the
   owner, the cape's options through `skillcape:operate` in the SkillCapes plugin. Untrimmed
   skillcapes show trimmed once the owner has two 99s (Wiki).
@@ -241,7 +304,9 @@ the generic Ladders plugin's `ladders:climb`, which otherwise claims every Climb
 ### Combat room
 
 - **Combat dummies:** Attach swaps the loc for the dummy NPC, which takes hits, never
-  retaliates and never falls; Detach swaps back (captures).
+  retaliates and never falls; Detach swaps back (captures). While it is attached, the NPC's
+  Upgrade says "You should detach the sand bag first." and Remove says "You must detach the
+  sand bag before you can remove this.", both on the click tick (rsprox.net recs 2765, 2767).
 - **Rings:** Climb-over (Walk-through for the pedestals' barrier) moves a tile across with the
   captured animations and equipment refusals. Players inside the same ring can fight; one
   beaten there is put outside at full health with their items (Wiki).
@@ -279,12 +344,68 @@ Using a pet on menagerie furniture stores it; the pet house's View lists the sto
 2013) lets them roam the menagerie outside building mode. Stored pets count as owned
 (`pets:held-elsewhere`).
 
+**Extras** (pet rocks, cats, dogs, fishbowls, toy cats, broavs, spooky chairs, Humphrey Dumphrey,
+the Mayor of Catherby and Archibald; `data/menagerie-extras.json` maps each item to the `poh_*`
+NPC that roams for it) live in inventory `poh_menagerie_pets` (517), which script 641 draws after
+enum 985's slots, so list child `enum size + inv slot` is that slot. From rsprox captures 2779
+and 2782 (rev 229):
+
+- Using the pet rock on an oak house takes it on the tick with no message and its `poh_rock` starts
+  roaming (2779 tick 1019, 2782 tick 27).
+- View sends the inventory in full before it opens interface 211, which opens list children 0
+  to `enum size + 12` (0-75 with that revision's 63 slots). Taking an extra back empties only its
+  slot (2779 tick 2090, child 63).
+- A kitten is turned away: "Kittens need more personal care and attention than the pet house can
+  provide." (2779 ticks 911, 987).
+- Extras count toward a pet house's limit. In 2779 (tick 1050) a supreme, a K'ril and the rock
+  filled an oak house, so the chompy chick got "The pet house is full. Only 3 creatures can live in
+  this kind of pet house."
+
+The limits are oak 3, teak 5, mahogany 7, consecrated 9 and desecrated 12, taken from the best pet
+house in the house; the nature house takes every unique pet plus 12 extras (Wiki: Menagerie).
+Puppies aren't extras (Wiki: Dog), so nothing happens when one is used. Pick-up on the roaming
+rock emits `construction:menagerie-pet-picked-up`, which completes the Fremennik Diary's "Pick up
+your Pet Rock from your POH Menagerie" (Wiki: "use your pet rock on a pet house, then retrieve it
+off the ground").
+
+With no pet house built, a pet used on other menagerie furniture gets "There does not appear to
+be a pet house to store pets in this house." (2777 ticks 3172-3173). Ours: "Your menagerie can't
+hold more than 12 of those pets." for a 13th extra in a nature house; no recording or Wiki line
+covers it.
+
+The Pet list's Read opens `poh_petlist` (210) as rsprox captures 2581, 2777, 2782, 2793 and
+3121 send it: script 2524 (-1, -1), the modal, Examine (op10) on list slots 0 to the last slot
+of enum 985, and script 647 with one green "Owned" or red "Not owned" cell per slot, each
+followed by `|`. A slot is Owned when the reader owns that pet (`pets:owns`, the insurance
+record): recording 2581's nine Owned slots are exactly its nine `pet_insurance_*` bits, with
+nothing stored in the menagerie. Examine sends the pet's examine for owned and unowned slots
+alike (2581: "A tiny frost nagua." on the unowned Moxi, slot 61).
+
+Pick-up on a roaming pet takes it back as Take does (rsprox captures 2779-2784, rev 229,
+on Dagannoth Supreme Jr., K'ril Tsutsaroth Jr., the phoenix, Lil' Zik, the rift guardian and
+others): on the tick the owner reaches it the NPC goes, the pet item arrives and its stored bit
+and form varbit clear, with no animation or sound. Only that pet goes; the others keep roaming.
+Ours: a full backpack gets "You don't have enough inventory space." (as Take), a guest's
+Pick-up does nothing, and an account with a bank PIN is asked for it first (as Take).
+
+The desert habitat's cactus (`poh_menagerie_habitat_feature_3`) has Touch. In rsprox capture
+2792 (ticks 768-890) the player walks up, faces it and plays `human_pickuptable` (832); the
+next tick sends "That was unwise." as a spam message and a 2-damage hitsplat, and held clicks
+touch every other tick. The Wiki (Desert habitat) gives the same 2 damage and message.
+It never kills: at 1 hitpoint (2792 ticks 993-998) each touch still sends the message but hits
+a blue 0. Ours: at 2 hitpoints it takes 1, as no recording touches at 2.
+
 ### Dungeon and throne room
 
 - **Guards and guardians** stand in for their furniture as NPCs outside building mode and come
   back when the house next loads; in challenge mode they attack guests nearby.
 - **Doors and cages** open and close; in challenge mode they are locked to guests, who pick or
   force them at the Wiki's odds.
+- **Oubliette cage Build-in:** the floor sits inside the cage, so the cage's Build-in (op4) opens
+  the floor space's build menu (Spikes, Tentacle pool, Flame pit, Rocnar). With a floor built it
+  asks "Select an option" / "Remove the contents of the oubliette|Never mind", then the usual
+  "Really remove it?" Yes/No, and Yes removes it like any Remove (rsprox captures 2872 ticks 176
+  and 196, 2873, 2877; rev 230). Outside building mode it does nothing (ours: not captured).
 - **Traps** (challenge mode, Agility dodges) and oubliette floors hurt guests; damage the Wiki
   doesn't give is ours.
 - **Treasure chests** hold the owner's coins up to the chest's limit, added every 5 minutes;
@@ -297,17 +418,88 @@ Using a pet on menagerie furniture stores it; the pet house's View lists the sto
 
 Amy (Falador), then Marlo, Ellie and Angelo give contracts at the Wiki's tiers for a random
 client's home. Each home's hotspots show, per player, broken (Repair: a plank, or a steel bar
-for a sink, range or bath), old (Remove), empty (Build: the Wiki's planks) or the new piece.
+for a sink, range or bath), repaired, old (Remove), empty (Build: the Wiki's planks) or the new piece.
 The client pays the tier's experience and Carpenter points and restores run energy (the Carpenter's
 outfit adds to the experience, see below). Last-tier contract repeats the last tier; Rewards opens the shop
-(673) with the Wiki's prices; the supply crate rolls the Wiki's table. One Leagues capture
-(recording 1863, rev 227) gives the tier menu ("Select an option": "Beginner Contract", "Novice
-Contract (Requires 20 Construction)" ... "I'll pass actually.", every tier listed), Repair and
-Build playing `human_poh_build` with synth 938, Remove playing `human_throw_away` with synth 2097
-or 2098 (delay 20), and the last job's `<col=229628>Jeff seems happy with your work. Talk to him
-for your reward.</col>` (him/her from the Wiki's client genders). The rest of its dialogue and
-messages are ours (except "I'd better leave this alone right now."), and which pieces need work
-approximates the Wiki's per-client layouts.
+(673) with the Wiki's prices; the supply crate rolls the Wiki's table.
+
+**rsprox captures** (the user's own rev 241/242 runs in `rsprox/mahogany-homes/`: 42 sessions,
+143 completed contracts at every tier but Expert, all twelve clients; cited by recording id and tick):
+
+- **Amy's first Talk-to** (20261012T114410 t3706, 20261027T082315 t415): "Hey I'm Amy, how may I help
+  you?", the player's three questions and her answers, ending "The clients that I would offer you to
+  go help could be in any of those cities, it might be a bit of a journey to get there!". Continuing
+  that line sets `con_contract_discussed` and offers "I'd like a construction contract." / "Thanks
+  for the information."; the first is followed by "What kind of contract would you like?" and the
+  tier menu. A later Talk-to, and Marlo/Ellie/Angelo before Amy, are not captured (ours).
+- **Tier menu** (Contract, op3): "Select an option", `Beginner Contract`, `Novice Contract (Requires
+  20 Construction)` ..., `I'll pass actually.`; a tier above the player's level is prefixed `<str>`.
+  The pick says "Could I have a/an <tier> contract please?" ("an adept"), and on its continue the job
+  arrives as a game message `<col=ff0000>Novice Contract</col>: Go see <where>.` and the line
+  "Please could you go see <where> for us? You can get another job once you have furnished his/her
+  home." (20261027T082315 t509-514). Last-tier contract (op4) gives both at once (20261108T011509 t626);
+  with work unfinished it is "What's my current construction contract?" and "You're currently on
+  a/an <col=ff0000><tier> Contract</col>. Go see <where>. You can get another job once you have
+  furnished his/her home." (20261029T203602 t7142, 20261031T132042 t30455). Contract with work
+  unfinished is not captured and answers the same. `data/mahogany-homes.json` `descriptions` holds
+  each client's `<where>` as sent, including Bob's `Bob </col>in`.
+- **Hotspots:** Remove plays `human_throw_away` with synth 2097 or 2098 (delay 20), state 3 to 4;
+  Build and Repair play `human_poh_build` with synth 938; Build goes 4 to 5 + tier, Repair 1 to **2**.
+  Experience lands in the same tick (Novice 48 a plank, 160 a plank repair, 120 a steel repair;
+  Adept 72, 190, 120). The last job: `@mes_hl_gre@<client> seems happy with your work. Talk to
+  him/her for your reward.</col>` (resolved for the chatbox's transparency).
+- **Displays:** the eight `con_contract_hotspot_<n>_display` varbits are shared by all twelve homes,
+  so live sends a contract's states only while the player is in its home's area and zeroes them on
+  leaving (20261108T011509 t486 in, t618 out; every run). The areas in `data/mahogany-homes.json`
+  `areas` are the 8x8 zones where captures sent or cleared them, joined with the hotspots' zones; the
+  exact edges live uses are not known. After the reward the finished home stays on show until the
+  player leaves it (t610-618).
+- **Completion** (20261108T011509 t584-602, 143 alike): the player says "I've finished with the work
+  you wanted."; continuing it pays, with "You have completed <col=ef1020>N</col> contract(s) with a
+  total of <col=ef1020>P</col> points." and the contract experience, and the client answers "Thank you
+  so much! Would you like a cup of tea before you go?". The player says "Yes, I'd love a cuppa.", and
+  continuing it plays `human_eat`, synth `liquid` (2401), overhead "Aaah, nothing like a nice cuppa
+  tea!", the spam line "You drink the tea, you feel energized!" and sets run energy to 100%. P is
+  taken as the points held (a purchase between two completions is not captured).
+- **Reward shop** (20261012T114410 t3726): Rewards (op5) sends inv 247 with one `burntfish1` per
+  entry whose count is its price (400, 800, 600, 200, 350, 25, 500, 2000, enum 2645's order), opens
+  673 and enables `construction_contract_shop:confirm` (673:6) slots 0-7. Picking an entry is
+  client-side (script 3530); Confirm is created in child 6 at the entry's index, so its click names
+  the reward. What a purchase sends back is not captured.
+
+The worklist (one Leagues capture, recording 1863, decoded snapshot `recordings/1863.txt`, header
+revision 227.1, transcript SHA-256
+`4d6405c839d36cb0563148927df5527f54e22d94980103edc34a3a9ca40242df`, lines 88589–88820, and
+20261111T195440 t1024-1039): "Hey, I'm your contractor from Mahogany Homes, what did you want done?",
+then one line a piece in hotspot order, "I'd like a Wooden shelf built." ... "I'd like my mirror
+fixed.", "an" before Oak ("I'd like an Oak small table built.").
+The request vocabulary comes from the
+[homeowner transcripts](https://oldschool.runescape.wiki/w/Transcript:Jeff_(Mahogany_Homes)),
+not the loc's generic display names (for example, "Shelves"). The other homeowner transcripts
+also group duplicate pieces, such as Bob's bookcases/cabinets and Leela's small tables; requests
+combine unfinished pieces of the same kind. The exact singular wording after partially finishing
+a pair is a template inference, and unrecorded clients/tiers are not claimed as captured wording.
+The player question precedes the list. Removed spaces remain on the list until built; completed
+pieces disappear from it.
+
+[`Mahogany Homes/Mechanics`](https://oldschool.runescape.wiki/w/Mahogany_Homes/Mechanics?oldid=15141725)
+documents fixed client/tier layouts. `data/Layouts.Construction.js` records its 138 table rows as
+137 distinct work orders: Expert Larry has a duplicate row. Beginner Norman has two orders
+and Tau four; Sarah has two at every tier; Expert Bob and Jeff have two. The shared Beginner/
+Novice layouts and the Adept/Expert differences are retained. Equal selection among distinct
+documented orders is an inference; neither exact probabilities nor an undocumented third
+Expert Larry order are asserted. Every work order the user's captures assigned (137 contracts,
+Beginner to Adept, each client) is one of these rows. The Wiki's display-state table is explicitly unverified;
+work orders use the active cache's repair/remove states, and removal/building continue using
+its empty and tier-built states. Existing saved contracts are not migrated or rerolled, and
+both contractor actions refuse to overwrite unfinished work.
+
+Lines not listed above (a client before their contract, the refusals) are ours. The captures
+establish sent dialogue and actions, not probabilities or rendered UI. The native regression
+is `node --test tests/mahogany-homes-contract-work.test.cjs` after `yarn build` in `server/`.
+It loads the real cache and plugins and uses registered NPC/object hooks and dialogue resumes
+with seeded players/house ownership; it does not claim walking, login persistence or rendered
+client coverage.
 
 ### Adding a room
 
@@ -322,12 +514,16 @@ Rsprox captures of picking a room in the room menu (212, rev 229-236):
   1376), Clockwise and Anticlockwise turn it, Done builds it and opens the viewer again, and
   Cancel goes back to the plain viewer.
 
-Either way the room starts turned so one of its doorways meets a neighbour's. Rooms built
+Either way the room starts turned so one of its doorways meets a neighbour's. Build or Done (and
+moving or turning a room in the viewer) closes the menu and puts up the loading screen
+(`poh_loading`, minimap off) with the house style's loading jingle; the house is rebuilt a tick
+later and the screen closes the tick after, when the viewer opens again (captures 2591, 2621,
+3950; 167 of 187 viewer Done clicks). Rooms built
 through a staircase or trapdoor ask Yes/No instead (captures). No room build sends a "You build"
 line.
 
 Refusals (captures, rev 229-235): "You can't afford to build that room." is a chat line on the
-pick; the rest are message boxes: "You can only build 38 rooms with your Construction level."
+pick, and the room list opens again (recordings 2549, 2572); the rest are message boxes: "You can only build 38 rooms with your Construction level."
 (the player's cap), "That room can only be built underground." / "... on ground level.", "You
 can't build a room that would have no room to support it.", "Your house is already the maximum
 length.". A costume room, portal nexus or menagerie the house already has asks "You can only
@@ -344,7 +540,27 @@ can't move it above itself. It would fall down.", "You can't put it above that r
 Build on a door hotspot into a built room, or Delete in the viewer, asks "Remove the parlour?"
 Yes / No (captures, 14 of 16 recordings); Yes says "Room deleted!". The door removes the room on
 the far side from the player. "You can't remove a room that is supporting another room." and
-"Your house must have at least one exit portal." are message boxes.
+"Your house must have at least one exit portal." are message boxes. Yes rebuilds the house behind
+the loading screen, as building does (recording 2575).
+
+A room whose stairs lead to another floor first shows a red warning box, then the question
+(16 recordings, rev 229-230): "Warning: If you remove this room you may be unable to access the
+basement from the ground floor." for a basement room with stairs up (dungeon stairs, the
+oubliette's ladder), "... the basement level." for a ground floor room with stairs down, and
+"... the upper floor from the ground." for an upper floor hall. Not covered: recording 2575
+shows the basement-level warning on a study, which holds no stairs; Remove on stair furniture,
+which on live goes on to removing the room at the other end (recordings 251, 2551, 2864).
+
+Remove-room on stair furniture (staircases, the oubliette's ladder, the throne room's trapdoors)
+removes the room at its other end (rsprox captures: recordings 2551, 2608, 2611, 2613, 2617, 2620,
+2621, 2632, 3897 and one of the user's own, rev 229-235): stairs up take the room above, stairs
+down the room below, and a spiral staircase asks "Remove which room?" with Room above / Room
+below. That room then goes as through its door: its floor warning, "Remove the skill hall?",
+"Room deleted!". Message boxes refuse: "You can only do that in building mode.", "There is no
+room above to remove." and, on the upper floor's stairs down, "The room below is supporting this
+room!". Ours: "There is no room below to remove." mirrors the captured line for the room above;
+the garden's dungeon entrance (loc 4529, with the same Remove-room option) removes the dungeon
+stairs room below it like the other stairs down, which no recording shows.
 
 ### Building furniture
 
@@ -382,28 +598,192 @@ let me borrow your blueprints ..."; leaving it shows "The Estate agent returns y
 (message box). The Wilderness theme is only listed once it can be used (the captures show it
 rarely, so when it shows otherwise isn't known).
 
+The exit portal's Lock and Remove board advert (rsprox captures local 1001005, local 1001008 and
+248, rev 229): Lock answers on the click's tick in a message box, "Your house is now locked to all
+visitors." or "Visitors can now enter your house.", and sets `poh_house_locked`; a guest gets "You
+can only lock your own house." (message box). Remove board advert asks the board's "Remove your
+advert?" (Yes. / No.); Yes says "Your house is no longer being advertised.". A guest gets "This is
+not your portal to configure." and an owner with no advert up "You are not currently advertising
+your house." (both game messages).
+
 A new house's save lists its garden's exit portal by hotspot only; loading a house now places
 such furniture, so the portal shows, and you arrive in front of it.
 
+Costume room storage (`Storage`): Open on a treasure chest, toy box or fancy dress box plays
+`human_openheavychest`, on an armour case or magic wardrobe `human_openhighcupboard`, both with
+sound 62. The furniture shows its open loc (`poh_cos_room_<piece>_open_<wood>`, options Search and
+Close) a tick later and the storage opens a tick after that, Bank PIN first if one is set. Search on
+the open loc opens the storage at once; Close plays `human_closechest` or `human_closehighcupboard`
+with sound 60 and shows the closed loc a tick later. The cape rack has no open loc and is searched
+as it stands. The treasure chest reopens on the tier last picked, in any chest, and the interface
+keeps its search and scroll when the same storage reopens, upgraded or not (rsprox captures 229/2803,
+229/2808, 229/2812, 229/271). Ours: the open state isn't saved, an upgrade builds the piece closed,
+and the remembered tier lasts until logout.
+
 Pools of restoration to ornate rejuvenation (RejuvenationPool plugin) play `poh_pool_drink`
 when drunk from, with no message or sound (captures).
+
+Chapel lamps (`Altars`), from rsprox captures 230/2850, 227/86 and 227/572: Light on a torch or
+candlestick needs a tinderbox, says "You light the torch." (also for candlesticks), plays synth
+2596 and leaves the lit loc, which stays lit. Light or Re-light on an incense burner uses one clean
+marrentill: "You burn some marrentill in the incense burner." (spam), synth 2066, the lit loc, with
+`human_light_torch` for both. Neither gives experience. Refusals: "You can't light that in
+building mode.", "You need a tinderbox to light the fire." and "Incense burners must be lit with
+Marrentill.". Ours: the Wiki's Firemaking 30 for burners and its message, the order of the
+checks after building mode, and lit torches lasting until the house unloads.
+
+Bedroom mirrors (`Bedroom`), from rsprox capture 229/2610 (building mode on): on the oak shaving
+stand and every dresser, Haircut opens the makeover interface on hair (the hairdressers' open,
+`docs/makeover.md`, through the `makeover:open` event) and Preen plays `poh_pose_at_dresser` with
+one of five held player lines, each with its own chathead anim ("Looking good!" 567, "Do I look
+okay?" 575, "How about this?" 554, "Hmm, how do I look?" 588, "Hmm..." 592), then three ticks
+later "Select an option": "Change hair", "Change facial hair" (each opens that category) or
+"Finish". World clicks during those three ticks are dropped, not replayed after them (a second
+Preen at t7389 got no response, and the menu came at t7390, three ticks after the first). Preen on the plain shaving
+stand is only "Looking good!" (567) with a continue. Ours: Shave opening facial hair (no Shave click
+is recorded; the hairdressers' Shave and Preen's "Change facial hair" both open it), the
+hairdressers' hat refusal applying here, guests using them, and a walk click during the wait being
+dropped like the rest (no walk-off is recorded).
+
+Bedroom wardrobes (`Bedroom`), from rsprox capture 229/2610, the look read from player_info
+(the transcriber's appearance filters): Change-clothes on the shoe box, drawers or a wardrobe plays
+`human_openheavychest` (shoe box, drawers) or `human_openhighcupboard` (wardrobes), the loc anim
+`poh_wardrobe_wooden_open`, `poh_drawers_open` or `poh_wardrobe_open`, and synth 96. Next tick
+the player steps one tile further from the furniture, the camera moves two tiles to that step's
+left (height 300) and looks at the player (height 250), and "Select an option" offers the tier's
+changes: shoe box shoes; oak drawers + hands; oak wardrobe + sleeves; teak drawers shoes, hands,
+torso style, sleeves; teak wardrobe Change top and shoes; mahogany Change top, legwear style and
+shoes; gilded Change top and Change legwear. Change top opens torso style, sleeves, top colour,
+hands and Back; Change legwear opens legwear style, legwear colour, shoes and Back. Each change
+applies at once with synth 942, is kept, and re-sends the menu: shoes swaps the two shoe kits and
+picks one of the six shoe colours at random; hands swaps the two hand kits; sleeves, torso style
+and legwear style step to the next kit in id order and wrap (sleeves 26-32, 84-88, 260, 263, 264;
+legwear 38-41, 100-104, then 36); top and legwear colours step through the 29 colours and wrap.
+Top colour answers a tick later with no sound. Finish, or leaving the menu any other way (walking
+off, as recorded; a teleport, Escape or another dialogue, ours), resets the camera. Ours:
+the kit lists past what was recorded (the character designer's kits below the newest batch, ids
+248 and up, plus the recorded 260, 263 and 264), female kits (the recording is a male player),
+staying put when the tile behind is blocked, and guests using it.
+
+Chapel instruments (`Altars`), from rsprox capture 229/2849, every click in building mode (which
+doesn't refuse Play): Play on the windchimes plays `human_use_windchimes`, loc anim `windchimes`
+and synth 2225; on the bells, `human_use_windchimes`, loc anim `musical_bells` and synth 932; on the
+organ, `human_use_chapel_organ` and jingle 72 (25,860 ms), which each click restarts. No message,
+interface or delay. Ours: the loc anim goes to everyone in the house and the synth only to the
+player who plays (a plain `synth_sound`); no guest was recorded.
+
+Heraldry stands (`Workshop`), from rsprox capture 229/2599 (the pluming stand, then the banner
+easel built in its place): Make-helmet on the pluming stand, and Use on either easel, opens "What
+would you like to make?" (the list menu) with the seven heraldic items, the ones that stand
+can't make struck through and answered with "You can't do that here.". The pluming stand
+makes the three helmets, the banner easel all seven. A helmet or shield replaces the plain full
+helm or kiteshield with the crest's `poh_helmet_<crest>` / `poh_shield_<crest>` (`_adamant`,
+`_rune`), plays `human_use_armour_repair_stand` and gives 37.5 (helmet) or 40 (shield) Crafting
+xp; a tick later "You make a helmet in your colours." or "You make a shield with your symbol
+on." and synth 2103. The banner starts a tick after the pick: `human_use_painting_stand`, a plank
+and a bolt of cloth into `poh_banner_<crest>`, 42.5 xp, then "You make a banner with your
+symbol on." and synth 2104. Without the helm, an item box with it says "You need a steel full
+helm."; without the banner's materials, "You need a wooden plank and a piece of cloth.". The
+crest is the one Sir Renitee assigned (`sir-renitee:crest`). Ours: the shield easel's list
+(helmets and kiteshields, as the Wiki says; no recording uses one), the levels (Wiki: 38, 43, 48)
+and their refusal, the no-crest refusal (the Wiki's "You must speak to the chief herald of
+Falador before you can make heraldic items."), the kiteshield's missing-item box (as the
+helm's), the banner's 42.5 xp (one make, shown as 42), and guests using them.
 
 Already there before this page: portal chamber and nexus teleports, altars and incense burners,
 spellbook and occult altars, pools, costume room storage, servants, the Estate agent, guests and
 adverts, house options, the house viewer, chairs.
 
 Moving the house to Hosidius needs a visit to Great Kourend first, and Aldarin a visit to
-Varlamore (Wiki). Nothing else in tsps records those visits (the cache's
-`zeah_playerhasvisited` and `varlamore_visited` varbits are never set, and varbits aren't saved),
-so `House` keeps `visitedKourend` / `visitedVarlamore` in the house save from
-`onPlayerMapSquareChange`, which fires once per 64x64 map square crossed. It is a global hook
-because both regions span hundreds of map squares, the case `docs/agents/areas.md` gives it for;
-the estate agent also accepts either varbit if a quest ever sets it.
+Varlamore (Wiki). The cache's `zeah_playerhasvisited` and `varlamore_visited` varbits are not
+saved (the Kourend quest's boat ride and the quetzals' first Fortis landing set and resend them,
+and `AreaUnlocks.LeagueMode` also gives it to a league character born in Varlamore), so `House`
+keeps `visitedKourend` / `visitedVarlamore` in the house save from `onPlayerMapSquareChange`,
+which fires once per 64x64 map square crossed. It is a global hook because both regions span
+hundreds of map squares, the case `docs/agents/areas.md` gives it for; the estate agent also
+accepts either varbit if a quest ever sets it.
+
+### Servants
+
+`Servants` speaks each servant's own lines, kept in `data/servants.json` by the cache name of
+the NPC (`poh_servant_dogsbody` Rick, `_waiter_woman` Maid, `_cook_woman` Cook,
+`_maitre_d_man` Butler, `_demon` Demon butler) and the situation. A situation a servant has
+no line for is left out and the flow goes on without it; the file's `_wiki` lists name the
+lines that come from the Wiki transcripts rather than captures.
+
+From rsprox recordings 303-311 and 2930-2947 (all revision 230), except where a line says
+Wiki:
+
+- Guild: greeting, then "What can you do?" / "Tell me about your previous jobs" / "You're
+  hired!". The level refusal is the servant's line (Wiki). A missing second bedroom is a
+  message box; so is "You already have a servant." (Wiki, a `tbox` like the bedroom line). With
+  no coins and a money bag built, the player says "...you should find some in a bag in the
+  bedroom. How's that?" and the servant refuses; without a bag the player's line is the Wiki's
+  "...can I owe you? I'm good for it, honest.". The Chief servant's first option is "Tell me
+  about servants." or, with a servant, "I'd like to dismiss my servant, please.".
+- While tea or drinks are being made the servant works in the kitchen (recording 2931): no
+  second order or errand is taken. Ours: Talk-to does nothing then, and a call says "The
+  servant is not back yet.". Dinner frees the servant once it is on the table.
+- `poh_servant_pay` is 16 on hire; an errand takes 2, tea 1, dinner 2, sending held items
+  back 1, drinks nothing. Tea is charged before the kitchen check (Rick still says he can't
+  work without the equipment); dinner checks the dining table first. At 0 the servant asks
+  for the wage on its return and on every talk; a money bag holding the wage pays it on the
+  return with "Your servant takes some payment from the money bag. N coins remain.".
+- `poh_servant_lasttasktype`: 1 bank, 2 un-note, 3 fetch, 4 sawmill. Talk-to offers
+  "Repeat last task?" with "<kind>: N x <item>" while the item is still where the task takes
+  it from; else the servant's greeting (or "You rang" from the bell) and the menu
+  "Serve... / Go to the bank... / Go to the sawmill... / Greet guests / You're fired".
+- Fetch: the player's line, the bank PIN if not yet entered, the servant's reply, then the
+  pages "Wooden planks..Mahogany planks", "Soft clay..Cloth", "Gold leaf..Magic housing
+  stone", each ending in "More..." (the last back to the first).
+- An item used on the servant: bones are refused in the servant's words; notes ask
+  "Yes / No, just take it to the bank. / No, never mind."; logs on a sawmill servant
+  "Sawmill / Bank / Never mind"; anything else "Yes / No". A full bank is answered before the
+  amount, an amount of 0 after it. Sawmill: the servant names the fee, then
+  "Convert the planks for N coins?".
+- Tea is offered 40 ticks after it was asked for, with "Yes please / No thanks / Actually I
+  don't want any"; drinks with "Yes please / No thanks / Something else". Ours: drinks after
+  27 ticks.
+
+Not covered by either source: the Maid's and Cook's in-house greeting and "You rang", the
+wage demand of Rick, the Maid and the Cook, a full-inventory line other than the Demon
+butler's, guests' conversations with the servant, and the Butler's guest greeting.
+
+### Boss lair display
+
+`BossLair.Construction.js`, with the jars in `Storage.Construction.js` (rsprox captures 2909,
+rev 230; 3897, rev 235; local 1001171, a guest):
+
+- **Jars** opens the costume-room storage on enum 3300 (one row per jar, 16 in rev 242):
+  `poh_costumes_init` gets 3300, whether the viewer may change it (owner only), and the reset
+  flag. Ours: removing the display is refused while it holds a jar, like the costume room;
+  live asks "Really remove it?" with a jar inside (2909 tick 2481) and what Yes does with the
+  jar is unrecorded.
+- **Configure** opens the list menu (`menu`, script 217) titled "Choose a lair": `Empty`, then
+  each lair in enum 3300's order, struck through (`<str>`) unless its jar is stored. A stored
+  lair or Empty: the player does `human_pickuptable` (832) with area sound 2942 (delay 10,
+  range 7) and the display becomes that lair's loc (`poh_display_*`, saved as the furniture's
+  `displayObjectId`) a tick later. A lair without its jar opens a message box, "The display
+  does not contain the jar of that creature.", and the menu again after it (2909 tick 5214).
+  Picking what the display already shows (a lair, or Empty when blank) opens a message box,
+  "It's already in that state.", with no reach (2909 tick 4739).
+- A guest's Configure: "You can only configure the display in your own house." Their Jars
+  opens the storage to look at only.
+- Taking out the shown lair's jar closes the storage, the player reaches in with the same
+  animation and sound, and the display is blank a tick later (3897 tick 1092).
+- The boss must also have been killed once (Wiki), by Combat Achievements' kill count; for
+  Vorkath a kill of the post-quest form (8061), which the display records on its death, since
+  that count also counts every quest-form (8060) kill; a player Dragon Slayer II never marked has
+  only met 8061, so their count still answers.
+  Phosani's Nightmare's kills count for The Nightmare. Ours: the refusal, a message box "You
+  haven't killed that creature yet." with the menu after it, like the missing jar's; no capture
+  shows one.
+- Ours: the Shellbane Gryphon and Mad Angel menu labels (the Wiki's names; no capture lists
+  them).
 
 ## Not done yet
 
 - The League hall (a Leagues-only room; the cache has its rows, `rooms.json` leaves it out).
-- Hosidius blueprints from the reward shop do nothing yet; Amy's saw works as a saw only.
 - The spice rack's build menu text: live shows "Spice rack|Teak plank: 3<br>Soft clay: 6<br>4 dose
   spice shaker<br>of each colour" (captures). Ours lists the cache name and its first four materials.
 - Fish trophy experience the Wiki doesn't list (haddock and orangefin on teak use the
@@ -447,3 +827,20 @@ shipwrights' workbench; a piece's second skill (Smithing, Runecraft, Farming) is
 outside Construction ask for the multiplier with the `construction:outfit-multiplier` custom event
 (`{ player, multiplier }`); the shipwrights' workbench does. Tested in `tests/carpenter-outfit.test.cjs`
 and `tests/shipwrights-workbench.test.cjs`.
+
+## Crystal saw
+
+`items/CrystalSaw.plugin.js`. OSRS Wiki (Crystal saw): carried in the inventory (it can't be wielded)
+it lets the player build furniture up to 3 levels above their Construction level. Only builds that
+take a saw and a hammer count, flatpacks made at a workbench included; rooms and garden plants (the
+watering-can builds) don't. It has 28 charges, 56 with the medium Western Provinces Diary, and one
+goes per piece that needed the boost; with none left the saw reverts to its seed, which the singing
+bowl sings back into a full saw. Check says "Your saw has # charges left." (rsprox captures,
+recordings 260 rev 229 and 310 rev 230, a game message on the click's tick).
+
+House asks for the boost with `construction:level-boost` (`{ player, buildable, boost }`, see
+`House.furnitureLevel`) and emits `construction:level-boost-used` (`{ player, buildable }`) from
+`useMaterials` when the Construction level alone was below the piece's. The charges used are a
+player attribute (`crystal-saw:charges-used`). Ours: the line shown when the saw reverts; the
+Sailing facilities and boat parts, STASH units and the Hallowed Sepulchre bridge don't use the
+boost yet. Tested in `tests/crystal-saw.test.cjs`.

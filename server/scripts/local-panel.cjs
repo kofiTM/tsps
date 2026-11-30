@@ -5,7 +5,10 @@ const fs = require("node:fs");
 const { fork } = require("node:child_process");
 const { resolveAccess, originAllowed } = require("../plugins/tools/worldadmin/Access.WorldAdmin");
 const { createRequestHandler, HttpError, send } = require("../plugins/tools/worldadmin/Http.WorldAdmin");
+const { planFiles } = require("../plugins/tools/worldadmin/PlanFiles.WorldAdmin");
 const { playerRoutes } = require("../plugins/tools/worldadmin/Players.WorldAdmin");
+const { readPluginZip, downloadPluginRelease, savePluginZip, deletePluginZip } = require("../plugins/tools/worldadmin/PluginZip.WorldAdmin");
+const { createPageServer, watchCertificate } = require("../plugins/tools/worldadmin/Tls.WorldAdmin");
 
 if (process.argv[2] === "--runner") {
   const nodemon = require("nodemon")({ script: "./src/main/typescript/elvarg/Server.ts", args: ["0"], ext: "ts,json,js", stdin: false });
@@ -39,11 +42,60 @@ if (process.argv[2] === "--runner") {
   let restartAfterStop = false;
   let lastCatalogue;
   let closing = false;
+  const definitions = path.dirname(tokenFile);
+  const pluginDirectory = path.resolve("plugins");
+  const offlineRoutes = new Set(["/api/preview", "/api/apply", "/api/plugins/import", "/api/plugins/install", "/api/plugins/delete"]);
+
+  function offline() {
+    return phase === "stopped" && !runner;
+  }
+
+  function offlineConfig() {
+    if (!offline()) throw new HttpError(409, "The game server is changing state.");
+    require("ts-node/register/transpile-only");
+    const { WorldConfigStore } = require("../src/main/typescript/elvarg/game/definition/WorldConfigStore");
+    const { WorldConfigCatalog } = require("../src/main/typescript/elvarg/plugins/WorldConfigCatalog");
+    const layers = WorldConfigStore.read(definitions);
+    const catalog = WorldConfigCatalog.build(pluginDirectory, layers, true);
+    return { WorldConfigStore, WorldConfigCatalog, layers, catalog };
+  }
+
+  function offlinePlan({ changes, localHash }, apply = false) {
+    const { WorldConfigStore, layers, catalog } = offlineConfig();
+    if (layers.localError || layers.localHash !== localHash) {
+      throw new HttpError(409, "world.local.json changed or could not be read. Reload the panel.");
+    }
+    const plan = WorldConfigStore.plan(layers, changes, catalog);
+    if (!apply) return { status: 200, body: plan };
+    if (plan.errors.length) return { status: 400, body: plan };
+    try {
+      WorldConfigStore.write(definitions, plan.nextLocal, layers.localHash);
+    } catch (error) {
+      throw new HttpError(/changed since loaded|fix it by hand/.test(error.message) ? 409 : 500, error.message);
+    }
+    return { status: 200, body: { applied: "written", restartNeeded: true, plan } };
+  }
+
+  function installOffline(release) {
+    const { WorldConfigCatalog } = offlineConfig();
+    const { PluginManager, pluginNameFromFile } = require("../src/main/typescript/elvarg/plugins/PluginManager");
+    const knownBundled = (lastCatalogue?.catalog.plugins ?? []).filter(plugin => !plugin.file.startsWith("imported/"));
+    const files = fs.existsSync(pluginDirectory) ? PluginManager.discoverPluginFiles(pluginDirectory, PluginManager.MAX_PLUGIN_DEPTH) : [];
+    savePluginZip(pluginDirectory, release, [...knownBundled, ...files.map(file => ({ file, name: pluginNameFromFile(file) }))]);
+    WorldConfigCatalog.invalidate();
+    return { status: 201, body: { name: release.manifest.name, version: release.manifest.version } };
+  }
 
   function start() {
     phase = "starting";
     const child = fork(__filename, ["--runner"], {
-      env: { ...process.env, TSPS_WORLD_ADMIN_SOCKET: socket, WORLD_ADMIN_TOKEN: access.token },
+      env: {
+        ...process.env,
+        TSPS_WORLD_ADMIN_SOCKET: socket,
+        WORLD_ADMIN_TOKEN: access.token,
+        // `dev:panel` is an explicit local-authoring entrypoint; set this to 0 to disable writes.
+        CACHE_EDITOR_ENABLED: process.env.CACHE_EDITOR_ENABLED ?? "1",
+      },
     });
     runner = child;
     child.on("message", event => {
@@ -104,6 +156,15 @@ if (process.argv[2] === "--runner") {
       return { status: 200, body: { ...data, serverStatus: phase } };
     } catch {
       if (phase === "online") phase = "starting";
+      if (offline()) {
+        const { layers, catalog } = offlineConfig();
+        const importedNames = new Set(catalog.plugins.map(plugin => plugin.name));
+        return { status: 200, body: {
+          catalog: { ...catalog, world: [], options: catalog.options.filter(option => importedNames.has(option.owner)) },
+          layers: { localHash: layers.localHash, localExists: layers.localExists, localError: layers.localError },
+          offlinePluginEditing: true, mode: "manual", onlinePlayers: 0, serverStatus: phase,
+        } };
+      }
       return { status: 200, body: {
         catalog: lastCatalogue?.catalog ?? { plugins: [], options: [], world: [], membersWorld: true },
         layers: lastCatalogue?.layers ?? { localHash: "", localExists: false },
@@ -113,7 +174,22 @@ if (process.argv[2] === "--runner") {
   }
 
   async function dispatch(request, response, url) {
+    if (url.pathname === "/api/bots/plans" && request.method === "GET") {
+      // The running plugin registry can add code routines and presets. The
+      // offline panel never loads or executes gameplay plugins just to list plans.
+      try {
+        const live = await backend(url.pathname);
+        if (live.statusCode === 200) {
+          response.writeHead(live.statusCode, live.headers);
+          live.pipe(response);
+          return true;
+        }
+        live.resume();
+      } catch { /* Use saved plans while the game is unavailable. */ }
+    }
+    if (await planFiles(request, response, url)) return true;
     if (url.pathname === "/api/catalog") return false;
+    if (offline() && offlineRoutes.has(url.pathname)) return false;
     if (!url.pathname.startsWith("/api/")) return false;
     if (url.pathname === "/api/server/shutdown") throw new HttpError(404, "Not found");
     if (request.method !== "GET" && !originAllowed(request)) throw new HttpError(403, "Cross-origin request refused");
@@ -155,13 +231,33 @@ if (process.argv[2] === "--runner") {
     return true;
   }
 
-  const server = http.createServer(createRequestHandler({
+  // WORLD_ADMIN_TLS_CERT and _KEY make this listener https; the game behind the pipe stays http.
+  const page = createPageServer(access.tls, createRequestHandler({
     token: access.token, loopback: access.loopback, port: () => server.address().port,
-  }, { catalog: catalogue, dispatch }, []));
+  }, {
+    catalog: catalogue, dispatch,
+    preview: body => offlinePlan(body),
+    apply: body => offlinePlan(body, true),
+    importPlugin: body => installOffline(readPluginZip(body)),
+    installPlugin: async ({ packageId, version }) => installOffline(await downloadPluginRelease(packageId, version)),
+    deletePlugin: ({ packageId }) => {
+      const { WorldConfigCatalog } = offlineConfig();
+      deletePluginZip(pluginDirectory, packageId);
+      WorldConfigCatalog.invalidate();
+      return { status: 200, body: { deleted: true } };
+    },
+  }, []));
+  if (page.error) {
+    console.error(`[local-panel] ${page.error}`);
+    process.exit(1);
+  }
+  const { server } = page;
   server.listen(access.port, access.host, () => {
     for (const note of access.notes) console.warn("[local-panel]", note);
+    if (page.secure) watchCertificate(server, access.tls);
     const tokenSource = access.tokenSource === "env" ? "WORLD_ADMIN_TOKEN" : path.relative(process.cwd(), tokenFile);
-    console.info(`[local-panel] http://localhost:${server.address().port}/?token=<token from ${tokenSource}>`);
+    const origin = page.secure ? `https://${access.loopback ? "localhost" : page.host}` : "http://localhost";
+    console.info(`[local-panel] ${origin}:${server.address().port}/?token=<token from ${tokenSource}>`);
     start();
   });
   process.on("exit", () => fs.rmSync(temporary, { recursive: true, force: true }));

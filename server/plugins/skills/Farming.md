@@ -58,6 +58,17 @@ five-minute first stage, after which it rejoins the 40-minute tree grid. A
 diseased crop pauses for the next slower growth cycle (for example, a herb
 stops for 40 minutes), not twice its normal cycle.
 
+`pluginConfig` `"Farming:growthMultiplier"` (default 1, OSRS's speed) divides
+every crop cycle, regrowth (bushes, fruit trees, cacti..., a willow's branches),
+the anima's lifetime and a watered seedling's wait by that number, on the same
+grid and offset. Weeds, compost bins and Tithe Farm keep their speed. A farm
+saved at another rate is brought onto the new one the first time it is read
+after a restart: each crop keeps the growth it has done, and the rest of its
+stage is rescaled (a stage already overdue rescales its overdue time too, so
+the stages it catches up come out as at the old rate). A willow's branch
+regrowth since its last cut is rescaled the same way; redwood branches regrow
+in fixed ticks, so they are not.
+
 `Data.FORMULAS` makes every probability explicit:
 
 - Disease per cycle: herbs 27/128, fruit trees 18/128, maple 13/128, magic
@@ -69,6 +80,25 @@ stops for 40 minutes), not twice its normal cycle.
 - Pruning failure is 25%, amulet-of-bounty seed saving is 25%, redwood
   depletion is 1/11 with a 200-tick regrowth, and the compost and belladonna
   tables are named constants.
+
+### Tree seedlings in plant pots
+
+From rsprox captures 127 (rev 227) and 2879 (rev 230) and the index's other sowings:
+
+- A tree seed on a filled plant pot (either way round, gardening trowel carried)
+  sends the spam line `You sow a <seed> in the plantpot.<br>It needs watering
+  before it will grow.` on the same tick, with no animation or sound. The seed
+  and pot go and the seedling takes the first free slot. The seed is named
+  "yew/maple tree seed", "Magic Tree seed" and "Spirit Tree seed"; every other
+  captured seed keeps its cache name (palm/papaya/orange/dragonfruit/calquat tree
+  seed, mahogany/teak seed, crystal acorn). Ours: oak stays "acorn", willow
+  follows yew/maple.
+- Below the seed's level live opens a message box,
+  `You need level <n> Farming to plant that.`, and nothing is sown.
+- A watering can on a seedling sends `You water the <seed>.` (spam) with no
+  animation; the can and seedling change in place. The seed keeps its cache
+  name ("yew seed", "maple seed"), except "magic tree seed" and "spirit tree
+  seed"; a hardwood seedling is "the plantpot".
 
 ## Fidelity limits
 
@@ -132,6 +162,15 @@ supplies storage capacities and noted deposits/withdrawals. No ordinary-world
 recording shows every quantity/Banknotes path: their op order follows the cache;
 Banknotes uses the selected quantity, and X remembers a positive amount for the
 open session. The amount prompt wording is ours. Produce noting is unchanged.
+
+Produce noting follows rsprox captures (user recordings, revision 241: potatoes and
+weeds at Catherby, potatoes at Ardougne and Falador, grimy guam and tomatoes at
+Hosidius, strawberries at the Varlamore leprechaun). On the tick the notes replace
+the produce, live sends `The leprechaun exchanges your items for banknotes.` as a
+mesbox chat line and opens `objectbox` (193) with the unnoted item at zoom 400 and
+the same text. Exchanging a single item reads `The leprechaun exchanges your item for a
+banknote.` instead (rsprox.net recording 1851, rev 227, tick 17662: one coconut). The
+refusal lines are not in these recordings.
 
 ### Other Farming verification
 
@@ -200,10 +239,36 @@ so limited inventory space is filled from the lowest-level herb first (including
 Huasca before Snapdragon). Regression checks cover both sack variants, partial/repeated
 withdrawals and full inventories. Source: [Herb sack](https://oldschool.runescape.wiki/w/Herb_sack).
 
+The sack's lines (rsprox captures, rev 235 normal worlds: 960, 964, 966, 976, 982, 1016, 4293, 4300, 4302):
+
+| Action | Line | Type |
+| --- | --- | --- |
+| Fill, grimy herbs stored | "You search your inventory for herbs appropriate to put in the sack..." then "You add the herbs to your sack." | spam |
+| Fill, no room for any carried herb | the search line, then "You don't have enough space for the herbs." | spam, game |
+| Fill, no grimy herb carried | "You have no grimy herbs in your inventory that can be stored in the sack." | game |
+| Check | "You look in your herb sack and see:", then "<n> x <herb>" per herb, lowest Herblore level first, or "The herb sack is empty." | game |
+| Empty | "You rummage around to see if you can extract any herbs from your herb sack." | spam |
+| Empty, inventory full | "You have no space to put any herbs!" | game |
+| Empty (inventory or bank), nothing stored | "The herb sack is empty." | game |
+| An item other than a grimy herb used on it | "You can't possibly put that in there, it would spoil your sack." | game |
+
+The rummage line is from Leagues V and Grid Master recordings (86, 1723, 3271), where the Forager's pouch empties
+with it, naming the herb sack; the spoil line is also in the Wiki's trivia. The silklined sack says "silklined herb
+sack" in Check and the empty line (Wiki), and, ours, in the rummage line. Ours: a grimy herb used on a sack with no
+room for it gets Fill's "not enough space" line. A seed box emptied into a full inventory adds "You don't have space
+in your inventory for that." after its Emptied lines (captures 3911, 4300, 4302, 4307).
+
+Not covered (no capture or Wiki line): a herb used on the sack when it has room (no line here), the closed sack's own
+recordings (only the open sack is recorded; the two share these lines here), live's one-tick delay before Check's
+lines, what a sack does below 58 Herblore (here Fill finds no room), a sack used on a seed box (here the spoil line),
+and a bank Empty when the bank has no room (silent here). Empty from a deposit box (Wiki, 27 September 2018) isn't
+here: deposit boxes don't offer any storage item's bank Empty yet.
+
 An open sack also takes grimy herbs picked up from the ground and herbs harvested from a herbiboar,
 as it does from patches, whole or not at all for a pickup and per herb for a harvest, while it has room
 (30 of each type here, 100 in a silklined sack). A closed sack takes none. Wiki: "will automatically
 store any grimy herbs that are picked up", "provided there is space for it". No message is shown, as none is documented.
+Open, it also takes grimy herbs looted from a Sailing creature ("herb-sack:gather", Wiki: Herb sack, 6 May 2026), silently.
 
 A pristine spider silk (Sarachnis's) used on a herb sack makes it a silklined herb sack, which stores 100 of each grimy herb
 and otherwise works the same, open or closed. The upgrade has no cost or level requirement (Wiki: [Silklined herb sack](https://oldschool.runescape.wiki/w/Silklined_herb_sack)).
@@ -217,8 +282,9 @@ planting, harvesting, deferred herb planting XP and incomplete/easy-only diaries
 Source: [South Falador Farm](https://oldschool.runescape.wiki/w/South_Falador_Farm).
 
 The grown Farming Hespori is immune to ordinary-ring and Ring of Suffering recoil.
-Its content sets the generic `combat:recoil-immune` policy used by both recoil paths;
-Vengeance/Retribution retain their existing reflected-damage behavior. Tests verify
+Its content sets the generic `combat:recoil-immune` policy used by both recoil paths
+and by Vengeance (Wiki: Category:Monsters immune to recoil), whose rebound still goes off
+but deals nothing; Retribution keeps its reflected-damage behavior. Tests verify
 the actual boss wake-up, unchanged flowers, charge conservation and normal recoil.
 Source: [Hespori](https://oldschool.runescape.wiki/w/Hespori).
 
@@ -411,3 +477,87 @@ curing a crop; recordings 3254 and 3262 show a Pyromancer using a similarly name
 sequence. They are not used to infer Cure Plant's animation, graphics, timing,
 sounds or interface packet order. Those details remain unverified against live
 OSRS; no claim of complete visual or timing parity is made.
+## Hespori attacks and vines
+
+R3282 records one player on a Grid Master world (revision 234.1), with 14 farming
+fights and 121 attacks between ticks 217 and 1755. R1695 records the quest Hespori
+on a normal world (revision 226.1) and supplies the only recorded escape used here
+(1 of 1). Timings below are game ticks. Projectile and graphic delays are client
+cycles. [RSProx R3282](https://rsprox.net/download/3282) · [RSProx R1695](https://rsprox.net/download/1695)
+
+| Behaviour | Observation and source |
+| --- | --- |
+| Attack rhythm | The first attack comes three ticks after rise sequence 8221, then attacks are six ticks apart. R3282 has 14 first attacks and 107 gaps. |
+| Spore volley | Sequence 8224 launches two 1639 projectiles at 30–60 and 55–85 cycles. Both use angle 8, progress 64 and heights 98/58. Both splats land at +2 in 61 of 61 volleys in R3282, including 220→222 and 499→501. |
+| Wave | Sequence 8223 launches 1640 at 90–120 cycles, angle 8, progress 64, heights 340/158. The attack tick sends player graphic 1641 at height 124 and sound 4063, both with delay 120. One splat lands at +4 in 59 of 59 waves in R3282, including 226→230 and 511→515. |
+| Vine throw | Sequence 8223 sends 1642 with the wave shape and sound 4062 with delay zero. The throw deals no direct damage. R3282 tick 553 (1 of 1). |
+| Vine landing | At +4 the player is held and receives the red game message, spotanim 1643 at height 124 and sound 4065, both with delay zero. R3282 ticks 553→557 and R1695 ticks 10686→10690. The farming recording begins the message with “The Hespori” where the Wiki begins with “Hespori”. |
+| Vine in flight at death | The throw lands after the boss's death sequence. R3282 has death sequence 8225 at 555, the landing at 557 and the kill count at 559 (1 of 1). The would-be expiry at 567 has no player hitsplat. TSPS preserves its cleanup on encounter completion. The exact retail release tick is unknown. |
+| Escape | The first five ticks with a move or attack click each produce one loosen message and sound 4057. The sixth frees the player. In R1695, four NPC attack inputs at 10694 and four at 10695 produce one line and sound on each tick, followed by the escape at 10696. The Wiki mechanics section agrees, and its strategy section says “7 times”. TSPS retains its existing break-free wording. [Hespori Wiki](https://oldschool.runescape.wiki/w/Special:PermanentLink/15403580) |
+| Attacks while held | R1695 shows a spore volley at 10692 while the player is held, with both splats at 10694. |
+| Hold duration | The Wiki gives ten ticks without an escape. An expiry impact is unobserved in both recordings. [Hespori Wiki revision 15403580](https://oldschool.runescape.wiki/w/Special:PermanentLink/15403580) |
+| Poison | R3282 ticks 234 and 1045 show the poison message and varp 102 changing from 0 to 16 on the impact tick of a damaging volley. This represents starting damage of four, as in the Wiki infobox. |
+
+**Estimates**
+
+- From the tenth attack onward, an eligible attack has a 1-in-4 chance to throw
+  vines, at most once per fight. One of four tenth attacks threw vines, no
+  ninth attack did, and none of the 14 fights reached an eleventh attack. The
+  Wiki strategy's “30–40 seconds” is compatible with the one throw at 34
+  seconds. R3282 also shows fights of comparable length without a throw.
+- Expiry retains the 40–50 damage roll. The Wiki specifies 40+ and neither
+  recording establishes an upper bound or distribution.
+- The ten-tick expiry clock starts on landing. The recording shows when the
+  hold takes effect and the Wiki supplies the duration. Neither gives an
+  expiry timestamp.
+- Poison retains a 1-in-8 chance per damaging hit. Both eligible volleys
+  applied poison, each with two damaging splats. The other damage ticks were
+  already poisoned or under antipoison. These observations cannot isolate a
+  per-hit chance.
+
+The quest and Echo fights share the same attack controller. R1695 also shows
+quest-specific projectiles 1964 and 1967 and spotanim 1968. They are a lead for
+separate quest work. The captures supply no Echo-specific evidence.
+
+# Leagues VI Echo Hespori placeholder
+
+The orb's Echo branch starts a seedless private fight without accessing the
+ordinary patch's growth, harvest XP, planted seed or pending crop rewards. It
+reuses the normal Hespori combat controller (four flowers, proportional HP phases,
+double ranged spores, magic wave, normal prayer caps and vines). Its separate Echo
+profile supplies 900 HP and magic maximum 52. The Wiki does not specify a ranged
+cap applicable to this placeholder; the normal ranged maximum 8 remains. Echo
+special mechanics are deliberately unimplemented (docs/echo-bosses.md).
+
+Completion routes normal-table and Echo rewards through the central Echo service
+into a separately saved `farming:echo-hespori-loot` harvest. Clearing the patch in
+the Echo instance collects those rewards; full inventories retain them and a
+later Echo entry restores the harvest without spawning or rewarding another boss.
+Only the private client's patch appearance changes. No Farming XP, ordinary
+Hespori KC/PB/Combat Achievement, crop mutation, or Arno retrieval replacement is
+performed. Death uses ordinary death handling and preserves existing Arno items.
+Departure/logout/death/shutdown cancel actors, vines and pending hits; reconnect
+recovers outside. The private harvest remains saved until collected.
+
+Source: [Echo Hespori](https://oldschool.runescape.wiki/w/Hespori_(Echo)).
+
+## Making a scarecrow
+
+From rsprox captures (local 1000341 ticks 12816-12849 and 1846, both revision 227 Leagues) and
+the Wiki ([Scarecrow](https://oldschool.runescape.wiki/w/Scarecrow),
+[Hay sack](https://oldschool.runescape.wiki/w/Hay_sack)):
+
+| Step | Response |
+|---|---|
+| Empty sack on a Hay bale / Hay bales / Haystack | Sack becomes a Hay sack in its slot; anim 832, sound 2584 (delay 10), spam "You fill the sack with straw." |
+| Bronze spear on the Hay sack (level 23) | Hay sack (6058); sound 2584; spam "You stick the bronze spear through the hay sack." |
+| Watermelon on it (level 23) | Scarecrow; spam "You stick a watermelon on top of the hay sack.", game "This would be ideal for scaring birds!", 25 Farming XP |
+| Any other spear, poisoned bronze too | Refused: "Waste this spear on a scarecrow? I think not - maybe I should find a bronze spear instead." (Wiki trivia) |
+
+Both crafting steps take the first spear/sack/watermelon carried, not the clicked copy, and put
+the result in the first free slot (1846 ticks 11682 and 11685).
+
+Hay locs are matched by exact name, so Shayzien locs aren't hay. Ours: the level-23 refusal
+uses the generic "You need level 23 Farming."; neither source gives its text.
+
+`node --test tests/farming-scarecrow-making.test.cjs`

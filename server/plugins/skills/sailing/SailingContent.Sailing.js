@@ -152,6 +152,31 @@ function dockNear(player, range) {
   return best;
 }
 
+/**
+ * A random unblocked tile within one of `origin` that is open to it, so never one behind a wall
+ * or counter (`withOrigin` lets it be `origin` itself), or `origin` when there is none. A
+ * diagonal tile past a blocked corner still counts when two straight steps reach it. `regions`
+ * is the plugin api's region manager.
+ */
+function tileBeside(regions, origin, privateArea, withOrigin) {
+  const tiles = [];
+  const [x, y, z] = [origin.getX(), origin.getY(), origin.getZ()];
+  const step = (fromX, fromY, toX, toY) => regions.canMove(fromX, fromY, toX, toY, z, 1, 1, privateArea);
+  const open = (dx, dy) => step(x, y, x + dx, y + dy)
+    || (dx !== 0 && dy !== 0
+      && ((step(x, y, x + dx, y) && step(x + dx, y, x + dx, y + dy))
+        || (step(x, y, x, y + dy) && step(x, y + dy, x + dx, y + dy))));
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dy = -1; dy <= 1; dy++) {
+      if (dx === 0 && dy === 0 && !withOrigin) continue;
+      const tile = new Location(x + dx, y + dy, z);
+      if (regions && (regions.blocked(tile, privateArea) || !open(dx, dy))) continue;
+      tiles.push(tile);
+    }
+  }
+  return tiles.length > 0 ? tiles[Math.floor(Math.random() * tiles.length)] : origin;
+}
+
 function dockById(id) {
   return content().docks.find((dock) => dock.id === id);
 }
@@ -308,6 +333,17 @@ function fade(player, out, cycles = FADE_CYCLES, { minimap = true } = {}) {
   if (minimap) setVarbit(player, VARBIT.MINIMAP_STATE, out ? 2 : 0);
 }
 
+/**
+ * Takes an NPC a plugin added to a boat's deck (`deck.enter`) off the deck, then out of the world.
+ * removeNpc leaves the NPC's area alone, so the deck would otherwise keep it among its NPCs.
+ */
+function removeDeckNpc(api, boat, npc) {
+  if (!npc) return;
+  const deck = BoatManager.getDeck(boat);
+  if (deck?.hasMember(npc)) deck.leave(npc, false);
+  api.removeNpc(npc);
+}
+
 module.exports = {
   dockNear,
   VARBIT,
@@ -330,6 +366,7 @@ module.exports = {
   suppliedBoatProfile,
   boatAnim,
   dockById,
+  tileBeside,
   boatName,
   randomBoatName,
   dockAtGangplank,
@@ -341,6 +378,7 @@ module.exports = {
   fade,
   animateDeckLocs,
   animateDeckLoc,
+  removeDeckNpc,
   later,
   isHelm,
   isSail,

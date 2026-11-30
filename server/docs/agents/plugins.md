@@ -130,12 +130,21 @@ An item option with a submenu (Rub > Xeric's Glade) reaches the handler as that 
 the entry when it is set: a handler that only reads `event.option` reopens the option's own menu
 ([docs/item-submenus.md](../../../docs/item-submenus.md)).
 
+An object option can carry cache sub-ops too (a fairy ring's Favourites, one row per saved
+slot). The client opens them as a nested menu, and the chosen 1-based row reaches the handler
+as `event.subOpId`; the row has no label on the server, so answer it from its slot index.
+
 `onNpcsInteraction` is the many-names-one-handler form: it registers the same actions for
 each exact, case-sensitive name, so a family of NPCs that share a transcript needs one line.
 
 `onItemOnObject(handler, { fallback: true })` runs after every other item-on-object handler and
 only when none of them took the use: an object's own refusal in place of "Nothing interesting
 happens." (Cooking's "You can't cook that." on a fire or range).
+
+`onObjectInteraction(name, actions, { fallback: true })` sorts after every object handler
+registered without it, whatever the load order: a family's plain answer that any plugin's own
+handler for the same name still beats (ScenerySearch's bookcases and sacks). Return false to
+leave the object to core.
 
 Fall back to raw ids only when the name is genuinely ambiguous or the behaviour is
 id-specific (a single transformed variant, for example). When you do, use a named constant
@@ -279,6 +288,10 @@ bot-sites.json sites by id, property by property, and adds new ones (`plugins/bo
 - Derive from the cache where the cache knows the answer. A rule that reads definitions
   (`plugins/objects/Doors.plugin.js` builds its open/closed pairs this way) beats a
   hand-picked id list that only covers what someone happened to test.
+- `onCanAttack` handlers are predicates: Retribution, cannons, relic scanners and bots ask them
+  too. Never message from one; refuse with `event.allow = false` and set `event.message` (sent
+  once, on the player's own attack) or `event.response` (a `CanAttackResponse` name such as
+  `"ALREADY_UNDER_ATTACK"`, which gets the core's own message and handling).
 - Keep changes incremental and isolated. Avoid large rewrites of core systems unless asked.
 - Removing a dead smoke script and its `package.json` entry is a welcome PR on its own:
   ~75 exist, none run in CI, and most have never run twice.

@@ -137,7 +137,7 @@ function fakeApi() {
   };
 }
 
-function fakePlayer() {
+function fakePlayer({ worldNpcView = 15 } = {}) {
   const attributes = new Map();
   const varbits = new Map();
   const varps = new Map();
@@ -156,9 +156,10 @@ function fakePlayer() {
     }),
     dialogueActive: true, hp: 99, strength: 0, weapon: -1, varbits, varps,
     colours: [], scriptArgs: [], camera: [], hudLog: [], prayer: 30, maxPrayer: 70, special: 50,
-    sounds: [], areaSounds: [], mapGfx: [], tints: [], npcView: 15,
+    sounds: [], areaSounds: [], mapGfx: [], tints: [], npcView: worldNpcView,
     tint(tint) { p.tints.push(tint); },
-    setNpcViewDistance(distance) { p.npcView = distance ?? 15; },
+    setNpcViewDistance(distance) { p.npcView = distance ?? worldNpcView; },
+    getNpcViewDistance: () => p.npcView,
     heal(amount) { p.hp = Math.min(99, p.hp + amount); },
     getSkillManager: () => ({
       getMaxLevel: () => p.maxPrayer,
@@ -676,7 +677,12 @@ test('beaten, it leaves a burrow hole; descending starts delve 2', () => {
 
 test('the hole shows the loot; claiming moves it to the chest; Leave ends the run', () => {
   const { player, run } = surfacedRun();
+  const delves = [];
+  customEvents.set('doom:delve-defeated', [...(customEvents.get('doom:delve-defeated') ?? []), (event) => delves.push(event)]);
   run.defeated();
+  assert.equal(delves.length, 1, 'doom:delve-defeated, once (a league\'s deep delve tasks)');
+  assert.equal(delves[0].player, player);
+  assert.equal(delves[0].level, run.level);
   ticks(5);
   assert.ok(run.loot.length >= 1, 'a delve rolls loot');
   const event = { player, option: 'Investigate', clickType: 1 };
@@ -1455,6 +1461,14 @@ test('in the arena NPCs are seen 32 tiles out (capture: the large NPC update thr
   assert.equal(player.npcView, 15);
 });
 
+test('a world that sees NPCs further than 32 keeps its own distance in the arena', () => {
+  const player = fakePlayer({ worldNpcView: 50 });
+  const run = Run.start(player);
+  assert.equal(player.npcView, 50);
+  run.end('exit');
+  assert.equal(player.npcView, 50);
+});
+
 test('a larva reaching the Doom hurts the player at most 12, 20 from delve 8, 30 for a giant', () => {
   assert.equal(Hazards.larvaDamageCap(5, false), 12);
   assert.equal(Hazards.larvaDamageCap(8, false), 20);
@@ -1541,5 +1555,31 @@ test('the earthen shield crawls (slides) at delves 1-2, where it steps every 2 t
     run.hazards.earthDestroyed(earth);
     assert.equal(run.hazards.shield?.npc.crawling, crawling, `delve ${level}`);
     run.end('exit');
+  }
+});
+
+test('a unique waiting asks before descending, but not once content has swapped it for a finished item (a league\'s confliction gauntlets)', () => {
+  const Loot = require('../plugins/bosses/doom/Loot.DoomOfMokhaiotl');
+  const GAUNTLETS = require('../dist/util/ItemIdentifiers').ItemIdentifiers.CONFLICTION_GAUNTLETS;
+  // A draw of 0 on a level 2 delve rolls the cloth, the first unique it unlocks.
+  const plain = surfacedRun({ random: () => 0 });
+  plain.run.level = 2;
+  plain.run.defeated();
+  assert.ok(plain.run.loot.some((item) => item.id === Loot.ITEM.MOKHAIOTL_CLOTH));
+  assert.equal(plain.run.uniqueWaiting, true, 'the cloth: the descent asks first');
+  plain.run.end('exit');
+
+  const swap = (event) => { for (const drop of event.drops) if (drop.id === Loot.ITEM.MOKHAIOTL_CLOTH) drop.id = GAUNTLETS; };
+  const previous = customEvents.get('npc-drops:roll') ?? [];
+  customEvents.set('npc-drops:roll', [...previous, swap]);
+  try {
+    const league = surfacedRun({ random: () => 0 });
+    league.run.level = 2;
+    league.run.defeated();
+    assert.ok(league.run.loot.some((item) => item.id === GAUNTLETS));
+    assert.equal(league.run.uniqueWaiting, false, 'the gauntlets: no warning (Wiki, Demonic Pacts)');
+    league.run.end('exit');
+  } finally {
+    customEvents.set('npc-drops:roll', previous);
   }
 });

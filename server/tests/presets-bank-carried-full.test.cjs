@@ -37,10 +37,83 @@ function actor(t) {
   p.setLocation(new core.Location(3222, 3218, 0));
   const messages = [];
   t.mock.method(p.getPacketSender(), "sendMessage", (message) => { messages.push(message); return p.getPacketSender(); });
-  t.after(() => p.setRegistered(false));
+  t.after(() => { p.setRegistered(false); core.TaskManager.cancelTasks(p); });
   return { p, messages };
 }
 const preset = () => new Presetable("qa", [new core.Item(I.SHARK, 5)], [], [99, 99, 99, 99, 99, 99, 99], MagicSpellbook.NORMAL, false);
+
+function reserveLastBankSlot(p, free = 0) {
+  p.getBank(1).setItem(0, new core.Item(I.RING_OF_DUELING_1_, 0));
+  for (let slot = 0; slot < Bank.getCapacity(p) - 1 - free; slot++) {
+    p.getBank(0).setItem(slot, new core.Item(I.COINS, 1, { "test:slot": slot }));
+  }
+  assert.equal(Bank.freeSlots(p), free);
+}
+const bankContents = (p) => p.getBanks().map((bank) => bank?.getCopiedItems() ?? null);
+
+for (const sameId of [false, true]) {
+  test(`one shared reservation cannot bank two ${sameId ? "metadata" : "charge"} variants`, (t) => {
+    const { p, messages } = actor(t);
+    reserveLastBankSlot(p);
+    const first = new core.Item(I.RING_OF_DUELING_7_, 1, { "test:source": "carried" });
+    const second = new core.Item(sameId ? I.RING_OF_DUELING_7_ : I.RING_OF_DUELING_6_, 1, { "test:source": "worn" });
+    p.getInventory().setItem(0, first);
+    p.getEquipment().setItem(core.Equipment.RING_SLOT, second);
+    const before = bankContents(p);
+    assert.equal(Presets.applyPreset(p, preset()), false);
+    assert.equal(p.getInventory().getItems()[0], first, "carried stack was not moved or recreated");
+    assert.equal(p.getEquipment().getItems()[core.Equipment.RING_SLOT], second, "worn stack was not lost");
+    assert.deepEqual(bankContents(p), before, "failed planning changes no bank slot");
+    assert.equal(p.getInventory().getAmount(I.SHARK), 0);
+    assert.ok(messages.some((message) => /bank space/.test(message)));
+  });
+}
+
+test("one shared reservation plus a free slot banks both charge variants with their metadata", (t) => {
+  const { p } = actor(t);
+  reserveLastBankSlot(p, 1);
+  p.getInventory().setItem(0, new core.Item(I.RING_OF_DUELING_7_, 1, { "test:source": "carried" }));
+  p.getEquipment().setItem(core.Equipment.RING_SLOT, new core.Item(I.RING_OF_DUELING_6_, 1, { "test:source": "worn" }));
+  assert.equal(Presets.applyPreset(p, preset()), true);
+  const items = p.getBanks().flatMap((bank, index) => index === Bank.BANK_SEARCH_TAB_INDEX ? [] : bank.getValidItems());
+  assert.equal(items.find((item) => item.getId() === I.RING_OF_DUELING_7_).getMetaValue("test:source"), "carried");
+  assert.equal(items.find((item) => item.getId() === I.RING_OF_DUELING_6_).getMetaValue("test:source"), "worn");
+  assert.equal(Bank.freeSlots(p), 0);
+  assert.equal(p.getInventory().getAmount(I.SHARK), 5);
+});
+
+test("one reservation can accept repeated identical stacks without reserving another slot", (t) => {
+  const { p } = actor(t);
+  reserveLastBankSlot(p);
+  p.getInventory().setItem(0, new core.Item(I.RING_OF_DUELING_7_, 1));
+  p.getInventory().setItem(1, new core.Item(I.RING_OF_DUELING_7_, 1));
+  assert.equal(Presets.applyPreset(p, preset()), true);
+  assert.equal(p.getBank(1).getAmount(I.RING_OF_DUELING_7_), 2);
+  assert.equal(Bank.freeSlots(p), 0);
+});
+
+test("a stack at the bank quantity limit cannot consume carried coins during preset loading", (t) => {
+  const { p } = actor(t);
+  p.getBank(0).setItem(0, new core.Item(I.COINS, 2147483647));
+  p.getInventory().setItem(0, new core.Item(I.COINS, 1));
+  assert.equal(Presets.applyPreset(p, preset()), false);
+  assert.equal(p.getBank(0).getAmount(I.COINS), 2147483647);
+  assert.equal(p.getInventory().getAmount(I.COINS), 1);
+  assert.equal(p.getInventory().getAmount(I.SHARK), 0);
+});
+
+test("preset banking normalizes a carried note into the exact reserved unnoted stack", (t) => {
+  const { p } = actor(t);
+  const note = new core.Item(I.ABYSSAL_WHIP, 1).getDefinition().getNoteId();
+  assert.ok(note > 0);
+  p.getBank(1).setItem(0, new core.Item(I.ABYSSAL_WHIP, 0));
+  p.getInventory().setItem(0, new core.Item(note, 3, { "test:source": "noted" }));
+  t.mock.method(Bank, "freeSlots", () => 0);
+  assert.equal(Presets.applyPreset(p, preset()), true);
+  assert.equal(p.getBank(1).getAmount(I.ABYSSAL_WHIP), 3);
+  assert.equal(p.getBank(1).getAmount(note), 0);
+  assert.equal(p.getBank(1).getItems()[0].getMetaValue("test:source"), "noted");
+});
 
 test("a full bank refuses the load and keeps what was carried", (t) => {
   const f = actor(t);
@@ -60,6 +133,7 @@ test("an item the bank refuses (a loot key) stops the load instead of being bank
   assert.equal(f.p.getInventory().getAmount(I.LOOT_KEY), 1, "still carried");
   const banked = Array.from({ length: 10 }, (_, tab) => f.p.getBank(tab)?.getAmount?.(I.LOOT_KEY) ?? 0).reduce((a, b) => a + b, 0);
   assert.equal(banked, 0, "and not in the bank");
+  assert.deepEqual(f.messages, ["Your Loot key can't be sent to the bank."], "one refusal line, not the bank hook's too");
 });
 
 test("with room, the load banks what was carried as before", (t) => {
@@ -108,6 +182,37 @@ test("a custom preset still takes a real non-spawnable item from the bank", (t) 
   assert.equal(f.p.getInventory().getAmount(ags), 1, "the godsword is carried");
   const banked = Array.from({ length: 10 }, (_, tab) => f.p.getBank(tab)?.getAmount?.(ags) ?? 0).reduce((a, b) => a + b, 0);
   assert.equal(banked, 0, "and taken from the bank");
+});
+
+// A preset copy can reach the bank (::maxgear banks worn items without the bank's check, or an older save). The load
+// counted and took bank copies by id, so it counted that copy, could take it, and gave back a plain item.
+test("a preset copy in the bank is not counted or taken by a custom preset", (t) => {
+  const ags = I.ARMADYL_GODSWORD;
+  const presetCopy = () => {
+    const copy = new core.Item(ags, 1);
+    for (const meta of [core.Item.UNTRADEABLE_META, core.Item.UNBANKABLE_META, core.Item.PRESET_META]) copy.setMetaValue(meta, true);
+    return copy;
+  };
+  const custom = () => new Presetable("mine", [new core.Item(ags, 1)], [], [99, 99, 99, 99, 99, 99, 99], MagicSpellbook.NORMAL, false);
+  const plainCarried = (p) => [...p.getInventory().getValidItems(), ...p.getEquipment().getValidItems()]
+    .filter((item) => item.getId() === ags && !item.isPresetItem()).length;
+
+  const only = actor(t);
+  only.p.getBank(0).setItem(0, presetCopy());
+  Presets.applyPreset(only.p, custom());
+  assert.equal(plainCarried(only.p), 0, "no real godsword is made from the banked copy");
+  assert.ok(only.messages.some((m) => /non-spawnable item/.test(m)), only.messages.join(" | "));
+  assert.equal(only.p.getBank(0).getItems()[0].isPresetItem(), true, "the copy is left in the bank");
+
+  const both = actor(t);
+  both.p.getBank(0).setItem(0, presetCopy());
+  both.p.getBank(0).setItem(1, new core.Item(ags, 1));
+  Presets.applyPreset(both.p, custom());
+  assert.equal(plainCarried(both.p), 1, "the real godsword is carried");
+  const bank = both.p.getBank(0).getItems();
+  assert.equal(bank[0].getId(), ags, "the preset copy stays in the bank");
+  assert.equal(bank[0].isPresetItem(), true);
+  assert.equal(bank.filter((item) => item?.getId() === ags && !item.isPresetItem() && item.getAmount() > 0).length, 0, "the real one was taken");
 });
 
 // The preset saves each item with its meta (charges). Loading took any copy from the bank by id but gave back a clone

@@ -61,7 +61,10 @@ class VaultRoom extends Raid.Room {
       const chest = this.spawn(named("npc", `tfa_rewards_chest_vault_${slot + 1}_closed`), { x, y, z: 2 }, { scripted: true });
       if (chest) this.chests.set(slot, { npc: chest, open: false });
     });
-    for (const player of this.raid.players) this.loot.set(player.getUsername(), toEntries(rollLoot()));
+    // One unique roll for the whole team, by its size (Wiki, 18 November 2026); its receiver has no standard rolls.
+    const raiders = [...this.raid.players];
+    const receiver = Math.random() < uniqueChance(raiders.length) ? Shared.randomOf(raiders) : null;
+    for (const player of raiders) this.loot.set(player.getUsername(), toEntries(rollLoot(player === receiver)));
     if ([...this.loot.values()].some((loot) => loot.unique)) {
       this.uniqueChest = this.spawn(named("npc", "tfa_unique_chest_vault_closed"), LAYOUT.unique, { scripted: true });
     }
@@ -194,11 +197,20 @@ function weightedPick(rows, weightAt) {
   return rows[rows.length - 1];
 }
 
-/** One player's loot: a unique, or three standard rolls; then the tertiaries and the pet. */
-function rollLoot() {
+/** The team's chance of its one unique, by how many raiders there are (Wiki: 1 in 17 for one or two, 1 in 7.5 for eight). */
+function uniqueChance(size) {
+  const oneIn = LOOT.uniqueChanceByScale?.[String(Math.max(1, Math.min(8, size)))];
+  return oneIn > 0 ? 1 / oneIn : LOOT.uniqueChance;
+}
+
+/**
+ * One player's loot: the team's unique if they are its receiver (`hasUnique`; left out, they roll for one
+ * alone at the solo rate), or three standard rolls; then the tertiaries and the pet.
+ */
+function rollLoot(hasUnique = Math.random() < uniqueChance(1)) {
   const items = [];
   let unique = null;
-  if (Math.random() < LOOT.uniqueChance) {
+  if (hasUnique) {
     unique = weightedPick(LOOT.uniques, 1)[0];
     items.push([unique, 1]);
   } else {
@@ -209,6 +221,8 @@ function rollLoot() {
     }
   }
   for (const [name, oneIn] of LOOT.tertiary) if (Math.random() < 1 / oneIn) items.push([name, 1]);
+  // One elemental fragment, 1 in 14 overall (Wiki, 11 November 2026).
+  if (LOOT.fragments?.length && Math.random() < 1 / LOOT.fragmentChance) items.push([Shared.randomOf(LOOT.fragments), 1]);
   const [pet, petOneIn] = LOOT.pet;
   return { unique, items, pet: Math.random() < 1 / petOneIn ? pet : null };
 }
@@ -276,10 +290,6 @@ function logLoot(player, loot) {
   for (const { id, amount } of loot.entries) Shared.api().emitCustomEvent("collection-log:obtain", { player, itemId: id, amount });
 }
 
-/**
- * Up to `amount` of an entry into the inventory (bulky drops noted, as the other raids' chests
- * give them) or the bank (unnoted); how many moved.
- */
 /** Unclaimed loot neither the bank nor the inventory could take, kept for the next login rather than deleted. */
 const HELD_ATTRIBUTE = "tfa:unclaimed-held";
 /** Not captured (inferred). */
@@ -327,6 +337,10 @@ function deliverHeld({ player }) {
     : deliveredMessage(result));
 }
 
+/**
+ * Up to `amount` of an entry into the inventory (bulky drops noted, as the other raids' chests
+ * give them) or the bank (unnoted); how many moved.
+ */
 function move(player, entry, amount, destination, quiet = false) {
   const { Item, ItemDefinition, Bank } = Shared.core();
   const wanted = Math.max(0, Math.min(entry.amount, amount));
@@ -429,4 +443,4 @@ module.exports = function registerVault(api) {
   api.onPlayerLogin(deliverHeld);
 };
 
-Object.assign(module.exports, { VaultRoom, LAYOUT, rollLoot, toEntries, awardPet, logLoot, HELD_ATTRIBUTE, deliverHeld });
+Object.assign(module.exports, { VaultRoom, LAYOUT, rollLoot, uniqueChance, toEntries, awardPet, logLoot, HELD_ATTRIBUTE, deliverHeld });

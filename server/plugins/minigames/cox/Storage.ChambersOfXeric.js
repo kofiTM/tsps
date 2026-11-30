@@ -49,6 +49,7 @@ const COMPONENT = {
   SIDE: { ITEMS: 1, DISMISS: 8 },
 };
 const SIDE_INTERFACE = 551;
+const MODAL = 0;
 const VARBIT = { SIDE_PRIVATE: 3459, WARNING_DISMISSED: 5509 };
 const MOUNT_UNIT = 30107;
 const PLANK = 21036;
@@ -85,6 +86,7 @@ const SHARED_ITEM_SET = new Set(SHARED_ITEMS);
 const ATTR_PRIVATE = "cox:private-storage";
 const ATTR_DISMISSED = "cox:storage-warning-dismissed";
 const ATTR_VIEW = "cox:storage-view";
+const BANK_PIN_FEATURE = "cox-mountain-storage";
 
 const uid = (group, component) => (group << 16) | component;
 
@@ -108,7 +110,11 @@ const MAX_STACK = 2147483647;
 /** The powered staves' wording for a preset copy (Presets.PvpMode tags them untradeable, unbankable and preset). */
 const PRESET_TEXT = "Preset items cannot be used for this.";
 
-/** A stored stack keeps no meta, so a preset (or meta-untradeable, unbankable) stack would come back plain. */
+/**
+ * A preset (or meta-untradeable, unbankable) item is never stored: a stored stack keeps no meta, so it would come back
+ * plain, and a single item keeping its meta would reach the bank from the mountain's unit or another raider through
+ * the shared storage.
+ */
 function restricted(item) {
   return !!item && (item.isPresetItem?.() === true || item.isUntradeable?.() === true || item.isUnbankable?.() === true);
 }
@@ -167,6 +173,12 @@ function privateItems(player) {
   return items;
 }
 
+/** Whether the private storage holds an item, without creating an empty store for a player who has none. */
+function privatelyHeld(player, id) {
+  const items = player.getAttribute?.(ATTR_PRIVATE);
+  return Array.isArray(items) && items.some((entry) => entry?.id === id && entry.amount > 0);
+}
+
 /** Raid-only items can't leave the raid: they are gone from the private storage once outside. */
 function clearRaidItems(player) {
   const items = privateItems(player);
@@ -186,6 +198,27 @@ function tierOf(raid) {
 
 // ---------------------------------------------------------------- the interfaces
 
+/** Wiki update, 26 January 2017: Quidamortem's private unit requires Bank PIN entry. */
+function mountPinLocked(player) {
+  const session = player.getSession();
+  const at = player.getLocation().clone();
+  const area = player.getPrivateArea();
+  const raid = Raid.raidOf(player);
+  const request = {
+    player,
+    feature: BANK_PIN_FEATURE,
+    resume: () => {
+      // Unlocking only reopens this recovery view; never replay an old transfer or overwrite another UI.
+      if (!player.isRegistered() || player.getHitpoints() <= 0 || player.getSession() !== session
+        || !player.getLocation().equals(at) || player.getPrivateArea() !== area || Raid.raidOf(player) !== raid
+        || player.getInterfaceId() !== -1) return;
+      openPrivate(player, -1);
+    },
+  };
+  Shared.api().emitCustomEvent("bank-pin:guard", request);
+  return request.locked === true;
+}
+
 /** What the player has open: { kind: "private" | "shared", size, raid }. */
 /**
  * The storage the player has open: only while its interface is open, and the raid's own storage only inside the raid
@@ -199,7 +232,7 @@ function viewOf(player) {
   const raid = Raid.raidOf(player);
   const open = player.getInterfaceId?.() === expected
     && (view.mount || (raid != null && (view.kind !== "shared" || view.raid === raid)));
-  if (open) return view;
+  if (open && !(view.mount && mountPinLocked(player))) return view;
   player.setAttribute(ATTR_VIEW, null);
   return null;
 }
@@ -208,18 +241,22 @@ function sendSide(player, privateView) {
   const sender = player.getPacketSender();
   sender.sendVarbit(VARBIT.SIDE_PRIVATE, privateView ? 1 : 0);
   sender.sendVarbit(VARBIT.WARNING_DISMISSED, player.getAttribute(ATTR_DISMISSED) ? 1 : 0);
+  // Its onLoad draws the inventory and Store operations using the state above.
+  const cache = Shared.core().CacheDefinitions;
+  sender.sendSubInterface(cache.getComponentId("toplevel_osrs_stretch:sidemodal"), cache.getInterfaceId("raids_storage_side"), MODAL);
   sender.sendInterfaceFlagsRange(uid(SIDE_INTERFACE, COMPONENT.SIDE.ITEMS), 0, 27,
     Shared.EVENT.OP1 | Shared.EVENT.OP2 | Shared.EVENT.OP3 | Shared.EVENT.OP4 | Shared.EVENT.OP5 | (1 << 10));
 }
 
 /** The private storage; `size` -1 is the mountain's unit (withdraw only, no shared button). */
 function openPrivate(player, size) {
+  if (size === -1 && mountPinLocked(player)) return;
   const sender = player.getPacketSender();
   const items = privateItems(player);
   const noSharedSpace = size === -1 || tierOf(Raid.raidOf(player)) === 0;
   if (size === -1) clearRaidItems(player);
   player.setAttribute(ATTR_VIEW, { kind: "private", size: size === -1 ? 120 : size, mount: size === -1 });
-  sender.sendInterfaceSet(Shared.INTERFACE.PRIVATE_STORAGE, SIDE_INTERFACE);
+  sender.sendInterface(Shared.INTERFACE.PRIVATE_STORAGE);
   sender.sendString(size === -1 ? "N/A" : String(size), uid(Shared.INTERFACE.PRIVATE_STORAGE, COMPONENT.PRIVATE.SIZE));
   sender.sendInterfaceDisplayState(uid(Shared.INTERFACE.PRIVATE_STORAGE, COMPONENT.PRIVATE.TO_SHARED), noSharedSpace);
   sender.sendInterfaceFlagsRange(uid(Shared.INTERFACE.PRIVATE_STORAGE, COMPONENT.PRIVATE.ITEMS), 0, Math.max(items.length, 1) + 120,
@@ -232,7 +269,7 @@ function openShared(player, raid) {
   const sender = player.getPacketSender();
   const tier = TIERS[tierOf(raid)];
   player.setAttribute(ATTR_VIEW, { kind: "shared", size: tier.shared, raid });
-  sender.sendInterfaceSet(Shared.INTERFACE.SHARED_STORAGE, SIDE_INTERFACE);
+  sender.sendInterface(Shared.INTERFACE.SHARED_STORAGE);
   sender.sendString(String(tier.shared), uid(Shared.INTERFACE.SHARED_STORAGE, COMPONENT.SHARED.SIZE));
   sender.sendInterfaceFlagsRange(uid(Shared.INTERFACE.SHARED_STORAGE, COMPONENT.SHARED.ITEMS), 0, tier.shared,
     Shared.EVENT.OP1 | Shared.EVENT.OP2 | Shared.EVENT.OP3 | Shared.EVENT.OP4 | Shared.EVENT.OP5 | (1 << 10));
@@ -275,7 +312,7 @@ function isUltimateIronman(player) {
   return query.mode === "ultimate";
 }
 
-function deposit(player, slot, amount) {
+function deposit(player, slot, amount, bulkFeedback = null) {
   const view = viewOf(player);
   if (!view || view.mount) {
     if (view?.mount) player.sendMessage("You can't store items now.");
@@ -298,8 +335,9 @@ function deposit(player, slot, amount) {
     return;
   }
   const store = view.kind === "private" ? privateItems(player) : sharedStore(view.raid);
-  if (stacks(id) && restricted(item)) {
-    player.sendMessage(PRESET_TEXT);
+  if (restricted(item)) {
+    if (!bulkFeedback?.presetWarned) player.sendMessage(PRESET_TEXT);
+    if (bulkFeedback) bulkFeedback.presetWarned = true;
     return;
   }
   const stored = stacks(id) ? depositStack(inventory, store, view.size, slot, amount) : depositEach(inventory, store, view.size, slot, amount);
@@ -319,11 +357,11 @@ function depositStack(inventory, store, size, slot, amount) {
   return stored;
 }
 
-/** Item by item, the clicked one first, so each keeps its own meta. */
+/** Item by item, the clicked one first, so each keeps its own meta; preset copies of the id stay in the inventory. */
 function depositEach(inventory, store, size, slot, amount) {
   const items = inventory.getItems();
   const id = items[slot].getId();
-  const slots = [slot, ...items.flatMap((item, index) => (item?.getId() === id && index !== slot ? [index] : []))];
+  const slots = [slot, ...items.flatMap((item, index) => (item?.getId() === id && index !== slot && !restricted(item) ? [index] : []))];
   let stored = 0;
   for (const from of slots) {
     if (stored >= amount || addTo(store, size, id, 1, items[from].getMeta()) === 0) break;
@@ -393,7 +431,14 @@ function clickInventoryItem(event) {
   return true;
 }
 
+/** The private storage's own buttons (271:9, 271:10) act only while it is the storage open. */
+function privateView(player) {
+  const view = viewOf(player);
+  return view?.kind === "private" ? view : null;
+}
+
 function withdrawAll({ player }) {
+  if (!privateView(player)) return true;
   const items = privateItems(player);
   if (items.length === 0) {
     player.sendMessage("There's nothing to withdraw.");
@@ -406,11 +451,12 @@ function withdrawAll({ player }) {
 
 /** Inside: everything in the inventory into the private storage. On the mountain: all to the bank. */
 function depositOrBankAll({ player }) {
-  const view = viewOf(player);
+  const view = privateView(player);
   if (!view) return true;
   if (!view.mount) {
+    const bulkFeedback = { presetWarned: false };
     player.getInventory().getItems().forEach((item, slot) => {
-      if (item && item.getId() >= 0) deposit(player, slot, item.getAmount());
+      if (item && item.getId() >= 0) deposit(player, slot, item.getAmount(), bulkFeedback);
     });
     return true;
   }
@@ -644,5 +690,7 @@ module.exports = function registerCoxStorage(api) {
 
 Object.assign(module.exports, {
   TIERS, sharedItem, addTo, pullFrom, takeFrom, privateItems, openPrivate, openShared, deposit, withdraw, build, canEnter, findUnits,
-  dragPrivate, isUltimateIronman, depositOrBankAll,
+  dragPrivate, isUltimateIronman, depositOrBankAll, withdrawAll,
 });
+
+module.exports.privatelyHeld = privatelyHeld;

@@ -39,6 +39,8 @@ before(async () => {
   await CachePipeline.initialize(path.resolve(__dirname, ".."));
   await new NpcDefinitionLoader().load();
   core = PluginManager.getCoreApi();
+  // item-gameplay.json supplies the bulwark interface; this test loads the cache only.
+  core.ItemDefinition.forId(ITEMS.bulwark).weaponInterface = core.WeaponInterfaces.BULWARK;
   GameConstants.setWorldProfile("league");
   const lists = {};
   const on = (name) => (handler) => {
@@ -502,6 +504,10 @@ test("a two-handed melee hit has a 5% chance of a Ranged echo; not on a special 
   hooks.onCombatHitResolved({ attacker: holder, target, hit: landed(core.CombatType.MELEE, [splat(4)]) });
   assert.equal(echoes().length, 1);
   assert.deepEqual({ ...echoes()[0][1] }, { player: holder, target, source: "melee" });
+  // "When hitting": a 0-damage hit is no landed hit (the pact text), so it never echoes.
+  randoms([0]);
+  hooks.onCombatHitResolved({ attacker: holder, target, hit: landed(core.CombatType.MELEE, [splat(0)]) });
+  assert.equal(echoes().length, 1, "no echo from a 0-damage hit");
   randoms([0.06]);
   hooks.onCombatHitResolved({ attacker: holder, target, hit: landed(core.CombatType.MELEE, [splat(4)]) });
   randoms([0.01]);
@@ -521,6 +527,22 @@ test("a two-handed melee hit has a 5% chance of a Ranged echo; not on a special 
     randoms([0.01]);
     hooks.onCombatHitResolved({ attacker: other, target, hit: landed(core.CombatType.MELEE, [splat(4)]) });
   }
+  assert.equal(echoes().length, 1);
+});
+
+test("the two-handed melee echo takes the crossbow echo pact's +15% as if a crossbow were equipped", () => {
+  const { holder } = cast("pact-echo-crossbow", {
+    [effect("2h_melee_echos")]: 1,
+    [effect("crossbow_echo_reproc_chance")]: 1,
+  });
+  const target = giant();
+  const echoes = () => emitted.filter(([name]) => name === "league:pact-ranged-echo");
+  wield(holder, ITEMS.godsword);
+  randoms([0.19]); // under 5% + 15%
+  hooks.onCombatHitResolved({ attacker: holder, target, hit: landed(core.CombatType.MELEE, [splat(4)]) });
+  assert.equal(echoes().length, 1);
+  randoms([0.21]);
+  hooks.onCombatHitResolved({ attacker: holder, target, hit: landed(core.CombatType.MELEE, [splat(4)]) });
   assert.equal(echoes().length, 1);
 });
 
@@ -722,16 +744,73 @@ test("0 damage taken with a two-handed shield or an off-hand heals 2 and restore
   hooks.onCombatHitResolved({ attacker: giant(), target: holder, hit: landed(core.CombatType.MELEE, [splat(3)]) });
   shield(holder, ITEMS.runeKiteshield);
   hooks.onCombatHitResolved({ attacker: giant(), target: holder, hit: landed(core.CombatType.MELEE, [splat(0)]) });
-  assert.equal(prayer(holder), 52, "a hit, then a plain shield");
+  assert.equal(prayer(holder), 54, "a plain shield is an off-hand item too (Wiki: Off-hand)");
   holder.getEquipment().setItem(core.Equipment.SHIELD_SLOT, new core.Item(-1, 0));
   wield(holder, ITEMS.bulwark);
   hooks.onCombatHitResolved({ attacker: giant(), target: holder, hit: landed(core.CombatType.MELEE, [splat(0)]) });
-  assert.equal(prayer(holder), 54, "Dinh's bulwark");
+  assert.equal(prayer(holder), 56, "Dinh's bulwark");
   for (const other of others) {
     shield(other, ITEMS.dragonDefender);
     hooks.onCombatHitResolved({ attacker: giant(), target: other, hit: landed(core.CombatType.MELEE, [splat(0)]) });
   }
-  assert.deepEqual(heals(), [2, 2]);
+  assert.deepEqual(heals(), [2, 2, 2]);
+});
+
+test("as live shows them (rsprox 238/04190): a reflect is hitsplat 18 (19 for others) with leagues_6_fire_shield, Thorns and the reflected hit are max hits, a block heal is a heal splat with leagues_6_health_regen", () => {
+  const { holder } = cast("pact-visuals", {
+    [effect("shield_reflect")]: 1, [effect("thorns_damage")]: 1, [effect("shield_block_heal")]: 1,
+  });
+  shield(holder, ITEMS.runeKiteshield);
+  const spotanim = (name) => core.CacheDefinitions.getSpotanimId(name);
+  const attacker = new NPC(HILL_GIANT, new Location(3200, 3201, 0));
+  attacker.getHitpoints = () => 1000;
+  const reflected = [];
+  attacker.getCombat().getHitQueue().addPendingDamage = (hits) => reflected.push(...hits);
+
+  const hit = Object.assign(landed(core.CombatType.MELEE, [splat(12)]), { getAttacker: () => attacker, updateTotalDamage() {} });
+  randoms([0]);
+  hooks.onPlayerHitModify({ player: holder, hit });
+  const [part] = hit.getHits();
+  assert.equal(part.getDamage(), 0);
+  assert.deepEqual([part.getSplatType(true), part.getSplatType(false)], [18, 19], "the player's 0 is the reflect splat, 57 of 57");
+  assert.equal(holder.getGraphic()?.getId(), spotanim("leagues_6_fire_shield"));
+  assert.equal(reflected[0].getDamage(), 12);
+  assert.equal(reflected[0].isMaxHit(), true, "the reflected hit shows as the player's max hit (43)");
+
+  holder.setHitpoints(80);
+  hooks.onCombatHitResolved({ attacker, target: holder, hit });
+  const thorns = reflected[1];
+  assert.equal(thorns.getDamage(), 3, "Thorns answers the reflected hit too (4190: 13 and 6 beside each reflect)");
+  assert.equal(thorns.isMaxHit(), true, "Thorns too (1140: every Thorns hit was 43)");
+  assert.equal(holder.getHitpoints(), 80, "a reflected hit is no block: no heal (4190: 29 of 29 reflects alone)");
+  assert.equal(holder.getGraphic()?.getId(), spotanim("leagues_6_fire_shield"), "so the fire shield stays");
+
+  hooks.onCombatHitResolved({ attacker, target: holder, hit: landed(core.CombatType.MELEE, [splat(0)]) });
+  const healSplat = holder.getTickHits().find((each) => each.getSplatType(true) === 6);
+  assert.ok(healSplat, "a heal splat for the block heal");
+  assert.equal(healSplat.getDamage(), 2);
+  assert.equal(holder.getHitpoints(), 82, "the heal itself still lands, once");
+  assert.equal(holder.getGraphic()?.getId(), spotanim("leagues_6_health_regen"));
+
+  // At full hitpoints nothing heals: no heal splat, but the ring still plays (237/04092; review of #6909).
+  const full = character("pact-visuals-full", { pacts: { [effect("shield_block_heal")]: 1 } });
+  shield(full, ITEMS.runeKiteshield);
+  hooks.onCombatHitResolved({ attacker, target: full, hit: landed(core.CombatType.MELEE, [splat(0)]) });
+  assert.equal(full.getHitpoints(), 99);
+  assert.equal(full.getTickHits().filter((each) => each.getSplatType(true) === 6).length, 0, "nothing healed: no heal splat");
+  assert.equal(full.getGraphic()?.getId(), spotanim("leagues_6_health_regen"), "but the ring, as live");
+});
+
+test("the two-handed Crate of shields prop is no shield; Dinh's bulwark is", () => {
+  const holder = character("pact-crate-of-shields");
+  holder.getEquipment().setItem(core.Equipment.SHIELD_SLOT, new core.Item(-1, 0));
+  wield(holder, 32705);
+  assert.equal(Melee._test.hasTwoHandedShieldOrOffhand(holder), false,
+    "the crate's name matches 'shield' but it is no shield");
+  assert.equal(Melee._test.hasShield(holder), false);
+  wield(holder, ITEMS.bulwark);
+  assert.equal(Melee._test.hasTwoHandedShieldOrOffhand(holder), true);
+  assert.equal(Melee._test.hasShield(holder), true);
 });
 
 test("recoil from a ring of recoil lands with 1% of the wearer's defence bonuses", () => {
@@ -761,7 +840,7 @@ test("Blindbag: the Dramen staff is no Blindbag weapon (Wiki, 6 May 2026)", () =
   assert.deepEqual(Melee._test.heavyWeaponsCarried(holder), [ITEMS.elderMaul]);
 });
 
-test("Thorns alone holds an NPC's regeneration timer through real queued damage and NPC turns", () => {
+test("Thorns alone tags the NPC and refreshes its combat timer through real queued damage and NPC turns", () => {
   const holder = character("pact-thorns-regen", { pacts: { [effect("thorns_damage")]: 1 } });
   holder.setAutoRetaliate(false);
   shield(holder, ITEMS.runeKiteshield);
@@ -786,7 +865,7 @@ test("Thorns alone holds an NPC's regeneration timer through real queued damage 
   }
   cycle(10034);
   npc.process();
-  assert.equal(npc.getHitpoints(), 100, "ordinary healing resumes after the existing timer expires");
+  assert.equal(npc.getHitpoints(), 97, "no burst of healing once the timer expires: 1 hitpoint per 100 ticks (#6297)");
 });
 
 test("recoil and Vengeance share NPC combat bookkeeping without starting retaliation", () => {
@@ -815,7 +894,7 @@ test("recoil and Vengeance share NPC combat bookkeeping without starting retalia
     assert.equal(npc.getHitpoints(), hp);
     cycle(11035);
     npc.process();
-    assert.equal(npc.getHitpoints(), 100);
+    assert.equal(npc.getHitpoints(), hp, "1 hitpoint per 100 ticks, no burst (#6297)");
   }
 });
 
@@ -832,7 +911,8 @@ test("ordinary hits, undamaged NPCs and zero reflected damage keep their existin
     if (kind === "zero") npc.getCombat().getHitQueue().addPendingDamage([splat(0).markReflected().setSource(holder)]);
     if (kind === "sourceless") npc.getCombat().getHitQueue().addPendingDamage([splat(1).markReflected()]);
     npc.process();
-    assert.equal(npc.getHitpoints(), kind === "ordinary" ? 90 : kind === "sourceless" ? 99 : 100, kind);
+    // No instant healing (#6297): only the damage itself changes the hitpoints on this turn.
+    assert.equal(npc.getHitpoints(), kind === "undamaged" ? 100 : kind === "sourceless" ? 89 : 90, kind);
     assert.equal(npc.getCombat().getAttacker(), kind === "ordinary" ? holder : null);
   }
 });
@@ -849,7 +929,7 @@ function woundedGiant(location) {
 
 const permission = (attacker, target) => core.CanAttackResponse[core.CombatFactory.canAttackPermission(attacker, target, true)];
 
-test("a bystander's reflected hit pauses regeneration but leaves a single-way NPC with the player fighting it", () => {
+test("a bystander's reflected hit lands but leaves a single-way NPC with the player fighting it", () => {
   const { AreaManager } = require("../dist/game/model/areas/AreaManager");
   const { PendingHit } = require("../dist/game/content/combat/hit/PendingHit");
   const fighter = character("pact-single-fighter");
@@ -869,7 +949,7 @@ test("a bystander's reflected hit pauses regeneration but leaves a single-way NP
   assert.equal(npc.getHitpoints(), hp - 2, "the bystander's recoil still lands");
   assert.equal(npc.getCombat().getAttacker(), fighter, "the fighter keeps the NPC");
   assert.equal(npc.getCombat().getLastAttack().elapsed(), 5 * GameConstants.GAME_ENGINE_PROCESSING_CYCLE_RATE,
-    "the fighter's own timer runs on; regeneration waits on it");
+    "the fighter's PJ timer runs on independently of the damage clock");
   assert.equal(permission(fighter, npc), "CAN_ATTACK");
   assert.equal(permission(bystander, npc), "TARGET_IN_COMBAT");
   // The fighter's own reflection still tags the NPC and holds its timer.
@@ -879,6 +959,40 @@ test("a bystander's reflected hit pauses regeneration but leaves a single-way NP
   assert.equal(npc.getHitpoints(), hp - 4);
   assert.equal(npc.getCombat().getAttacker(), fighter);
   assert.equal(npc.getCombat().getLastAttack().elapsed(), 0);
+});
+
+test("sourceless poison does not stop an unattended NPC's regeneration clock", () => {
+  const npc = woundedGiant(new Location(3200, 3201, 0));
+  npc.setHitpoints(50);
+  for (let tick = 14000; tick < 14300; tick++) {
+    cycle(tick);
+    if ((tick - 14000) % 30 === 0)
+      npc.getCombat().getHitQueue().addPendingDamage([new core.HitDamage(1, core.HitMask.GREEN)]);
+    npc.process();
+  }
+  // 300 NPC turns: 10 poison hits, 3 hitpoints back on the 100-tick clock (#6297).
+  assert.equal(npc.getHitpoints(), 43, "poison without an attacker leaves the regen clock running");
+  assert.equal(npc.getCombat().getAttacker(), null);
+});
+
+test("bystander recoil does not extend the fighter's tag", () => {
+  const fighter = character("regen-clock-fighter"), bystander = character("regen-clock-bystander");
+  const npc = woundedGiant(new Location(3200, 3201, 0));
+  cycle(13500);
+  npc.getCombat().setUnderAttack(fighter);
+  cycle(13505);
+  core.CombatFactory.handleRecoil(bystander, npc, 10);
+  npc.process();
+  const hp = npc.getHitpoints();
+  assert.equal(npc.getCombat().getAttacker(), fighter);
+  assert.equal(npc.getCombat().getLastAttack().elapsed(), 5 * GameConstants.GAME_ENGINE_PROCESSING_CYCLE_RATE);
+  for (let tick = 13506; tick < 13539; tick++) {
+    cycle(tick); npc.process();
+    assert.equal(npc.getHitpoints(), hp, "no healing inside the 100-tick regen interval");
+  }
+  assert.equal(npc.getCombat().getAttacker(), null, "recoil did not keep the absent fighter's tag alive");
+  cycle(13539); npc.process();
+  assert.equal(npc.getHitpoints(), hp, "no burst of healing once the damage clock expires (#6297)");
 });
 
 /** A fighter's single-way tag on a hill giant that targets a bystander wearing a ring of recoil; the fighter walks off. */

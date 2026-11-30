@@ -20,7 +20,7 @@
 // 0.5-4.5 tiles off), who sees a wave (players whose boat is within 40 tiles of the crystal), and
 // the burst's size.
 const common = require("./Common.BarracudaTrials");
-const { isHelm } = require("../SailingContent.Sailing");
+const { isHelm, removeDeckNpc } = require("../SailingContent.Sailing");
 
 const CRYSTAL = 15112;
 const HEADBAR_NPC = 15113;
@@ -102,7 +102,7 @@ function fire(on) {
       TRAIL_DELAYS.forEach((delay, i) => {
         const t = (i + 1) / SHOT_DISTANCE;
         const tile = new Location(Math.round(from.getX() + (tx - from.getX()) * t), Math.round(from.getY() + (ty - from.getY()) * t), 0);
-        for (const player of watching) player.getPacketSender().sendGraphic(new Graphic(GRAPHIC_TRAIL, delay), tile);
+        for (const player of watching) player.getPacketSender().sendGraphic(Graphic.delayed(GRAPHIC_TRAIL, delay), tile);
       });
     }
     fields.push({ tile: crystal.aim, from: now + FIELD_AFTER, until: now + FIELD_AFTER + (FIELD_PULSES - 1) * FIELD_EVERY });
@@ -118,7 +118,7 @@ function pulse(field, on) {
     for (let dx = -1; dx <= 1; dx++) {
       for (let dy = -1; dy <= 1; dy++) {
         const middle = dx === 0 && dy === 0;
-        const graphic = middle ? new Graphic(GRAPHIC_SPIKES) : new Graphic(GRAPHIC_SPIKES_QUIET, 10 + Math.floor(Math.random() * 11));
+        const graphic = middle ? new Graphic(GRAPHIC_SPIKES) : Graphic.delayed(GRAPHIC_SPIKES_QUIET, 10 + Math.floor(Math.random() * 11));
         out.sendGraphic(graphic, new Location(x + dx, y + dy, 0));
       }
     }
@@ -141,7 +141,8 @@ function crystallise(player, boat) {
   player.sendMessage("<col=ff3045>Some crystals attach to the helm, hurting anyone who touches them!");
   BoatManager.setDeckLoc(boat, { ...helm, id: LOC_CRYSTALLISED });
   const tile = deckTile(boat, helm);
-  const npc = pluginApi.spawnNpc({ id: HEADBAR_NPC, x: tile.getX(), y: tile.getY(), z: tile.getZ() });
+  // On the deck's level (0), where everyone aboard stands, not the helm loc's template plane.
+  const npc = pluginApi.spawnNpc({ id: HEADBAR_NPC, x: tile.getX(), y: tile.getY(), z: 0 });
   if (npc) {
     BoatManager.getDeck(boat)?.enter(npc);
     npc.showHeadbar(HEADBAR, { fill: HEADBAR_FILLS[0] });
@@ -160,7 +161,7 @@ function clearHelm(player, boat, { by = "strikes" } = {}) {
   const crystallised = helms.get(boat);
   if (!crystallised) return;
   helms.delete(boat);
-  if (crystallised.npc) pluginApi.removeNpc(crystallised.npc);
+  removeDeckNpc(pluginApi, boat, crystallised.npc);
   const { BoatManager, Graphic } = common.core();
   BoatManager.setDeckLoc(boat, crystallised.loc);
   cleared.set(boat, common.clock());

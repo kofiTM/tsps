@@ -53,7 +53,6 @@ const OBJECT = {
 
 const ITEM = {
   ESCAPE_CRYSTAL: 22517,
-  BANDAGES: 25730,
   DAWNBRINGER: 22516,
   COINS: 995,
 };
@@ -75,6 +74,7 @@ const SCRIPT = {
   FADE_WHITE: 2308,
   /** Party information: a member's line (slot, text), an applicant's line, the footer. */
   PARTY_MEMBER: 2317,
+  PARTY_ARROWS: 5239,
   PARTY_APPLICANT: 2321,
   PARTY_FOOTER: 2323,
   /** The party list: one row (index, text). */
@@ -87,6 +87,8 @@ const VARP = {
 };
 
 const VARBIT = {
+  /** Whether the player has answered the notice board's first-use question. */
+  USED_NOTICE_BOARD: 6573,
   /** 0 no party, 1 in a lobby party, 2 in the theatre. */
   PARTY_STATE: 6440,
   /** The viewer's own slot, 1-5. */
@@ -112,24 +114,18 @@ const MAX_PARTY_SIZE = 5;
 const MAX_APPLICANTS = 10;
 /** Enum 1937: the party list's 45 rows, components 364:18-62. */
 const LIST_ROWS = 45;
-/** overlay_atmosphere, where the captures open the HUD (28). */
+/**
+ * overlay_atmosphere, where the captures open the HUD (28). Its health orbs only show inside an instance (cache
+ * script 1935, x >= 6400); the client counts the Theatre's static map as one (client/rs/cs2/StaticInstances).
+ */
 const OVERLAY_HUD_UID = (161 << 16) | 1;
 
 /**
  * Wiki: bosses have 75% of their hitpoints for a team of three or fewer, 87.5% for four and
- * all of them for five. `index` is the mode script 2323 takes (captured: 0 normal, 2 hard).
- * `challengeTicks` is Hard Mode's target for the overall time by team size (Wiki).
+ * all of them for five. Normal mode only; Entry and Hard mode would add their own row.
  */
-const teamScale = (size) => (size >= 5 ? 1 : size === 4 ? 0.875 : 0.75);
-const minutesToTicks = (minutes) => Math.round((minutes * 60) / 0.6);
 const MODES = {
-  // Wiki (The Maiden of Sugadinti): Entry scales down to 20% solo. A fifth per player fits the captures' damage totals (227/00101 solo, 227/00554 duo).
-  entry: { key: "entry", name: "Entry", tag: "(Entry Mode)", index: 1, hitpoints: (size) => Math.min(1, size * 0.2) },
-  normal: { key: "normal", name: "Normal", tag: "(Normal Mode)", index: 0, hitpoints: teamScale },
-  hard: {
-    key: "hard", name: "Hard", tag: "(Hard Mode)", index: 2, hitpoints: teamScale,
-    challengeTicks: { 1: minutesToTicks(70), 2: minutesToTicks(35), 3: minutesToTicks(30), 4: minutesToTicks(27), 5: minutesToTicks(25) },
-  },
+  normal: { name: "Normal", tag: "(Normal Mode)", hitpoints: (size) => (size >= 5 ? 1 : size === 4 ? 0.875 : 0.75) },
 };
 
 /**
@@ -318,7 +314,11 @@ function facing(name) {
 }
 
 function displayName(player) {
-  return player.getDisplayName();
+  return player.getUsername();
+}
+
+function partyDisplayName(player) {
+  return displayName(player).replaceAll(" ", "\u00a0");
 }
 
 /** "him" or "her", as the theatre's messages about another member say it. */
@@ -326,15 +326,9 @@ function objectPronoun(player) {
   return player.getAppearance?.()?.isMale?.() === false ? "her" : "him";
 }
 
-/** m:ss.cc, as every captured wave and completion message shows a time. */
 function formatTicks(ticks) {
-  const centis = Math.max(0, Math.round(ticks * 60));
-  return `${Math.floor(centis / 6000)}:${String(Math.floor(centis / 100) % 60).padStart(2, "0")}.${String(centis % 100).padStart(2, "0")}`;
-}
-
-/** The value for a raid's mode from { entry, normal, hard }; `normal` when a mode has no entry. */
-function byMode(raid, table) {
-  return table[raid.mode] ?? table.normal;
+  const seconds = Math.max(0, Math.floor(ticks * 0.6));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
 /**
@@ -415,12 +409,15 @@ function heal(npc, amount) {
  * cycles and lands `duration` + `perTile` x distance cycles later (between `minDuration` and `maxDuration`);
  * returns that in game ticks. `angle` and `progress` are the packet's arc and start offset.
  */
-function projectile(area, from, to, id, { delay = 0, duration = 30, perTile = 5, minDuration = 0, maxDuration = Infinity, startHeight = 43, endHeight = 31, angle = 16, progress = 64 } = {}) {
+function projectile(area, from, to, id, { delay = 0, duration = 30, perTile = 5, minDuration = 0, maxDuration = Infinity, startHeight = 43, endHeight = 31, angle = 16, progress = 64, wholeTicks = false } = {}) {
   const { Projectile } = core();
   const start = from.getLocation ? Projectile.centreOf(from) : (from.getX ? from : loc(from));
   const end = to.getLocation ? Projectile.centreOf(to) : (to.getX ? to : loc(to));
   const lockon = to.getLocation ? to : null;
-  const speed = delay + Math.min(maxDuration, Math.max(minDuration, duration + start.getDistance(end) * perTile));
+  let speed = delay + Math.min(maxDuration, Math.max(minDuration, duration + start.getDistance(end) * perTile));
+  // Landing exactly on a game tick, for something placed where it lands (kofi: Verzik's webs vanished for a moment
+  // between the throw landing and the web appearing).
+  if (wholeTicks) speed = Math.ceil(speed / 30) * 30;
   new Projectile(start, end, lockon, id, delay, speed, startHeight, endHeight, area)
     .withAngle(angle)
     .withProgress(progress)
@@ -500,41 +497,6 @@ function unscript(npc) {
 }
 
 /**
- * Takes one Dawnbringer off a player: the inventory copy first, otherwise the equipped one.
- * True when one was removed.
- */
-function takeDawnbringer(player) {
-  const { Equipment, Item, Flag } = core();
-  const id = ITEM.DAWNBRINGER;
-  const inventory = player.getInventory();
-  const carried = inventory.getAmount(id);
-  if (carried > 0) {
-    inventory.delete(id, 1);
-    inventory.refreshItems();
-    return true;
-  }
-  const equipment = player.getEquipment();
-  if (equipment.getItems()[Equipment.WEAPON_SLOT]?.getId() !== id) return false;
-  equipment.setItem(Equipment.WEAPON_SLOT, new Item(-1, 0));
-  equipment.refreshItems();
-  const { EquipPacketListener } = core();
-  EquipPacketListener.resetWeapon(player, true);
-  player.getUpdateFlag().flag(Flag.APPEARANCE);
-  return true;
-}
-
-/**
- * Entry Mode's bandages are the Theatre's own supplies (Wiki: neither tradeable nor bankable), so they
- * go with anyone leaving the raid, as the Dawnbringer does.
- */
-function removeBandages(player) {
-  const inventory = player.getInventory();
-  const carried = inventory.getAmount(ITEM.BANDAGES);
-  if (carried > 0) inventory.delete(ITEM.BANDAGES, carried);
-  return carried;
-}
-
-/**
  * The Dawnbringer never leaves Verzik's room: it's taken when her shield falls and from anyone
  * leaving the raid. True when it was in the player's hand.
  */
@@ -555,11 +517,11 @@ function removeDawnbringer(player) {
 }
 
 module.exports = {
-  removeDawnbringer, removeBandages, takeDawnbringer, unscript, restoreDefence, random, randomOf, shuffle, gfx, graphicAt, sound, areaSound, damage, heal, projectile, lineOfSight, floorFree,
+  removeDawnbringer, unscript, restoreDefence, random, randomOf, shuffle, gfx, graphicAt, sound, areaSound, damage, heal, projectile, lineOfSight, floorFree,
   distanceTo, covers, walkStraight, frozen, isProtected,
   bind, core, api,
   THEATRE, THEATRE_PLANES, VER_SINHAZA, OUTSIDE, NPC, OBJECT, ITEM, INTERFACE, SCRIPT, VARP, VARBIT,
   HEALTH_BAR, MAX_PARTY_SIZE, MAX_APPLICANTS, LIST_ROWS, OVERLAY_HUD_UID, MODES, ROOMS, ROOM_ORDER,
   loc, tileOf, inBox, inTheatre, inVerSinhaza, cycle, later, repeat, statement, npcSay, options,
-  fade, fadeRed, fadeMove, facing, displayName, objectPronoun, formatTicks, byMode, onObject,
+  fade, fadeRed, fadeMove, facing, displayName, partyDisplayName, objectPronoun, formatTicks, onObject,
 };

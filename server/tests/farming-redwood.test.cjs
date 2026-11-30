@@ -157,6 +157,7 @@ test('the Woodcutting request uses per-log farmed depletion while wild redwoods 
     const axe = new core.Item(core.ItemIdentifiers.BRONZE_AXE);
     const inventory = new core.Inventory(p);
     p.getPacketSender().sendItemContainer = function () { return this; };
+    p.getPacketSender().sendRunEnergy = function () { return this; };
     p.getPacketSender().sendTypedMessage = function () { return this; };
     p.getPacketSender().sendConfig = function () { return this; };
     inventory.add(axe, false);
@@ -183,8 +184,8 @@ test('the Woodcutting request uses per-log farmed depletion while wild redwoods 
     assert.equal(wild.respawnTicks, 199);
     const random = Math.random;
     try {
-        const rolls = [0, 0.99, 0.99, 0.99, 0.99, 0.99, 0.99, 0];
-        Math.random = () => rolls.shift() ?? 0.99; // log, no nests, then depletion
+        const rolls = [0, 0.99, 0.99, 0.99, 0.99, 0.99, 0];
+        Math.random = () => rolls.shift() ?? 0.99; // log, no clue nests (redwoods roll no bird nest), then depletion
         for (let i = 0; i < 4; i++) task.execute();
     } finally { Math.random = random; }
     assert.equal(inventory.getAmount(core.ItemIdentifiers.REDWOOD_LOGS), 1);

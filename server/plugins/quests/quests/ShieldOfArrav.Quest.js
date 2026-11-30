@@ -1,8 +1,9 @@
+const { hasKey } = require("../../items/KeyAvailability");
 /** Shield of Arrav. Capture evidence and remaining presentation gaps: docs/shield-of-arrav.md. */
 module.exports = function registerShieldOfArravQuest(api) {
   const { giveReward } = require("../QuestRuntime");
   const { Location, Item, Area, Boundary, ItemIdentifiers, NpcIdentifiers, ObjectIdentifiers, ItemStatementDialogue, DialogueChainBuilder, Animation, GameObject, TaskManager, CountdownTask } = api.core;
-  const { registerQuest, startTranscript, openBook } = require("../QuestRuntime");
+  const { registerQuest, startTranscript, openBook, questStartMessage } = require("../QuestRuntime");
   const { crossingFor } = require("../../objects/WallDoor.Doors");
 
   const VARP_SHIELD_OF_ARRAV = 145;
@@ -81,9 +82,6 @@ module.exports = function registerShieldOfArravQuest(api) {
 
   const TAIL_OF_TWO_CATS_QUEST_KEY = "a_tail_of_two_cats";
   const TAIL_OF_TWO_CATS_RELDO_STAGES = new Set([4, 5]);
-  const THE_GOLEM_QUEST_KEY = "the_golem";
-  const THE_GOLEM_CURATOR_MIN_STAGE = 1;
-  const THE_GOLEM_CURATOR_LAST_STAGE = 3;
 
   const PAGE = "Shield of Arrav";
   const START_HOOK = "quest:shield-of-arrav:start";
@@ -140,9 +138,11 @@ module.exports = function registerShieldOfArravQuest(api) {
   };
   const tailOfTwoCatsOwnsReldo = (player) =>
     TAIL_OF_TWO_CATS_RELDO_STAGES.has(questStage(player, TAIL_OF_TWO_CATS_QUEST_KEY));
+  /** The Golem's statuette conversation owns the curator while it runs (the-golem:curator-step). */
   const theGolemOwnsCurator = (player) => {
-    const stage = questStage(player, THE_GOLEM_QUEST_KEY);
-    return stage !== null && stage >= THE_GOLEM_CURATOR_MIN_STAGE && stage <= THE_GOLEM_CURATOR_LAST_STAGE;
+    const request = { player, active: false };
+    api.emitCustomEvent("the-golem:curator-step", request);
+    return request.active === true;
   };
   const charliePaid = (player) => {
     const value = player.getAttribute(CHARLIE_PAID_ATTRIBUTE);
@@ -438,6 +438,9 @@ module.exports = function registerShieldOfArravQuest(api) {
         const first = reldoFirstTalk.has(player) ? reldoFirstTalk.get(player) : !attr(player, RELDO_MET_ATTRIBUTE);
         return value.includes("first time ever") ? first : !first;
       }
+      // The Wise Old Man's message for Reldo (Old man's message, one of his Draynor errands); his page
+      // guards that option of his menu with it.
+      if (value.includes("has a message for him")) return hasItem(player, api.core.ItemIdentifiers.OLD_MANS_MESSAGE);
       return null;
     }
 
@@ -494,7 +497,7 @@ module.exports = function registerShieldOfArravQuest(api) {
   function startQuest(player) {
     if (quest.getStage(player) >= STAGE_STARTED) return;
     quest.setStage(player, STAGE_STARTED);
-    player.sendMessage("You've started a new quest: <col=0ab0ff>Shield of Arrav</col>");
+    player.sendMessage(questStartMessage(player, "Shield of Arrav"));
   }
 
   function handleStartHook({ player, hook }) {
@@ -866,11 +869,12 @@ module.exports = function registerShieldOfArravQuest(api) {
     if (request.handled || ![WEAPON_STORE_DOOR_ID, BLACKARM_DOOR_ID, PHOENIX_HIDEOUT_DOOR_ID].includes(objectId)) return;
     request.handled = true;
     if (objectId === WEAPON_STORE_DOOR_ID) {
-      if (!hasItem(player, KEY_ID)) {
+      if (!hasKey(api, player, KEY_ID)) {
         player.sendMessage("The door is securely locked.");
         return;
       }
-      player.sendMessage("You unlock the door using the key you're carrying.");
+      player.sendMessage(!player.getInventory().contains(KEY_ID)
+        ? "You use your keyring to unlock the door." : "You unlock the door using the key you're carrying.");
     } else if (objectId === BLACKARM_DOOR_ID && (!isBlackArm(player) || quest.getStage(player) < STAGE_JOINED_GANG)) {
       player.sendMessage(isPhoenix(player) && joinedGang(player)
         ? "The door is securely locked."
@@ -984,6 +988,18 @@ module.exports = function registerShieldOfArravQuest(api) {
     if (crossing) player.moveTo(new Location(crossing.destination.x, crossing.destination.y, crossing.destination.z));
   }
 
+  // The 3 November 2026 update's quest XP: lamps (plugins/items/QuestRewardLamps.plugin.js) (Wiki: Update:Quest Month Kick Off, TFA Tweaks & More),
+  // paid on completion; held back for a completion not played through (experience: false).
+  function grantCompletionLamps(player, _quest, options = {}) {
+    if (options.experience === false) return;
+    api.emitCustomEvent("quest-lamps:give", { player, lamp: "SHIELD_OF_ARRAV", count: 1 });
+  }
+
+  function rewardOnCompletion(player, completed, options) {
+    reward(player, completed, options);
+    grantCompletionLamps(player, completed, options);
+  }
+
   quest = registerQuest(api, {
     key: "shield_of_arrav",
     name: "Shield of Arrav",
@@ -994,11 +1010,12 @@ module.exports = function registerShieldOfArravQuest(api) {
     startedValue: STAGE_STARTED,
     completionValue: STAGE_COMPLETE,
     questPoints: 1,
+    otherRewards: ["An antique lamp giving 500 XP"],
     xpRewards: [],
     scrollItemId: SCROLL_ITEM_ID,
     rewardItemLabel: "600 Coins",
     buildJournal,
-    onReward: reward,
+    onReward: rewardOnCompletion,
   });
 
   api.persistAttribute(DIRECTIONS_ATTRIBUTE, false);

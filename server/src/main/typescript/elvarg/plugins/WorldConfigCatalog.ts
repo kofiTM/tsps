@@ -18,6 +18,8 @@ export interface CatalogPlugin {
     file: string;
     /** First folder under the plugins directory. */
     area: string;
+    /** Optional display category; the source path remains unchanged. */
+    category?: string;
     description?: string;
     members: boolean;
     dependsOn: string[];
@@ -58,7 +60,8 @@ function plainObject(value: unknown): JsonObject {
 
 /**
  * What the world config page shows: every plugin file (switched on or off) with its declared
- * options. Modules are require()d for metadata only; register is never called.
+ * options, and whether the running server loaded it. Modules are require()d for metadata only;
+ * register is never called.
  */
 export class WorldConfigCatalog {
     private static cache: { key: string; data: WorldConfigCatalogData } | null = null;
@@ -67,21 +70,24 @@ export class WorldConfigCatalog {
         WorldConfigCatalog.cache = null;
     }
 
-    public static build(pluginDirectory: string, layers: WorldConfigLayers): WorldConfigCatalogData {
+    public static build(pluginDirectory: string, layers: WorldConfigLayers, importedOnly = false): WorldConfigCatalogData {
+        const running = PluginManager.getLoadedPluginFiles(pluginDirectory);
         const key = [
             pluginDirectory,
+            importedOnly,
+            running ? `loaded:${running.size}` : "rule",
             layers.localHash,
             crypto.createHash("sha256").update(JSON.stringify(layers.shipped)).digest("hex"),
         ].join("|");
         if (WorldConfigCatalog.cache?.key === key) {
             return WorldConfigCatalog.cache.data;
         }
-        const data = WorldConfigCatalog.compute(pluginDirectory, layers);
+        const data = WorldConfigCatalog.compute(pluginDirectory, layers, importedOnly);
         WorldConfigCatalog.cache = { key, data };
         return data;
     }
 
-    private static compute(pluginDirectory: string, layers: WorldConfigLayers): WorldConfigCatalogData {
+    private static compute(pluginDirectory: string, layers: WorldConfigLayers, importedOnly: boolean): WorldConfigCatalogData {
         const merged = mergeWorldConfig(layers.shipped, layers.local);
         let parsedSwitches: ReturnType<typeof PluginManager.parsePluginSwitches>;
         try {
@@ -100,11 +106,14 @@ export class WorldConfigCatalog {
         // so no local entry is reported there and the page never asks to remove one.
         const localPlugins = Array.isArray(layers.shipped.disabledPlugins) ? {} : plainObject(layers.local.plugins);
 
-        const found: { plugin: CatalogPlugin; module: PluginModule }[] = [];
-        for (const file of PluginManager.discoverPluginFiles(pluginDirectory, PluginManager.MAX_PLUGIN_DEPTH)) {
+        const found: { plugin: CatalogPlugin; module: PluginModule; file: string }[] = [];
+        const files = fs.existsSync(pluginDirectory)
+            ? PluginManager.discoverPluginFiles(pluginDirectory, PluginManager.MAX_PLUGIN_DEPTH) : [];
+        for (const file of files) {
             const relative = path.relative(pluginDirectory, file).split(path.sep);
             const fileName = pluginNameFromFile(file);
             const importedPackage = relative[0] === "imported";
+            if (importedOnly && !importedPackage) continue;
             let awaitingLoad = false;
             let packageId: string | undefined;
             let module: PluginModule;
@@ -127,7 +136,11 @@ export class WorldConfigCatalog {
                         if (!manifest) continue;
                         // Only the server's startup loader may execute an imported ZIP's source.
                         awaitingLoad = true;
-                        module = { name: fileName, description: manifest.description, register() {} };
+                        module = {
+                            name: fileName, description: manifest.description, category: packageId ? manifest.category : undefined,
+                            config: packageId ? manifest.config : undefined,
+                            register() {},
+                        };
                     }
                 }
             } catch (err) {
@@ -138,10 +151,12 @@ export class WorldConfigCatalog {
             const name = typeof module.name === "string" && module.name.trim() ? module.name.trim() : fileName;
             found.push({
                 module,
+                file,
                 plugin: {
                     name,
                     file: relative.join("/"),
                     area: relative[0],
+                    ...(typeof module.category === "string" && module.category.trim() && module.category.length <= 80 ? { category: module.category.trim() } : {}),
                     description: typeof module.description === "string" ? module.description : undefined,
                     members: module.members === true,
                     dependsOn: PluginManager.normalizePluginDependencies(name, module.dependsOn, file),
@@ -158,10 +173,16 @@ export class WorldConfigCatalog {
             });
         }
 
-        // The loader rule: switched on, not a members plugin on a free-to-play world, and
-        // every dependency itself loaded.
+        // In the running server, what the loader actually registered: that leaves out the player
+        // bots under --disablePlayerBots and a plugin whose register() threw. Without a loader run
+        // (the docs script), the loader rule: switched on, not a members plugin on a free-to-play
+        // world, and every dependency itself loaded.
+        const running = PluginManager.getLoadedPluginFiles(pluginDirectory);
         const loadedNames = new Set<string>();
-        let progress = true;
+        let progress = !running;
+        if (running) {
+            for (const { plugin, file } of found) if (running.has(path.resolve(file))) loadedNames.add(plugin.name);
+        }
         while (progress) {
             progress = false;
             for (const { plugin } of found) {

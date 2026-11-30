@@ -13,6 +13,8 @@ const { ChatType } = require("../../src/main/typescript/elvarg/net/protocol/Clie
 const { Sound } = require("../../src/main/typescript/elvarg/game/Sound");
 const { Sounds } = require("../../src/main/typescript/elvarg/game/Sounds");
 const { Animation } = require("../../src/main/typescript/elvarg/game/model/Animation");
+const { Graphic } = require("../../src/main/typescript/elvarg/game/model/Graphic");
+const { World } = require("../../src/main/typescript/elvarg/game/World");
 const { EffectTimer } = require("../../src/main/typescript/elvarg/game/model/EffectTimer");
 const { Item } = require("../../src/main/typescript/elvarg/game/model/Item");
 const { HitDamage } = require("../../src/main/typescript/elvarg/game/content/combat/hit/HitDamage");
@@ -20,6 +22,10 @@ const { HitMask } = require("../../src/main/typescript/elvarg/game/content/comba
 const { ItemIds } = require("../../src/main/typescript/elvarg/util/IdEnums");
 const { ItemIdentifiers: Items } = require("../../src/main/typescript/elvarg/util/ItemIdentifiers");
 const CameraShake = require("../interface/CameraShake.plugin");
+const PlayerHitSounds = require("../combat/PlayerHitSounds.plugin");
+const { allowsBlightedItems, isBlightedItem } = require("./BlightedItems");
+/** Each potion's recorded drink line, by its cache name without the dose (data/potion-drink-lines.json). */
+const DRINK_LINES = require("./data/potion-drink-lines.json").lines;
 const {
   DragonfireProtectionTier,
   processDragonfireProtection,
@@ -41,12 +47,22 @@ const EXTENDED_STAMINA_DURATION_MS = 4 * 60 * 1000;
 /** A ring of endurance spends one charge per stamina dose and two per extended dose (Wiki). */
 const EXTENDED_STAMINA_RING_CHARGES = 2;
 const DIVINE_DURATION_MS = 5 * 60 * 1000;
+/** A divine potion's cost: a 10 hitsplat with the hurt voice, under an electric shock (skeleton_killerwatt_electricshock). */
+const DIVINE_DAMAGE = 10;
+const DIVINE_SHOCK_GRAPHIC = 560;
 const OVERLOAD_DURATION_MS = 5 * 60 * 1000;
 const OVERLOAD_REFRESH_MS = 15 * 1000;
 const OVERLOAD_DAMAGE_INTERVAL_MS = 600;
 
 const ATTR_STAMINA_END = "potions:stamina:end";
+/** When the surge potion's cooldown ends (Date.now ms). */
+const ATTR_SURGE_UNTIL = "potions:surge:until";
+/** Wiki (Surge potion): 25% special attack energy a dose, once every five minutes. */
+const SURGE_ENERGY = 25;
+const SURGE_COOLDOWN_MS = 5 * 60 * 1000;
 const ATTR_STAMINA_ACC = "potions:stamina:acc";
+/** Set once the stamina effect's "about to expire" line has gone out, until a new dose. */
+const ATTR_STAMINA_WARNED = "potions:stamina:warned";
 const ATTR_DIVINE_STATE = "potions:divine:state";
 const ATTR_OVERLOAD_STATE = "potions:overload:state";
 const ATTR_MENAPHITE_STATE = "potions:menaphite:state";
@@ -56,24 +72,45 @@ const ATTR_PRAYER_ENHANCE = "potions:prayer-enhance";
 const PRAYER_ENHANCE_INTERVAL_MS = 6 * 600;
 /** Areas a potion can be limited to, and what a player is told outside them. */
 const AREA_MESSAGES = { "chambers-of-xeric": "You can only sip this potion while inside the Chambers of Xeric." };
-/** Shared 60-second cycle that decays every temporary skill boost by one (Wiki). */
+/**
+ * Shared 60-second cycle that decays every temporary skill boost by one (Wiki), as a time on the
+ * game-tick clock (boostClock). Not saved: ATTR_BOOST_CYCLE_LEFT carries it over a logout.
+ */
 const ATTR_BOOST_CYCLE = "potions:boost-cycle";
+/** The boost cycle's time left at logout, in whole 12-second segments (Wiki), 0: not running. */
+const ATTR_BOOST_CYCLE_LEFT = "potions:boost-cycle-left";
+/** The drain timer (4518) last sent while something was boosted; null once nothing is. */
+const ATTR_DRAIN_TIMER = "potions:drain-timer";
 /** Whether Preserve has already stretched the current boost cycle. */
 const ATTR_BOOST_CYCLE_PRESERVED = "potions:boost-cycle-preserved";
 /** When Preserve was last switched on. */
 const ATTR_PRESERVE_SINCE = "potions:preserve-since";
+/** The last time Preserve was on and past its 15-second warm-up: it still counts for 13 seconds after that. */
+const ATTR_PRESERVE_WARM_AT = "potions:preserve-warm-at";
 /** When the player logged out; timed effects are paused while offline. */
 const ATTR_PAUSED_AT = "potions:paused-at";
-const PERSISTED_ATTRIBUTES = [ATTR_STAMINA_END, ATTR_STAMINA_ACC, ATTR_DIVINE_STATE, ATTR_OVERLOAD_STATE, ATTR_MENAPHITE_STATE, ATTR_PRAYER_REGEN_STATE, ATTR_PRAYER_ENHANCE, ATTR_BOOST_CYCLE, ATTR_PAUSED_AT];
+const PERSISTED_ATTRIBUTES = [ATTR_STAMINA_END, ATTR_STAMINA_ACC, ATTR_STAMINA_WARNED, ATTR_DIVINE_STATE, ATTR_OVERLOAD_STATE, ATTR_MENAPHITE_STATE, ATTR_PRAYER_REGEN_STATE, ATTR_PRAYER_ENHANCE, ATTR_PAUSED_AT];
 
 const BOOST_DECAY_MS = 60 * 1000;
 /** Wiki (Temporary skill boost): Preserve stretches the cycle to 90 seconds once it has been on 15. */
 const PRESERVE_EXTENSION_MS = 30 * 1000;
 const PRESERVE_WARMUP_MS = 15 * 1000;
+// Wiki (Preserve): "Players can turn off Preserve when there are less than 13 seconds left until the next buff
+// drain, and still keep the full effect."
+const PRESERVE_TURN_OFF_GRACE_MS = 13 * 1000;
 const MENAPHITE_DURATION_MS = 5 * 60 * 1000;
 const MENAPHITE_RESTORE_INTERVAL_MS = 15 * 1000;
 /** Wiki: one Prayer point every 12 ticks (7.2s) for 8 minutes, 66 points total. */
 const PRAYER_REGEN_INTERVAL_MS = 12 * 600;
+
+/**
+ * tracking_potions_sipped: one per dose of a potion, from the inventory or a chugging barrel, sent
+ * right after the drink line and at login (rsprox index, rev 228+: every vial potion's sip, Egniol,
+ * rejuvenation and moonlight potions included; rec 238/04242 barrel doses +1 each, login 0 -> 318).
+ * Food, beers and other drinks, and the Blood Moon and Chambers of Xeric potions never move it.
+ */
+const SIPPED_VARP = "tracking_potions_sipped";
+const ATTR_POTIONS_SIPPED = "potions:sipped";
 
 const POTION_BY_ITEM_ID = new Map();
 const REGISTERED_POTIONS = [];
@@ -130,14 +167,23 @@ function damageButKeepAlive(player, amount) {
  * else "It grants you immunity from poison." (234/00799.txt); anti-venom+ and extended: "It grants you immunity
  * from venom." (226/01637.txt, 224/01439.txt).
  */
+/** The disease varp steps a Sanfew dose takes off and the immunity it leaves (recorded: -50, 15 minutes). */
+const SANFEW_DISEASE_CURE = 50;
+const SANFEW_DISEASE_IMMUNITY = 50;
+/** The steps one Relicym's balm dose takes off (see its registration). */
+const RELICYMS_DISEASE_CURE = 17;
 const ANTI_VENOM_LINE = (wasVenomed) => (wasVenomed ? "It cures your venom." : "It grants you immunity from poison.");
 const ANTI_VENOM_PLUS_LINE = () => "It grants you immunity from venom.";
+const ANTI_VENOM_DOSE_SOURCE = "potions:anti-venom";
+const ANTI_VENOM_PLUS_DOSE_SOURCE = "potions:anti-venom-plus";
+const EXTENDED_ANTI_VENOM_PLUS_DOSE_SOURCE = "potions:extended-anti-venom-plus";
 
-function applyPoisonImmunity(player, seconds, message = true, fullVenomCure = false, line = null) {
+function applyPoisonImmunity(player, seconds, message = true, fullVenomCure = false, line = null, source) {
   const wasVenomed = player.isVenomed();
   if (wasVenomed && !fullVenomCure) {
+    // No line of its own: venomed antipoison drinks send only the drink line (rsprox 234/03280.txt:69820,
+    // 223/00014.txt:133172, 227/00572.txt:565041, 234/00787.txt:52834: venom to poison, then that line).
     curePoison(player);
-    if (message) player.sendMessage("The potion weakens the venom to poison.");
     return;
   }
   curePoisonAndVenom(player);
@@ -146,11 +192,20 @@ function applyPoisonImmunity(player, seconds, message = true, fullVenomCure = fa
   const timer = player.getCombat().getPoisonImmunityTimer();
   const remaining = timer.secondsRemaining();
   if (remaining < seconds) {
-    timer.start(seconds);
+    timer.start(seconds, source);
   }
   if (message && line) {
     player.getPacketSender().sendTypedMessage(ChatType.SPAM, line(wasVenomed));
   }
+}
+
+/** Read-only dose provenance/venom query; equipment's brief flag is deliberately separate. */
+function poisonProtection(request) {
+  request.antiVenomPlus = false;
+  const player = request.player;
+  if (!player?.isPlayer?.()) return;
+  const clock = player.getCombat().getPoisonClock();
+  request.antiVenomPlus = clock.getDoseSource() === ANTI_VENOM_PLUS_DOSE_SOURCE && clock.isDoseVenomImmune();
 }
 
 function applyAntifire(player, seconds, tier = DragonfireProtectionTier.ANTIFIRE, label = "antifire potion") {
@@ -177,12 +232,12 @@ function applyPrayerRestore(player, isSuperRestore) {
   restorePrayer(player, isSuperRestore ? 8 : 7, hasPrayerRestoreBonus(player) ? 0.27 : 0.25);
 }
 
+/** Drinking plays only the drink sound: prayer-restoring potions add no prayer recharge sound. */
 function restorePrayer(player, flat, percent) {
   const max = getMaxLevel(player, Skill.PRAYER);
   const restored = Math.floor(flat + max * percent);
   const cap = Math.max(max, getCurrentLevel(player, Skill.PRAYER));
   getSkillManager(player).increaseCurrentLevel(Skill.PRAYER, restored, cap);
-  Sounds.sendSound(player, Sound.PRAYER_RECHARGE);
 }
 
 /** Sanfew serum (Wiki): 4 + 30% to every stat, prayer 4 + 30% (32% with the bonus). */
@@ -224,6 +279,22 @@ function applySaradominBrew(player) {
   lowerSkillByCurrent(player, Skill.MAGIC, 2, 0.1, 0);
 }
 
+/**
+ * Armadyl brew (Wiki): Hitpoints +2 + 10% of base, which may lift them above base by that much, Ranged boosted
+ * by 4 + 10% of base, and Attack, Strength, Defence and Magic lowered by 2 + 10% of their current levels.
+ * rsprox rec 4100 (rev 237) tick 4703 at 99: Attack/Strength/Defence/Magic 88, Hitpoints 110, Ranged 112.
+ */
+function applyArmadylBrew(player) {
+  const hpBoost = Math.floor(2 + getMaxLevel(player, Skill.HITPOINTS) * 0.1);
+
+  boostSkill(player, Skill.RANGED, 4, 0.1);
+  heal(player, hpBoost, hpBoost);
+
+  for (const skill of [Skill.ATTACK, Skill.STRENGTH, Skill.DEFENCE, Skill.MAGIC]) {
+    lowerSkillByCurrent(player, skill, 2, 0.1, 0);
+  }
+}
+
 /** Vampyrium supplies follow the same stat formulas as their Wiki equivalents. */
 function applyRankFrothyPotion(player) {
   for (const skill of [Skill.ATTACK, Skill.STRENGTH, Skill.DEFENCE]) {
@@ -257,12 +328,14 @@ function applyJarOfCongealedBlood(player) {
  * `hpDamage(currentHp)` is the brew's Hitpoints cost; the Zamorak mix passes its own (Wiki). The brew's (Wiki, Zamorak
  * brew): it lowers "current Hitpoints by 12%, rounded down, though it will not lower a player's Hitpoints below the
  * minimum of 1"; the page's formula and table give floor(Hitpoints x 12/100), with no flat part.
+ * Defence drops by 2 + 10% of the current level (Wiki; rsprox 234/00831 at base 99: 116 -> 103,
+ * 103 -> 91). Prayer gains 10% of the base level (rsprox 237/04060 at base 99: 71 -> 80, 79 -> 88).
  */
 function applyZamorakBrew(player, hpDamage = (hp) => Math.floor(hp * 0.12)) {
   boostSkill(player, Skill.ATTACK, 2, 0.2);
   boostSkill(player, Skill.STRENGTH, 2, 0.12);
 
-  lowerSkillByMax(player, Skill.DEFENCE, 2, 0.1, 0);
+  lowerSkillByCurrent(player, Skill.DEFENCE, 2, 0.1, 0);
 
   damageButKeepAlive(player, hpDamage(getCurrentLevel(player, Skill.HITPOINTS)));
 
@@ -286,7 +359,6 @@ function restorePrayerOverheal(player, flat, percent, overPercent = 0.05) {
   const cap = max + Math.floor(max * overPercent);
   const restored = Math.floor(flat + max * percent);
   getSkillManager(player).increaseCurrentLevel(Skill.PRAYER, restored, cap);
-  Sounds.sendSound(player, Sound.PRAYER_RECHARGE);
 }
 
 /** Ancient brew / forgotten brew (Wiki): Magic boost, prayer restore and an Attack/Strength/Defence drain. */
@@ -448,20 +520,23 @@ function timedEffectSkillIndexes(player) {
  * restored by the core (Player.processStatRestoration).
  */
 function processBoostDecay(player) {
+  notePreserveWarm(player, boostClock());
   // An area can hold temporary boosts indefinitely (Rogues' Den); the cycle resumes on leaving.
   const pause = { player, allowed: true };
   pluginApi.emitCustomEvent("stats:boost-decay", pause);
   if (!pause.allowed) return;
-  const now = Date.now();
+  const now = boostClock();
   const nextDecayAt = Number(player.getAttribute(ATTR_BOOST_CYCLE));
   if (!Number.isFinite(nextDecayAt) || nextDecayAt <= 0) {
+    // The restore timer's send arms it on the overlay's grid first (sendBoostDrainTimer, earlier
+    // in the tick); only a player that gets no send (a bot) starts it here.
     player.setAttribute(ATTR_BOOST_CYCLE, now + BOOST_DECAY_MS);
     return;
   }
   if (now < nextDecayAt) {
     return;
   }
-  if (preserveStretchesCycle(player, now)) {
+  if (preserveStretchesCycle(player, now, nextDecayAt)) {
     player.setAttribute(ATTR_BOOST_CYCLE, nextDecayAt + PRESERVE_EXTENSION_MS);
     player.setAttribute(ATTR_BOOST_CYCLE_PRESERVED, true);
     return;
@@ -487,46 +562,90 @@ function processBoostDecay(player) {
 
 /** `stat_boosts_hud_update_restore_down_timer`: (period, ticks left) of the boost drain cycle. */
 const RESTORE_DOWN_TIMER_SCRIPT = 4518;
-const BOOST_DECAY_TICKS = BOOST_DECAY_MS / 600;
-const PRESERVE_DECAY_TICKS = (BOOST_DECAY_MS + PRESERVE_EXTENSION_MS) / 600;
+const TICK_MS = 600;
+const BOOST_DECAY_TICKS = BOOST_DECAY_MS / TICK_MS;
+const PRESERVE_DECAY_TICKS = (BOOST_DECAY_MS + PRESERVE_EXTENSION_MS) / TICK_MS;
+/** The overlay's timers go out every 25 ticks. */
+const SEND_TICKS = 25;
+/**
+ * Wiki (Temporary skill boost): the boost cycle is five 12-second segments, and the one a logout
+ * interrupts starts again at login (13 seconds in, then 48 seconds after logging in).
+ */
+const BOOST_SEGMENT_TICKS = 20;
+/**
+ * Live drains boosts 25 ticks before the restore timer restores: in rsprox_transcripts/239/04288.txt
+ * boosts drain at 925, 1025, 1125... and the restore timer reads 25 on each.
+ */
+const DRAIN_BEFORE_RESTORE_TICKS = 25;
+
+/**
+ * The boost cycle runs on game ticks, kept in milliseconds (600 a tick) so the Wiki's seconds stay
+ * as written: 60 seconds is exactly 100 ticks, so a cycle stays on the 25-tick grid.
+ */
+function boostClock() {
+  return World.getProcessCycle() * TICK_MS;
+}
 
 /**
  * The modified stats overlay's "Boosts draining" timer, sent alongside the restore timer: the ticks
  * left in the boost cycle, over a 150-tick period while Preserve is on. With nothing boosted it
  * shows a full period.
  */
-function sendBoostDrainTimer({ player }) {
+function sendBoostDrainTimer({ player, remaining: restoreLeft }) {
   if (player?.isPlayerBot?.()) return;
   const { PrayerHandler } = pluginApi.core;
   const preserve = PrayerHandler.isActivated(player, PrayerHandler.PRESERVE);
   const stretched = Boolean(player.getAttribute(ATTR_BOOST_CYCLE_PRESERVED));
-  const period = preserve || stretched ? PRESERVE_DECAY_TICKS : BOOST_DECAY_TICKS;
-  const now = Date.now();
+  const now = boostClock();
+  // Not running yet: after a login it resumes from the segment saved at logout, on the same tick
+  // as the restore timer's first send so both stay on one grid; with none saved (a new player, an
+  // older save) it starts where live drains, 25 ticks before the restore.
+  if (!(Number(player.getAttribute(ATTR_BOOST_CYCLE)) > 0) && Number.isInteger(restoreLeft) && restoreLeft > 0) {
+    const saved = Number(player.getAttribute(ATTR_BOOST_CYCLE_LEFT));
+    const ticks = saved > 0 ? saved / TICK_MS
+      : ((restoreLeft - DRAIN_BEFORE_RESTORE_TICKS + BOOST_DECAY_TICKS - 1) % BOOST_DECAY_TICKS) + 1;
+    player.setAttribute(ATTR_BOOST_CYCLE, now + ticks * TICK_MS);
+    player.setAttribute(ATTR_BOOST_CYCLE_LEFT, 0);
+    player.setAttribute(ATTR_BOOST_CYCLE_PRESERVED, false);
+  }
   const nextDecayAt = Number(player.getAttribute(ATTR_BOOST_CYCLE));
+  const warmAt = Number(player.getAttribute(ATTR_PRESERVE_WARM_AT));
+  // Preserve, turned off under 13 seconds before this cycle ends, still stretches it.
+  const graceStretch = !preserve && !stretched && warmAt > 0 && nextDecayAt > now && nextDecayAt - warmAt < PRESERVE_TURN_OFF_GRACE_MS;
+  // A cycle ending this tick, before the decay has run, that Preserve is about to stretch.
+  const stretchesNow = !stretched && nextDecayAt > 0 && nextDecayAt <= now && preserveStretchesCycle(player, now, nextDecayAt);
+  const period = preserve || stretched || graceStretch || stretchesNow ? PRESERVE_DECAY_TICKS : BOOST_DECAY_TICKS;
   // An area holding boosts (Rogues' Den) pauses the cycle: nothing is draining there.
   const pause = { player, allowed: true };
   pluginApi.emitCustomEvent("stats:boost-decay", pause);
+  // Live's drain timer runs on its own phase, not the drain's (rsprox_transcripts/239/04288.txt):
+  // the first send after a stat is boosted reads 25 short of a full period (54 of 54 boost starts
+  // read [100,75]), each send after that 25 less, wrapping to a full period; with nothing boosted,
+  // or the last point draining this tick, a full period ([100,100] at 7725).
+  const boosted = pause.allowed && hasDecayingBoost(player) && !(drainsThisTick(player, nextDecayAt, now) && !boostOutlastsDrain(player));
   let remaining = period;
-  if (pause.allowed && hasDecayingBoost(player) && Number.isFinite(nextDecayAt) && nextDecayAt > 0) {
-    let decayAt = nextDecayAt;
-    let cycleStretched = stretched;
-    // A cycle ending this tick, before the decay has run: Preserve stretches it, or the next one starts.
-    if (decayAt <= now) {
-      if (preserveStretchesCycle(player, now)) {
-        decayAt += PRESERVE_EXTENSION_MS;
-        cycleStretched = true;
-      } else {
-        decayAt += BOOST_DECAY_MS * (Math.floor((now - decayAt) / BOOST_DECAY_MS) + 1);
-        cycleStretched = false;
-      }
-    }
-    // A cycle Preserve is going to stretch ends 30 seconds later.
-    if (!cycleStretched && preserve && decayAt - Number(player.getAttribute(ATTR_PRESERVE_SINCE)) >= PRESERVE_WARMUP_MS) {
-      decayAt += PRESERVE_EXTENSION_MS;
-    }
-    remaining = clamp(Math.ceil((decayAt - now) / 600), 1, period);
+  if (boosted) {
+    const last = Number(player.getAttribute(ATTR_DRAIN_TIMER));
+    remaining = last > 0 ? Math.min(last > SEND_TICKS ? last - SEND_TICKS : period, period) : period - SEND_TICKS;
   }
+  player.setAttribute(ATTR_DRAIN_TIMER, boosted ? remaining : null);
   player.getPacketSender().sendClientScript(RESTORE_DOWN_TIMER_SCRIPT, period, remaining);
+}
+
+/** Whether this tick's decay (it runs after the send) drains: the cycle has ended and Preserve doesn't stretch it. */
+function drainsThisTick(player, nextDecayAt, now) {
+  return Number.isFinite(nextDecayAt) && nextDecayAt > 0 && nextDecayAt <= now && !preserveStretchesCycle(player, now, nextDecayAt);
+}
+
+/** Whether some stat stays boosted after one more drain. */
+function boostOutlastsDrain(player) {
+  const pinned = timedEffectSkillIndexes(player);
+  for (const skill of Skill.values()) {
+    const index = skill.getIndex();
+    if (index === Skill.HITPOINTS.getIndex() || index === Skill.PRAYER.getIndex() || pinned.has(index)) continue;
+    if (getCurrentLevel(player, skill) > getSkillManager(player).getRestingLevel(skill) + 1) return true;
+  }
+  return false;
 }
 
 /** Whether a stat sits above its resting level on the boost cycle (not Hitpoints, Prayer or a held boost). */
@@ -540,21 +659,43 @@ function hasDecayingBoost(player) {
   return false;
 }
 
-/** Preserve stretches a cycle once, when it has been on for 15 seconds as the cycle ends. */
-function preserveStretchesCycle(player, now) {
-  if (player.getAttribute(ATTR_BOOST_CYCLE_PRESERVED)) return false;
+/** Whether Preserve is on and has been for 15 seconds. */
+function preserveWarm(player, now) {
   const { PrayerHandler } = pluginApi.core;
   if (!PrayerHandler.isActivated(player, PrayerHandler.PRESERVE)) return false;
   return now - Number(player.getAttribute(ATTR_PRESERVE_SINCE)) >= PRESERVE_WARMUP_MS;
 }
 
-function notePreserveActivated({ player, prayerId }) {
-  if (prayerId === pluginApi.core.PrayerHandler.PRESERVE) player.setAttribute(ATTR_PRESERVE_SINCE, Date.now());
+function notePreserveWarm(player, now) {
+  if (preserveWarm(player, now)) player.setAttribute(ATTR_PRESERVE_WARM_AT, now);
 }
 
+/**
+ * Preserve stretches a cycle once, when it has been on for 15 seconds as the cycle ends, or was
+ * turned off (after its warm-up) under 13 seconds before. The 13 seconds run to the cycle's end
+ * `cycleEnd`, as the drain timer counts them, though the tick processing it may come a little after;
+ * a Preserve warm after that end (a cycle held by an area) counts from now.
+ */
+function preserveStretchesCycle(player, now, cycleEnd) {
+  if (player.getAttribute(ATTR_BOOST_CYCLE_PRESERVED)) return false;
+  if (preserveWarm(player, now)) return true;
+  const warmAt = Number(player.getAttribute(ATTR_PRESERVE_WARM_AT));
+  if (!(warmAt > 0)) return false;
+  const beforeEnd = cycleEnd - warmAt;
+  return (beforeEnd >= 0 && beforeEnd < PRESERVE_TURN_OFF_GRACE_MS) || now - warmAt < PRESERVE_TURN_OFF_GRACE_MS;
+}
+
+function notePreserveActivated({ player, prayerId }) {
+  if (prayerId === pluginApi.core.PrayerHandler.PRESERVE) player.setAttribute(ATTR_PRESERVE_SINCE, boostClock());
+}
+
+/**
+ * A stamina effect from something other than a stamina potion (the Egniol potion): the usual four minutes, no energy of
+ * its own here, and never doubled by a ring of endurance. It still goes through potions:stamina-effect, so the ring
+ * forgets an effect it doubled earlier and a later unequip leaves this one alone.
+ */
 function startStamina(player) {
-  player.setAttribute(ATTR_STAMINA_END, Date.now() + STAMINA_DURATION_MS);
-  player.setAttribute(ATTR_STAMINA_ACC, 0);
+  applyStaminaRequest({ player, energy: 0, ringDoubles: false });
 }
 
 function applyStamina(player) {
@@ -576,13 +717,17 @@ function applyStaminaRequest({player,energy=20,durationMs=STAMINA_DURATION_MS,ch
   restoreRunEnergy(player, request.energy);
   player.setAttribute(ATTR_STAMINA_END, Date.now() + request.durationMs);
   player.setAttribute(ATTR_STAMINA_ACC, 0);
+  player.setAttribute(ATTR_STAMINA_WARNED, null);
   // Send the effect's remaining time now, so the orb/plugin know before the next running tick.
   player.getPacketSender().sendRunEnergy();
 }
 
-function applyDivine(player, baseEffect, affectedSkills, { damage = 10 } = {}) {
+/**
+ * Locks the boosted skills for five minutes. A locked Attack also keeps its level at the drink
+ * (`base`), which the client reads from divineattack_potion_base.
+ */
+function applyDivine(player, baseEffect, affectedSkills) {
   baseEffect(player);
-  if (damage > 0) damageButKeepAlive(player, damage);
 
   // Each divine potion keeps its own five minutes (Wiki: each lasts "for 5 minutes"): a second one (divine ranging after
   // divine super combat) adds its skills with their own end, rather than dropping the first one's pinned boosts.
@@ -594,6 +739,7 @@ function applyDivine(player, baseEffect, affectedSkills, { damage = 10 } = {}) {
       skillIndex: skill.getIndex(),
       target: getCurrentLevel(player, skill),
       endsAt,
+      ...(skill === Skill.ATTACK ? { base: getCurrentLevel(player, Skill.ATTACK) } : {}),
     }));
   const previous = player.getAttribute(ATTR_DIVINE_STATE);
   const kept = (previous && Array.isArray(previous.targets) ? previous.targets : [])
@@ -657,6 +803,10 @@ function canEat(player, itemId) {
 function drinkPermissionRefusal(player, entry) {
   const itemId = entry.itemId;
   if (!canDrink(player, itemId)) return "You cannot use potions here.";
+  // Wiki (Blighted super restore): blighted potions are refused wherever blighted items are not allowed.
+  if (isBlightedItem(pluginApi.core, itemId) && !allowsBlightedItems(pluginApi.core, player)) {
+    return "The blighted potion can be used only in the Wilderness.";
+  }
   if (entry.potion.area && !inArea(player, entry.potion.area)) return AREA_MESSAGES[entry.potion.area] ?? "You cannot use that here.";
   if (entry.potion.requiresFoodPermission && !canEat(player, itemId)) return "You cannot eat here.";
   const permission = { player, itemId, allowed: true, message: null };
@@ -666,8 +816,14 @@ function drinkPermissionRefusal(player, entry) {
 }
 
 function drinkCanUseRefusal(player, entry) {
+  // A message when it can't be drunk now (the surge potion's cooldown, kofi), or null to drink it.
+  const refusal = entry.potion.refuse?.(player);
+  if (refusal) return refusal;
   if (entry.potion.canUse && !entry.potion.canUse(player)) {
-    return entry.potion.canUseMessage ?? "You need more than 50 Hitpoints to drink this potion.";
+    // A content potion's refusal can depend on the player (the surge potion's time left).
+    const message = typeof entry.potion.canUseMessage === "function"
+      ? entry.potion.canUseMessage(player) : entry.potion.canUseMessage;
+    return message ?? "You need more than 50 Hitpoints to drink this potion.";
   }
   return null;
 }
@@ -696,13 +852,24 @@ function registerPotion(definition) {
     name: definition.name,
     effect: definition.effect,
     canUse: typeof definition.canUse === "function" ? definition.canUse : null,
+    // A message when it can't be drunk now (the surge potion's cooldown), or null to drink it.
+    refuse: typeof definition.refuse === "function" ? definition.refuse : null,
     canUseMessage: definition.canUseMessage ?? null,
     area: definition.area ?? null,
     requiresFoodPermission: Boolean(definition.requiresFoodPermission),
     shareable: definition.shareable !== false,
+    // false: the drink keeps the potions' 3-tick delay but doesn't hold up eating (Wiki: Hunter's mixes).
+    eatingDelay: definition.eatingDelay !== false,
+    // false: the chugging barrel won't store it (Wiki: Chugging barrel refuses hunter mixes).
+    chuggable: definition.chuggable !== false,
     // Drinks with their own animation and messages: { animation, messages(itemId) } in place of
     // the potion swig and "You have finished your potion.".
     drink: definition.drink ?? null,
+    // Whether a dose counts towards tracking_potions_sipped: not for the drinks (registerDrink) or
+    // potions kept to one area (the raids', the Blood Moon's, Castle Wars').
+    sipped: definition.sipped ?? !definition.area,
+    // Spam lines sent before the potion's own drink line (rsprox: the Sanfew serum's immunity lines).
+    leadLines: Array.isArray(definition.leadLines) ? definition.leadLines : [],
     // null: nothing is left once the last dose is drunk.
     emptyItemId: definition.emptyItemId === null
       ? NO_EMPTY_ITEM
@@ -772,8 +939,13 @@ function registerContentPotion(request) {
   request.registered = true;
 }
 
+/** A drink that is not a potion (beers, ales, spirits, teas, wines, cocktails): its dose is no sip. */
+function registerDrink(definition) {
+  registerPotion({ ...definition, sipped: false });
+}
+
 // https://oldschool.runescape.wiki/w/Free-to-play_Ironman_guide#Boosts
-registerPotion({ name: "Beer", chains: [[Items.BEER]], emptyItemId: Items.BEER_GLASS,
+registerDrink({ name: "Beer", chains: [[Items.BEER]], emptyItemId: Items.BEER_GLASS,
   drink: { messages: () => ["You drink the beer. You feel slightly reinvigorated...", "...and slightly dizzy too."] },
   requiresFoodPermission: true, shareable: false, effect: (player) => {
     heal(player, 1);
@@ -782,7 +954,7 @@ registerPotion({ name: "Beer", chains: [[Items.BEER]], emptyItemId: Items.BEER_G
   } });
 
 // https://oldschool.runescape.wiki/w/Cider and /w/Brewing
-registerPotion({ name: "Cider", chains: [[Items.CIDER]], emptyItemId: Items.BEER_GLASS,
+registerDrink({ name: "Cider", chains: [[Items.CIDER]], emptyItemId: Items.BEER_GLASS,
   drink: { messages: () => ["You drink the cider. You feel slightly reinvigorated...", "...and slightly dizzy too."] },
   requiresFoodPermission: true, shareable: false, effect: player => {
     heal(player, 1);
@@ -832,7 +1004,7 @@ for (const [name, id, heals, effect, lines] of [
     lowerSkillByCurrent(player, Skill.ATTACK, 3, 0.05);
   }, reinvigoratedLines("grog")],
 ]) {
-  registerPotion({ name, chains: [[id]], emptyItemId: Items.BEER_GLASS, drink: { messages: lines },
+  registerDrink({ name, chains: [[id]], emptyItemId: Items.BEER_GLASS, drink: { messages: lines },
     requiresFoodPermission: true, shareable: false, effect: (player) => { heal(player, heals); effect(player); } });
 }
 
@@ -869,7 +1041,7 @@ function cancelKegSway({ player }) {
   pluginApi.core.TaskManager.cancelTasks(KEG_SWAY_KEYS.get(player));
   KEG_SWAY_KEYS.delete(player);
 }
-registerPotion({ name: "Keg of beer", chains: [[Items.KEG_OF_BEER_2]], emptyItemId: null,
+registerDrink({ name: "Keg of beer", chains: [[Items.KEG_OF_BEER_2]], emptyItemId: null,
   drink: { animation: 1330, messages: () => ["You chug the keg. You feel reinvigorated...<br>... but extremely drunk too."] },
   requiresFoodPermission: true, shareable: false, effect: drinkKegOfBeer });
 
@@ -881,16 +1053,178 @@ function drinkSpirit(player) {
   boostSkill(player, Skill.STRENGTH, 1, 0.05);
   lowerSkillByCurrent(player, Skill.ATTACK, 3, 0.02);
 }
-registerPotion({ name: "Karamjan rum", chains: [[Items.KARAMJAN_RUM], [Items.RUM_5]], emptyItemId: null,
+registerDrink({ name: "Karamjan rum", chains: [[Items.KARAMJAN_RUM], [Items.RUM_5]], emptyItemId: null,
   drink: { messages: () => ["You drink the rum. You feel slightly reinvigorated...", "...and slightly dizzy too."] },
   requiresFoodPermission: true, shareable: false, effect: drinkSpirit });
 // rsprox captures (rec 20261111T225402-5ab63b4, ticks 94-129): "You drink the <name>. ..." and nothing left;
 // at base Strength 58, Attack 41 -> 38 and Strength 53 -> 56 (vodka), capped at 61 (whisky, gin).
 for (const [name, id, drinkName] of [["Vodka", Items.VODKA, "vodka"], ["Whisky", Items.WHISKY, "whisky"],
   ["Gin", Items.GIN, "gin"], ["Brandy", Items.BRANDY, "brandy"]]) {
-  registerPotion({ name, chains: [[id]], emptyItemId: null,
+  registerDrink({ name, chains: [[id]], emptyItemId: null,
     drink: { messages: () => [`You drink the ${drinkName}. You feel slightly reinvigorated...`, "...and slightly dizzy too."] },
     requiresFoodPermission: true, shareable: false, effect: drinkSpirit });
+}
+
+// Gnome cocktails that make you dizzy, and their Blurberry Bar premades (Wiki pages of each: the
+// premades drink "just like" their cocktail). Wizard blizzard: heals 5, Strength +(1 + 6% of base).
+// Short green guy: heals 5, Strength +(1 + 5%). Choc saturday: heals 5, Strength +(2 + 5%).
+// Blurberry special: heals 7, Strength +(2 + 5%). All lower Attack by 3 + 2% of current and leave a
+// cocktail glass. rsprox captures (rec 3467 tick 20092 short green guy, rec 940 tick 10008 drunk
+// dragon): sound 2401, the two spam lines (the first ends in a space), a cocktail glass, and at 99/99
+// Attack 95 with Strength 104 (short green guy, the Wiki's +5) and 106 (drunk dragon); rec 3467 shows
+// human_eat. Ours: drunk dragon's Strength +(2 + 6%), fitted to that +7 at 99 (the Wiki's 2 + 5% gives
+// +6); the capture is its only level, so other levels follow the fit.
+function gnomeCocktail(heals, strengthFlat, strengthPercent) {
+  return (player) => {
+    heal(player, heals);
+    boostSkill(player, Skill.STRENGTH, strengthFlat, strengthPercent);
+    lowerSkillByCurrent(player, Skill.ATTACK, 3, 0.02);
+  };
+}
+for (const [name, ids, effect] of [
+  ["Wizard blizzard", [Items.WIZARD_BLIZZARD, Items.PREMADE_WIZ_BLZD], gnomeCocktail(5, 1, 0.06)],
+  ["Short green guy", [Items.SHORT_GREEN_GUY, Items.PREMADE_SGG], gnomeCocktail(5, 1, 0.05)],
+  ["Drunk dragon", [Items.DRUNK_DRAGON, Items.PREMADE_DR_DRAGON], gnomeCocktail(5, 2, 0.06)],
+  ["Choc saturday", [Items.CHOC_SATURDAY, Items.PREMADE_CHOC_SDY], gnomeCocktail(5, 2, 0.05)],
+  ["Blurberry special", [Items.BLURBERRY_SPECIAL, Items.PREMADE_BLURB_SP], gnomeCocktail(7, 2, 0.05)],
+]) {
+  registerDrink({ name, chains: ids.map((id) => [id]), emptyItemId: Items.COCKTAIL_GLASS,
+    drink: { messages: () => ["You drink the cocktail. It tastes great, ", "although you feel slightly dizzy."] },
+    requiresFoodPermission: true, shareable: false, effect });
+}
+
+// Sailing drinks (Wiki pages of each; they heal nothing). rsprox captures (rec 237/04103, the same
+// session for all): human_eat, sound 2401, two spam lines, the glass left. The cocktails drain
+// Attack, Strength, Defence and Sailing 2 + 2% of current (captured 99 -> 96, 97 -> 94) and boost one
+// skill by 1; the keg ales are flat (Whirlpool surprise Sailing 96 -> 99, Cooking 99 -> 101, Agility
+// 99 -> 97; Horizon's lure Sailing +4, Thieving -2; Trawler's trust Fishing +2, Attack 98 -> 96;
+// Perildance bitter Strength and Ranged +2, Magic 99 -> 97; Kraken ink stout Magic 98 -> 100, Attack
+// 98 -> 96). Ours: Sailing +1 on Perildance bitter and Kraken ink stout, +2 on Trawler's trust (the
+// Wiki's values; the capture's Sailing was already boosted by another drink), and the Wiki's missing
+// Attack -2 on the stout (captured).
+function sailingCocktail(boosted) {
+  return (player) => {
+    boostSkill(player, boosted, 1, 0);
+    for (const skill of [Skill.ATTACK, Skill.STRENGTH, Skill.DEFENCE, Skill.SAILING]) lowerSkillByCurrent(player, skill, 2, 0.02);
+  };
+}
+function flatDrink(boosts, drains) {
+  return (player) => {
+    for (const [skill, amount] of boosts) boostSkill(player, skill, amount, 0);
+    for (const [skill, amount] of drains) lowerSkillByCurrent(player, skill, amount, 0);
+  };
+}
+for (const [name, id, emptyItemId, lines, effect] of [
+  ["Barnacle blaster", Items.BARNACLE_BLASTER, Items.COCKTAIL_GLASS,
+    ["You drink the Barnacle blaster.", "It has a bit of a crunch to it."], sailingCocktail(Skill.FISHING)],
+  ["Kraken colada", Items.KRAKEN_COLADA, Items.COCKTAIL_GLASS,
+    ["You drink the Kraken colada.", "You find yourself feeling rather woozy."], sailingCocktail(Skill.SLAYER)],
+  ["Sailor's mirage", Items.SAILORS_MIRAGE, Items.COCKTAIL_GLASS,
+    ["You drink the Sailor's mirage.", "You feel something sharp in your mouth."], sailingCocktail(Skill.HUNTER)],
+  ["Whirlpool surprise", Items.WHIRLPOOL_SURPRISE, Items.BEER_GLASS,
+    ["You drink the rum cocktail. It tastes great!", "You feel inspired to both cook and sail!"],
+    flatDrink([[Skill.COOKING, 2], [Skill.SAILING, 3]], [[Skill.AGILITY, 2]])],
+  ["Horizon's lure", Items.HORIZONS_LURE, Items.BEER_GLASS,
+    ["You drink the rich golden ale. It tastes like a fond memory.", "You feel optimistic about the future."],
+    flatDrink([[Skill.SAILING, 4]], [[Skill.THIEVING, 2]])],
+  ["Trawler's trust", Items.TRAWLERS_TRUST, Items.BEER_GLASS,
+    ["You drink the refreshing beer. It tastes foamy and salty.", "You feel at one with the sea!"],
+    flatDrink([[Skill.SAILING, 2], [Skill.FISHING, 2]], [[Skill.ATTACK, 2]])],
+  ["Perildance bitter", Items.PERILDANCE_BITTER, Items.BEER_GLASS,
+    ["You drink the deep red bitter. It tastes paradoxically sweet!", "You feel your muscles bulge and your sight become sharp!"],
+    flatDrink([[Skill.SAILING, 1], [Skill.STRENGTH, 2], [Skill.RANGED, 2]], [[Skill.MAGIC, 2]])],
+  ["Kraken ink stout", Items.KRAKEN_INK_STOUT, Items.BEER_GLASS,
+    ["You drink the rich stout. It thickly coats the back of your throat.", "Somehow you feel more adept at magic."],
+    flatDrink([[Skill.SAILING, 1], [Skill.MAGIC, 2]], [[Skill.ATTACK, 2]])],
+]) {
+  registerDrink({ name, chains: [[id]], emptyItemId, drink: { messages: () => lines },
+    requiresFoodPermission: true, shareable: false, effect });
+}
+
+// Varlamore wines (Wiki item pages): each heals 16, boosts one skill by 1 (Tonameyo white restores 1
+// Prayer instead) and drains Attack by 5 and one skill by 1. rsprox capture (rsprox.net 4101, tick
+// 1138, Blackbird red at 99s): human_eat, sound 2401, the Wiki's line as two spam messages, the glass
+// gone with nothing left, Attack 99 -> 94, Slayer 99 -> 98, Hunter 99 -> 100. The same recording
+// drinks a Chilhuac red (tick 2837: Attack 94, Cooking 98, Firemaking 100) and a Tonameyo white (tick
+// 3413: Attack 89 -> 84, a flat 5; Thieving 98; no Prayer change at full Prayer), with the same lines. Principum red, Fortis
+// ash white and Xochipaltic rosé have a Drink op but no known effect (the Wiki: not obtainable).
+function varlamoreWine(boosted, drained) {
+  return (player) => {
+    heal(player, 16);
+    if (boosted === Skill.PRAYER) restorePrayer(player, 1, 0);
+    else boostSkill(player, boosted, 1, 0);
+    lowerSkillByCurrent(player, Skill.ATTACK, 5, 0);
+    lowerSkillByCurrent(player, drained, 1, 0);
+  };
+}
+// Varlamore ales and liquor (Wiki item pages; no capture drinks them). Ours: their Wiki line is sent
+// as two spam messages, as the captured wines' are, and nothing is left, as the wines leave nothing.
+/** Sunbeam ale: heals 1, Agility and Strength +1, Attack -(1 + 5% of current). */
+function drinkSunbeamAle(player) {
+  heal(player, 1);
+  boostSkill(player, Skill.AGILITY, 1, 0);
+  boostSkill(player, Skill.STRENGTH, 1, 0);
+  lowerSkillByCurrent(player, Skill.ATTACK, 1, 0.05);
+}
+/** Steamforge brew: heals 1, Mining and Magic +1, Attack and Defence -(2 + 5% of current). */
+function drinkSteamforgeBrew(player) {
+  heal(player, 1);
+  boostSkill(player, Skill.MINING, 1, 0);
+  boostSkill(player, Skill.MAGIC, 1, 0);
+  lowerSkillByCurrent(player, Skill.ATTACK, 2, 0.05);
+  lowerSkillByCurrent(player, Skill.DEFENCE, 2, 0.05);
+}
+/**
+ * Trapper's tipple (Wiki item page; heals 1 from the Wiki's Ale table): Hunter +2, Strength -1,
+ * Attack -2, all flat.
+ */
+function drinkTrappersTipple(player) {
+  heal(player, 1);
+  boostSkill(player, Skill.HUNTER, 2, 0);
+  lowerSkillByCurrent(player, Skill.STRENGTH, 1, 0);
+  lowerSkillByCurrent(player, Skill.ATTACK, 2, 0);
+}
+/** Moon-lite: heals 5, Strength +(1 + 5%), Attack -(1 + 5% of current). */
+function drinkMoonLite(player) {
+  heal(player, 5);
+  boostSkill(player, Skill.STRENGTH, 1, 0.05);
+  lowerSkillByCurrent(player, Skill.ATTACK, 1, 0.05);
+}
+/** Sun-shine: heals 5, Strength +(1 + 5%), Attack -4. */
+function drinkSunShine(player) {
+  heal(player, 5);
+  boostSkill(player, Skill.STRENGTH, 1, 0.05);
+  lowerSkillByCurrent(player, Skill.ATTACK, 4, 0);
+}
+for (const [name, id, lines, effect] of [
+  ["Blackbird red", Items.BLACKBIRD_RED, ["You drink the Blackbird red.", "Rich flavours flutter across your tongue."],
+    varlamoreWine(Skill.HUNTER, Skill.SLAYER)],
+  ["Chilhuac red", Items.CHILHUAC_RED, ["You drink the Chilhuac red.", "You feel a warmth spreading through you."],
+    varlamoreWine(Skill.FIREMAKING, Skill.COOKING)],
+  ["Eclipse red", Items.ECLIPSE_RED, ["You drink the Eclipse red.", "It tastes great, but maybe not 1,000 coins great."],
+    varlamoreWine(Skill.WOODCUTTING, Skill.FLETCHING)],
+  ["Ixcoztic white", Items.IXCOZTIC_WHITE, ["You drink the Ixcoztic white.", "The citrusy profile perfectly energises your palate."],
+    varlamoreWine(Skill.FARMING, Skill.HERBLORE)],
+  ["Metztonalli white", Items.METZTONALLI_WHITE, ["You drink the Metztonalli white.", "You find yourself feeling refreshed."],
+    varlamoreWine(Skill.RUNECRAFTING, Skill.FIREMAKING)],
+  ["Tonameyo white", Items.TONAMEYO_WHITE, ["You drink the Tonameyo white.", "You feel a divine warmth surround you."],
+    varlamoreWine(Skill.PRAYER, Skill.THIEVING)],
+  ["Chichilihui rosé", Items.CHICHILIHUI_ROS, ["You drink the Chichilihui rosé.", "A graceful calmness settles over you."],
+    varlamoreWine(Skill.HERBLORE, Skill.FARMING)],
+  ["Imperial rosé", Items.IMPERIAL_ROS, ["You drink the Imperial rosé.", "You find yourself captivated by the complex flavours."],
+    varlamoreWine(Skill.SLAYER, Skill.AGILITY)],
+  ["Sunbeam ale", Items.SUNBEAM_ALE, ["You drink the Sunbeam ale.", "It tastes wonderful and leaves you feeling energised."],
+    drinkSunbeamAle],
+  ["Steamforge brew", Items.STEAMFORGE_BREW, ["You drink the Steamforge brew.", "It has an odd metallic taste to it."],
+    drinkSteamforgeBrew],
+  ["Trapper's tipple", Items.TRAPPERS_TIPPLE,
+    ["You drink the Trapper's Tipple and feel ready to catch some creatures.", "You feel less able to fight said creatures."],
+    drinkTrappersTipple],
+  ["Moon-lite", Items.MOON_LITE, ["You drink the Moonlite.", "It's very strong and leaves you feeling a bit dizzy."], drinkMoonLite],
+  ["Sun-shine", Items.SUN_SHINE, ["You drink the Sunshine.", "It's got quite the kick to it!"], drinkSunShine],
+]) {
+  registerDrink({ name, chains: [[id]], emptyItemId: null, drink: { messages: () => lines },
+    requiresFoodPermission: true, shareable: false, effect });
 }
 
 // POH refreshments use the same consumption, cooldown and stat-boost rules as potions, with the
@@ -898,7 +1232,7 @@ for (const [name, id, drinkName] of [["Vodka", Items.VODKA, "vodka"], ["Whisky",
 // the cup of (milky) tea.", "You feel refreshed and ready for more building.").
 for (const [id, cup, boost, animation] of [[Items.CUP_OF_TEA_9, Items.EMPTY_CUP_3, 1, 3702],
   [Items.CUP_OF_TEA_11, Items.PORCELAIN_CUP_2, 2, 3703], [Items.CUP_OF_TEA_13, Items.PORCELAIN_CUP_3, 3, 3704]]) {
-  registerPotion({ name: "Cup of tea", chains: [[id], [id + 1]], emptyItemId: cup,
+  registerDrink({ name: "Cup of tea", chains: [[id], [id + 1]], emptyItemId: cup,
     requiresFoodPermission: true, effect: player => boostSkill(player, Skill.CONSTRUCTION, boost, 0),
     // rsprox: the first line is a game message, the second spam.
     drink: { animation, messages: (itemId) => [{ text: itemId === id ? "You drink the cup of tea." : "You drink the cup of milky tea.", game: true }, "You feel refreshed and ready for more building."] } });
@@ -927,29 +1261,103 @@ for (const [id, effect, emptyItemId = Items.BEER_GLASS_4, lines = undefined] of 
   // Wiki: Bandit's brew +1 Thieving and Attack, -6% - 3 Strength and Defence.
   [Items.BANDITS_BREW, player => { boostSkill(player, Skill.THIEVING, 1, 0); boostSkill(player, Skill.ATTACK, 1, 0); for (const skill of [Skill.STRENGTH, Skill.DEFENCE]) lowerSkillByCurrent(player, skill, 3, 0.06); }, Items.BEER_GLASS],
 ]) {
-  registerPotion({ name: "House ale", chains: [[id]], emptyItemId, drink: lines ? { messages: lines } : undefined,
+  registerDrink({ name: "House ale", chains: [[id]], emptyItemId, drink: lines ? { messages: lines } : undefined,
     requiresFoodPermission: true, effect: player => { heal(player, 1); effect(player); } });
 }
 
-// Wiki: Moonlight mead heals 4 (mature 6) with no boosts or drains.
-registerPotion({ name: "Moonlight mead", chains: [[Items.MOONLIGHT_MEAD]], emptyItemId: Items.BEER_GLASS,
+// Wiki: Moonlight mead heals 4 (mature 6) with no boosts or drains. Its two lines are spam (rsprox.net
+// rec 365, rev 231); the mature mead's are not recorded, so it sends none.
+registerDrink({ name: "Moonlight mead", chains: [[Items.MOONLIGHT_MEAD]], emptyItemId: Items.BEER_GLASS,
+  drink: { messages: () => ["You drink the foul smelling brew.", "It tastes like something just died in your mouth."] },
   requiresFoodPermission: true, effect: (player) => heal(player, 4) });
-registerPotion({ name: "Moonlight mead(m)", chains: [[Items.MOONLIGHT_MEAD_M_]], emptyItemId: Items.BEER_GLASS,
+registerDrink({ name: "Moonlight mead(m)", chains: [[Items.MOONLIGHT_MEAD_M_]], emptyItemId: Items.BEER_GLASS,
   requiresFoodPermission: true, effect: (player) => heal(player, 6) });
+// Blood pint (Wiki): Attack and Strength +(4% + 2), Magic and Prayer -(4% + 2), no heal. rsprox.net rec
+// 3056 (rev 231) tick 948 at 99s: human_eat, sound 2401, the two spam lines, a beer glass left, Attack and
+// Strength 104, Prayer and Magic 94. The drain is of the base level: rec 1864 (rev 227) tick 3825 takes
+// Magic 103 -> 98, where 4% of the current level would take 6.
+registerDrink({ name: "Blood pint", chains: [[Items.BLOOD_PINT]], emptyItemId: Items.BEER_GLASS,
+  drink: { messages: () => ["You drink the Blood Pint.", "It tastes unsurprisingly awful and makes you feel a bit sick."] },
+  requiresFoodPermission: true, shareable: false, effect: (player) => {
+    for (const skill of [Skill.ATTACK, Skill.STRENGTH]) boostSkill(player, skill, 2, 0.04);
+    for (const skill of [Skill.MAGIC, Skill.PRAYER]) lowerSkillByMax(player, skill, 2, 0.04);
+  } });
 // Wiki: Slayer's respite boosts Slayer by 2 (mature 4) and drains Attack and
 // Strength by floor(current * 0.02) + 2 (mature + 3); it heals 1 (mature 2).
-registerPotion({ name: "Slayer's respite", chains: [[Items.SLAYERS_RESPITE]], emptyItemId: Items.BEER_GLASS,
+registerDrink({ name: "Slayer's respite", chains: [[Items.SLAYERS_RESPITE]], emptyItemId: Items.BEER_GLASS,
   requiresFoodPermission: true, effect: (player) => {
     heal(player, 1);
     boostSkill(player, Skill.SLAYER, 2, 0);
     for (const skill of [Skill.ATTACK, Skill.STRENGTH]) lowerSkillByCurrent(player, skill, 2, 0.02);
   } });
-registerPotion({ name: "Slayer's respite(m)", chains: [[Items.SLAYERS_RESPITE_M_]], emptyItemId: Items.BEER_GLASS,
+registerDrink({ name: "Slayer's respite(m)", chains: [[Items.SLAYERS_RESPITE_M_]], emptyItemId: Items.BEER_GLASS,
   requiresFoodPermission: true, effect: (player) => {
     heal(player, 2);
     boostSkill(player, Skill.SLAYER, 4, 0);
     for (const skill of [Skill.ATTACK, Skill.STRENGTH]) lowerSkillByCurrent(player, skill, 3, 0.02);
   } });
+
+// Wiki (Surge potion): 25% special attack energy a dose, drunk once every five minutes; none at
+// full energy. Messages as the Wiki gives them; the cooldown ends with its own line (processSurge)
+// and with death.
+function surgeRefusal(player) {
+  if (player.getSpecialPercentage() >= 100) return "Drinking this would have no effect.";
+  const left = Number(player.getAttribute(ATTR_SURGE_UNTIL) ?? 0) - Date.now();
+  if (left <= 0) return null;
+  const seconds = Math.ceil(left / 1000);
+  const time = seconds >= 60 ? `${Math.ceil(seconds / 60)} minute${Math.ceil(seconds / 60) === 1 ? "" : "s"}` : `${seconds} second${seconds === 1 ? "" : "s"}`;
+  return `You are still full of adrenaline. You'll be able to drink in ${time}.`;
+}
+
+function drinkSurge(player) {
+  player.setSpecialPercentage(Math.min(100, player.getSpecialPercentage() + SURGE_ENERGY));
+  pluginApi.core.CombatSpecial.updateBar(player);
+  player.setAttribute(ATTR_SURGE_UNTIL, Date.now() + SURGE_COOLDOWN_MS);
+}
+
+function processSurge(player) {
+  const until = Number(player.getAttribute(ATTR_SURGE_UNTIL) ?? 0);
+  if (!until || Date.now() < until) return;
+  player.setAttribute(ATTR_SURGE_UNTIL, null);
+  player.sendMessage("You now feel capable of drinking another dose of surge potion.");
+}
+
+function clearSurge({ player }) {
+  player?.setAttribute?.(ATTR_SURGE_UNTIL, null);
+}
+
+// Surge potion: SurgePotion.plugin.js (upstream, from rsprox 4098) now owns the drink; the helpers above
+// are kept only for reference (kofi's version, before the 21 Nov 2026 merge).
+
+// Mature brews (Wiki: Brewing's table): one more of the boost and healing than the young brew, and one
+// more drain at the base, except Dragon bitter(m), whose drain is the young one's. No recording drinks
+// one, so each keeps its young brew's lines.
+const DRAIN_ATTACK_STRENGTH = [Skill.ATTACK, Skill.STRENGTH];
+const DRAIN_MELEE = [Skill.ATTACK, Skill.STRENGTH, Skill.DEFENCE];
+for (const [name, id, effect, lines] of [
+  ["Asgarnian ale(m)", Items.ASGARNIAN_ALE_M_, player => { boostSkill(player, Skill.STRENGTH, 3, 0); lowerSkillByCurrent(player, Skill.ATTACK, 3, 0.05); },
+    reinvigoratedLines("ale")],
+  ["Greenman's ale(m)", Items.GREENMANS_ALE_M_, player => { boostSkill(player, Skill.HERBLORE, 2, 0); for (const skill of DRAIN_MELEE) lowerSkillByCurrent(player, skill, 3, 0.04); },
+    () => ["You drink the Greenman's Ale.", "It has a strange taste."]],
+  ["Dragon bitter(m)", Items.DRAGON_BITTER_M_, player => { boostSkill(player, Skill.STRENGTH, 3, 0); lowerSkillByCurrent(player, Skill.ATTACK, 2, 0.05); },
+    reinvigoratedLines("Dragon Bitter")],
+  ["Dwarven stout(m)", Items.DWARVEN_STOUT_M_, player => {
+    boostSkill(player, Skill.MINING, 2, 0);
+    boostSkill(player, Skill.SMITHING, 2, 0);
+    for (const skill of DRAIN_MELEE) lowerSkillByCurrent(player, skill, 3, 0.04);
+  }, () => ["You drink the Dwarven Stout. It tastes foul.", "It tastes pretty strong too."]],
+  ["Axeman's folly(m)", Items.AXEMANS_FOLLY_M_, player => { boostSkill(player, Skill.WOODCUTTING, 2, 0); for (const skill of DRAIN_ATTACK_STRENGTH) lowerSkillByCurrent(player, skill, 3, 0.02); },
+    undefined],
+  ["Chef's delight(m)", Items.CHEFS_DELIGHT_M_, player => { boostSkill(player, Skill.COOKING, 2, 0.05); for (const skill of DRAIN_ATTACK_STRENGTH) lowerSkillByCurrent(player, skill, 3, 0.05); },
+    reinvigoratedLines("ale")],
+  ["Mature wmb", Items.MATURE_WMB, player => { boostSkill(player, Skill.MAGIC, 3, 0.02); for (const skill of DRAIN_MELEE) lowerSkillByCurrent(player, skill, 2, 0.05); },
+    () => ["You drink the Wizard's Mind Bomb.", "You feel very strange."]],
+  ["Mature cider", Items.MATURE_CIDER, player => { boostSkill(player, Skill.FARMING, 2, 0); for (const skill of DRAIN_ATTACK_STRENGTH) lowerSkillByCurrent(player, skill, 3, 0.02); },
+    () => ["You drink the cider. You feel slightly reinvigorated...", "...and slightly dizzy too."]],
+]) {
+  registerDrink({ name, chains: [[id]], emptyItemId: Items.BEER_GLASS, drink: lines ? { messages: lines } : undefined,
+    requiresFoodPermission: true, shareable: false, effect: player => { heal(player, 2); effect(player); } });
+}
 
 // Core combat/stat potions.
 registerPotion({
@@ -1010,6 +1418,8 @@ registerPotion({
   chains: [doseChain("RANK_FROTHY_POTION_4_", "RANK_FROTHY_POTION_3_", "RANK_FROTHY_POTION_2_", "RANK_FROTHY_POTION_1_")],
   emptyItemId: null,
   area: "vampyrium",
+  // Its one recorded spam line, and nothing after it: no doses left or finished line (rsprox 239/04272.txt).
+  drink: { messages: () => ["You drink the rank frothy potion. You feel oddly powerful."] },
   effect: applyRankFrothyPotion,
 });
 registerPotion({
@@ -1017,6 +1427,8 @@ registerPotion({
   chains: [doseChain("FOUL_CHUNKY_POTION_4_", "FOUL_CHUNKY_POTION_3_", "FOUL_CHUNKY_POTION_2_", "FOUL_CHUNKY_POTION_1_")],
   emptyItemId: null,
   area: "vampyrium",
+  // Its one recorded spam line, and nothing after it: no doses left or finished line (rsprox 239/04272.txt).
+  drink: { messages: () => ["You drink the foul chunky potion. You feel oddly reinvigorated."] },
   effect: applyFoulChunkyPotion,
 });
 registerPotion({
@@ -1024,6 +1436,8 @@ registerPotion({
   chains: [doseChain("RANCID_SLIMY_POTION_4_", "RANCID_SLIMY_POTION_3_", "RANCID_SLIMY_POTION_2_", "RANCID_SLIMY_POTION_1_")],
   emptyItemId: null,
   area: "vampyrium",
+  // Its one recorded spam line, and nothing after it: no doses left or finished line (rsprox 239/04272.txt).
+  drink: { messages: () => ["You drink the rancid slimy potion. You feel oddly robust."] },
   effect: applyRancidSlimyPotion,
 });
 registerPotion({
@@ -1031,6 +1445,8 @@ registerPotion({
   chains: [[Items.JAR_OF_CONGEALED_BLOOD]],
   emptyItemId: null,
   area: "vampyrium",
+  // Its one recorded spam line, and nothing after it: no doses left or finished line (rsprox 239/04272.txt).
+  drink: { messages: () => ["You eat the congealed blood. It tastes better than expected and leaves you feeling fully refreshed."] },
   effect: applyJarOfCongealedBlood,
 });
 registerPotion({
@@ -1118,6 +1534,11 @@ registerPotion({
   effect: applySaradominBrew,
 });
 registerPotion({
+  name: "Armadyl brew",
+  chains: [doseChain("ARMADYL_BREW_4_", "ARMADYL_BREW_3_", "ARMADYL_BREW_2_", "ARMADYL_BREW_1_")],
+  effect: applyArmadylBrew,
+});
+registerPotion({
   name: "Zamorak brew",
   chains: [doseChain("ZAMORAK_BREW_4_", "ZAMORAK_BREW_3_", "ZAMORAK_BREW_2_", "ZAMORAK_BREW_1_")],
   effect: applyZamorakBrew,
@@ -1140,6 +1561,19 @@ registerPotion({
   chains: [doseChain("HUNTER_POTION_4_", "HUNTER_POTION_3_", "HUNTER_POTION_2_", "HUNTER_POTION_1_")],
   effect: (player) => boostSkill(player, Skill.HUNTER, 3, 0),
 });
+// Wiki (Super fishing potion, Pillar coral; Super hunter potion, Crystal impling: 80 Hunter or 74
+// with one): a flat +6 a dose. rsprox.net rec 4100 (rev 237) tick 953 drinks a super fishing
+// potion(3): human_eat, sound 2401, the drink and doses-left lines, a (2) left.
+registerPotion({
+  name: "Super fishing potion",
+  chains: [doseChain("SUPER_FISHING_POTION_4_", "SUPER_FISHING_POTION_3_", "SUPER_FISHING_POTION_2_", "SUPER_FISHING_POTION_1_")],
+  effect: (player) => boostSkill(player, Skill.FISHING, 6, 0),
+});
+registerPotion({
+  name: "Super hunter potion",
+  chains: [doseChain("SUPER_HUNTER_POTION_4_", "SUPER_HUNTER_POTION_3_", "SUPER_HUNTER_POTION_2_", "SUPER_HUNTER_POTION_1_")],
+  effect: (player) => boostSkill(player, Skill.HUNTER, 6, 0),
+});
 registerPotion({
   name: "Agility potion",
   chains: [doseChain("AGILITY_POTION_4_", "AGILITY_POTION_3_", "AGILITY_POTION_2_", "AGILITY_POTION_1_")],
@@ -1158,6 +1592,12 @@ registerPotion({
     doseChain("SUPER_ENERGY_4__2", "SUPER_ENERGY_3__2", "SUPER_ENERGY_2__2", "SUPER_ENERGY_1__2"),
   ],
   effect: (player) => restoreRunEnergy(player, 20),
+});
+// Wiki: 40% run energy a dose and nothing else (no stamina effect).
+registerPotion({
+  name: "Extreme energy potion",
+  chains: [doseChain("EXTREME_ENERGY_POTION_4_", "EXTREME_ENERGY_POTION_3_", "EXTREME_ENERGY_POTION_2_", "EXTREME_ENERGY_POTION_1_")],
+  effect: (player) => restoreRunEnergy(player, 40),
 });
 // The Gauntlet's potion (Wiki): restores prayer like a prayer potion, 40% run energy, and works
 // as a stamina potion. Made with 3 doses; the guides' one vial per potion suggests no vial is left.
@@ -1183,6 +1623,13 @@ registerPotion({
 });
 
 registerPotion({
+  name: "Extended stamina potion",
+  chains: [doseChain("EXTENDED_STAMINA_POTION_4_", "EXTENDED_STAMINA_POTION_3_", "EXTENDED_STAMINA_POTION_2_", "EXTENDED_STAMINA_POTION_1_")],
+  // Wiki: each dose restores 40% run energy and stamina for 4 minutes (a new dose resets it, no stacking).
+  effect: (player) => applyStaminaRequest({ player, energy: 40, durationMs: 4 * 60 * 1000 }),
+});
+
+registerPotion({
   name: "Antipoison",
   chains: [doseChain("ANTIPOISON_4_", "ANTIPOISON_3_", "ANTIPOISON_2_", "ANTIPOISON_1_")],
   effect: (player) => applyPoisonImmunity(player, 90),
@@ -1204,6 +1651,12 @@ registerPotion({
 });
 registerPotion({
   name: "Sanfew serum",
+  // rsprox.net recs 433, 435 (rev 232) and 3034 (rev 231): the poison and disease immunity lines on
+  // every drink, before the drink line: poisoned (433), diseased (3034) or neither (435). From rev
+  // 237 the game line "You're cured from disease." comes between them, diseased or not
+  // (237/01149.txt, 241/900122.txt tick 1926); the newest is followed. The varp takes 50 off and
+  // leaves -50 (231/03034.txt: 39 -> -11 -> -50), fifteen minutes of immunity (the Disease plugin).
+  leadLines: ["You're temporarily immunised against poison.", { text: "You're cured from disease.", game: true }, "You've become immunised against disease."],
   chains: [
     doseChain("SANFEW_SERUM_4_", "SANFEW_SERUM_3_", "SANFEW_SERUM_2_", "SANFEW_SERUM_1_"),
     doseChain("SANFEW_SERUM_4__2", "SANFEW_SERUM_3__2", "SANFEW_SERUM_2__2", "SANFEW_SERUM_1__2"),
@@ -1211,22 +1664,23 @@ registerPotion({
   effect: (player) => {
     applySanfewRestore(player);
     applyPoisonImmunity(player, 360, false);
+    pluginApi?.emitCustomEvent("disease:cure", { player, amount: SANFEW_DISEASE_CURE, immunity: SANFEW_DISEASE_IMMUNITY });
   },
 });
 registerPotion({
   name: "Anti-venom",
   chains: [doseChain("ANTI_VENOM_4_", "ANTI_VENOM_3_", "ANTI_VENOM_2_", "ANTI_VENOM_1_")],
-  effect: (player) => applyPoisonImmunity(player, 738, true, true, ANTI_VENOM_LINE),
+  effect: (player) => applyPoisonImmunity(player, 738, true, true, ANTI_VENOM_LINE, ANTI_VENOM_DOSE_SOURCE),
 });
 registerPotion({
   name: "Anti-venom+",
   chains: [doseChain("ANTI_VENOM_4__3", "ANTI_VENOM_3__3", "ANTI_VENOM_2__3", "ANTI_VENOM_1__3")],
-  effect: (player) => applyPoisonImmunity(player, 900, true, true, ANTI_VENOM_PLUS_LINE),
+  effect: (player) => applyPoisonImmunity(player, 900, true, true, ANTI_VENOM_PLUS_LINE, ANTI_VENOM_PLUS_DOSE_SOURCE),
 });
 registerPotion({
   name: "Extended anti-venom+",
   chains: [doseChain("EXTENDED_ANTI_VENOM_4_", "EXTENDED_ANTI_VENOM_3_", "EXTENDED_ANTI_VENOM_2_", "EXTENDED_ANTI_VENOM_1_")],
-  effect: (player) => applyPoisonImmunity(player, 1062, true, true, ANTI_VENOM_PLUS_LINE),
+  effect: (player) => applyPoisonImmunity(player, 1062, true, true, ANTI_VENOM_PLUS_LINE, EXTENDED_ANTI_VENOM_PLUS_DOSE_SOURCE),
 });
 
 registerPotion({
@@ -1335,7 +1789,7 @@ function applyMoonlightPotion(player) {
   boostSkill(player, Skill.ATTACK, ...tier(45));
   boostSkill(player, Skill.STRENGTH, ...tier(55));
   if (herblore >= 70) {
-    applyDivine(player, (p) => boostSkill(p, Skill.DEFENCE, 7, 0.2), [Skill.DEFENCE], { damage: 0 });
+    applyDivine(player, (p) => boostSkill(p, Skill.DEFENCE, 7, 0.2), [Skill.DEFENCE]);
   } else {
     boostSkill(player, Skill.DEFENCE, ...tier(66));
   }
@@ -1346,10 +1800,40 @@ registerPotion({
   chains: [doseChain("MOONLIGHT_POTION_4_", "MOONLIGHT_POTION_3_", "MOONLIGHT_POTION_2_", "MOONLIGHT_POTION_1_")],
   effect: applyMoonlightPotion,
 });
+/**
+ * The shock every divine potion gives on the drink: the graphic, and 10 damage as a real hit (hitsplat
+ * and health bar) that the drinker hears in their own hit voice.
+ */
+function divineShock(player) {
+  player.performGraphic(new Graphic(DIVINE_SHOCK_GRAPHIC));
+  const cycle = World.getProcessCycle();
+  const pending = PENDING_SHOCKS.get(player);
+  PENDING_SHOCKS.set(player, { cycle, damage: (pending?.cycle === cycle ? pending.damage : 0) + DIVINE_DAMAGE });
+  const hit = new HitDamage(DIVINE_DAMAGE, HitMask.RED).onApplied((taken) => {
+    PENDING_SHOCKS.delete(player);
+    if (taken > 0) PlayerHitSounds.playOwnHurtSound(player);
+  });
+  player.getCombat().getHitQueue().addPendingDamage([hit]);
+}
+
+/** Divine shocks queued this tick and not landed yet: they land on the player's own hit phase. */
+const PENDING_SHOCKS = new WeakMap();
+
+function pendingShockDamage(player) {
+  const pending = PENDING_SHOCKS.get(player);
+  return pending?.cycle === World.getProcessCycle() ? pending.damage : 0;
+}
+
 function registerDivinePotion(definition) {
   registerPotion({
     ...definition,
-    canUse: (player) => getCurrentLevel(player, Skill.HITPOINTS) > 10,
+    effect: (player) => {
+      definition.effect(player);
+      divineShock(player);
+    },
+    // An earlier dose's shock that hasn't landed yet counts: a chugging barrel's second divine dose can't take
+    // the last Hitpoints. Other incoming hits don't.
+    canUse: (player) => getCurrentLevel(player, Skill.HITPOINTS) - pendingShockDamage(player) > DIVINE_DAMAGE,
     canUseMessage: "You need more than 10 hitpoints to survive the power of a divine potion.",
   });
 }
@@ -1443,11 +1927,13 @@ registerPotion({
   effect: applyMenaphiteRemedy,
 });
 
-// Relicym's balm can be drunk for the Nightmare parasite. Player disease itself is not modelled.
+// Relicym's balm weakens disease (the Disease plugin) and the Nightmare parasite. No drink while
+// diseased is recorded; the Wiki's dose counts (most disease in 3 doses, Slash Bash's 75 in 5) fix
+// a dose between 17 and 18 of the varp's 30-tick steps, so 17. It gives no immunity (Wiki).
 registerPotion({
   name: "Relicym's balm",
   chains: [doseChain("RELICYMS_BALM_4_", "RELICYMS_BALM_3_", "RELICYMS_BALM_2_", "RELICYMS_BALM_1_")],
-  effect: () => {},
+  effect: (player) => pluginApi?.emitCustomEvent("disease:cure", { player, amount: RELICYMS_DISEASE_CURE }),
 });
 
 // ---------------------------------------------------------------- barbarian mixes of the potions above
@@ -1549,6 +2035,19 @@ GOURD_STRENGTHS.forEach((strength, tier) => {
     (player) => getCurrentLevel(player, Skill.HITPOINTS) > 50);
 });
 
+/**
+ * The stamina effect's lines, as recorded (rsprox 224/01440, 231/00391, 237/01087 and 170 more recordings, 700+
+ * times): "Your stamina enhancement is about to expire." with sound 3120 played three times on the tick
+ * stamina_duration goes from 3 to 2 (20 ticks left), and "Your stamina enhancement has expired." with sound 3424 on
+ * the tick it reaches 0 and stamina_active clears.
+ */
+const STAMINA_WARNING_MS = 20 * 600;
+const STAMINA_WARNING = "<col=8f4808>Your stamina enhancement is about to expire.</col>";
+const STAMINA_EXPIRED = "<col=8f4808>Your stamina enhancement has expired.</col>";
+const STAMINA_WARNING_SOUND = 3120;
+const STAMINA_WARNING_SOUND_LOOPS = 3;
+const STAMINA_EXPIRED_SOUND = 3424;
+
 /** Wiki: the stamina effect only slows the drain; MovementQueue applies the 30% modifier. */
 function processStamina(player) {
   const endsAt = player.getAttribute(ATTR_STAMINA_END);
@@ -1556,11 +2055,22 @@ function processStamina(player) {
     return;
   }
 
-  if (Date.now() >= endsAt) {
+  const now = Date.now();
+  if (now >= endsAt) {
     player.setAttribute(ATTR_STAMINA_END, null);
     player.setAttribute(ATTR_STAMINA_ACC, 0);
+    player.setAttribute(ATTR_STAMINA_WARNED, null);
     // Clear the client's stamina marker even if the player is standing still at full energy.
     player.getPacketSender().sendRunEnergy();
+    player.sendMessage(STAMINA_EXPIRED);
+    player.getPacketSender().sendSoundEffect(STAMINA_EXPIRED_SOUND, 1, 0, 1);
+    return;
+  }
+
+  if (!player.getAttribute(ATTR_STAMINA_WARNED) && now >= endsAt - STAMINA_WARNING_MS) {
+    player.setAttribute(ATTR_STAMINA_WARNED, true);
+    player.sendMessage(STAMINA_WARNING);
+    player.getPacketSender().sendSoundEffect(STAMINA_WARNING_SOUND, STAMINA_WARNING_SOUND_LOOPS, 0, 1);
   }
 }
 
@@ -1764,7 +2274,7 @@ function handlePotionDrink(player, itemId, slot) {
   const timers = player.getTimers();
 
   timers.extendOrRegister(TimerKey.POTION, 3);
-  timers.extendOrRegister(TimerKey.FOOD, 3);
+  if (entry.potion.eatingDelay) timers.extendOrRegister(TimerKey.FOOD, 3);
 
   player.getPacketSender().sendInterfaceRemoval();
   player.performAnimation(entry.potion.drink?.animation ? new Animation(entry.potion.drink.animation) : DRINK_ANIMATION);
@@ -1776,28 +2286,76 @@ function handlePotionDrink(player, itemId, slot) {
     && player.getPacketSender().getVarbit?.(AUTO_SMASH_VIALS_VARBIT) === 1;
   const replacement = smashVial ? NO_EMPTY_ITEM : entry.replacementId;
   inventory.setItem(slot, new Item(replacement, replacement === NO_EMPTY_ITEM ? 0 : 1, meta)).refreshItems();
-  entry.potion.effect(player);
-
   // Live sends the drink lines as spam (filterable): rsprox has "You drink some of your goading
   // potion." and its doses-left lines, the beer and cider lines, "You have finished your potion."
   // and the vial-smash line all as type=spam. A `{ text, game: true }` line is a game message
   // (the house's "You drink the cup of tea.").
   const spam = (text) => player.getPacketSender().sendTypedMessage(ChatType.SPAM, text);
+  // Any lead lines, then the potion's own line, then its effect's lines, then the doses left (rsprox: e.g.
+  // "You drink some of your antivenom potion." / "It grants you immunity from poison.").
+  for (const lead of entry.potion.leadLines) {
+    if (lead?.game === true) player.sendMessage(lead.text);
+    else spam(lead);
+  }
+  const line = entry.potion.drink?.messages ? null : drinkLine(itemId);
+  if (line) spam(line);
+  // Every dose counts, with or without a drink line of its own in potion-drink-lines.json.
+  if (!entry.potion.drink?.messages) countSip(player, itemId);
+  entry.potion.effect(player);
+
   if (entry.potion.drink?.messages) {
-    for (const message of entry.potion.drink.messages(itemId)) {
+    const messages = entry.potion.drink.messages(itemId);
+    messages.forEach((message, index) => {
       if (message?.game === true) player.sendMessage(message.text);
       else spam(String(message?.text ?? message));
-    }
+      // After its first line, as the drink line (rsprox 238/04242: "You drink some of your goading potion.").
+      if (index === 0) countSip(player, itemId);
+    });
+    if (messages.length === 0) countSip(player, itemId);
   } else if (smashVial) {
+    // The finished line, then the smash (rsprox 236/03932.txt:72353-72354, 237/01104.txt:464410; 62 recorded).
+    spam("You have finished your potion.");
     spam("You quickly smash the empty vial using the trick a Barbarian taught you.");
   } else if (entry.replacementId === entry.potion.emptyItemId) {
-    // The gourd line is not captured; it stays a game message.
-    if (entry.potion.area === "chambers-of-xeric") player.sendMessage("You have finished your potion. The gourd vial disintegrates.");
-    else spam("You have finished your potion.");
+    // The gourd line is spam too (rsprox local 1000495, rev 227: strong Xeric's aid(1) ticks 2216 and
+    // 4476, strong revitalisation(1) tick 2325).
+    spam(entry.potion.area === "chambers-of-xeric" ? "You have finished your potion. The gourd vial disintegrates." : "You have finished your potion.");
+  } else {
+    // rsprox: "You have 3 doses of potion left." / "You have 1 dose of potion left." (5,000+ recorded, spam).
+    const left = dosesOf(entry.replacementId);
+    if (left > 0) spam(`You have ${left} ${left === 1 ? "dose" : "doses"} of potion left.`);
   }
   pluginApi.emitCustomEvent("potions:drunk", { player, itemId, name: entry.potion.name, meta });
 
   return true;
+}
+
+/** One more dose for tracking_potions_sipped, if `itemId` is a dose of a potion that counts. */
+function countSip(player, itemId) {
+  if (POTION_BY_ITEM_ID.get(itemId)?.potion.sipped) addSip({ player });
+}
+
+/** "potions:sip" `{ player }`: a dose a content plugin drinks itself (Wintertodt's rejuvenation potion). */
+function addSip({ player }) {
+  if (!player) return;
+  const sipped = (Number(player.getAttribute(ATTR_POTIONS_SIPPED)) || 0) + 1;
+  player.setAttribute(ATTR_POTIONS_SIPPED, sipped);
+  sendSipped(player, sipped);
+}
+
+function sendSipped(player, sipped) {
+  const varp = pluginApi?.core?.CacheDefinitions?.getVarpId?.(SIPPED_VARP);
+  if (Number.isInteger(varp) && varp >= 0) player.getPacketSender().sendConfig(varp, sipped);
+}
+
+function sendPotionsSipped({ player }) {
+  const sipped = Number(player.getAttribute(ATTR_POTIONS_SIPPED)) || 0;
+  if (sipped > 0) sendSipped(player, sipped);
+}
+
+/** The counter for whoever shows it ("potions:sipped", the league summary's potions row). */
+function answerPotionsSipped(query) {
+  query.count = Number(query.player?.getAttribute(ATTR_POTIONS_SIPPED)) || 0;
 }
 
 /** The potions each Lunar share spell works on (Wiki: Stat Restore Pot Share, Boost Potion Share). */
@@ -1815,16 +2373,18 @@ const SHAREABLE = {
 
 /**
  * "potions:share" `{ player, slot, kind, targets }` from the Lunar share spells: the potion in
- * `slot` gives one dose to each of `targets` while it has doses, and the caster drinks one free.
+ * `slot` gives one dose to each eligible nearby target while it has doses, and the caster drinks one free.
  * Sets `valid` and `apply` (run once the spell is paid for), or `message` when it can't be shared.
  */
 function sharePotion(request) {
   const { player, slot, kind, targets } = request;
   const item = player.getInventory().getItems()[slot];
-  const entry = item ? POTION_BY_ITEM_ID.get(item.getId()) : null;
+  // The replacement below owns one drinkable vial in this slot. Some dose chains also list notes.
+  const entry = item?.getAmount() === 1 && !item.getDefinition().isNoted()
+    ? POTION_BY_ITEM_ID.get(item.getId()) : null;
   if (!entry || !entry.potion.shareable || !SHAREABLE[kind]?.has(entry.potion.name)) {
     request.message = kind === "restore"
-      ? "This spell can only be cast on restore-type potions."
+      ? "You cannot use the spell on that object." // rsprox 4103, tick 762.
       : "This spell can only be cast on stat-boosting potions.";
     return;
   }
@@ -1835,8 +2395,9 @@ function sharePotion(request) {
     return;
   }
   // Only the other players' doses come out of the potion, so the spell needs one of them (Wiki).
-  const eligible = targets.filter((target) => drinkRefusal(target, entry) === null);
+  const eligible = targets.filter((target) => acceptsPotionShare(player, target) && drinkRefusal(target, entry) === null);
   if (eligible.length === 0) {
+    request.noRecipients = true;
     request.message = "There is nobody nearby to share your potion with.";
     return;
   }
@@ -1855,6 +2416,14 @@ function sharePotion(request) {
     entry.potion.effect(player);
     player.getInventory().refreshItems();
   };
+}
+
+/** Both Lunar potion shares also work on members of the caster's Group Ironman group. */
+function acceptsPotionShare(player, target) {
+  if (target.getAttribute("accept-aid") !== false) return true;
+  const group = { player, other: target, same: false, ironman: false };
+  pluginApi.emitCustomEvent("grouping:same-group", group);
+  return group.same && group.ironman;
 }
 
 /** Cache enum 5583: every potion, mix and unfinished potion to its dose enum (0 = the empty vial, 1-4 doses). */
@@ -1976,18 +2545,29 @@ function emptyVessel(event) {
 
 function pauseTimedEffects({ player }) {
   player.setAttribute(ATTR_PAUSED_AT, Date.now());
+  // The boost cycle is kept in whole 12-second segments (Wiki); the one in progress starts again at
+  // login. One not armed again since the last login keeps the segment it was saved with.
+  const cycle = Number(player.getAttribute(ATTR_BOOST_CYCLE));
+  if (!(cycle > 0)) return;
+  const left = cycle - boostClock();
+  const segment = BOOST_SEGMENT_TICKS * TICK_MS;
+  player.setAttribute(ATTR_BOOST_CYCLE_LEFT, left > 0 ? Math.min(PRESERVE_DECAY_TICKS * TICK_MS, Math.ceil(left / segment) * segment) : 0);
 }
 
 /** Shifts every running effect by the time spent offline, so a relog resumes it. */
 function resumeTimedEffects({ player }) {
+  // The boost cycle restarts from ATTR_BOOST_CYCLE_LEFT at the restore timer's first send
+  // (sendBoostDrainTimer); a time from another session's clock means nothing here. The drain
+  // timer's phase (ATTR_DRAIN_TIMER, saved) carries over: live's boosted logins send 25, 50 or 75
+  // at login, not always 75 (rsprox_transcripts/233/00461.txt, 232/03154.txt, 230/00340.txt).
+  player.setAttribute(ATTR_BOOST_CYCLE, null);
+  player.setAttribute(ATTR_BOOST_CYCLE_PRESERVED, false);
   const pausedAt = Number(player.getAttribute(ATTR_PAUSED_AT));
   player.setAttribute(ATTR_PAUSED_AT, null);
   if (!Number.isFinite(pausedAt) || pausedAt <= 0) return;
   const offline = Math.max(0, Date.now() - pausedAt);
   const staminaEnd = Number(player.getAttribute(ATTR_STAMINA_END));
   if (Number.isFinite(staminaEnd) && staminaEnd > 0) player.setAttribute(ATTR_STAMINA_END, staminaEnd + offline);
-  const boostCycle = Number(player.getAttribute(ATTR_BOOST_CYCLE));
-  if (Number.isFinite(boostCycle) && boostCycle > 0) player.setAttribute(ATTR_BOOST_CYCLE, boostCycle + offline);
   for (const key of [ATTR_DIVINE_STATE, ATTR_OVERLOAD_STATE, ATTR_MENAPHITE_STATE, ATTR_PRAYER_REGEN_STATE, ATTR_PRAYER_ENHANCE]) {
     const state = player.getAttribute(key);
     if (!state || typeof state !== "object") continue;
@@ -2083,14 +2663,28 @@ function answerDoseFamily(request) {
   request.family = { byDose: [...family.byDose], doses: family.doses, max: family.max };
 }
 
+/** The recorded "You drink some of ..." line for a potion item, or null where none is recorded. */
+function drinkLine(itemId) {
+  const name = pluginApi?.core?.CacheDefinitions?.getItem?.(itemId)?.name;
+  return name ? DRINK_LINES[name.replace(/\(\d+\)$/, "")] ?? null : null;
+}
+
+/** The doses a potion item holds, from its name's "(N)"; 0 when it has none. */
+function dosesOf(itemId) {
+  const name = pluginApi?.core?.CacheDefinitions?.getItem?.(itemId)?.name ?? "";
+  const match = /\((\d+)\)$/.exec(name);
+  return match ? Number(match[1]) : 0;
+}
+
 module.exports = {
   name: "Potions",
+  drinkLine,
   description: "Handles drinking potions: dose items, stat boosts and drains, antidotes, restores, stamina, anti-fire and other effects, and their timers.",
   isPotionItem(itemId) {
     return POTION_BY_ITEM_ID.has(itemId);
   },
   _test: {
-    applyPrayerRestore, applySanfewRestore, applyAncientBrew, restorePrayerOverheal, applyDivine, processDivine,
+    applyPrayerRestore, applySanfewRestore, applyAncientBrew, restorePrayerOverheal, applyDivine, divineShock, processDivine,
     applyMenaphiteRemedy, processMenaphite, applyPrayerRegeneration, processPrayerRegeneration, clearPrayerRegeneration,
     resumePrayerRegenerationTimer,
     clearDivineOnDeath,
@@ -2098,6 +2692,7 @@ module.exports = {
     processBoostDecay, notePreserveActivated, sendBoostDrainTimer, curePoisonAndVenom, pauseTimedEffects, resumeTimedEffects,
     processStamina, staminaDrainModifier, staminaStatus,
     findPotionEntry: (itemId) => POTION_BY_ITEM_ID.get(itemId) ?? null,
+    registeredPotions: () => REGISTERED_POTIONS,
     registerCopy,
     cureFromHealthOrb,
   },
@@ -2116,6 +2711,7 @@ module.exports = {
       emptyItemId: lastDose?.replacementId ?? entry.potion.emptyItemId,
     };
   },
+  countSip,
   drinkRefusal,
   drinkPermissionRefusal,
   drinkCanUseRefusal,
@@ -2127,19 +2723,27 @@ module.exports = {
     api.onCustomEvent("potions:dose-family", answerDoseFamily);
     api.onCustomEvent("potions:register-copy", registerCopy);
     api.onCustomEvent("potions:register", registerContentPotion);
+    api.onCustomEvent("potions:poison-protection", poisonProtection);
     api.onCustomEvent("potions:share", sharePotion);
     api.onCustomEvent("prayer:activated", notePreserveActivated);
     api.onCustomEvent("stats:restore-timer-sent", sendBoostDrainTimer);
     pluginApi = api;
     initDragonfireProtectionCoreAccess(api);
     PERSISTED_ATTRIBUTES.forEach((key) => api.persistAttribute(key));
+    api.persistAttribute(ATTR_BOOST_CYCLE_LEFT, 0);
     api.persistAttribute(ATTR_PRAYER_REGEN_STATE, null);
+    api.persistAttribute(ATTR_DRAIN_TIMER, null);
     api.onPlayerLogout(pauseTimedEffects);
     api.onPlayerLogout(cancelKegSway);
     api.onPlayerLogin(resumeTimedEffects);
     api.onPlayerLogin(resumePrayerRegenerationTimer);
-    api.onPlayerDeath(clearPrayerRegeneration);
-    api.onPlayerDeath(clearDivineOnDeath);
+    api.persistAttribute(ATTR_POTIONS_SIPPED);
+    api.onPlayerLogin(sendPotionsSipped);
+    api.onCustomEvent("potions:sipped", answerPotionsSipped);
+    api.onCustomEvent("potions:sip", addSip);
+    // "player:died" reaches every death; `onPlayerDeath` stops at the first handler (a quest's own respawn).
+    api.onCustomEvent("player:died", clearPrayerRegeneration);
+    api.onCustomEvent("player:died", clearDivineOnDeath);
     api.onItemOnItem(pourPotion, { noted: false });
     api.onItemAction(drinkFromLaterOp);
     api.onItemAction(emptyVessel);
@@ -2162,6 +2766,7 @@ module.exports = {
       processPrayerEnhance(player);
       processBoostDecay(player);
       processDragonfireProtection(player);
+      processSurge(player);
     });
 
     api.log("registered", {

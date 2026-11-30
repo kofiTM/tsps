@@ -97,7 +97,14 @@ function createMethod() {
   };
 }
 
+function requirements(request) {
+  if (!request.reason && request.npcName?.toLowerCase() === "cave horror" && !wearsIcon(request.player)) {
+    request.reason = "Equip a Witchwood icon for cave horrors";
+  }
+}
+
 function attach(api) {
+  api.onCustomEvent?.("slayer:requirements", requirements);
   const { NpcIdentifiers } = api.core;
   const ids = [
     NpcIdentifiers.CAVE_HORROR,
@@ -109,4 +116,4 @@ function attach(api) {
   api.registerNpcCombatMethodProvider(ids, createMethod(), { singleton: false });
 }
 
-module.exports = { init, attach, screamDamage, wearsIcon };
+module.exports = { init, attach, screamDamage, wearsIcon, requirements };

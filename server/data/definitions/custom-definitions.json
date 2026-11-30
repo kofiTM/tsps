@@ -1,4 +1,454 @@
 {
   "version": 1,
-  "rows": []
+  "rows": [
+    {
+      "kind": "npc",
+      "id": 60000,
+      "baseId": 11278,
+      "fields": {
+        "name": "Nex, Angel of Death",
+        "modelIds": [
+          1100131
+        ],
+        "size": 3,
+        "combatLevel": 7000,
+        "widthScale": 200,
+        "heightScale": 200,
+        "ambient": 74,
+        "contrast": 0,
+        "idleSeqId": 60500,
+        "walkSeqId": 60501,
+        "walkBackSeqId": 60501,
+        "walkLeftSeqId": 60501,
+        "walkRightSeqId": 60501,
+        "runSeqId": -1,
+        "runBackSeqId": -1,
+        "runLeftSeqId": -1,
+        "runRightSeqId": -1,
+        "turnLeftSeqId": -1,
+        "turnRightSeqId": -1,
+        "attackSpeed": 4
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60020,
+      "baseId": null,
+      "fields": {
+        "name": "Solak, Guardian of the Grove",
+        "modelIds": [
+          1100308
+        ],
+        "size": 3,
+        "combatLevel": 7000,
+        "ambient": 74,
+        "contrast": 0,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": 60600,
+        "walkSeqId": 60602,
+        "walkBackSeqId": 60602,
+        "walkLeftSeqId": 60602,
+        "walkRightSeqId": 60602,
+        "runSeqId": -1,
+        "runBackSeqId": -1,
+        "runLeftSeqId": -1,
+        "runRightSeqId": -1,
+        "turnLeftSeqId": 60601,
+        "turnRightSeqId": 60601,
+        "attackSpeed": 5
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60021,
+      "baseId": null,
+      "fields": {
+        "name": "Solak, Guardian of the Grove",
+        "modelIds": [
+          1100308
+        ],
+        "size": 3,
+        "combatLevel": 7000,
+        "ambient": 74,
+        "contrast": 0,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": 60615,
+        "walkSeqId": -1,
+        "walkBackSeqId": -1,
+        "walkLeftSeqId": -1,
+        "walkRightSeqId": -1,
+        "runSeqId": -1,
+        "runBackSeqId": -1,
+        "runLeftSeqId": -1,
+        "runRightSeqId": -1,
+        "turnLeftSeqId": -1,
+        "turnRightSeqId": -1,
+        "attackSpeed": 5
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60022,
+      "baseId": null,
+      "fields": {
+        "name": "Solak, Guardian of the Grove (Withering)",
+        "modelIds": [
+          1100308
+        ],
+        "size": 3,
+        "combatLevel": 7000,
+        "ambient": 74,
+        "contrast": 0,
+        "actions": [
+          "Heal"
+        ],
+        "idleSeqId": 60609,
+        "walkSeqId": -1,
+        "walkBackSeqId": -1,
+        "walkLeftSeqId": -1,
+        "walkRightSeqId": -1,
+        "runSeqId": -1,
+        "runBackSeqId": -1,
+        "runLeftSeqId": -1,
+        "runRightSeqId": -1,
+        "turnLeftSeqId": -1,
+        "turnRightSeqId": -1,
+        "attackSpeed": 5
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60023,
+      "baseId": null,
+      "fields": {
+        "name": "Solak, Guardian of the Grove",
+        "modelIds": [
+          1100308
+        ],
+        "size": 5,
+        "combatLevel": 0,
+        "ambient": 74,
+        "contrast": 0,
+        "actions": [
+          "Talk to",
+          null,
+          "Exit arena"
+        ],
+        "idleSeqId": 60603,
+        "walkSeqId": -1,
+        "walkBackSeqId": -1,
+        "walkLeftSeqId": -1,
+        "walkRightSeqId": -1,
+        "runSeqId": -1,
+        "runBackSeqId": -1,
+        "runLeftSeqId": -1,
+        "runRightSeqId": -1,
+        "turnLeftSeqId": -1,
+        "turnRightSeqId": -1,
+        "attackSpeed": 5
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60024,
+      "baseId": null,
+      "fields": {
+        "name": "Solak, Guardian of the Grove",
+        "modelIds": [
+          1100308
+        ],
+        "size": 3,
+        "combatLevel": 0,
+        "ambient": 74,
+        "contrast": 0,
+        "actions": [
+          "Talk to",
+          null,
+          "Quick start",
+          "Exit arena"
+        ],
+        "idleSeqId": 60600,
+        "walkSeqId": -1,
+        "walkBackSeqId": -1,
+        "walkLeftSeqId": -1,
+        "walkRightSeqId": -1,
+        "runSeqId": -1,
+        "runBackSeqId": -1,
+        "runLeftSeqId": -1,
+        "runRightSeqId": -1,
+        "turnLeftSeqId": -1,
+        "turnRightSeqId": -1,
+        "attackSpeed": 5
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60025,
+      "baseId": null,
+      "fields": {
+        "name": "Solak's left arm",
+        "modelIds": [
+          1100309
+        ],
+        "size": 1,
+        "combatLevel": 2000,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": -1,
+        "walkSeqId": -1,
+        "ambient": 0,
+        "contrast": 0
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60026,
+      "baseId": null,
+      "fields": {
+        "name": "Solak's right arm",
+        "modelIds": [
+          1100309
+        ],
+        "size": 1,
+        "combatLevel": 2000,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": -1,
+        "walkSeqId": -1,
+        "ambient": 0,
+        "contrast": 0
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60027,
+      "baseId": null,
+      "fields": {
+        "name": "Solak's left leg",
+        "modelIds": [
+          1100309
+        ],
+        "size": 1,
+        "combatLevel": 2000,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": -1,
+        "walkSeqId": -1,
+        "ambient": 0,
+        "contrast": 0
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60028,
+      "baseId": null,
+      "fields": {
+        "name": "Solak's right leg",
+        "modelIds": [
+          1100309
+        ],
+        "size": 1,
+        "combatLevel": 2000,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": -1,
+        "walkSeqId": -1,
+        "ambient": 0,
+        "contrast": 0
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60029,
+      "baseId": null,
+      "fields": {
+        "name": "Blight afflicted core",
+        "modelIds": [
+          1100314
+        ],
+        "size": 3,
+        "combatLevel": 2000,
+        "ambient": 15,
+        "contrast": 15,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": 60655,
+        "walkSeqId": -1,
+        "attackSpeed": 4
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60030,
+      "baseId": null,
+      "fields": {
+        "name": "Volatile rootling",
+        "modelIds": [
+          1100313
+        ],
+        "size": 1,
+        "combatLevel": 0,
+        "ambient": 15,
+        "contrast": 15,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": 60650,
+        "walkSeqId": -1,
+        "attackSpeed": 4
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60031,
+      "baseId": null,
+      "fields": {
+        "name": "Blightbound lasher",
+        "modelIds": [
+          1100312
+        ],
+        "size": 1,
+        "combatLevel": 2000,
+        "ambient": 15,
+        "contrast": 15,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": 60641,
+        "walkSeqId": 60640,
+        "walkBackSeqId": 60640,
+        "walkLeftSeqId": 60640,
+        "walkRightSeqId": 60640,
+        "runSeqId": 60644,
+        "runBackSeqId": 60644,
+        "runLeftSeqId": 60644,
+        "runRightSeqId": 60644,
+        "turnLeftSeqId": -1,
+        "turnRightSeqId": -1,
+        "attackSpeed": 4
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60032,
+      "baseId": null,
+      "fields": {
+        "name": "Anima storm",
+        "modelIds": [
+          1100310
+        ],
+        "size": 1,
+        "combatLevel": 2000,
+        "actions": [
+          "Siphon Blight"
+        ],
+        "idleSeqId": -1,
+        "walkSeqId": -1,
+        "ambient": 0,
+        "contrast": 0
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60033,
+      "baseId": null,
+      "fields": {
+        "name": "Anima eruption",
+        "modelIds": [
+          1100311
+        ],
+        "size": 1,
+        "combatLevel": 3000,
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "idleSeqId": -1,
+        "walkSeqId": -1,
+        "ambient": 0,
+        "contrast": 0
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60034,
+      "baseId": 5295,
+      "fields": {
+        "name": "Erethdor",
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "combatLevel": 7000
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60035,
+      "baseId": 5296,
+      "fields": {
+        "name": "Manifestation of Erethdor",
+        "actions": [
+          null,
+          "Attack"
+        ],
+        "combatLevel": 1000
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60036,
+      "baseId": 5304,
+      "fields": {
+        "name": "Merethiel",
+        "actions": [
+          "Talk to"
+        ]
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60037,
+      "baseId": 5304,
+      "fields": {
+        "name": "Merethiel",
+        "actions": [
+          "Talk to",
+          null,
+          "Cleanse"
+        ]
+      }
+    },
+    {
+      "kind": "npc",
+      "id": 60038,
+      "baseId": 5304,
+      "fields": {
+        "name": "Merethiel",
+        "actions": [
+          "Talk to",
+          null,
+          "Exit arena"
+        ]
+      }
+    }
+  ]
 }

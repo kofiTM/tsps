@@ -21,7 +21,8 @@ const Combat = require("../plugins/items/ratboneweapons/Combat.RatBoneWeapons");
 
 const core = PluginManager.getCoreApi();
 const I = core.ItemIdentifiers;
-const api = new Proxy({ core }, { get: (target, key) => target[key] ?? (() => {}) });
+const events = new Map();
+const api = new Proxy({ core, onCustomEvent: (name, handler) => events.set(name, handler) }, { get: (target, key) => target[key] ?? (() => {}) });
 let gamevals = null;
 
 before(async () => {
@@ -95,7 +96,8 @@ test("they only attack rats, with 10 more maximum hit", () => {
   const goblin = { attacker: player, target: npcNamed("Goblin"), allow: null };
   Combat._test.onlyRats(goblin);
   assert.equal(goblin.allow, false);
-  assert.ok(player.log.includes("message You can only use this weapon against rats."));
+  assert.equal(goblin.message, "You can only use this weapon against rats.", "the core says it on the player's attack");
+  assert.ok(!player.log.includes("message You can only use this weapon against rats."), "not the check itself");
   const rat = { attacker: player, target: npcNamed("Giant rat"), allow: null };
   Combat._test.onlyRats(rat);
   assert.equal(rat.allow, null);
@@ -132,6 +134,17 @@ test("making them needs the tool, level 35 and the materials", () => {
   const handed = createPlayer({ items: { [I.SCURRIUS_SPINE]: 1, [I.RUNE_MACE]: 1 } });
   Creation._test.spineOnItem({ player: handed, usedItemId: I.SCURRIUS_SPINE, usedWithItemId: I.RUNE_MACE });
   assert.deepEqual(handed.log, ["message I should probably smith this at an anvil..."]);
+});
+
+test("the spine on an anvil without a rune mace falls through to the default line", () => {
+  const { spineOnAnvil } = Creation._test;
+  const noMace = createPlayer({ items: { [I.SCURRIUS_SPINE]: 1, [I.HAMMER]: 1 } });
+  assert.equal(spineOnAnvil({ player: noMace }), false);
+  assert.deepEqual(noMace.log, []);
+  assert.equal(noMace.inventory.get(I.SCURRIUS_SPINE), 1);
+  const smith = createPlayer({ items: { [I.SCURRIUS_SPINE]: 1, [I.RUNE_MACE]: 1, [I.HAMMER]: 1 } });
+  assert.equal(spineOnAnvil({ player: smith }), true);
+  assert.equal(smith.inventory.get(I.BONE_MACE), 1);
 });
 
 test("Historian Aldo makes one for 50,000 coins", () => {
@@ -189,4 +202,41 @@ test("the bone shortbow is a ranged weapon: shortbow speed and range, arrows up 
   assert.ok(!ammo.includes(Ammunition.DRAGON_ARROW), "no dragon arrows");
   const player = { getEquipment: () => ({ getItems: () => ({ 3: { getId: () => I.BONE_SHORTBOW } }) }) };
   assert.equal(RangedWeapon.getFor(player), bow, "wielding it picks ranged combat, not melee");
+});
+
+test("Aldo's Talk-to weapon menu skips one eligible weapon and lists only makeable choices when there are several", () => {
+  const allSteps = require("../data/definitions/npc-dialogues.json")["Historian Aldo"].variants["standard-dialogue"];
+  const talk = allSteps.find(step => step.type === "choice").options
+    .find(option => option.text === "Can you make a bone weapon for me please?");
+  const menu = talk.steps.find(step => step.text === "If the player does have the materials in their inventory:").steps;
+
+  function open(extra = {}) {
+    const player = createPlayer({ items: { [I.SCURRIUS_SPINE]: 1, [I.YEW_SHORTBOW]: 1, [I.COINS]: 50000, ...extra } });
+    const prompts = [], shown = [];
+    player.getDialogueManager = () => ({
+      reset() {},
+      startDialogues(chain) {
+        for (const entry of chain.getDialogues().values()) {
+          if (entry instanceof core.ActionDialogue) entry.send(player);
+          else if (entry instanceof core.NpcDialogue) shown.push(entry.getText());
+        }
+      },
+    });
+    const { startDialogue } = require("../plugins/npcs/NpcDialogues.plugin");
+    const definition = { getName: () => "Historian Aldo", getId: () => 7615 };
+    startDialogue({
+      core,
+      sendMultiChatboxPrompt(_player, title, ...pairs) {
+        prompts.push([title, pairs.filter(value => typeof value === "string")]);
+        return true;
+      },
+      emitCustomEvent(name, payload) { events.get(name)?.(payload); },
+    }, { player, npcId: 7615, definition }, menu);
+    return { prompts, shown };
+  }
+
+  assert.deepEqual(open(), { prompts: [], shown: ["Okay, I'll make you the Bone shortbow."] });
+  assert.deepEqual(open({ [I.RUNE_MACE]: 1 }), {
+    prompts: [["Which bone weapon do you want?", ["Bone mace.", "Bone shortbow."]]], shown: [],
+  });
 });

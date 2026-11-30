@@ -43,6 +43,9 @@ function later(ticks, action) {
   })());
 }
 
+/** The ordinary post-quest boss, whose later mechanics are captured in R1140. */
+const isPostQuestFight = (session) => !session.quest && session.variant !== "echo";
+
 const toLocation = ([x, y, z]) => new core.Location(x, y, z ?? 0);
 
 const randomInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
@@ -88,7 +91,7 @@ function areaSound(player, sound, location) {
 /** A map animation on a tile, `delay` client cycles in. */
 function tileGraphic(player, location, id, delay = 0) {
   const { Graphic } = core;
-  player.getPacketSender().sendGraphic(new Graphic(id, delay), location);
+  player.getPacketSender().sendGraphic(Graphic.delayed(id, delay), location);
 }
 
 /** A fight's length as the game prints it: m:ss.cc. */
@@ -100,7 +103,7 @@ function formatTicks(ticks) {
 }
 
 module.exports = {
-  init, later, toLocation, randomInt, travel, areaSound, tileGraphic, formatTicks,
+  init, later, isPostQuestFight, toLocation, randomInt, travel, areaSound, tileGraphic, formatTicks,
   KILLS_ATTRIBUTE, BEST_TICKS_ATTRIBUTE, INSIDE_ATTRIBUTE,
   get api() { return api; },
   get core() { return core; },

@@ -7,12 +7,16 @@ import { PendingHit } from "../../hit/PendingHit";
 import { Mobile } from "../../../../entity/impl/Mobile";
 import { Animation } from "../../../../model/Animation";
 import { Graphic } from "../../../../model/Graphic";
+import { World } from "../../../../World";
 import { GraphicHeight } from "../../../../model/GraphicHeight";
 import { Projectile } from "../../../../model/Projectile";
 import { CrossFloor } from "../../../../CrossFloor";
 import { Sound } from "../../../../Sound";
 import { Sounds } from "../../../../Sounds";
 import { WeaponProfiles } from "../../WeaponProfile";
+import { Equipment } from "../../../../model/container/impl/Equipment";
+import { PluginManager } from "../../../../../plugins/PluginManager";
+import type { Player } from "../../../../entity/impl/player/Player";
 import type { ProjectileProfile } from "../../WeaponProfile";
 export class RangedCombatMethod extends CombatMethod {
     private static readonly DEFAULT_PLAYER_PROJECTILE: ProjectileProfile = { delay: 41, lengthAdjustment: 5, stepMultiplier: 5, startHeight: 43, endHeight: 31 };
@@ -26,6 +30,17 @@ export class RangedCombatMethod extends CombatMethod {
     private static readonly NPC_PROJECTILE_DELAY = 41;
     private static readonly NPC_PROJECTILE_END_BASE = 46;
     private static readonly NPC_PROJECTILE_CYCLES_PER_TILE = 5;
+    /**
+     * An NPC's arrow flies at 163 -> 146 on the wire, as a player's bow arrow (quarter-tiles here, sent times four):
+     * all 152 NPC-sourced *_arrow_travel shots (iron/bronze/mithril/rune) in revs 227, 234 and 241, e.g.
+     * rsprox_transcripts/234/00801.txt, 234/00822.txt, 241/900144.txt and 241/911423.txt.
+     */
+    private static readonly NPC_PROJECTILE_START_HEIGHT = 40.75;
+    private static readonly NPC_PROJECTILE_END_HEIGHT = 36.5;
+    /** The same NPC-sourced arrows and knives all carry angle 15, progress 11 (the Projectile defaults are 16 / 64). */
+    private static readonly NPC_PROJECTILE_ANGLE = 15;
+    private static readonly NPC_PROJECTILE_PROGRESS = 11;
+    private static readonly CLIENT_CYCLES_PER_TICK = 30;
 
     type(): CombatType {
         return CombatType.RANGED;
@@ -51,10 +66,73 @@ export class RangedCombatMethod extends CombatMethod {
 
     hits(character: Mobile, target: Mobile): PendingHit[] {
         const delays = character.isPlayer()
-            ? RangedCombatMethod.landingDelays(character, target)
+            ? RangedCombatMethod.landingDelays(character, target).slice(0, RangedCombatMethod.shotLimit(character.getAsPlayer()))
             : [RangedCombatMethod.npcHitDelay(character, target)];
-        return delays.map((delay) => new PendingHit(character, target, this, delay));
+        const hits = delays.map((delay) => new PendingHit(character, target, this, delay));
+        return RangedCombatMethod.isChinchompa(character) ? hits.concat(RangedCombatMethod.chinchompaSplash(this, character, target, hits[0])) : hits;
     }
+
+    /** A chinchompa in hand (RangedData's three). */
+    private static isChinchompa(character: Mobile): boolean {
+        if (!character.isPlayer()) return false;
+        const weapon = character.getCombat().getRangedWeapon();
+        return weapon === RangedWeapon.CHINCHOMPA || weapon === RangedWeapon.RED_CHINCHOMPA || weapon === RangedWeapon.BLACK_CHINCHOMPA;
+    }
+
+    /**
+     * Wiki (Chinchompa (weapon), Black chinchompa): it explodes on its target, hitting everything in
+     * the 3x3 round it - in a multi-combat area, up to 12 targets in all for a black chinchompa and 11
+     * for the others (10 and 9 against players). One accuracy roll, the main target's: if it hits,
+     * every other target is hit too (each its own damage); if it misses, they all miss.
+     */
+    private static chinchompaSplash(method: RangedCombatMethod, character: Mobile, target: Mobile, primary: PendingHit): PendingHit[] {
+        if (!primary || !primary.isAccurate()) return [];
+        const black = character.getCombat().getRangedWeapon() === RangedWeapon.BLACK_CHINCHOMPA;
+        const pvp = target.isPlayer();
+        const most = (black ? 12 : 11) - (pvp ? 2 : 0) - 1;
+        // From the world, not the thrower's local lists: those are a client's view, and empty for a bot.
+        const reach = Math.max(1, target.getSize?.() ?? 1) + 2;
+        const nearby: Iterable<Mobile> = pvp
+            ? [...World.getPlayers()].filter((other) => other && other.getPrivateArea() === target.getPrivateArea()
+                && other.getLocation().isWithinDistance(target.getLocation(), reach))
+            : World.getNpcsNear(target.getLocation(), reach, target.getPrivateArea());
+        const splash: PendingHit[] = [];
+        for (const next of nearby) {
+            if (splash.length >= most) break;
+            if (RangedCombatMethod.footprintGap(target, next) > 1) continue;
+            if (!CombatFactory.canAttackSecondaryTarget(character, target, next)) continue;
+            const hit = new PendingHit(character, next, method, { delay: primary.getDelay(), rollAccuracy: false });
+            // Damage only: the explosion shows on the target thrown at (handleAfterHitEffects).
+            (hit as any).__chinSplash = true;
+            splash.push(hit);
+        }
+        return splash;
+    }
+
+    /** Tiles between two actors' footprints (0 touching or overlapping): "the 3x3 round" a big target is its edge plus one. */
+    private static footprintGap(a: Mobile, b: Mobile): number {
+        const at = a.getLocation();
+        const bt = b.getLocation();
+        const aSize = Math.max(1, a.getSize?.() ?? 1);
+        const bSize = Math.max(1, b.getSize?.() ?? 1);
+        const dx = Math.max(0, bt.getX() - (at.getX() + aSize - 1), at.getX() - (bt.getX() + bSize - 1));
+        const dy = Math.max(0, bt.getY() - (at.getY() + aSize - 1), at.getY() - (bt.getY() + bSize - 1));
+        return Math.max(dx, dy);
+    }
+
+    /**
+     * The chinchompa's explosion on the target it was thrown at (kofi: none showed; then on every one it
+     * reached - in OSRS only the target shows it, the rest just take their hits). Spotanim 157
+     * (FIREWAVE_IMPACT), the burst players know as the chinchompa explosion - not checked against a
+     * capture.
+     */
+    public handleAfterHitEffects(hit: PendingHit): void {
+        if (RangedCombatMethod.isChinchompa(hit.getAttacker()) && !(hit as any).__chinSplash) {
+            hit.getTarget().performGraphic(new Graphic(RangedCombatMethod.CHINCHOMPA_EXPLOSION, GraphicHeight.MIDDLE));
+        }
+    }
+
+    private static readonly CHINCHOMPA_EXPLOSION = 157;
 
     /** On another floor, keep the splat from resolving before its slower cross-floor shot lands. */
     public static playerHitDelays(character: Mobile, target: Mobile, distance: number): number[] {
@@ -80,6 +158,26 @@ export class RangedCombatMethod extends CombatMethod {
         return Projectile.arrivalCycles(character, target, RangedCombatMethod.NPC_PROJECTILE_END_BASE, RangedCombatMethod.NPC_PROJECTILE_CYCLES_PER_TILE);
     }
 
+    /**
+     * The arrows one attack fires: the profile's count (a dark bow's two), or what is left in the ammo slot when that
+     * is fewer. Wiki (Dark bow): it "may also be fired with only one arrow equipped"; its special needs two.
+     * Ammo a plugin supplies (Dizana's quiver) is capped the same way: one arrow stored fires one, never two.
+     */
+    public static arrowsPerShot(player: Player): number {
+        const wanted = WeaponProfiles.ranged(player)?.ammoRequired ?? 1;
+        if (wanted <= 1) return wanted;
+        if (!Ammunition.firesFromAmmoSlot(player)) {
+            return PluginManager.checkRangedAmmo(player, wanted, true) === false ? 1 : wanted;
+        }
+        const worn = player.getEquipment().getItems()[Equipment.AMMUNITION_SLOT]?.getAmount?.() ?? 0;
+        return Math.max(1, Math.min(wanted, worn));
+    }
+
+    /** How many of the profile's projectiles and hits one attack keeps: all, unless it fires several arrows at once. */
+    private static shotLimit(player: Player): number | undefined {
+        return (WeaponProfiles.ranged(player)?.ammoRequired ?? 1) > 1 ? RangedCombatMethod.arrowsPerShot(player) : undefined;
+    }
+
     canAttack(character: Mobile, target: Mobile): boolean {
         if (character.isNpc()) {
             return true;
@@ -87,7 +185,7 @@ export class RangedCombatMethod extends CombatMethod {
 
         const p = character.getAsPlayer();
 
-        if (!CombatFactory.checkAmmo(p, WeaponProfiles.ranged(p).ammoRequired ?? 1)) {
+        if (!CombatFactory.checkAmmo(p, 1)) {
             return false;
         }
         return true;
@@ -99,10 +197,12 @@ export class RangedCombatMethod extends CombatMethod {
         player.getCombat().setRangedWeapon(RangedWeapon.getFor(player));
         player.getCombat().setAmmunition(Ammunition.getFor(player));
         if (player.getCombat().getRangedWeapon() == null) return false;
-        return CombatFactory.checkAmmo(player, WeaponProfiles.ranged(player).ammoRequired ?? 1, true);
+        return CombatFactory.checkAmmo(player, 1, true);
     }
 
     start(character: Mobile, target: Mobile) {
+        // An earlier shot whose swing never reached finished() (hits() returned none) is paid first.
+        RangedCombatMethod.payPendingShot(character);
         const ammo = character.getCombat().getAmmunition();
         const rangedWeapon = character.getCombat().getRangedWeapon();
         const animation = character.getAttackAnim(target);
@@ -112,10 +212,12 @@ export class RangedCombatMethod extends CombatMethod {
         }
 
         const profile = character.isPlayer() ? WeaponProfiles.ranged(character.getAsPlayer()) : null;
+        const arrows = character.isPlayer() ? RangedCombatMethod.arrowsPerShot(character.getAsPlayer()) : 1;
+        const limit = character.isPlayer() ? RangedCombatMethod.shotLimit(character.getAsPlayer()) : undefined;
         if (profile?.launchGraphic != null && ammo) {
             character.performGraphic(new Graphic(profile.launchGraphic));
         } else if (ammo?.getStartGraphic() && profile?.startGraphic !== false) {
-            character.performGraphic(profile?.doubleStartGraphic ? ammo.getDoubleStartGraphic() : ammo.getStartGraphic());
+            character.performGraphic(profile?.doubleStartGraphic && arrows > 1 ? ammo.getDoubleStartGraphic() : ammo.getStartGraphic());
         }
 
         if (character.isNpc()) {
@@ -131,7 +233,13 @@ export class RangedCombatMethod extends CombatMethod {
                 character.performGraphic(new Graphic(launchGraphic, 0, GraphicHeight.ARCHER_DRAW));
             }
             const end = RangedCombatMethod.npcProjectileEnd(character, target);
-            Projectile.createProjectile(character, target, projectileId, RangedCombatMethod.NPC_PROJECTILE_DELAY, end, 43, 31).sendProjectile();
+            // An NPC recorded with its own flight carries it (npc-combat-defs.json `projectileArc`).
+            const arc = character.getAsNpc().getCurrentDefinition().getProjectileArc?.() ?? null;
+            Projectile.createProjectile(character, target, projectileId, RangedCombatMethod.NPC_PROJECTILE_DELAY, end,
+                arc?.startHeight ?? RangedCombatMethod.NPC_PROJECTILE_START_HEIGHT, arc?.endHeight ?? RangedCombatMethod.NPC_PROJECTILE_END_HEIGHT)
+                .withAngle(arc?.angle ?? RangedCombatMethod.NPC_PROJECTILE_ANGLE)
+                .withProgress(arc?.progress ?? RangedCombatMethod.NPC_PROJECTILE_PROGRESS)
+                .sendProjectile();
             return;
         }
 
@@ -139,34 +247,62 @@ export class RangedCombatMethod extends CombatMethod {
             return;
         }
 
-        const projectiles = profile?.projectiles ?? [RangedCombatMethod.DEFAULT_PLAYER_PROJECTILE];
+        const projectiles = (profile?.projectiles ?? [RangedCombatMethod.DEFAULT_PLAYER_PROJECTILE]).slice(0, limit);
         const distance = CombatPosition.edgeDistance(character, target);
         const processingOrder = target.isNpc() ? 1 : 0;
-        const hitDelays = RangedCombatMethod.landingDelays(character, target)
-            .map((ticks) => ticks + processingOrder);
+        const landings = RangedCombatMethod.landingDelays(character, target);
+        const hitDelays = landings.map((ticks) => ticks + processingOrder).slice(0, limit);
         for (let index = 0; index < projectiles.length; index++) {
             const projectile = projectiles[index];
-            const end = RangedCombatMethod.projectileEnd(projectile, distance);
+            const end = RangedCombatMethod.projectileEnd(projectile, distance, landings[index] ?? landings[0]);
             const shot = Projectile.createProjectile(character, target, profile?.projectileId ?? ammo.getProjectileId(), projectile.delay, end, projectile.startHeight, projectile.endHeight);
             if (projectile.angle != null) shot.withAngle(projectile.angle);
             if (projectile.progress != null) shot.withProgress(projectile.progress);
             shot.sendProjectile();
         }
-        Sounds.sendSound(character, this.fireSound(character) ?? profile?.fireSound ?? Sound.SHOOT_ARROW);
+        const profileSound = arrows < 2 && profile?.singleFireSound ? profile.singleFireSound : profile?.fireSound;
+        Sounds.sendSound(character, this.fireSound(character) ?? profileSound ?? Sound.SHOOT_ARROW);
 
         if (character.isPlayer()) {
-            // The shot's ammo is consumed when its hit lands, like the hitsplat.
+            // Paid in finished(), on this tick but after hits(): the swing rolls with the ammo it fired (a last
+            // fire arrow, silver bolt or thrown weapon is still worn), then the slot drops (rsprox 227/00096).
             const flightTicks = Math.max(1, ...hitDelays);
-            CombatFactory.decrementAmmo(character.getAsPlayer(), target.getLocation(), profile?.ammoRequired ?? 1, flightTicks);
+            const landing = { attacker: character, target, location: target.getLocation().clone() };
+            PluginManager.emitCustomEvent("ranged:ammo-drop-location", landing);
+            RangedCombatMethod.pendingShots.set(character, { pos: landing.location.clone(), amount: arrows, flightTicks });
         }
+    }
+
+    /** The shot start() fired, paid once the swing's hits are rolled. */
+    private static readonly pendingShots = new WeakMap<Mobile, { pos: any; amount: number; flightTicks: number }>();
+
+    finished(character: Mobile, target: Mobile) {
+        super.finished(character, target);
+        RangedCombatMethod.payPendingShot(character);
+    }
+
+    onCombatEnded(character: Mobile, target: Mobile) {
+        // A swing stopped between start() and finished() (no hits) still fired its shot.
+        RangedCombatMethod.payPendingShot(character);
+        super.onCombatEnded(character, target);
+    }
+
+    private static payPendingShot(character: Mobile): void {
+        const shot = RangedCombatMethod.pendingShots.get(character);
+        if (!shot) return;
+        RangedCombatMethod.pendingShots.delete(character);
+        if (character.isPlayer()) CombatFactory.decrementAmmo(character.getAsPlayer(), shot.pos, shot.amount, shot.flightTicks);
     }
 
     /**
      * A projectile's landing offset in client cycles, from the OSRS server projanim types:
      * delay + lengthAdjustment + stepMultiplier * distance. Profiles without a step keep
-     * their flat speed as the end offset.
+     * their flat speed as the end offset; a landingOffset ends it with its hit (landingTicks).
      */
-    public static projectileEnd(projectile: ProjectileProfile, distance: number): number {
+    public static projectileEnd(projectile: ProjectileProfile, distance: number, landingTicks?: number): number {
+        if (projectile.landingOffset != null && landingTicks != null) {
+            return projectile.landingOffset + RangedCombatMethod.CLIENT_CYCLES_PER_TICK * landingTicks;
+        }
         if (projectile.stepMultiplier != null) {
             return projectile.delay + (projectile.lengthAdjustment ?? 0) + projectile.stepMultiplier * distance;
         }

@@ -52,7 +52,8 @@ assert.equal(use.menuStateIndex, undefined, "widget actions must not run through
 // (inv op1..5 -> slots 2,3,4,6,7, i.e. action indices 1,2,3,5,6).
 // Pot of flour's only ops are Empty (op4 -> index 5) and Drop, so "Use" is the
 // default action. A weapon keeps its op2 Wield (index 2) as primary.
-const allOpsVisible = () => -1;
+// Every op and target bit, but not bit 0: that one marks a pause button, which lists Continue first.
+const allOpsVisible = () => ~1;
 const noWidgetLookup = () => undefined;
 const entriesFor = (itemId: number, actions: (string | null)[]) =>
     deriveMenuEntriesForWidget(
@@ -97,11 +98,12 @@ assert.equal(
     deriveMenuEntriesForWidget(logs, false, allOpsVisible, noWidgetLookup)[0]?.target,
     "<col=00ff00>High Level Alchemy</col> -> <col=ff9040>Logs",
 );
-// A spell that cannot land on items leaves the item's own menu alone.
+// A spell that cannot land on items: the item is no target, and like every component while
+// something is selected it lists none of its own ops (OSRS), only Cancel.
 selectFor("Cast", "<col=00ff00>Wind Strike</col>", 0x06);
 assert.deepEqual(
     deriveMenuEntriesForWidget(logs, false, allOpsVisible, noWidgetLookup).map((entry) => entry.option),
-    ["Use", "Drop", "Cancel"],
+    ["Cancel"],
 );
 ClientState.clearSpellSelection();
 
@@ -220,12 +222,14 @@ console.log('native Inspect submenu dispatch passed');
     assert.equal(shiftChanges, 1, "Shift going down asks for the inventory to be redrawn");
     assert.deepEqual(options(shark), ["Drop", "Eat", "Use", "Cancel"], "Shift held: Drop is the top entry");
     assert.deepEqual([primary(shark).option, primary(shark).opIndex], ["Drop", 7], "and the left click");
+    // Drop is a low-priority op (1007); moved up as the shift click it must not open the menu (#6735).
+    assert.equal(primary(shark).opensMenu, undefined, "the shift click drops instead of opening the menu");
     assert.deepEqual(options(whip), ["Wield", "Use", "Drop", "Cancel"], "an item with no shift-click op keeps its order");
     const notInventory = { ...shark, uid: 15 << 16, parentUid: 15 << 16 };
     assert.equal(options(notInventory)[0], "Eat", "shift-click drop is the inventory's only");
     ClientState.selectedItemId = 1511;
     ClientState.isItemSelected = 1;
-    assert.equal(options(shark)[0], "Eat", "not while an item is selected");
+    assert.notEqual(options(shark)[0], "Drop", "not while an item is selected");
     ClientState.clearItemSelection();
     setShiftClickDrop(0);
     assert.deepEqual(options(shark), ["Eat", "Use", "Drop", "Cancel"], "setting off: Shift changes nothing");
@@ -247,3 +251,87 @@ console.log('native Inspect submenu dispatch passed');
     setShiftClickDrop(0);
 }
 console.log("inventory shift-click drop passed");
+
+// Native-observed bookcase row: CS2 keeps the interactive graphic itemless,
+// with the item on a separate icon. Its configured op10 belongs to the router.
+{
+    const { WidgetActionRouter } = require("../game/widgets/WidgetActionRouter");
+    const { decodeClientPackets } = require("../../server/src/main/typescript/elvarg/net/protocol/ClientProtocol");
+    const { setPacketSocket, flushPackets } = require("../network/packet");
+    const { state } = require("../network/serverConnection/state");
+    const frames: Buffer[] = [];
+    const socket = { readyState: 1, send: (frame: Uint8Array) => frames.push(Buffer.from(frame)) };
+    (globalThis as any).WebSocket ??= { OPEN: 1 };
+    state.socket = socket;
+    setPacketSocket(socket as any);
+    const row: any = {uid:910 << 16 | 5, id:910 << 16 | 5, parentUid:910 << 16 | 5,
+        groupId:910, fileId:-1, childIndex:45, itemId:-1, type:3,
+        actions:['Take',null,null,null,null,null,null,null,null,'Examine'],
+        onOp:[7845,-2147483644,-2147483645,-2147483643,0]};
+    let flags = 1026, details = 0, custom = 0;
+    const manager: any = {meslayerContinueWidget:null, getWidgetFlags:()=>flags,
+        getWidgetOpMask:()=>0, getWidgetByUid:()=>undefined};
+    const deps: any = new Proxy({getWidgetManager:()=>manager,
+        getWidgetInteraction:()=>({isWidgetDraggable:()=>false}),
+        getCustomInterfaces:()=>({handleWidgetClick:()=>false,rowIdAt:()=>undefined,handleWidgetOp(){}}),
+        getPlayerDesign:()=>({handleWidgetAction:()=>false}),
+    }, {get:(target:any,key:any)=>target[key] ?? (()=>undefined)});
+    const router = new WidgetActionRouter(deps);
+    const ui = {onWidgetAction:(event:any)=>router.handleWidgetAction(event),
+        onWidgetExamine:()=>details++};
+    const invoke = (widget:any, extra?:any) => {
+        const actual = deriveMenuEntriesForWidget(widget,false,()=>flags,()=>undefined);
+        const entry = actual.find(e=>e.option==='Examine');
+        assert.ok(entry, 'configured onOp exposes Examine even without transmission flags');
+        assert.equal(entry.opIndex,10);
+        assert.equal(entry.opcode,1007);
+        const mapped = widgetEntriesToSimple([{...entry,...extra}],
+            {ui,chosenWidget:widget,scheduleRender:()=>undefined})[0];
+        mapped.onClick?.(0,0,{source:'menu'});
+        flushPackets();
+        const packets = frames.flatMap(frame=>decodeClientPackets(frame)); frames.length=0;
+        return packets;
+    };
+    const packets = invoke(row);
+    assert.equal(packets.length,1,'native itemless dynamic Examine reaches the real router');
+    assert.deepEqual(packets[0],{type:'widget_action',widgetId:910 << 16 | 5,groupId:910,
+        childId:5,buttonNum:10,slot:45,itemId:undefined});
+    assert.equal(details,0,'the itemless row must not use the local item-details owner');
+    flags=2;
+    assert.equal(invoke(row).length,0,'onOp menu visibility cannot bypass the OP10 transmission flag');
+    assert.equal(details,0);
+    flags=1026;
+    for (const widget of [
+        {...row,uid:(149 << 16)+32769,parentUid:149 << 16,groupId:149,childIndex:1,itemId:954},
+        {...row,uid:387 << 16 | 15,groupId:387,fileId:15,childIndex:-1,itemId:-1},
+    ]) {
+        assert.equal(invoke(widget).length,0,'ordinary inventory and static equipment Examine stay local');
+    }
+    assert.equal(details,2,'preserve the local cache-text/price and equipment-child owner');
+    assert.equal(invoke(row,{onClick:()=>custom++}).length,0,'custom Examine callbacks retain ownership');
+    assert.equal(custom,1);
+    assert.equal(invoke(row,{suppressWidgetAction:true}).length,0,'explicit suppression prevents dispatch');
+    const [fallback] = widgetEntriesToSimple([{option:'Examine'}],
+        {ui,chosenWidget:row,scheduleRender:()=>undefined});
+    fallback.onClick?.();
+    assert.equal(details,3,'metadata-less Examine retains its local fallback');
+    state.socket = undefined;
+    setPacketSocket(undefined as any);
+}
+console.log('configured itemless dynamic Examine routes through real flagged packet owner');
+
+// A server-owned creature card explicitly owns its Examine operation.
+{
+    const widget = { uid: (30023 << 16) | 40, groupId: 30023, fileId: 40, childIndex: -1,
+        itemId: -1, actions: ['Examine', 'Find'], flags: 6, examineAsOperation: true };
+    const sent: any[] = []; let local = 0;
+    const entries = deriveMenuEntriesForWidget(widget, false, () => 6, noWidgetLookup);
+    const mapped = widgetEntriesToSimple(entries, { chosenWidget: widget, scheduleRender() {},
+        ui: { onWidgetAction: (event: any) => sent.push(event), onWidgetExamine: () => local++ } });
+    mapped.find(entry => entry.option === 'Examine')!.onClick?.();
+    assert.equal(sent.length, 1, 'right-click creature Examine must reach its server operation');
+    assert.equal(sent[0].opIndex, 1); assert.equal(local, 0);
+    const resolve = createPrimaryWidgetActionResolver({ getSpellSelection: () => ({ getWidgetTargetMask: () => 0 }) } as any,
+        {} as any, { getWidgetFlags: () => 6, getWidgetOpMask: () => 0, getWidgetByUid: noWidgetLookup } as any, {} as any);
+    assert.equal(resolve(widget).option, 'Examine', 'the creature card primary action must not turn into Find');
+}

@@ -67,11 +67,11 @@ const duskForms = () => [ids.npcs.duskPhase1, ids.npcs.duskToPhase2, ids.npcs.du
 const dawnForms = () => [ids.npcs.dawnPhase1, ids.npcs.dawnFlying, ids.npcs.dawnPhase3, ids.npcs.dawnDeath];
 
 function isDusk(npc) {
-  return Boolean(npc && ids) && duskForms().includes(npc.getId?.());
+  return Boolean(npc && ids) && (npc.__ggRole === "dusk" || duskForms().includes(npc.getId?.()));
 }
 
 function isDawn(npc) {
-  return Boolean(npc && ids) && dawnForms().includes(npc.getId?.());
+  return Boolean(npc && ids) && (npc.__ggRole === "dawn" || dawnForms().includes(npc.getId?.()));
 }
 
 function chebyshev(a, b) {
@@ -81,7 +81,7 @@ function chebyshev(a, b) {
 function tileGraphic(players, location, id, delay = 0) {
   if (id == null) return;
   const { Graphic } = core;
-  for (const player of players) player.getPacketSender().sendGraphic(new Graphic(id, delay), location);
+  for (const player of players) player.getPacketSender().sendGraphic(Graphic.delayed(id, delay), location);
 }
 
 function hurtPlayer(player, amount) {

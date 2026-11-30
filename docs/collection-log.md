@@ -13,10 +13,34 @@ The collection log lives in `server/plugins/achievements/collectionlog/`. What i
     - the Inferno and the Fight Caves: their capes.
 
     ToA, Wintertodt, the Colosseum and the Inferno roll only their pets through `npc-drops:roll` (Pets takes them from there), so no loot is counted twice.
-- **Kills tally the category of the same name,** e.g. killing Zulrah adds to "Zulrah". Plugins that keep their own count answer for it instead (Zulrah, the Kalphite Queen).
+- **Kills tally the category of the same name,** e.g. killing Zulrah adds to "Zulrah". Plugins that keep their own count answer for it instead (Zulrah, the Kalphite Queen; Guardians of the Rift's rifts closed and searches, varps 2048 and 2941).
 - **Pets** report through the log (owned pets are synced silently on login).
 - **Barrows:** each chest's rolled loot is logged once, even when it overflows onto the ground. The category's chest count comes from Barrows' existing saved tally.
 - **Reward shops:** successful purchases of original stock in the shops listed in `plugins/achievements/collectionlog/data/reward-shops.json` log their trackable items through `shop:purchase`. General-store resale and unrelated shops do not grant collection credit. The event reports the quantity actually paid for and delivered.
+
+A category's **count** (the "Zulrah kills: 1" line) is the content's own record. Boss pages take the
+Combat Achievement kill count (`combat-achievements:kills`, the same number the boss page shows).
+A page shared by several monsters fills each of its lines in the order cache script 2735 reads
+them: Dagannoth Supreme/Prime/Rex, the Corrupted and normal Gauntlet, and the Nightmare and
+Phosani's Nightmare. `data/monsters.json`'s `collectionLog` names handle pages whose names differ
+from the monster's (Barrows Chests, The Fight Caves, The Inferno). The Wilderness pairs put the
+singles boss's own count (Artio, Spindel, Calvar'ion) on the first line and the main boss's Combat
+Achievement count on the second. The raids' pages are answered by their own plugins, which keep
+the per-mode counts. Last Man Standing fills its three lines — games played, wins and kills — from
+its own saved counters; Castle Wars has no count line (script 2735 has no case for
+struct 514). The skilling and minigame pages answer from the content's own saved counters too:
+Wintertodt (kills, rewards claimed), Tempoross (kills, reward permits actually claimed), Barbarian
+Assault (high-level gambles), Gnome Restaurant (hard then easy deliveries), Hallowed Sepulchre
+(Grand Hallowed Coffins opened), Mastering Mixology (orders fulfilled) and Soul Wars (Spoils of War
+opened). Gnome Restaurant's page reads its own delivery varbits (11961/11960), so those are sent
+with `collection-log:category-shown` rather than through the generic counts. Tempoross adopts the
+old log tally (`clog.counts` for struct 2867) into `tempoross:permits-claimed` the first time the
+new attribute is absent, so a pre-upgrade save keeps its successful pool claims. Content that keeps a different count answers first through
+`collection-log:category-count`, so the plugin's own value wins (Barrows, CoX, ToB, ToA, Zulrah,
+the Kalphite Queen, Guardians of the Rift, clue tiers and the pages above).
+
+- **The log's own tally** (`clog.counts`) is the fallback for a category nobody answers for.
+- **Still absent:** the per-item `collection_item_*` varbits.
 
 From another plugin:
 
@@ -26,6 +50,11 @@ api.emitCustomEvent("collection-log:count", { player, category: "Barrows Chests"
 api.onCustomEvent("collection-log:category-count", (request) => {             // a kept count
   if (request.category === "Zulrah") request.count = kills(request.player);
 });
+api.onCustomEvent("collection-log:category-shown", ({ player, category }) => {
+  if (category === "My page") player.getPacketSender().sendVarbit(MY_COUNT_VARBIT, myCount(player));
+});
+api.emitCustomEvent("collection-log:stored-count", { player, category: "Tempoross", count: null });
+// -> count: the log's own fallback tally, used to adopt a pre-plugin counter (Tempoross claims).
 ```
 
 **Admin command:**
@@ -80,7 +109,11 @@ The client reads the log straight from its cache too. It used to override these 
 1. OP1 on the results (621:84, 0 to the global category total);
 2. one `collection_delayed_transmit` (script 4100) `[item, count, global category number, category struct]` per obtained item and category. The global number is a category's key plus the key ranges of the tabs before it.
 
-**The overview** (908): the burger menu's slot 12 closes 621 and opens 908 in the floater, with OP1 on 908:7 (10–12), 908:22 (0–4) and 908:21 (0). Its section buttons reopen the log on that tab. Both close with `chatdefault_restoreinput` (script 2158).
+**A search result** (621:84, sub = that global category number) shows its category: its count (varp 2048), `collection_last_category`, `collection_last_tab` when the tab changes, OP1 on the keys and both search buttons, the new tab's rows when the tab changes, then the category's items and `collection_draw`.
+
+**The burger menus** (621:73 and 908:7) are both built by cache script 7814: "View Log" on slot 10 and "Overview" on slot 12 (slot 11 is the Overview row's background, with no op).
+
+**The overview** (908): the log's "Overview" (slot 12) sends `current_runeday` (varbit 9535, today's day number) if the client doesn't have it yet, closes 621 and opens 908 in the floater, with OP1 on 908:7 (10–12), 908:22 (0–4) and 908:21 (0). A latest item's Check-obtained (cache script 7810) prints "obtained today", "yesterday" or "N days ago" from varbit 9535 minus the item's day, and "recently" when that is negative. The overview's "View Log" (slot 10) and its section buttons reopen the log, the section buttons on that tab. Both close with `chatdefault_restoreinput` (script 2158).
 
 **A new item:**
 
@@ -90,11 +123,19 @@ The client reads the log straight from its cache too. It used to override these 
 | 5 ticks later | The total, highscore and tab counts, and the recent items shifted down |
 | 13 ticks after the popup opened | The popup is closed |
 
+**The Collection log book** (item 22711), as captured (rsprox local 1001237, rev 231): "Read" opens the log as above on the **next** tick (ticks 2185 and 2245, both one tick late); "Collections overview" opens the overview on the click's tick (tick 2197), sending `current_runeday` first. From the book there is no log to close, so no `if_closesub` or script 2158 comes before it; with the log already open it is closed first, as from the burger.
+
 A boss category's **Combat Achievements button** (621:21) closes the log and opens that boss's Combat Achievements page (`combat-achievements:open`; [combat-achievements.md](combat-achievements.md)).
 
 ## Not modelled
 
-- **The burger menu's other slots** (10, 11).
+- **The log's own "View Log" entry** (621:73 slot 10, the view already open): no capture shows it, so it does nothing.
+- **The book's return to a POH bookcase** (captured in local 1001237 at tick 2251: `poh_larder_examine`, sound 1412, "You return the book to the bookcase."): left to Construction.
+- **The worn book's options** ("Collection Log", "Collections Overview" on the equipment tab): no recording, so unhandled. Whether a later click cancels the book's one-tick Read is not captured either; ours doesn't.
+- **`current_runeday` from the side journal's summary tab**, which live also sends; that tab is not part of the log.
 - **The per-item varbits** OSRS sends at login for a few items (`collection_item_*`, e.g. Zulrah's scales) and the `collection_other_*_completed` flags.
 - **Loot that doesn't go through `npc-drops:roll` yet:** additional reward sources, raids chests and clue caskets. Each needs a `collection-log:obtain` in a follow-up; unimplemented content has no acquisition route yet.
-- **"Opened" and "completed" counts** for chests and minigames; they come with those follow-ups.
+- **The remaining "opened" and "completed" counts:** boss pages (including Dagannoth Kings and The
+  Mad Angel) and Last Man Standing's games played, wins and kills now answer (see "A category's
+  count" above), but the other minigames' counters, including Soul Wars' spoils of war, still fall
+  back to the log's own tally.

@@ -53,6 +53,11 @@ function stopCharging(player) {
   player.getAttribute(CHARGING_ATTRIBUTE)?.stop();
 }
 
+/** An inventory action or an attack (auto-retaliate too) replaces the charging. */
+function interruptCharging({ player }) {
+  stopCharging(player);
+}
+
 /** One cast: false when the player can no longer cast it. */
 function chargeOnce(player, spell) {
   if (!player.getInventory().contains(unpoweredOrb()) || !spell.canCast(player, true)) return false;
@@ -76,7 +81,7 @@ function startCharging(player, spell) {
       this.from = player.getLocation().clone();
     }
     execute() {
-      if (!player.isRegistered() || player.getHitpoints() <= 0 || player.getInterfaceId() !== -1 ||
+      if (!player.isRegistered() || player.getHitpoints() <= 0 || player.hasBlockingInterface() ||
           !player.getLocation().equals(this.from) || !chargeOnce(player, spell)) {
         this.stop();
       }
@@ -115,4 +120,5 @@ module.exports = function attach(api) {
   core = api.core;
   pluginApi = api;
   api.onSpellOnObject(chargeOrb);
+  api.onCustomEvent("player:interaction-cleared", interruptCharging);
 };

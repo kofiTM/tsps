@@ -20,7 +20,7 @@ const QuestRuntime = require("../plugins/quests/QuestRuntime");
 const DOOR = [21814, 2649, 3225];
 const OUTSIDE = [2649, 3225];
 const INSIDE = [2649, 3224];
-const STAGE_ADMITTED = 4;
+const STAGE_ADMITTED = 6; // tol_prog after Bonafido's quiz
 
 let core;
 let next = 4400;
@@ -99,6 +99,16 @@ test("nobody can follow the builder in while the door is open", (t) => {
   tick(8);
   assert.deepEqual(at(stranger), OUTSIDE, "the stranger is still outside");
   assert.ok(until(doorClosed), "the door shuts");
+});
+
+test("a player inside who took the outfit off is still let out", (t) => {
+  tick(12);
+  const { player, messages } = actor(t, { stage: STAGE_ADMITTED });
+  player.setLocation(new core.Location(...INSIDE, 0));
+  click(player);
+  assert.ok(until(() => at(player)[1] === OUTSIDE[1]), `the player ends outside, at ${at(player)}`);
+  assert.doesNotMatch(messages.join("\n"), /hard hat/);
+  assert.ok(until(doorClosed), "the door is closed again");
 });
 
 test("without the outfit the door stays shut and the player is told why", (t) => {

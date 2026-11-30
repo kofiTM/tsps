@@ -6,6 +6,8 @@ const data = require("../data/tracking-data.json");
 const { H, ANIM, requireLevel, hasTool, nearby, exchange, catchExchange, xp, begin, roll, distance } = require("./Context.Hunter");
 const trails = new Map();
 const ATTRIBUTE = "hunter.pursuit-charges";
+const START_NAMES = ["Burrow", "Hole"];
+const START_REACH = 2;
 
 function tile(location) { return [location.getX(), location.getY(), location.getZ()]; }
 function same(a, b) { return a[0] === b[0] && a[1] === b[1] && a[2] === b[2]; }
@@ -47,8 +49,8 @@ function generate(first) {
 function inspect({ player, object, definition }) {
   const position = tile(object.getLocation());
   const name = definition?.getName() ?? object.getDefinition().getName();
-  if (name === "Burrow") {
-    const starts = data.segments.filter(s => s.burrow && near(s.start, position, 2));
+  if (START_NAMES.includes(name)) {
+    const starts = data.segments.filter(s => s.burrow && near(s.start, position, START_REACH));
     if (!starts.length) return false;
     if (!nearby(player, object) || !requireLevel(player, data.creatures[starts[0].kebbit].level)) return true;
     clear({ player });
@@ -115,4 +117,10 @@ function process() {
   for (const [player, state] of trails) if (H.tick >= state.due || state.area !== player.getPrivateArea() || distance(state.origin, player.getLocation()) > 64) clear({ player });
 }
 
-module.exports = { ATTRIBUTE, checkRing, breakRing, charges, initialize, inspect, catchPrey, clear, process, generate, data };
+function trailStep(player) {
+  const trail = trails.get(player);
+  const step = trail?.path[trail.step];
+  return step ? { ...step, final: trail.step === trail.path.length - 1 } : null;
+}
+
+module.exports = { ATTRIBUTE, START_NAMES, START_REACH, checkRing, breakRing, charges, initialize, inspect, catchPrey, clear, process, generate, data, trailStep };

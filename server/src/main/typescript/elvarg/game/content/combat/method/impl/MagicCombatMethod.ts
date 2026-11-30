@@ -10,7 +10,6 @@ import { CombatFactory } from "../../CombatFactory";
 import { CombatType } from "../../CombatType";
 import { PendingHit } from "../../hit/PendingHit";
 import { Mobile } from "../../../../entity/impl/Mobile";
-import { AreaManager } from "../../../../model/areas/AreaManager";
 import { Player } from "../../../../entity/impl/player/Player";
 import { GraphicHeight } from "../../../../model/GraphicHeight";
 import { MagicSpellbook } from "../../../../model/MagicSpellbook";
@@ -20,11 +19,14 @@ import { Spell } from "../../magic/Spell";
 import { Autocasting } from "../../magic/Autocasting";
 import { CrossFloor } from "../../../../CrossFloor";
 import { ChatType } from "../../../../../net/protocol/ClientProtocol";
+import { lazyRequire } from "../../../../../util/LazyRequire";
 
+
+const getCombatSpells = lazyRequire(() => require("../../magic/CombatSpells").CombatSpells);
 
 export class MagicCombatMethod extends CombatMethod {
 
-    public static SPLASH_GRAPHIC = new Graphic(85, GraphicHeight.MIDDLE);
+    public static SPLASH_GRAPHIC = new Graphic(85, GraphicHeight.SPELL_IMPACT);
     /** Casters whose current cast has not paid its base XP yet: set by start(), paid by hits(). */
     private static readonly baseExperienceOwed = new WeakSet<Mobile>();
     /** Wind strike; used when an npc has no projectile configured. */
@@ -48,6 +50,8 @@ export class MagicCombatMethod extends CombatMethod {
         // OSRS Wiki List of sound IDs, Surge casts.
         21876: 4028, 21877: 4030, 21878: 4025, 21879: 4032,
     };
+    /** Live plays a spell's cast sound for everyone but the caster as an area sound this far round the caster. */
+    public static readonly CAST_SOUND_RADIUS = 10;
     /** Live plays a spell's impact and its splash as an area sound this far round the target's tile. */
     public static readonly IMPACT_SOUND_RADIUS = 10;
     private static readonly IMPACT_SOUNDS: Readonly<Record<number, number>> = {
@@ -110,7 +114,7 @@ export class MagicCombatMethod extends CombatMethod {
      */
     private static sendBloodDrainLine(character: Mobile, spell: CombatSpell, hits: PendingHit[]): void {
         if (!character.isPlayer()) return;
-        const { CombatSpells } = require("../../magic/CombatSpells");
+        const CombatSpells = getCombatSpells();
         if (![CombatSpells.BLOOD_RUSH, CombatSpells.BLOOD_BURST, CombatSpells.BLOOD_BLITZ, CombatSpells.BLOOD_BARRAGE].includes(spell)) return;
         const drained = hits.filter((hit) => hit.isAccurate()).length;
         if (drained === 0) return;
@@ -152,33 +156,46 @@ export class MagicCombatMethod extends CombatMethod {
                 continue;
             }
             // Wiki (Ancient Magicks; Multicombat area): the area spells hit more than one target only in multicombat, and
-            // the target's zone decides: a caster on a single-way tile still splashes opponents standing in multi. A
-            // target in single-way splashes no one (an always-multi NPC on either side counts as multi). Each other
-            // victim must be in multi too (canAttackSecondaryTarget).
-            const alwaysMulti = (mobile: Mobile) => mobile.isNpc() && mobile.getAsNpc().isMultiCombat();
-            if (!alwaysMulti(character) && !alwaysMulti(target) && !AreaManager.inMulti(target)) {
+            // the target's zone decides (CombatFactory.areaAttackSpreads).
+            if (!CombatFactory.areaAttackSpreads(character, target)) {
                 continue;
             }
 
-            let it: IterableIterator<Mobile> = null;
-            if (character.isPlayer() && target.isPlayer()) {
-                it = (character as Player).getLocalPlayers().values();
-            } else if (character.isPlayer() && target.isNpc()) {
-                it = (character as Player).getLocalNpcs().values();
-            } else if (character.isNpc() && target.isNpc()) {
-                let npcs = Object.values(World.getNpcs());
-            } else if (character.isNpc() && target.isPlayer()) {
-                let npcsValues = Object.values(World.getNpcs());
+            // The splash picks victims of the primary target's kind. Server custom (kofi): a player's NPC
+            // victims come from the world round the target (a bot's local NPC list is empty, so its barrages
+            // froze one crab, never the ones beside it); an NPC caster has no local lists either.
+            let it: Iterable<Mobile>;
+            if (character.isPlayer()) {
+                it = target.isPlayer()
+                    ? (character as Player).getLocalPlayers().values()
+                    : World.getNpcsNear(target.getLocation(), spellRadius + 1, target.getPrivateArea?.() ?? null);
+            } else {
+                it = target.isPlayer()
+                    ? World.getPlayers()
+                    : World.getNpcsNear(target.getLocation(), spellRadius, target.getPrivateArea());
             }
 
             for (let next of it) {
-                if (!CombatFactory.canAttackSecondaryTarget(character, target, next, spellRadius)) {
+                if (!CombatFactory.canAttackSecondaryTarget(character, target, next, spellRadius, true)) {
                     continue;
                 }
+                // Landing with the main target's hit, not by its own distance (kofi: the crabs round it were hit late).
                 let pendingHit: PendingHit = new PendingHit(character, next, this,
-                    { delay: MagicCombatMethod.hitDelay(character, next, spell), handleAfterHitEffects: false, ordinary: true }, undefined, context).setSpell(spell);
+                    { delay: MagicCombatMethod.hitDelay(character, target, spell), handleAfterHitEffects: false, ordinary: true }, undefined, context).setSpell(spell);
                 multiCombatHits.push(pendingHit);
                 spell.onHitCalc(pendingHit);
+                // Each target the splash catches shows the spell as its own hit lands (the barrage's ice on a hit, the
+                // splash on a miss), as the main target does; these hits skip handleAfterHitEffects, which plays it there.
+                const caught = next;
+                const shown = pendingHit;
+                const impact = () => {
+                    if (caught.getHitpoints() <= 0) return;
+                    const graphic = shown.isAccurate() ? spell.endGraphic() : MagicCombatMethod.SPLASH_GRAPHIC;
+                    if (graphic) caught.performGraphic(graphic);
+                };
+                const landing = pendingHit.getHits?.()[0];
+                if (landing) landing.onApplied(impact);
+                else impact();
             }
         }
         MagicCombatMethod.payBaseExperience(character, spell, hits[0].isAccurate());
@@ -243,6 +260,14 @@ export class MagicCombatMethod extends CombatMethod {
             return false;
         }
 
+        // An autocast keeps the spell's own target rule (Wiki: Crumble Undead, the demonbanes); the
+        // spell-on-target packets check it before combat, so only the autocast is new here.
+        if (!character.getCombat().getCastSpell().canCastOnTarget(character, target)) {
+            character.getCombat().setCastSpell(null);
+            character.getCombat().reset();
+            return false;
+        }
+
         return character.getCombat().getCastSpell().canCast(character.getAsPlayer(), true);
     }
 
@@ -274,7 +299,7 @@ export class MagicCombatMethod extends CombatMethod {
         if (spell != null) {
             const castSound = MagicCombatMethod.castSoundFor(spell);
             if (castSound != null) {
-                Sounds.sendSound(character, castSound);
+                MagicCombatMethod.sendCastSound(character, castSound);
             }
             if (MagicCombatMethod.MAGIC_CAST_DEBUG) {
                 const casterName = character.isPlayer()
@@ -296,15 +321,37 @@ export class MagicCombatMethod extends CombatMethod {
         }
     }
 
+    /**
+     * A player caster hears the cast as a private synth (rsprox_transcripts/238/01224.txt: synth_sound 171 for
+     * the recording's own casts, no area copy); everyone else nearby hears a range-10 area sound at the caster's
+     * tile (234/03277.txt tick 5209: another player's Ice Barrage, sound_area 171 range=10; 234/03275.txt tick
+     * 681: an NPC's Weaken, sound_area 3011 range=10).
+     */
+    private static sendCastSound(character: Mobile, sound: Sound): void {
+        const caster = character.isPlayer() ? character.getAsPlayer() : undefined;
+        if (caster) Sounds.sendSound(caster, sound);
+        const at = character.getLocation?.();
+        if (!at) return;
+        Sounds.playAreaSound({
+            soundId: sound.getId(), source: character, x: at.getX(), y: at.getY(), level: at.getZ(),
+            loops: sound.getLoopType(), delay: sound.getDelay(), radius: MagicCombatMethod.CAST_SOUND_RADIUS,
+            exclude: caster,
+        });
+    }
+
     private static resolveCastSound(spellId: number): Sound | null {
         const soundId = MagicCombatMethod.CAST_SOUNDS[spellId];
         return soundId === undefined ? null : new Sound(soundId, 1, 0, 0);
     }
 
     public attackSpeed(character: Mobile): number {
-
-        if (character.getCombat().getPreviousCast() != null) {
-            return character.getCombat().getPreviousCast().getAttackSpeed();
+        // Wiki: a spell's own speed (5 ticks for the spellbooks), whatever the staff - the spell being
+        // cast, else the one autocast, else the last cast. Only the last cast was read, so a barrage
+        // straight after a bow or melee attack took the wand's speed instead.
+        const combat = character.getCombat();
+        const spell = combat.getCastSpell() ?? combat.getAutocastSpell() ?? combat.getPreviousCast();
+        if (spell != null) {
+            return spell.getAttackSpeed();
         }
 
         return super.attackSpeed(character);
@@ -372,7 +419,7 @@ export class MagicCombatMethod extends CombatMethod {
     }
 
     /** A spell's own impact sound, else the table by its spell id (null: none captured). */
-    /** The caster's private sound as `spell` is cast (its own, else the spell id's). */
+    /** The sound `spell` is cast with (its own, else the spell id's). */
     public static castSoundFor(spell: { castSound?(): Sound | null; spellId(): number }): Sound | null {
         return spell.castSound?.() ?? MagicCombatMethod.resolveCastSound(spell.spellId());
     }

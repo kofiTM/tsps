@@ -1,5 +1,4 @@
 import { GameConstants } from "../../GameConstants";
-import { MORTAL_DEVELOPER_ATTRIBUTE } from "../../entity/impl/Mobile";
 import { CombatFactory } from "../../content/combat/CombatFactory";
 import { ItemOnGroundManager } from "../../entity/impl/grounditem/ItemOnGroundManager";
 import { Player } from "../../entity/impl/player/Player";
@@ -14,23 +13,30 @@ import { Animation } from "../../model/Animation";
 import { PluginManager } from "../../../plugins/PluginManager";
 import { ItemIdentifiers } from "../../../util/ItemIdentifiers";
 import { Barrows } from "../../content/combat/Barrows";
+import { CombatSpecial } from "../../content/combat/CombatSpecial";
 import { Wilderness } from "../../content/wilderness/Wilderness";
+import { ArceuusThralls } from "../../content/combat/magic/ArceuusThralls";
 
 export class PlayerDeathTask extends Task {
+    /** The usual death line (Wiki: Death). */
+    public static readonly DEATH_MESSAGE = "Oh dear, you are dead!";
     private player: Player;
     private killer: Player | undefined;
     private loseItems = true;
     private itemsToKeep: Item[] = [];
     // rsprox 426, 1084, 1085 and 2508: respawn four ticks after animation 836 starts.
     private ticks = 4;
-    /** False when a plugin says "Oh dear, you are dead!" itself (onPlayerBeforeDeath's announce). */
+    /** False when a plugin says the death line itself (onPlayerBeforeDeath's announce). */
     private announce: boolean;
+    /** The respawn tick's line: a plugin's own (onPlayerBeforeDeath's message), or the usual one. */
+    private message: string;
 
 
-    constructor(player: Player, announce = true) {
+    constructor(player: Player, announce = true, message: string = PlayerDeathTask.DEATH_MESSAGE) {
         super(1, false);
         this.player = player;
         this.announce = announce;
+        this.message = message;
         (this.player as any).__recentDeathDamagerEntries =
             this.player.getCombat().getRecentDamagerEntries();
         this.killer = player.getCombat().getKiller(true);
@@ -64,7 +70,7 @@ export class PlayerDeathTask extends Task {
                     // starts (rsprox 426, 431, 732, 1084, 1085, 4028, 4037, 4041, 4095: message, jingle and map
                     // rebuild share one tick).
                     if (this.announce) {
-                        this.player.sendMessage("Oh dear, you are dead!");
+                        this.player.sendMessage(this.message);
                         this.player.getPacketSender().sendJingle(90);
                     }
 
@@ -89,6 +95,19 @@ export class PlayerDeathTask extends Task {
                     }
                     // Restore the player's default attributes (such as stats)..
                     this.player.resetAttributes();
+                    ArceuusThralls.dismiss(this.player);
+                    // Energy isn't restored, but the restore timer starts over on the respawn tick
+                    // (rsprox captures: docs/special-attack-energy.md).
+                    CombatSpecial.restartRestoreTimer(this.player, CombatSpecial.restoreDelayTicks(this.player));
+                    // Hits still on their way (queued during the death animation, delayed projectiles,
+                    // the rest of a multi-hit special) and the player's own pending damage (a poison
+                    // tick) belong to the life that just ended: dropped, they can't land after the
+                    // respawn. clearIncoming also cancels deferred hits by bumping the queue generation.
+                    // A hold on the hits coming in ends with that life too.
+                    const hitQueue = this.player.getCombat?.()?.getHitQueue?.();
+                    hitQueue?.clearIncoming();
+                    hitQueue?.clear();
+                    hitQueue?.releaseIncomingHold();
 
                     // If the player lost items, the ones a death keeps come back.
                     if (this.loseItems) {
@@ -116,7 +135,11 @@ export class PlayerDeathTask extends Task {
                         itemsLost: this.loseItems,
                     });
 
-                    if (!handledDeath) {
+                    if (PlayerDeathTask.keepsEverything(this.player)) {
+                        // Owners and developers always wake at the world spawn (Edgeville), whatever
+                        // the area's own respawn would be.
+                        this.player.moveTo(GameConstants.DEFAULT_LOCATION);
+                    } else if (!handledDeath) {
                         // Respawn policies run after every dangerous-death observer, including Hardcore.
                         const respawn = { player: this.player, killer: this.killer ?? null, handled: false };
                         PluginManager.emitCustomEvent("player:respawn", respawn);
@@ -189,7 +212,7 @@ export class PlayerDeathTask extends Task {
 
         for (const item of playerItems) {
             const dropEligible =
-                (item.isTradeable() || (!item.isLostOnDeath() && Barrows.isBarrowsItem(item.getId()))) &&
+                (item.isPlayerTradeable() || (!item.isLostOnDeath() && Barrows.isBarrowsItem(item.getId()))) &&
                 !itemsToKeep.includes(item) &&
                 !PlayerDeathTask.keepsEverything(player);
             const deathDropEvent = {
@@ -231,9 +254,15 @@ export class PlayerDeathTask extends Task {
             if (item.isLostOnDeath() || itemsToKeep.includes(item)) {
                 continue;
             }
-            // Untradeables are kept unless a death-drops hook takes them (a grave).
-            if (!item.isTradeable() && !Barrows.isBarrowsItem(item.getId())) {
-                lostUntradeables.push(item);
+            // Untradeables are kept unless a death-drops hook takes them (a grave) or a mode
+            // says they are never kept (Ultimate Ironman). The keep hook already excluded
+            // them from the kept slots; honour that answer here too instead of returning them.
+            if (!item.isPlayerTradeable() && !Barrows.isBarrowsItem(item.getId())) {
+                if (PluginManager.emitShouldKeepItemOnDeath(player, item) === false) {
+                    droppedItems.push(item);
+                } else {
+                    lostUntradeables.push(item);
+                }
                 continue;
             }
             droppedItems.push(item);
@@ -258,7 +287,14 @@ export class PlayerDeathTask extends Task {
         // reaches here past the hooks' own eligibility check.
         const owner = PlayerDeathTask.lootOwner(player, killer);
         for (const item of droppedItems) {
-            ItemOnGroundManager.registerLocation(owner, item, position);
+            // A mode may give its death drops a different lifetime (Ultimate Ironman's one-hour
+            // deathpile); the options are generic so the mode plugin owns the policy.
+            const options: { despawnDelay?: number } = {};
+            PluginManager.emitCustomEvent("player-death:drop-options", { player, item, options });
+            const groundItem = ItemOnGroundManager.registerLocation(owner, item, position, undefined, {
+                despawnDelay: options.despawnDelay,
+            });
+            PluginManager.emitCustomEvent("player-death:dropped", { player, item, groundItem });
             dropped = true;
         }
         itemsToKeep.push(...lostUntradeables);
@@ -329,11 +365,13 @@ export class PlayerDeathTask extends Task {
         };
     }
 
-    /** Owners and developers keep everything, unless they made themselves mortal (::mortal). */
+    /**
+     * Owners and developers keep everything on death, mortal (::mortal, taking damage) or not: no
+     * drop, no gravestone, nothing sent to a reclaim chest.
+     */
     private static keepsEverything(player: Player): boolean {
         const rights = player.getRights();
-        return (rights === PlayerRights.OWNER || rights === PlayerRights.DEVELOPER)
-            && player.getAttribute(MORTAL_DEVELOPER_ATTRIBUTE) !== true;
+        return rights === PlayerRights.OWNER || rights === PlayerRights.DEVELOPER;
     }
 
     private static splitIntoComponents(player: Player, killer: Player | null | undefined, kept: Item[], items: Item[]): Item[] {

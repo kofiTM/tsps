@@ -4,11 +4,49 @@ import { isGroupMissingError } from "../../rs/cache/js5/GroupMissingError";
 import { retryOnMissingGroup } from "../../rs/cache/js5/retryOnMissingGroup";
 import { Opcodes } from "../../rs/cs2/Opcodes";
 import { loadRuneliteScript } from "../../rs/cs2/runeliteScripts";
+import { applyMinimapZoomToggleFix } from "../../rs/cs2/minimapZoomToggle";
 import { type Script as Cs2Script, parseScriptFromBytes } from "../../rs/cs2/Script";
 import { applySortCallbacks } from "../../rs/cs2/sortCallbacks";
 import { applyZoomCallbacks } from "../../rs/cs2/zoomCallbacks";
 
 const CHAT_INPUT_SCRIPT_ID = 73;
+/**
+ * Server custom (kofi, 2026-11-26): the Grouping tab's script (435) only keeps a chosen activity
+ * numbered 1 to 30, the cache's own list, and puts anything above back to "Select an activity...".
+ * The server adds group bosses to the list from 31 on (GroupingBosses.plugin.js: Chambers of Xeric,
+ * Nex, ...), so none of them could be selected. The limit is raised to what an added activity can be.
+ */
+const GROUPING_TAB_SCRIPT_ID = 435;
+const GROUPING_CACHE_LAST_ACTIVITY = 30;
+const GROUPING_LAST_ACTIVITY = 255;
+
+function liftGroupingActivityLimit(script: Cs2Script): void {
+    // Its opening check: get_varc_int 64, iconst 30, if_icmple.
+    for (let i = 0; i + 1 < script.instructions.length && i < 32; i++) {
+        if (
+            script.instructions[i] === Opcodes.ICONST &&
+            script.intOperands[i] === GROUPING_CACHE_LAST_ACTIVITY &&
+            script.instructions[i + 1] === Opcodes.IF_ICMPLE
+        ) {
+            script.intOperands[i] = GROUPING_LAST_ACTIVITY;
+            break;
+        }
+    }
+    // The cache's fifth activity is Castle Wars, which the script gives a suggested world of its own
+    // (get_varc_int 64, iconst 5, if_icmpeq). The server's list is numbered afresh (the group bosses
+    // only), so its fifth is something else: the special case is turned off.
+    for (let i = 1; i + 1 < script.instructions.length && i < 64; i++) {
+        if (
+            script.instructions[i] === Opcodes.ICONST &&
+            script.intOperands[i] === 5 &&
+            script.instructions[i + 1] === Opcodes.IF_ICMPEQ &&
+            script.intOperands[i - 1] === 64
+        ) {
+            script.intOperands[i] = -1;
+            return;
+        }
+    }
+}
 
 export type ClientScriptLoaderDeps = {
     getCacheSystem: () => CacheSystem;
@@ -116,6 +154,7 @@ export class ClientScriptLoader {
     /** The cache's script, or RuneLite's patched version of it (Bank Tags' and the chat plugins' callbacks). */
     private parse(scriptId: number, data: Int8Array): Cs2Script {
         const script = parseScriptFromBytes(scriptId, data, this.deps.getCacheSystem().decodeProfile);
+        if (scriptId === GROUPING_TAB_SCRIPT_ID) liftGroupingActivityLimit(script);
         return loadRuneliteScript(scriptId, data, script) ?? script;
     }
 
@@ -129,6 +168,7 @@ export class ClientScriptLoader {
         }
         applySortCallbacks(script);
         applyZoomCallbacks(script);
+        applyMinimapZoomToggleFix(script);
         if (this.cache.has(scriptId)) {
             this.cache.delete(scriptId);
         }

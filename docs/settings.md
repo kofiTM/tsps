@@ -98,7 +98,7 @@ These rows only needed wiring: the cache's own scripts (or our client and server
 | Show mouseover text | 147 | varbit 10035 `mouseover_text_disabled`, see below | our client's top-left text, HUD layout (4731) |
 | Agility helper | 163 | varbit 12379 `agility_helper_disabled` | Agility helper (script 5184), from the course data `Agility.plugin.js` sends |
 | Highlight Agility obstacles | 164 | varbit 12380 `agility_helper_highlight_obstacles_enabled` | our client's obstacle highlight |
-| Enable Minimap zoom | 166 | varbit 12983 `minimap_zoom_lock_disabled` | minimap scroll zoom (scripts 876, 5190, 7025, 7028) |
+| Enable Minimap zoom | 166 | varbit 12983 `minimap_zoom_lock_disabled`, ticked at 0 (the row is drawn inverted); our client makes the row's toggle (5190) set the zoom from the ticked state, as 876, 7025 and 7028 read it | minimap scroll zoom (scripts 876, 5190, 7025, 7028) |
 | Show the Store button on desktop | 181 | varbit 13037 `tli_storebutton_toggle_desktop` | the minimap's Store button (scripts 389, 920, 2414) |
 | Chatbox Mode - Set Automatically | 195 | varbit 13120 `option_chatbox_mode_autoset` | chat input (script 73) |
 | Show number of options in mouseover tooltips | 209 | varbit 13133 `mouseover_tooltips_hide_opcount` | mouseover tooltips (script 4728) |
@@ -218,7 +218,11 @@ All on the tick the level is gained:
 4. **Total level:** on passing a multiple of 25, `Congratulations, you've reached a total level of <n>.`
 5. **Pop-up**, unless set to Disabled: script 2379 (`toplevel_chatbox_resetbackground`), then `levelup_display` (233) in the chatbox modal with `<col=000080>Congratulations, you just advanced a <Skill> level.`, `Your <Skill> level is now <n>.`, `Click here to continue`, and only that skill's icon shown.
 
-With pop-ups disabled, players kept skilling and fighting straight through their level-ups (one recording has 539 in a row). With pop-ups enabled, SkillLevelUp emits `level-up:popup-opened` `{ player, skill, pause }`; skilling plugins retain their current session and pause its progress. Continuing the last queued skill/combat notification resumes that session with its remaining resources and work. Moving, starting another action, closing/replacing the popup, dying or logging out cancels it. Resume-on-Continue follows issue #1071's requested behavior; the captured popup packets remain unchanged.
+With pop-ups disabled, players kept skilling and fighting straight through their level-ups (one recording has 539 in a row). With pop-ups enabled, SkillLevelUp emits `level-up:popup-opened` with `{ player, skill, pause }`. Skilling plugins that handle the event can pause their current session. Continuing the last queued skill/combat notification resumes a paused session with its remaining resources and work. Moving, starting another action, closing/replacing the pop-up, dying or logging out cancels it. Resume-on-Continue follows issue #1071's requested behavior.
+
+Blocking level-up pop-ups end active batches for Crafting, log splitting, orb charging and the shipwrights' workbench. After pressing Continue, restart the action to use the remaining materials.
+
+Experience paid in the middle of a conversation lands at once, but its level-up (message, jingle, graphic and pop-up) waits until the conversation has closed and comes the tick after (the user's Mahogany Homes captures, rev 241/242: 20261111T012755 t897 experience, t902 last line, t903 level-up; 20261029T203602 t7336-7346), so it no longer cuts a reward conversation short.
 
 World owners can set `"SkillLevelUp:interruptActions": false` in world.json's `pluginConfig` (or world.local.json) to keep actions running on level-up. This skips the blocking skill/combat pop-ups while retaining chat messages, total-level announcements, graphics and sounds. The default is `true`, which follows the player's existing pop-up preference. Restart the server after changing the world configuration.
 
@@ -378,6 +382,8 @@ Each of these rows is a plain toggle (`data/settings.json`). The plugin that own
 
 **Reset volume sliders to default** (468, a button row): the master, music, sound effect and area sound volumes (varps 3796, 168, 169, 872) go back to 100, a new account's level, as if each slider had been dragged there, and are sent.
 
+**Mute buttons** (116:96/110/124/138): muting saves the level into its bits of `options_save_sounds` (3109; master: 3797) and sends the whole varp. 3109 also holds an All Settings row, "Make-X for darts and bolts" (316, varbit 10971, bit 31), which the server sets as a varbit. So a mute takes that row's bits from the varp as sent, and the level bits from the player's audio settings (saved with the account; no client transmits 3109). At login the audio copy of 3109 goes out first (`Player.onLogin`) and `restoreSettings` then sets the row again, so a stale bit 31 in that copy never reaches the client. Before this, a mute rewrote bit 31 from the audio copy, turning Make-X off (issue 6797). Tests: `settings-keybinds.test.cjs`.
+
 - **Not done**:
   - **Combat Achievement Tasks - Repeat completion** (160): needs task checks to run for done tasks, and no capture or Wiki text gives the line.
 
@@ -404,7 +410,7 @@ Chat and social rows whose choice the game now follows.
 - **Friend Login/Logout messages** (44). The client writes "<name> has logged in." and "... logged out." itself from the friends list, as the official client does (`FriendLoginUpdates.ts`). With Off (`loginlogout_setting` 2, read as script 4487 does, `loginlogout_permanent` first) it writes none.
 - **Show chat effects** (34, varp 171 `option_chat`). While it is 1, every player's overhead chat is drawn plain yellow and static: no colours, patterns or wave, scroll and slide effects (`overlays3.ts`, used by both renderers).
 - **Update clan 'last seen' records** (431, varbit 16118 `clan_disable_lastseen`). While it is 1, logging in leaves the member's last seen day as it was and sends no `member_extra_info` delta for it. The owner's own absence timer (for the ownership hand-over) still runs.
-- **'Did you know?' tips** (433, varbit 16235 `settings_didyouknow_disabled`). `LoginTips.plugin.js` sends one tip at random, as chat type 117, straight after the login greeting (`welcome-screen:greeted`), unless the saved setting is 1; rows 434 and 435 colour it. The 40 tips in `data/login-tips.json` are live's own lines from rev 238 and 239. In the rsprox captures, live sends a tip right after "Welcome to Old School RuneScape." in 1,380 of 1,381 logins since rev 235 (for example 239/4251), none of them with the setting sent as 1. Live's navigator tip is cut short at "</col", and is kept as sent.
+- **'Did you know?' tips** (433, varbit 16235 `settings_didyouknow_disabled`). `LoginTips.plugin.js` sends one tip at random, as chat type 117, straight after the login greeting (`welcome-screen:greeted`), unless the saved setting is 1; rows 434 and 435 colour it. The 40 tips in `data/login-tips.json` are live's own lines from rev 238 and 239. In the rsprox captures, live sends a tip right after "Welcome to Old School RuneScape." in 1,380 of 1,381 logins since rev 235 (for example 239/4251), none of them with the setting sent as 1. Live's navigator tip is cut short at "</col", and is kept as sent. The client parses it as the OSRS client does: a tag starts at the last "<" before its ">", and a "<" that opens no tag hides what follows it (to the next "<", or to the end), so with the chatbox colour around it the line ends at "them." (`client/widgets/components/TextRenderer.ts`, `client/tests/text-markup-escapes.test.ts`; issue 6808).
 - **Not done**: nothing known.
 
 ## Skilling and level-up notices
@@ -466,7 +472,9 @@ open. Every shake goes through `CameraShake.send`, so its row and its group's ma
 Its tooltip's "Stats restoring" and "Boosts draining" countdowns run on the client from two scripts, sent at login and every 25 ticks of the stat restore cycle, as live does:
 
 - `stat_boosts_hud_update_restore_up_timer` (4517): `(0, 100, ticks to the next restore)` from the core's restore timer (`Player.processStatRestoration`). Rapid Restore's own timer goes out as `(1, 100, 100)` when the prayer starts and at each of its restores, and `(1, 0, 0)` when it stops.
-- `stat_boosts_hud_update_restore_down_timer` (4518): `(period, ticks to the next boost drain)` from the Potions plugin's boost cycle. The period is 150 while Preserve is on, and a player with nothing boosted gets a full period.
+- `stat_boosts_hud_update_restore_down_timer` (4518): `(period, ticks)` for the Potions plugin's boost cycle. Like live's, its countdown runs on its own phase, not the drain's (rsprox 239/04288): the first send after a stat becomes boosted reads 25 short of the period (54 of 54 recorded boost starts read `[100,75]`), each later send 25 less, wrapping to a full period. A login does not start it again: the countdown is saved and goes on where it was (live's boosted logins send 25, 50 or 75 at login, rsprox 233/00461, 232/03154, 230/00340). A player with nothing boosted, or whose last boosted point drains that tick (`[100,100]` at 7725), gets a full period. The period is 150 while Preserve is on or stretching the cycle.
+
+Both run on game ticks. Boosts drain on the restore timer's 25-tick grid, 25 ticks before the restore, as recorded. The restore timer is saved at logout in its 25-tick segment and resumes from it, so its first send after a login can have 50 or 25 left (rsprox 239/04276, 04288, 231/02990). The boost cycle is saved in the Wiki's 12-second (20-tick) segments, and the one a logout interrupts starts again at login (Wiki, Temporary skill boost: 13 seconds in, then 48 seconds after logging in). Each drain is then scheduled a full cycle after the one before, so a resumed cycle stays off the 25-tick drain grid for the rest of the session. Recorded difference: after a boosted login live's first drain lands on a 25-tick multiple from the login send, never on the 20-tick steps that 12-second segments give; the Wiki's segments are kept.
 
 **Normal health overlay** (row 111, varbit 12390 `hpbar_hud_standard_disabled`, on by default: no capture sets it). It is the boss health HUD (303) in standard mode (`hpbar_hud_boss` 0), driven by `BossHud.plugin.js` for any NPC no boss plugin drives. A player's attack roll on an NPC shows it: `hpbar_hud_npc`, its hitpoints and maximum, the usual colours, open script 2376 and fade-in 2887. Each hit on it updates the hitpoints. 8 ticks after the player's last attack the HUD fades out (2889) and clears 4 ticks later. This matches rsprox recordings 1382, 2148 and 3979 (a Falador guard, a Canifis man, a calf). The Wiki gives the option to the mobile and Steam clients only, which is why desktop recordings never show it. A boss HUD always wins: an NPC id any boss event has named never gets the standard HUD, and a boss show replaces it. The client's opponent information panel steps aside for either mode while that mode's setting is on.
 
@@ -509,6 +517,8 @@ The freeze (141), Staff of the dead special (142), poison damage (186) and Abyss
 | 142 | Staff of the dead special | 3093, varc 477 | the tick it started (script 5940 draws param 1541, 100 ticks, from it); 0 once the minute is up or the effect ends early. A death doesn't end the effect, so the buff runs on through it |
 | 186 | Poison and venom damage | 3740 poison, 3741 venom, varc 983 | the tick of each hit (that tick's `map_clock`), sent at the hit, so it shows the time to the next one; shown only while varp 102 `poison` is a poison or venom value, so a cure sends nothing. As recorded: 12 starts of 3740 and one of 3741 in rsprox 223/00014, each with the hit's tick, 30 ticks apart, and none at the antipoison cure |
 
+- Antifire and super antifire (Antifire, struct 3102, varc 484; Superior antifire, 3103, varc 485): `BuffTimers.plugin.js` starts them with that tick's `map_clock` for each new protection, after `antifire_potion` / `super_antifire_potion`. Script 5923 gives their time from those varbits only while the varc is above 0 (0 otherwise), and the bar's rebuild (script 5930) adds a buff only when 5923 gives it a value. As recorded: every extended antifire drink in rsprox 1002134 (rev 242, ticks 5849 and 7054) and super antifire drink in 1001569 (rev 241). Ours: the start again after a relog and a Duel Arena or LMS stash restore. `tests/buff-timers.test.cjs` checks it. Not sent: `buff_bar_emerge_counter` (script 5926), which live also sends with the struct and `map_clock` at each varbit step (every 30 ticks for 3102 in rsprox 1002134, every 20 for 3103 in 1001569).
+
 - Poison and venom are recorded as above (rev 223). Ours: the freeze, Staff of the dead and Sire stun starts, which no recording shows (46 with a freeze, 43 at the Sire, none with the special); their structs, varcs and durations are the cache's.
 
 ## Sailing helm and orb
@@ -533,6 +543,10 @@ Rows 305 and 306 are `data/settings.json` toggles, off for a new account. While 
 | --- | --- | --- | --- |
 | Ammo-picking behaviour | 305 | varbit 5697 `take_ammo_toggle` | Ammo matching the worn ammo slot stacks there (`npcs/Tutors.plugin.js`); otherwise ammo matching a worn Dizana's quiver goes into it (`items/DizanasQuiver.plugin.js`) |
 | Rune-picking behaviour | 306 | varbit 5698 `take_runes_toggle` | Runes picked up, or made at an altar, go into the carried rune pouch when a slot already holds that rune with room for all of them (`items/runepouch/Pickup.RunePouch.js`, [rune-pouch.md](rune-pouch.md)) |
+
+RuneLite/native clients use the settings rows in their unchanged cache. The browser has one additional Chat row (Dialogue display, setting 303), advertised through its enum override. The server keeps a separate cache-derived catalogue for each client type, including search indices and clickable ranges. Without this distinction, the extra Chat row shifted native search indices: selecting Rune-picking (306) reached Ammo-picking (305), whose next update cleared the native client's locally selected Rune checkbox.
+
+`tests/pickup-containers.test.cjs` exercises native IF_BUTTON1 bytes through the real decoder, turn queue, settings handler, PlayerSave/fresh login and ground Take path. `tests/settings-plugin-rows.test.cjs` checks browser 303 and native Rune searches in the same process; `runelite-gateway/src/test/kotlin/gateway/down/InterfacesEventsTest.kt` checks the separate Rune/Ammo updates preserve both bits and unrelated bits in the native whole varp. These are in-process protocol tests, without a rendered client or live RuneLite session.
 
 The tutors write the same rows: the Ranged combat tutor's "Can you toggle my ammo to equip when I pick it up please?" sets 305, and the Magic combat tutor's "Let's discuss how my runes act when I pick them up." sets 306. A pre-Settings Ranged tutor choice saved on the old `ranged:equip-ammo-on-pickup` attribute is migrated into row 305 at login unless a setting is already saved.
 
@@ -603,7 +617,7 @@ Two Interfaces rows that change the gameframe itself, handled in `Settings.plugi
 
 | Setting | Id | Variable | What it does |
 | --- | --- | --- | --- |
-| Game client layout (dropdown: Fixed - Classic, Resizable - Classic, Resizable - Modern, Resizable - 317, Fixed - 317) | 12 | the saved layout (`client-layout-root`), as the side panel's dropdown | the same switch as the side panel's dropdown (116:40): the root interface becomes 548, 164 or 161, the open interfaces move onto it and the orbs are reopened for it |
+| Game client layout (dropdown: Fixed - Classic, Resizable - Classic, Resizable - Modern, Resizable - 317, Fixed - 317) | 12 | the saved layout (`client-layout-root`), as the side panel's dropdown | the same switch as the side panel's dropdown (116:40): the root interface becomes 548, 161 (Classic, `toplevel_osrs_stretch`) or 164 (Modern, `toplevel_pre_eoc`), the open interfaces move onto it and the orbs are reopened for it |
 | Show data orbs | 8 | varbit 4084 `orbs_disabled` (1 hides them) | the orbs interface (160, or 897 on the mobile layout) closes while it is set and opens again when it is cleared |
 
 - **Game client layout.** Both dropdowns are on enum 3509. The cache has its first three options; our client adds the two 317 layouts to it, so both list all five, and the server takes all five (the official client shows only the three). On the mobile client the layout stays mobile and the choice isn't saved, as with the side panel.
@@ -635,6 +649,95 @@ The rows sit on varp 4503. The cache's own scripts apply them in the client: a c
   - **What's missing.** How entries are moved, which entries can move and what an order applies to (per target type or per target), whether it changes the left-click, where the order is saved (on the device or on the account), and what Restore shows are all unknown. No capture in the index covers them. Doing this faithfully needs an rsprox capture of the mobile flow: turning the row on, reordering a few menus, relogging, and Restore.
 
   The other filter rows on the same varp (396, 397, 399-401, 403, 404: visual feedback, target, interface, walk, global click, use, cancel), which the desktop list doesn't show, are not saved or obeyed. The touch controls' tap panel (`client/game/plugins/touchcontrols`) offers its own option list and ignores the filters.
+
+## Rows saved for the client
+
+These All Settings rows were in no list: the browser client's toggle script (3965) flips the row's var, or the dropdown sets it, but nothing saved it, so the next login sent nothing and the setting was back to 0, as the transparent chatbox (11) was before #3330. Each is now a `settings.json` row with the var the cache's own reader names for it (script 6716 for toggles, 3962 for dropdowns), so it is saved in `settings:values` and sent at login. Many of them drive overlays or helpers this server does not draw yet (the clue, Slayer, Blast Furnace and Herbiboar helpers, NPC highlights, the ground items overlay, tile highlights, respawn timers); for those only the choice is kept. Tests: `tests/settings-wired-rows.test.cjs` (`SAVED_TOGGLES`, `SAVED_DROPDOWNS`) checks each against the cache's reader, then that a click sets it and a login brings it back.
+
+| Setting | Id | Variable |
+| --- | --- | --- |
+| Show the Store button on mobile | 47 | varbit 13036 `tli_storebutton_toggle_mobile` |
+| Tile highlighting | 112 | varbit 12342 `tile_highlighting_disabled` |
+| Data orbs - Regeneration indicators | 116 | varbit 12346 `regen_indicator_disabled` |
+| Chambers of Xeric helper | 118 | varbit 12347 `cox_helper_disabled` |
+| Fishing spot indicators | 120 | varbit 12349 `fishing_spot_indicator_disabled` |
+| Fishing spot indicators - Tools only | 121 | varbit 12350 `fishing_spot_indicator_all_fish_disabled` |
+| Fishing spot indicators - Mouse over tooltip | 122 | varbit 12351 `fishing_spot_indicator_more_info_disabled` |
+| Always on top | 146 | varbit 12372 `always_on_top` |
+| Highlight Agility shortcuts | 165 | varbit 13135 `agility_helper_highlight_shortcuts` = option |
+| Highlight hovered tile | 172 | varbit 12977 `highlighting_tile_mouseover_enabled` |
+| Highlight hovered tile - Always on top | 173 | varbit 12980 `highlighting_tile_mouseover_alwaysontop` |
+| Highlight current tile | 175 | varbit 12978 `highlighting_tile_current_enabled` |
+| Highlight current tile - Always on top | 176 | varbit 12981 `highlighting_tile_current_alwaysontop` |
+| Highlight destination tile | 178 | varbit 12979 `highlighting_tile_destination_enabled` |
+| Highlight destination tile - Always on top | 179 | varbit 12982 `highlighting_tile_destination_alwaysontop` |
+| Iron loot restriction indicator | 182 | varbit 13039 `iron_noloot_icon_disabled` |
+| Slayer helper | 184 | varbit 13082 `slayer_helper_disabled` |
+| Ore respawn timer | 187 | varbit 13085 `ore_respawn_timer` = option |
+| Woodcutting respawn timer | 188 | varbit 13086 `woodcutting_respawn_timer` = option |
+| Highlight entities on mouse-over | 190 | varbit 13088 `mouseover_entity_highlights_enabled` |
+| Highlight Agility shortcuts - Shortcut Requirements | 210 | varbit 13136 `agility_helper_highlight_shortcuts_overlay_disabled` |
+| Highlight entities on tap | 212 | varbit 13666 `interact_entity_highlights_disabled` |
+| Vibrate on interaction | 229 | varbit 13831 `option_haptic_on_op_disabled` |
+| Vibrate on drag | 230 | varbit 13832 `option_haptic_on_drag_disabled` |
+| Vibrate when minimenu opens | 231 | varbit 13833 `option_haptic_on_minimenu_open_disabled` |
+| Vibrate when hovering over minimenu entries | 232 | varbit 13834 `option_haptic_on_minimenu_entry_hover_enabled` |
+| Tears of Guthix timers | 242 | varbit 14167 `tog_helper_disabled` |
+| Hunter trap timers | 243 | varbit 14165 `hunter_trap_timers_disabled` |
+| Herbiboar helper | 245 | varbit 14172 `herbiboar_helper_disabled` |
+| Cannon hud | 247 | varbit 14174 `cannon_hud_disabled` |
+| Popout panel (desktop) | 251 | varbit 13982 `popout_panel_desktop_disabled` |
+| Popout panel (mobile) | 252 | varbit 13981 `popout_panel_mobile_enabled` |
+| NPC highlight - Display name | 258 | varbit 14169 `option_npc_indicators_name` = option |
+| NPC highlight - Highlight tile | 259 | varbit 14171 `option_npc_indicators_tile` = option |
+| NPC highlight - Highlight outline | 260 | varbit 14170 `option_npc_indicators_outline_enabled` |
+| NPC highlight | 261 | varbit 14168 `option_npc_indicators_enabled` |
+| Display all NPC names above their body | 264 | varbit 14178 `option_npc_name_all` = option |
+| Blast Furnace helper | 268 | varbit 14180 `blast_furnace_helper_disabled` |
+| Blast Furnace highlights | 269 | varbit 14181 `blast_furnace_highlights_disabled` |
+| Clue scroll helper - Overlay | 270 | varbit 14189 `option_cluehelper_overlay_enabled` |
+| Clue scroll helper | 271 | varbit 14182 `option_cluehelper_enabled` |
+| Clue scroll helper - Worldmap marker | 272 | varbit 14183 `option_cluehelper_worldmap_marker_enabled` |
+| Clue scroll helper - World arrows | 273 | varbit 14185 `option_cluehelper_target_world_arrow_enabled` |
+| Clue scroll helper - Menu highlights | 274 | varbit 14186 `option_cluehelper_menu_highlight_enabled` |
+| Clue scroll helper - Infobox | 275 | varbit 14187 `option_cluehelper_infobox_enabled` |
+| Clue scroll helper - Clue text | 276 | varbit 14188 `option_cluehelper_infobox_show_clue_text` |
+| Clue scroll helper - Entity highlights | 277 | varbit 14184 `option_cluehelper_target_highlight_enabled` |
+| Expand minimap | 317 | varbit 6254 `osm_minimap_toggle` |
+| Ground Items Overlay | 321 | varbit 14869 `ground_items_enabled` |
+| Ground Items Overlay - Alchemy value | 333 | varbit 14870 `ground_items_price_type` |
+| Ground Items Overlay - Time until items despawn | 334 | varbit 14873 `ground_items_despawn_time_enabled_desktop` = option |
+| Ground Items Overlay - Time until items despawn | 335 | varbit 14874 `ground_items_despawn_time_enabled_mobile` |
+| Ground Items Overlay - Time until items are visible to others | 336 | varbit 14875 `ground_items_visibility_time_enabled_desktop` = option |
+| Ground Items Overlay - Time until items are visible to others | 337 | varbit 14876 `ground_items_visibility_time_enabled_mobile` |
+| Ground Items Overlay - Edit mode | 338 | varbit 14871 `ground_items_edit_mode_enabled_desktop` = option |
+| Ground Items Overlay - Edit mode | 339 | varbit 14872 `ground_items_edit_mode_enabled_mobile` |
+| Loot Tracker - Track loot | 343 | varbit 14879 `option_loottracker_disabled` |
+| Loot Tracker - Track consumed Loot | 344 | varbit 14878 `option_loottracker_ignore_consumed_drops` |
+| Ground Items - Show price | 346 | varbit 14885 `ground_items_display_price_disabled` |
+| Ground Items - Show non-exchangeable items | 366 | varbit 9606 `ground_items_untradeable_items_disabled` |
+| Highlight quest start points | 367 | varbit 9619 `quest_start_highlight` = option |
+| Filter quest start highlights based on requirements | 368 | varbit 9622 `quest_start_highlight_filter_requirements` |
+| Show hotkeys | 408 | varbit 11557 `osm_hide_hotkeys` |
+| Show tile highlights | 409 | varbit 16115 `settings_mobile_tile_highlights_hidden` |
+| Tile highlighting | 410 | varbit 16112 `settings_mobile_tile_highlight_enabled` |
+| Tap to drop items | 413 | varbit 16111 `settings_mobile_taptodrop_enabled` |
+| Hotkeys open side panels on the left | 414 | varbit 11558 `settings_osm_hotkeys_open_sidepanels_on_left` |
+| Show empty hotkey slots | 415 | varbit 11559 `settings_osm_hotkeys_show_empty_hotkeys` |
+| NPC highlight - Tagging | 416 | varbit 11518 `option_npc_indicators_tagging_enabled` |
+| Hiscores - In-world lookup | 417 | varbit 11519 `popout_hiscores_globalclick_enabled` |
+| Minimenu icon while on mobile | 447 | varbit 3212 `settings_mobile_minimenu_icon_enabled` |
+| Highlight poll booths | 453 | varbit 9538 `poll_booth_highlight_disabled` |
+| Cargo hold access privacy | 470 | varbit 19614 `settings_cargo_hold_privacy` = option |
+| Fairy rings - Show keyboard automatically | 475 | varbit 19648 `settings_fairyring_mobile_keyboard_autoopen_disabled` |
+| Farming compost overlay | 503 | varbit 15913 `farming_patch_overlay_enabled` |
+
+- **Not done:**
+  - Colour rows with no `COLOUR_SETTINGS` entry (113, 174, 177, 180, 262, 263, 266, 322-327, 504) and number rows with no prompt (200, 233, 328-332, 350) still do nothing.
+  - The Group Ironman broadcast rows (200-204) have no All Settings struct.
+  - Rows the desktop list doesn't show (191, 303, 304, 320, 396, 397, 399-401, 403, 404) are left out, as is Minimenu reordering (406, see above).
+  - The music rows on varp 19 (33, 348, 479-481, 484) are kept by `Music.plugin.js` from the varp the client transmits.
+  - No defaults: a row whose live default isn't 0 still starts at 0 until the player picks.
 
 ## Containers on death
 

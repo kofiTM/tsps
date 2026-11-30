@@ -88,7 +88,8 @@ void main() {
     v_color = vertex.color;
 
     Material material = getMaterial(vertex.textureId);
-    vec2 textureAnimation = vec2(material.animU, material.animV);
+    // Quarter steps (wornFlow.ts); the cache's own direction (kofi, 2026-11-13).
+    vec2 textureAnimation = vec2(material.animU, material.animV) / (material.worldFlowSlowdown > 0 ? float(material.worldFlowSlowdown) / 4.0 : 1.0);
 
     if (u_isNewTextureAnim > 0.5) {
         v_texCoord = vertex.texCoord + mod(mod(u_currentTime, 128.0) * textureAnimation / 64.0, 1.0);

@@ -14,14 +14,21 @@
  *   { walk: [[x, y], ...], arrive: true }
  *                                     the steps after it run on the tick the last tile is
  *                                     reached (a tightrope's XP), not the tick after
- *   { move: [x, y, z?], anim?, speed?, dir?, ticks? }
+ *   { walk: [[x, y], ...], tilesPerTick: 2 }
+ *                                     two tiles a tick, sent as a run step (Seers' tightrope)
+ *   { walk: [[x, y], ...], traversalType: 1 | 2 }
+ *                                     this movement's traversal, independent of tile count
+ *   { move: [x, y, z?], from?, anim?, speed?, dir?, ticks? }
  *                                     exact-move to a tile, landing after `ticks` ticks;
- *                                     `ticks: 0` starts the move and leaves landing to a `tele`
+ *                                     `ticks: 0` starts the move and leaves landing to a `tele`;
+ *                                     `from` starts it on another tile than the player's
+ *                                     (the Varrock broken fence's move starts on the fence line)
  *   { tele: [x, y, z?] }              place the player on a tile (plane changes)
  *   { wait: ticks }                   continue after this many ticks
  *   { face: [x, y] } | { faceDir: "north" | ... }
- *   { hit: n | [min, max] | { percent, plus } }
- *                                     damage the player (the last: floor(HP * percent / 100) + plus)
+ *   { hit: n | [min, max] | { percent, plus, max? } }
+ *                                     damage the player (the last: floor(HP * percent / 100) + plus,
+ *                                     no more than `max`)
  *   { msg: message } | { say: text }  chat message (see `sendMessage`) / overhead text
  *   { varbit: [id, value] }           set a player varbit (a multiloc's side, say)
  *   { sound: id, loops?, delay? }     sound effect (delay in client cycles)
@@ -29,6 +36,8 @@
  *                                     a sound at a tile, for every player near it
  *   { gfx: id, delay?, height? }      play a graphic on the player (delay in client cycles)
  *   { objAnim: id }                   animate the obstacle object
+ *   { fade: "out" | "in" }            fade the screen to black or back (`sendFade`); the overlay
+ *                                     stays open until the run ends, which closes it
  *   { merge: { start, end, minX, minZ, maxX, maxZ } }
  *                                     send the legacy merge contract in client cycles
  *   { complete: true }                the obstacle counts as done here (XP, messages, the lap);
@@ -56,14 +65,23 @@ const DEFAULT_MOVE_TICKS = 1;
 const MAX_WALK_TILES = 64;
 
 const BUSY_ATTRIBUTE = "agility.obstacle";
+/** The game cycle an Agility crossing played without this runner ends on (see `holdAgilityCrossing`). */
+const CROSSING_UNTIL_ATTRIBUTE = "agility:crossing-until";
 /** The client's BUSY varbit: 1 while a course obstacle plays, 0 as it ends (rsprox 1788, 1885). */
 const BUSY_VARBIT = 12393;
+/** The screen fade: overlay 174 (`fade_overlay`) in the atmosphere slot, driven by script 948. */
+const OVERLAY_ATMOSPHERE_UID = (161 << 16) | 1;
+const FADE_OVERLAY = 174;
+const FADE_SCRIPT = 948;
+const FADE_CYCLES = 50;
 
 let TaskManager;
 let ChatType;
 let Sounds;
 let StatementDialogue;
 let ItemStatementDialogue;
+let NpcDialogue;
+let ActionDialogue;
 let DialogueChainBuilder;
 let Location;
 let Animation;
@@ -79,7 +97,7 @@ let ObstacleTask = null;
 function init(api) {
   TaskManager = api.getTaskManager();
   ({ Location, Animation, Graphic, Direction, Flag, ForceMovement, HitDamage, HitMask } = api.core);
-  ({ ChatType, Sounds, StatementDialogue, ItemStatementDialogue, DialogueChainBuilder } = api.core);
+  ({ ChatType, Sounds, StatementDialogue, ItemStatementDialogue, NpcDialogue, ActionDialogue, DialogueChainBuilder } = api.core);
   ObstacleTask = createObstacleTask(api.core.Task);
 }
 
@@ -102,7 +120,9 @@ function toLocation(player, tile) {
 }
 
 function setRender(player, animationId) {
-  player.setSkillAnimation(animationId ?? RESET_ANIMATION);
+  const next = animationId ?? RESET_ANIMATION;
+  if (player.getSkillAnimation() === next) return;
+  player.setSkillAnimation(next);
   player.getUpdateFlag().flag(Flag.APPEARANCE);
 }
 
@@ -113,10 +133,15 @@ function animate(player, id, delay = 0) {
 /**
  * An obstacle's message: a string is a game message, `{ spam: text }` goes to the filterable spam
  * channel, `{ mesbox: text }` is a message box (live sends most obstacle lines as spam), and
- * `{ itembox: { item, text } }` is a message box showing an item, its text logged as live does.
+ * `{ itembox: { item, text } }` is a message box showing an item, its text logged as live does, and
+ * `{ npc: { id, name?, text, expression?, then? } }` is a line said by that NPC's chathead, with `then`
+ * (any of these) sent once the player continues it. A list sends each in turn (a spam line, then a
+ * game message).
  */
 function sendMessage(player, message) {
-  if (typeof message === "string") {
+  if (Array.isArray(message)) {
+    for (const line of message) sendMessage(player, line);
+  } else if (typeof message === "string") {
     player.sendMessage(message);
   } else if (message?.spam) {
     player.getPacketSender().sendTypedMessage(ChatType.SPAM, message.spam);
@@ -125,7 +150,15 @@ function sendMessage(player, message) {
   } else if (message?.itembox) {
     const { item, text } = message.itembox;
     player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new ItemStatementDialogue(0, item, text)));
-    player.getPacketSender().sendTypedMessage(ChatType.MESBOX, text);
+  } else if (message?.npc) {
+    const { id, name, text, expression, then } = message.npc;
+    const chain = new DialogueChainBuilder().add(new NpcDialogue(0, id, text, name, expression));
+    // On the continue the line closes and `then` follows on the same tick (Gu'Tanoth's guards, Watchtower capture t2718).
+    if (then != null) chain.add(new ActionDialogue(1, { execute: () => {
+      player.getPacketSender().sendInterfaceRemoval();
+      sendMessage(player, then);
+    } }));
+    player.getDialogueManager().startDialogues(chain);
   }
 }
 
@@ -133,15 +166,18 @@ function hit(player, amount) {
   const damage = Array.isArray(amount)
     ? amount[0] + Math.floor(Math.random() * (amount[1] - amount[0] + 1))
     : typeof amount === "object"
-      ? Math.floor((player.getHitpoints() * amount.percent) / 100) + (amount.plus ?? 0)
+      ? Math.min(amount.max ?? Infinity, Math.floor((player.getHitpoints() * amount.percent) / 100) + (amount.plus ?? 0))
       : amount;
   if (damage > 0) {
     player.getCombat().getHitQueue().addPendingDamage([new HitDamage(damage, HitMask.RED)]);
   }
 }
 
-/** One tile of a forced walk; bypasses the movement queue so clipping never stops it. */
-function stepTowards(player, target) {
+/**
+ * One tile of a forced walk; bypasses the movement queue so clipping never stops it. A second
+ * tile in the same tick is the run step (`running`), as the client draws a two-tile move.
+ */
+function stepTowards(player, target, running = false) {
   const location = player.getLocation();
   const dx = Math.sign(target[0] - location.getX());
   const dy = Math.sign(target[1] - location.getY());
@@ -150,7 +186,8 @@ function stepTowards(player, target) {
   }
   const next = new Location(location.getX() + dx, location.getY() + dy, location.getZ());
   player.setLocation(next);
-  player.setWalkingDirection(Direction.fromDeltas(dx, dy));
+  if (running) player.setRunningDirection(Direction.fromDeltas(dx, dy));
+  else player.setWalkingDirection(Direction.fromDeltas(dx, dy));
   player.getMovementQueue().handleRegionChange();
   return true;
 }
@@ -190,6 +227,8 @@ function createObstacleTask(Task) {
       this.walkPath = null;
       this.walkedTiles = 0;
       this.walkArrives = false;
+      this.walkTilesPerTick = 1;
+      this.walkTraversalType = undefined;
       this.finished = false;
       this.completed = false;
       // Ticks run, and the tick this obstacle last started an animation on.
@@ -222,16 +261,29 @@ function createObstacleTask(Task) {
     }
 
     advanceWalk() {
+      let stepped = 0;
       while (this.walkPath.length > 0) {
-        if (this.walkedTiles++ < MAX_WALK_TILES && stepTowards(this.player, this.walkPath[0])) {
+        if (this.walkedTiles < MAX_WALK_TILES && stepTowards(this.player, this.walkPath[0], stepped > 0)) {
+          this.walkedTiles++;
+          stepped++;
           if (this.walkArrives && this.walkPath.length === 1 && this.atTile(this.walkPath[0])) {
             this.walkPath = null;
+            this.recordWalkTraversal(stepped);
+            return;
           }
-          return;
+          if (stepped >= this.walkTilesPerTick) { this.recordWalkTraversal(stepped); return; }
+          continue;
         }
+        if (stepped > 0) { this.recordWalkTraversal(stepped); return; }
         this.walkPath.shift();
       }
       this.walkPath = null;
+      this.recordWalkTraversal(stepped);
+    }
+
+    recordWalkTraversal(stepped) {
+      if (stepped > 0 && this.walkTraversalType !== undefined)
+        this.player.setTemporaryMovementType(this.walkTraversalType);
     }
 
     atTile(tile) {
@@ -256,6 +308,8 @@ function createObstacleTask(Task) {
         this.walkPath = step.walk.map((tile) => [tile[0], tile[1]]);
         this.walkedTiles = 0;
         this.walkArrives = step.arrive === true;
+        this.walkTilesPerTick = step.tilesPerTick ?? 1;
+        this.walkTraversalType = step.traversalType;
         this.advanceWalk();
       } else if (step.moveStart) {
         this.startMove(step.moveStart);
@@ -287,10 +341,7 @@ function createObstacleTask(Task) {
       } else if (step.complete) {
         this.complete();
       } else if (step.gfx != null) {
-        // Graphic reads a third argument of 0-2 as a Priority, so a height is only passed when set.
-        player.performGraphic(step.height
-          ? new Graphic(step.gfx, step.delay ?? 0, step.height)
-          : new Graphic(step.gfx, step.delay ?? 0));
+        player.performGraphic(Graphic.delayed(step.gfx, step.delay ?? 0, step.height ?? 0));
       } else if (step.merge) {
         if (this.context.object) {
           const { start, end, ...bounds } = step.merge;
@@ -300,6 +351,9 @@ function createObstacleTask(Task) {
         if (this.context.object) {
           player.getPacketSender().sendObjectAnimation(this.context.object, new Animation(step.objAnim));
         }
+      } else if (step.fade) {
+        sendFade(player, step.fade === "out");
+        this.fadeOverlay = true;
       } else if (step.run) {
         step.run(this.context);
       }
@@ -307,13 +361,13 @@ function createObstacleTask(Task) {
 
     startMove(step) {
       const player = this.player;
-      const current = player.getLocation().clone();
+      const current = step.from ? toLocation(player, step.from) : player.getLocation().clone();
       const target = toLocation(player, step.move);
       const [startCycle, endCycle] = step.speed ?? [0, DEFAULT_MOVE_CYCLES];
       const direction = step.dir
         ?? directionBetween(current.getX(), current.getY(), target.getX(), target.getY());
-      // PlayerSession sends the start relative to the current tile and the end as an
-      // offset; starting on the current tile keeps both relative to the same origin.
+      // PlayerSession sends the start relative to the player's tile and the end as an
+      // offset from the start, so both stay right whichever tile the move starts on.
       const forceMovement = new ForceMovement(
         current,
         new Location(target.getX() - current.getX(), target.getY() - current.getY()),
@@ -364,10 +418,16 @@ function createObstacleTask(Task) {
       this.complete(completed);
     }
 
-    /** Anything that cancels this task (teleports, logout sweeps) must still unlock the player. */
+    /**
+     * Anything that cancels this task (teleports, logout sweeps) must still unlock the player. A sweep
+     * during logout (another plugin's hook or the core's cancel, which can run before Agility's own
+     * logout hook) lands the player as the logout hook would, so they are never saved mid-obstacle on
+     * a tile they can't walk off (Gu'Tanoth's rocks).
+     */
     stop() {
       if (!this.finished) {
-        this.finish(false);
+        if (this.player.isLoggingOut?.()) this.fastForward();
+        else this.finish(false);
         return;
       }
       super.stop();
@@ -375,11 +435,32 @@ function createObstacleTask(Task) {
   };
 }
 
+/**
+ * Fades the screen out to black (`out`) or back in over 50 client cycles, as rsprox captures send
+ * it: overlay 174 opened in the atmosphere slot with script 948 (0,255,0,0,50 out; 0,0,0,255,50 in).
+ */
+function sendFade(player, out) {
+  const args = out ? [0, 255, 0, 0, FADE_CYCLES] : [0, 0, 0, 255, FADE_CYCLES];
+  player.getPacketSender().sendSubInterface(OVERLAY_ATMOSPHERE_UID, FADE_OVERLAY, 1, {
+    postScripts: [{ scriptId: FADE_SCRIPT, args }],
+  });
+}
+
+function closeFade(player) {
+  player.getPacketSender().closeSubInterface(OVERLAY_ATMOSPHERE_UID);
+}
+
 function lock(player, task) {
+  // A run that replaces an agility run takes over its release, so it lets go of that run's stall.
+  if (player.getAttribute(BUSY_ATTRIBUTE)?.agility && !task.agility) player.getCombat().releaseFullStall();
   player.setAttribute(BUSY_ATTRIBUTE, task);
   player.getMovementQueue().reset();
   player.getMovementQueue().setBlockMovement(true);
   if (task.busyVarbit) player.getPacketSender().sendVarbit(BUSY_VARBIT, 1);
+  // Wiki: Animation stall. An agility obstacle is a full stall: the player can't act (attack,
+  // eat, walk or click anything else; those clicks are dropped, rsprox 241/1001438) and the hits
+  // coming in are queued until it's done. A fall's own damage has no source, so it still lands.
+  if (task.agility) player.getCombat().holdFullStall(true);
 }
 
 function release(player, keepAnimation = false) {
@@ -388,6 +469,9 @@ function release(player, keepAnimation = false) {
   player.setAttribute(BUSY_ATTRIBUTE, null);
   player.getMovementQueue().setBlockMovement(false);
   if (task.busyVarbit) player.getPacketSender().sendVarbit(BUSY_VARBIT, 0);
+  if (task.agility) player.getCombat().releaseFullStall();
+  // A fade step's overlay closes as the run ends, cut short or not (rsprox 4001: with BUSY's clear).
+  if (task.fadeOverlay) closeFade(player);
   if (player.getForceMovement() != null) {
     player.setForceMovement(null);
   }
@@ -401,11 +485,14 @@ function release(player, keepAnimation = false) {
  * Runs `steps` for the player. `render` sets a walk animation for the whole run.
  * `onFinish(completed)` fires once; `completed` is false if the player died or left.
  * `busyVarbit` sets the client's BUSY varbit for the run (Agility course obstacles).
+ * `agility` marks the run as crossing an Agility obstacle, which pauses run energy recovery
+ * (see `isCrossingAgilityObstacle`) and holds the player in a full stall (see `lock`).
  * `keepAnimation` lets a successful delayed pose finish after movement unlocks; cancellation resets it.
  */
-function run(context, steps, { render = null, onFinish = null, busyVarbit = false, keepAnimation = false } = {}) {
+function run(context, steps, { render = null, onFinish = null, busyVarbit = false, keepAnimation = false, agility = false } = {}) {
   const task = new ObstacleTask(context, steps, onFinish);
   task.busyVarbit = busyVarbit;
+  task.agility = agility;
   task.keepAnimation = keepAnimation;
   lock(context.player, task);
   if (render != null) {
@@ -413,6 +500,25 @@ function run(context, steps, { render = null, onFinish = null, busyVarbit = fals
   }
   TaskManager.submit(task);
   return task;
+}
+
+/**
+ * An Agility obstacle content plays with its own moves (the Hallowed Sepulchre's): the player is
+ * crossing it until game cycle `untilCycle`, as an `agility` run would be.
+ */
+function holdAgilityCrossing(player, untilCycle) {
+  player.setAttribute(CROSSING_UNTIL_ATTRIBUTE, untilCycle);
+}
+
+/**
+ * Whether the player is part-way through an Agility obstacle at game cycle `cycle`: an `agility`
+ * run (a course obstacle or shortcut, not a gate or lever played by the same runner), or a
+ * `holdAgilityCrossing` that hasn't ended. Run energy does not regenerate meanwhile (Wiki: Energy;
+ * rsprox_transcripts/223/00003.txt: no update_runenergy on the Trollheim rocks' busy ticks).
+ */
+function isCrossingAgilityObstacle(player, cycle) {
+  if (player.getAttribute(BUSY_ATTRIBUTE)?.agility === true) return true;
+  return cycle < (player.getAttribute(CROSSING_UNTIL_ATTRIBUTE) ?? -1);
 }
 
 /** Finishes an in-progress obstacle instantly (logout), landing on its end tile. */
@@ -427,7 +533,11 @@ module.exports = {
   DIRECTION_VECTORS,
   init,
   isBusy,
+  isCrossingAgilityObstacle,
+  holdAgilityCrossing,
   run,
+  sendFade,
+  closeFade,
   completeNow,
   directionBetween,
   sendMessage,

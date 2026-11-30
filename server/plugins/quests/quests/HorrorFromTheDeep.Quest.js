@@ -53,13 +53,14 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
   // lightness the low 7) identifies the visible forms: 983 neutral white,
   // 984 hue 42 blue, 985 hue 0 red, 986 hue 5 orange, 987 hue 21 green,
   // 988 hue 7 brown. Spell IDs below are CombatSpell.spellId() values.
+  // Overheads: Transcript:Horror_from_the_Deep, "When dagannoth mother changes to <colour>".
   const MOTHER_PHASES = [
-    { colour: "white", weakness: "air", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_4 },
-    { colour: "blue", weakness: "water", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_5 },
-    { colour: "orange", weakness: "melee", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_7 },
-    { colour: "brown", weakness: "earth", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_9 },
-    { colour: "red", weakness: "fire", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_6 },
-    { colour: "green", weakness: "ranged", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_8 },
+    { colour: "white", weakness: "air", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_4, overhead: "Tktktktktktkt" },
+    { colour: "blue", weakness: "water", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_5, overhead: "Krrrrrrk" },
+    { colour: "orange", weakness: "melee", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_7, overhead: "Chkhkhkhkhk" },
+    { colour: "brown", weakness: "earth", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_9, overhead: "Krrrrrrssssssss" },
+    { colour: "red", weakness: "fire", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_6, overhead: "Sssssrrrkkkkk" },
+    { colour: "green", weakness: "ranged", npcId: NpcIdentifiers.DAGANNOTH_MOTHER_8, overhead: "Krkrkrkrkrkrkrkr" },
   ];
   const ELEMENTAL_SPELLS = new Map([
     [1152, "air"], [1160, "air"], [1172, "air"], [1183, "air"], [21876, "air"],
@@ -100,7 +101,13 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
 
   // The cache carries the lighthouse twice; all four landings are the quest map's.
   const BASEMENT_LANDING = new Location(2519, 9995, 0);
-  const LIGHTHOUSE_LANDING = new Location(2508, 3645, 0);
+  // The quest transcript page (npc-dialogues.json "Horror from the Deep") and its post-kill variant.
+  const PAGE = "Horror from the Deep";
+  const MOTHER_KILLED_VARIANT = "upon-killing-the-dagannoth-mother";
+  // The ground-floor ladder stands in the north wall: its former (2508, 3645) landing is inside
+  // that wall and a player climbing up from the basement was stuck there. The walkable tile in
+  // front of it is one south, inside the room.
+  const LIGHTHOUSE_LANDING = new Location(2508, 3643, 0);
   const FOYER_LANDING = new Location(2515, 10005, 0);
   const DUNGEON_LANDING = new Location(2515, 4632, 0);
 
@@ -201,6 +208,8 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
   let quest;
   const bossesByPlayer = new Map();
   const motherPhasesByPlayer = new Map();
+  const lighthouseJossikByPlayer = new WeakMap();
+  const JOSSIK_LIGHTHOUSE = { x: 2509, y: 3639, z: 1 };
 
   // A completed account has every step's flag (its login sends varbits 35-48 all as 1,
   // rsprox_transcripts/224/01512.txt), however the quest was completed: a Leagues quest pack or
@@ -213,6 +222,7 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
   const VARBIT_BASEMENT_DOOR = 35; // HORRORDOOR
   const AUXILIARY_FLAGS = [
     [36, FLAG_BRIDGE_LEFT], [37, FLAG_BRIDGE_RIGHT], [38, FLAG_KEY_GIVEN],
+    [39, FLAG_DOOR_UNLOCKED], // HORRORLIGHTHOUSEENTRANCE, the keyed front door
     [46, FLAG_TAR], [47, FLAG_GLASS], [48, FLAG_LIGHT],
     [43, FLAG_WALL_AIR], [41, FLAG_WALL_WATER], [42, FLAG_WALL_EARTH],
     [40, FLAG_WALL_FIRE], [44, FLAG_WALL_SWORD], [45, FLAG_WALL_ARROW],
@@ -227,11 +237,15 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
 
   function handleBootstrapComplete({ player }) {
     syncAuxiliaryState(player);
+    spawnLighthouseJossik(player);
   }
 
   // Completion (played through or not) shows the completed flags at once, not at the next login.
   function handleStageChanged({ player, key }) {
-    if (key === "horror_from_the_deep" && player) syncAuxiliaryState(player);
+    if (key === "horror_from_the_deep" && player) {
+      syncAuxiliaryState(player);
+      spawnLighthouseJossik(player);
+    }
   }
 
   function setFlag(player, bit, value = true) {
@@ -348,6 +362,46 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
     if (stage >= STAGE_DEFEATED_DAGANNOTH) return "upon-killing-the-dagannoth-or-talking-to-jossik";
     if (stage >= STAGE_REPAIRED_LIGHTHOUSE) return "talking-to-jossik-in-the-basement";
     return null;
+  }
+
+  /**
+   * The lighthouse Jossik is missing throughout the quest (the Wiki's started lighthouse is an
+   * instance with his smashed furniture; Larrissa asks the player to find him). The map spawn is
+   * vetoed for everyone and each completed player gets an owner-only copy upstairs, so a questing
+   * player finds the room empty while everyone else keeps the post-quest shop keeper.
+   */
+  function vetoLighthouseJossik(event) {
+    if (event?.npcId === NpcIdentifiers.JOSSIK) event.allow = false;
+  }
+
+  function spawnLighthouseJossik(player) {
+    if (!player || !quest?.isComplete(player)) return;
+    const existing = lighthouseJossikByPlayer.get(player);
+    if (existing?.isRegistered?.()) return;
+    const npc = api.spawnNpc({
+      id: NpcIdentifiers.JOSSIK,
+      x: JOSSIK_LIGHTHOUSE.x,
+      y: JOSSIK_LIGHTHOUSE.y,
+      z: JOSSIK_LIGHTHOUSE.z,
+      owner: player,
+      ownerOnly: true,
+      wanderRadius: 1,
+    });
+    if (npc) lighthouseJossikByPlayer.set(player, npc);
+  }
+
+  function clearLighthouseJossik(player) {
+    const npc = lighthouseJossikByPlayer.get(player);
+    if (npc?.isRegistered?.()) api.removeNpc(npc);
+    lighthouseJossikByPlayer.delete(player);
+  }
+
+  /** The quest mother's table lists a rusty casket; the quest itself hands that out on completion. */
+  function filterQuestMotherDrops(event) {
+    if (!event?.npc || !Array.isArray(event.drops) || !motherPhaseFor(event.npc)) return;
+    for (let index = event.drops.length - 1; index >= 0; index--) {
+      if (event.drops[index]?.itemId === RUSTY_CASKET) event.drops.splice(index, 1);
+    }
   }
 
   function gunnjornVariant(player) {
@@ -583,6 +637,12 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
       if (bossesByPlayer.get(owner) === event.npc) bossesByPlayer.delete(owner);
       if (quest.getStage(owner) >= STAGE_DEFEATED_DAGANNOTH && !quest.isComplete(owner)) {
         quest.complete(owner);
+        // Transcript: "(The player is teleported to outside the strange wall.)", then the player and Jossik's lines.
+        // No recording gives the tile: the one west of the far strange wall (4545 at 2516,3627), where it is entered from.
+        owner.moveTo(new Location(2514, 3627, 0));
+        // The variant's first two steps are the completion and the teleport, done here; the rest is the spoken lines.
+        require("../QuestRuntime").startTranscript(api, owner, JOSSIK_DUNGEON_ID, PAGE, MOTHER_KILLED_VARIANT,
+          (steps) => steps.filter((step) => step.type !== "action"));
       }
       return;
     }
@@ -634,6 +694,7 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
         state.ticks = 0;
         state.phase = (state.phase + 1) % MOTHER_PHASES.length;
         state.npc.setNpcTransformationId?.(MOTHER_PHASES[state.phase].npcId);
+        state.npc.forceChat?.(MOTHER_PHASES[state.phase].overhead);
         player.sendMessage(`The Dagannoth changes to ${MOTHER_PHASES[state.phase].colour}...`);
       }
     }
@@ -846,7 +907,10 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
   }
 
   function handleLogout({ player }) {
-    if (player) clearBoss(player);
+    if (player) {
+      clearBoss(player);
+      clearLighthouseJossik(player);
+    }
   }
 
   function handlePlayerDeath({ player }) {
@@ -855,12 +919,14 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
 
   function handleLogin({ player }) {
     syncAuxiliaryState(player);
+    spawnLighthouseJossik(player);
     refreshQuestList(player);
   }
 
   api.persistAttribute(ATTR_FLAGS);
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [DAGANNOTH_JR_ID, ...MOTHER_PHASES.map(form => form.npcId)],
     key: "horror_from_the_deep",
     name: "Horror from the Deep",
     varpId: VARP_HORROR_FROM_THE_DEEP,
@@ -895,4 +961,16 @@ module.exports = function registerHorrorFromTheDeepQuest(api) {
   api.onPlayerLogout(handleLogout);
   api.onPlayerDeath(handlePlayerDeath);
   api.onPlayerLogin(handleLogin);
+  api.onCanSpawnNpc(vetoLighthouseJossik);
+  api.onCustomEvent("npc-drops:roll", filterQuestMotherDrops);
+
+  module.exports._test = {
+    filterQuestMotherDrops,
+    motherPhasesByPlayer,
+    spawnLighthouseJossik,
+    clearLighthouseJossik,
+    vetoLighthouseJossik,
+    JOSSIK_LIGHTHOUSE,
+    LIGHTHOUSE_LANDING,
+  };
 };

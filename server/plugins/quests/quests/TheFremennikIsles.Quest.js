@@ -73,7 +73,7 @@
  *  - Bridges keep their broken appearance after Repair (the swap object has no
  *    placement here); clicking Walk-across on a repaired bridge moves the
  *    player over it. Rope spinning enforces Crafting 30 with a
- *    system message. The chest, splitting, curing, shield-making and head-taking
+ *    system message. The chest, curing, shield-making and head-taking
  *    steps use short system messages where the wiki transcript has no line.
  *    The shield Woodcutting level refusal is silent until wording is sourced.
  *  - The weapon/shield "hands free" check follows Cold War: WEAPON_SLOT and
@@ -226,7 +226,6 @@ module.exports = function registerTheFremennikIslesQuest(api) {
 
   const JESTER_CHEST = ObjectIdentifiers.CHEST_70; // 21299
   const SPINNING_WHEEL = ObjectIdentifiers.SPINNING_WHEEL_5; // 21304
-  const WOODCUTTING_STUMP = ObjectIdentifiers.WOODCUTTING_STUMP; // 21305
   const WEST_BRIDGE_IDS = new Set([
     ObjectIdentifiers.ROPE_BRIDGE_6, // 21310
     ObjectIdentifiers.ROPE_BRIDGE_7, // 21311
@@ -303,6 +302,13 @@ module.exports = function registerTheFremennikIslesQuest(api) {
   const BORK_FOOD = 1;
   const BORK_STRENGTH = 2;
   const BORK_PRAYER = 4;
+  /**
+   * Wiki (The Fremennik Isles; Bork Sigmundson): 8-10 tuna, 2-4 strength potion (4) and 2-4 prayer potion (3).
+   * Ours: an even roll in each range per claim; nothing says what picks the amount.
+   */
+  const BORK_TUNA = Object.freeze({ min: 8, max: 10 });
+  const BORK_POTIONS = Object.freeze({ min: 2, max: 4 });
+  const borkRoll = ({ min, max }) => min + Math.floor(Math.random() * (max - min + 1));
 
   const START_HOOK = "quest:the-fremennik-isles:start";
 
@@ -381,6 +387,12 @@ module.exports = function registerTheFremennikIslesQuest(api) {
 
   function hasItem(player, itemId, amount = 1) {
     return player.getInventory().getAmount(itemId) >= amount;
+  }
+
+  /** Carried in the inventory or worn (Mawnis counts either). */
+  function carriedOrWorn(player, itemId) {
+    if (hasItem(player, itemId)) return true;
+    return (player.getEquipment().getItems() || []).some((item) => item && item.getId?.() === itemId);
   }
 
   function isFull(player) {
@@ -482,23 +494,29 @@ module.exports = function registerTheFremennikIslesQuest(api) {
     return Number(player.getAttribute(BORK_ATTRIBUTE)) || 0;
   }
 
-  /** One of Bork's three supplies, once each (his menu stays up until all three are claimed), and only if it fits. */
+  /** Wiki: one request per supply, filling only the available inventory space. */
   function claimBorkSupply(player, bit, itemId, amount) {
     if (borkFlags(player) & bit) return;
     const inventory = player.getInventory();
-    if ((inventory.getFreeSlots?.() ?? amount) < amount) {
+    const granted = inventory.getAddableAmount(new Item(itemId, amount));
+    if (granted > 0) {
+      inventory.adds(itemId, granted);
+    } else {
       inventory.full?.();
-      return;
     }
-    inventory.adds(itemId, amount);
     setFlag(player, BORK_ATTRIBUTE, bit);
   }
 
+  // Wiki (The Fremennik Isles walkthrough): "The king's reward for the ores is 5,000 coins.", whichever ores were
+  // asked for; the page's "Around 14,000 coins" of rewards adds up with it (5,000 + 1,000 + 1,500 + 1,500 + 2,500 +
+  // 2,500). The transcript leaves Thorkel's "[amount]" blank.
+  const ORE_REWARD_COINS = 5000;
+
   function miningTier(player) {
     const mining = player.getSkillManager().getMaxLevel(Skill.MINING);
-    if (mining >= 55) return { itemId: MITHRIL_ORE, amount: 6, word: "six", ore: "mithril", coins: 6000 };
-    if (mining >= 2) return { itemId: COAL, amount: 7, word: "seven", ore: "coal", coins: 4000 };
-    return { itemId: TIN_ORE, amount: 8, word: "eight", ore: "tin", coins: 2000 };
+    if (mining >= 55) return { itemId: MITHRIL_ORE, amount: 6, word: "six", ore: "mithril" };
+    if (mining >= 2) return { itemId: COAL, amount: 7, word: "seven", ore: "coal" };
+    return { itemId: TIN_ORE, amount: 8, word: "eight", ore: "tin" };
   }
 
   function hasTaskOres(player) {
@@ -516,7 +534,7 @@ module.exports = function registerTheFremennikIslesQuest(api) {
     return String(text ?? "")
       .replace(/\[six\/seven\/eight\]/g, tier.word)
       .replace(/\[tin\/coal\/mithril\]/g, tier.ore)
-      .replace(/\[amount\]/g, String(tier.coins))
+      .replace(/\[amount\]/g, String(ORE_REWARD_COINS))
       .replace(/\[X\]/g, String(Math.max(0, 10 - trollKills(player))))
       .replace(/\[number\]/g, "1");
   }
@@ -731,6 +749,10 @@ module.exports = function registerTheFremennikIslesQuest(api) {
       : "facing-the-trolls-talking-to-bork";
   }
 
+  function requestBorkSupplies({ player }) {
+    return !!play(player, BORK_SIGMUNDSON, borkVariant(player));
+  }
+
   function taxVariant(player, npcId) {
     const stage = stageOf(player);
     if (npcId === ERIC) {
@@ -866,18 +888,18 @@ module.exports = function registerTheFremennikIslesQuest(api) {
     if (stage >= STAGE_HEAD_TAKEN) return play(player, npcId, "returning-victorious-returning-to-mawnis-victorious");
     if (stage >= STAGE_CHAMPION) return play(player, npcId, "gear-of-a-champion-swearing-your-oaths-talking-to-mawnis");
     if (stage === STAGE_ARMOUR_DONE) {
-      if (hasItem(player, NEITIZNOT_SHIELD)) {
+      if (carriedOrWorn(player, NEITIZNOT_SHIELD)) {
         setStage(player, STAGE_CHAMPION);
         return play(player, npcId, "gear-of-a-champion-swearing-your-oaths-talking-to-mawnis");
       }
       return play(player, npcId, "gear-of-a-champion-making-the-neitiznot-shield-talking-to-mawnis-before-making-the-shield");
     }
     if (stage === STAGE_DECREE_DELIVERED) {
-      if (hasItem(player, YAK_HIDE_BODY) && hasItem(player, YAK_HIDE_LEGS)) {
+      if (carriedOrWorn(player, YAK_HIDE_BODY) && carriedOrWorn(player, YAK_HIDE_LEGS)) {
         setStage(player, STAGE_ARMOUR_DONE);
         return play(player, npcId, "gear-of-a-champion-making-yak-hide-armor-talking-to-mawnis-after-making-a-full-set-of-yak-hide");
       }
-      if (hasItem(player, YAK_HIDE_BODY) || hasItem(player, YAK_HIDE_LEGS)) {
+      if (carriedOrWorn(player, YAK_HIDE_BODY) || carriedOrWorn(player, YAK_HIDE_LEGS)) {
         return play(player, npcId, "gear-of-a-champion-making-yak-hide-armor-talking-to-mawnis-after-having-made-one-piece-of-yak-hide-armour");
       }
       return play(player, npcId, "gear-of-a-champion-learning-about-the-gear-talking-to-mawnis-again");
@@ -1345,14 +1367,19 @@ module.exports = function registerTheFremennikIslesQuest(api) {
         setStage(player, STAGE_ORE_TASK);
         return;
       // Ores.
+      // Wiki Transcript:The Fremennik Isles: both are {{tbox}} message boxes, the coins one with the
+      // coins picture. The blanks fill the event's own text: the step is the shared transcript, so
+      // writing it would show the first player's tier to everyone after.
       case "-UQEZy":
         if (hasTaskOres(player)) takeTaskOres(player);
-        event.step && (event.step.text = fillText(player, event.step.text));
+        event.text = fillText(player, event.text);
+        event.box = { statement: true };
         setStage(player, STAGE_ORES_DELIVERED);
         return;
       case "02jNR_":
-        addCoins(player, miningTier(player).coins);
-        event.step && (event.step.text = fillText(player, event.step.text));
+        addCoins(player, ORE_REWARD_COINS);
+        event.text = fillText(player, event.text);
+        event.box = { items: [COINS] };
         return;
       // Jester and spies.
       case "U8RN0U":
@@ -1444,22 +1471,24 @@ module.exports = function registerTheFremennikIslesQuest(api) {
         return;
       // Bork's supplies.
       case "1eVvoF":
-        claimBorkSupply(player, BORK_FOOD, TUNA, 10);
+        claimBorkSupply(player, BORK_FOOD, TUNA, borkRoll(BORK_TUNA));
         return;
       case "eJNB7e":
-        claimBorkSupply(player, BORK_STRENGTH, STRENGTH_POTION_4, 4);
+        claimBorkSupply(player, BORK_STRENGTH, STRENGTH_POTION_4, borkRoll(BORK_POTIONS));
         return;
       case "eCZJLI":
-        claimBorkSupply(player, BORK_PRAYER, PRAYER_POTION_3, 4);
+        claimBorkSupply(player, BORK_PRAYER, PRAYER_POTION_3, borkRoll(BORK_POTIONS));
         return;
       case "57Z66s":
         if (stageOf(player) >= STAGE_CHAMPION && stageOf(player) < STAGE_TEN_TROLLS) {
           setStage(player, STAGE_TEN_TROLLS);
         }
         return;
+      // {{mes}} game messages; the transcript writes the count as a bare "X".
       case "3CHUQU":
       case "m4TmXs":
-        event.step && (event.step.text = fillText(player, event.step.text));
+        event.handled = true;
+        player.sendMessage(fillText(player, event.text).replace(/\bX\b/, String(Math.max(0, 10 - trollKills(player)))));
         return;
       // Head and completion.
       case "xq4Jp-":
@@ -1476,11 +1505,29 @@ module.exports = function registerTheFremennikIslesQuest(api) {
   }
 
   /** The NPCs whose lines carry this quest's blanks; "[amount]" is common to other pages. */
-  const BLANK_SPEAKERS = new Set(["King Sorvott IV", "Thorkel Silkbeard", "Mawnis Burowgar"]);
+  // The cache names King Sorvott (npc 1897) "King Gjuki Sorvott IV"; the event's definition is the NPC talked to.
+  const BLANK_SPEAKERS = new Set(["King Sorvott IV", "King Gjuki Sorvott IV", "Thorkel Silkbeard", "Mawnis Burowgar"]);
+  const CATSPEAK_AMULET_IDS = new Set([
+    ItemIdentifiers.CATSPEAK_AMULET,
+    ItemIdentifiers.CATSPEAK_AMULET_E_,
+    ItemIdentifiers.CATSPEAK_AMULET_2,
+    ItemIdentifiers.CATSPEAK_AMULET_E__2,
+  ]);
 
   function handleLine(event) {
     const { text } = event;
     const value = String(text ?? "");
+    if (event.step?.speaker_ids?.includes(NpcIdentifiers.HRH_HRAFN)) {
+      const translation = value.match(/^(.*?)\s+\((.+)\)$/);
+      if (translation) {
+        const ability = { player: event.player, understands: false };
+        api.emitCustomEvent("catspeak:can-understand", ability);
+        const understands = CATSPEAK_AMULET_IDS.has(equipped(event.player, Equipment.AMULET_SLOT))
+          || ability.understands;
+        event.text = understands ? translation[2] : translation[1];
+      }
+      return;
+    }
     if (!BLANK_SPEAKERS.has(event.definition?.getName?.())) return;
     if (
       value.includes("[six/seven/eight]") ||
@@ -1664,34 +1711,36 @@ module.exports = function registerTheFremennikIslesQuest(api) {
     player.sendMessage("You spin the yak hair into rope.");
   }
 
-  function useWoodcuttingStump(event) {
-    const { player } = event;
-    if (stageOf(player) >= STAGE_ARMOUR_DONE && !hasItem(player, NEITIZNOT_SHIELD)) {
-      if (
-        hasItem(player, ARCTIC_PINE_LOGS, 2) &&
-        hasItem(player, ROPE) &&
-        hasItem(player, BRONZE_NAILS) &&
-        hasItem(player, HAMMER)
-      ) {
-        event.handled = true;
-        if (player.getSkillManager().getCurrentLevel(Skill.WOODCUTTING) < 56) {
-          return;
-        }
-        player.getInventory().deleteNumber(ARCTIC_PINE_LOGS, 2);
-        player.getInventory().deleteNumber(ROPE, 1);
-        player.getInventory().deleteNumber(BRONZE_NAILS, 1);
-        player.getInventory().adds(NEITIZNOT_SHIELD, 1);
-        player.sendMessage("You make a Neitiznot shield.");
-        api.emitCustomEvent("fremennik-isles:shield-made", { player });
-        return;
-      }
-    }
-    if (!hasItem(player, ARCTIC_PINE_LOGS)) return;
-    event.handled = true;
-    const amount = player.getInventory().getAmount(ARCTIC_PINE_LOGS);
-    player.getInventory().deleteNumber(ARCTIC_PINE_LOGS, amount);
-    player.getInventory().adds(SPLIT_LOG, amount);
-    player.sendMessage("You split the arctic pine logs.");
+  /**
+   * The stump's "Neitiznot shield" choice ("woodcutting:stump-shield" from
+   * skills/woodcutting/SplitLogs.Woodcutting.js, which also splits the logs).
+   */
+  const SHIELD_WOODCUTTING_LEVEL = 56;
+  const SHIELD_CRAFTING_XP = 34;
+  const SHIELD_SOUND = 2101;
+
+  function makeNeitiznotShield(request) {
+    const { player } = request;
+    if (stageOf(player) < STAGE_ARMOUR_DONE) return;
+    const inventory = player.getInventory();
+    const available = () => Math.min(Math.floor(inventory.getAmount(ARCTIC_PINE_LOGS) / 2),
+      inventory.getAmount(ROPE), inventory.getAmount(BRONZE_NAILS));
+    if (available() < 1 || !hasItem(player, HAMMER)) return;
+    request.handled = true;
+    const canMake = () => stageOf(player) >= STAGE_ARMOUR_DONE && available() > 0 &&
+      hasItem(player, HAMMER) && player.getSkillManager().getCurrentLevel(Skill.WOODCUTTING) >= SHIELD_WOODCUTTING_LEVEL;
+    request.start(Math.min(request.amount, available()), canMake, () => {
+      inventory.deleteNumber(ARCTIC_PINE_LOGS, 2);
+      inventory.deleteNumber(ROPE, 1);
+      inventory.deleteNumber(BRONZE_NAILS, 1);
+      inventory.adds(NEITIZNOT_SHIELD, 1);
+      player.getPacketSender().sendTypedMessage(api.core.ChatType.SPAM, "You make a Neitiznot shield.");
+      player.performAnimation(new api.core.Animation(api.core.CacheDefinitions.getSeqId("human_woodcrafting_hammer")));
+      player.getPacketSender().sendSoundEffect(SHIELD_SOUND, 1, 0, 0);
+      player.getSkillManager().addExperiences(Skill.CRAFTING, SHIELD_CRAFTING_XP);
+      api.emitCustomEvent("fremennik-isles:shield-made", { player });
+      return true;
+    });
   }
 
   function handleObjectInteraction(event) {
@@ -1730,10 +1779,6 @@ module.exports = function registerTheFremennikIslesQuest(api) {
     }
     if (objectId === SPINNING_WHEEL) {
       spinYakHair(event);
-      return;
-    }
-    if (objectId === WOODCUTTING_STUMP) {
-      useWoodcuttingStump(event);
     }
   }
 
@@ -1922,7 +1967,8 @@ module.exports = function registerTheFremennikIslesQuest(api) {
     skills.addExperiences(Skill.CRAFTING, 5000);
     skills.addExperiences(Skill.WOODCUTTING, 10000);
     // A completion without experience (a league's quest pack) offers no combat XP either.
-    if (options.experience === false) return;
+    // `prompts: false` (::quest all): no choice pop-ups, so no combat XP either.
+    if (options.experience === false || options.prompts === false) return;
     // NpcDialogues sends sendInterfaceRemoval right after the final action, which
     // would wipe a prompt opened now: open it on the next tick instead.
     const { CountdownTask, TaskManager } = api.core;
@@ -1957,6 +2003,7 @@ module.exports = function registerTheFremennikIslesQuest(api) {
   api.persistAttribute(TROLL_KILLS_ATTRIBUTE);
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [ICE_TROLL_KING],
     key: "the_fremennik_isles",
     name: "The Fremennik Isles",
     varpId: VARP_FREMENNIK_ISLES,
@@ -1982,12 +2029,14 @@ module.exports = function registerTheFremennikIslesQuest(api) {
   api.onNpcInteraction("Mawnis Burowgar", { "Talk-to": talkToMawnis });
   api.onNpcInteraction("Kjedelig Uppsen", { "Talk-to": talkToKjedelig });
   api.onNpcInteraction("Trogen Konungarde", { "Talk-to": talkToKjedelig });
+  api.onNpcInteraction("Bork Sigmundson", { "Request-supplies": requestBorkSupplies });
   api.onNpcInteraction(handleSpecialTalk);
   api.onCustomEvent("npc-dialogue:hook", handleStartHook);
   api.onCustomEvent("npc-dialogue:choice", handleChoice);
   api.onCustomEvent("npc-dialogue:action", handleAction);
   api.onCustomEvent("npc-dialogue:line", handleLine);
   api.onObjectInteraction(handleObjectInteraction);
+  api.onCustomEvent("woodcutting:stump-shield", makeNeitiznotShield);
   api.onItemOnNpc(handleItemOnNpc);
   api.onItemOnItem(handleItemOnItem);
   api.onItemAction(handleItemAction);

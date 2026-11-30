@@ -1,60 +1,98 @@
 /**
- * The Shantay Pass gate (loc 4031, 4x1 at 3302-3305, 3116), as rsprox captures show it:
+ * The Shantay Pass gates, as rsprox captures show them: the main gate (loc 4031, 4x1 at
+ * 3302-3305, 3116) and the two gates of the Ruins of Unkah (loc 41326, 4x2), east at
+ * 3194-3195, 2841-2844 and south at 3166-3169, 2817-2818. Walls close each Unkah gate's
+ * outer lanes, so players cross on its middle two.
  *
- * - Going south into the desert takes a Shantay pass ("The guard takes your Shantay Pass as
- *   you go through the gate."). Without one, the gate guard says so. The elite Desert Diary
- *   lets a player through without a pass (Wiki).
- * - Until it is turned off, the desert warning (565, cws_warning_10) opens first, a tick after
- *   arriving. Each showing counts up varbit 3860 to 6; from then on it offers "Don't ask me
- *   this again", which sets 7: no more warnings.
- * - A tick after arriving (or after "Proceed regardless") the player steps onto the gate's row,
- *   the next tick through it, and a tick later faces the way they went. Going north is free.
- * - The guard's "Pass" does the same from wherever the player stands north of the gate.
- * - "Look-at" reads the billboard poster: three message boxes.
+ * - Going into the desert (south through the main gate, east or south out of the ruins) takes
+ *   a Shantay pass ("The guard takes your Shantay Pass as you go through the gate."). Without
+ *   one, the gate's guard says so. The elite Desert Diary lets a player through without a pass
+ *   (Wiki).
+ * - Until it is turned off, the desert warning (565, cws_warning_10) opens first, on the
+ *   tick the gate's op runs. Each showing counts up varbit 3860 to 6; from then on it offers "Don't ask me
+ *   this again", which sets 7: no more warnings. The WarningScreens plugin shows it, and the
+ *   Doomsayer turns it back on.
+ * - On that tick (or at once on "Proceed regardless") the player steps onto the gate, a tile
+ *   a tick until they are through it, and a tick later faces the way they went. Coming
+ *   back is free.
+ * - The main gate guard's "Pass" does the same from wherever the player stands north of it.
+ * - "Look-at" reads the gate's billboard poster.
  */
 const Common = require("./Common.ShantayPass");
 
-const GATE_X = 3302;
-const GATE_WIDTH = 4;
-const GATE_Y = 3116;
-const GATE_GUARD = 4648;
-
-const WARNING = 565;
-const WARNING_PROCEED = 17;
-const WARNING_STAY_OUT = 18;
-const WARNING_DONT_ASK = 20;
-const WARNING_DONT_ASK_LAYER = (WARNING << 16) | 21;
-const WARNING_VARBIT = 3860; // cws_warning_10
-/** The showings after which the warning offers "Don't ask me this again". */
-const WARNING_OFFER_TOGGLE = 6;
-const WARNING_OFF = 7;
-const SCRIPT_MAINMODAL_OPEN = 2524;
-const WARNINGS_ATTRIBUTE = "shantay-pass:warnings";
-const PENDING_ATTRIBUTE = "shantay-pass:pending-crossing";
-
-const TOGGLED_OFF_MESSAGE = "You have toggled this warning screen off. You will not see this warning screen unless you speak to the Doomsayer in Lumbridge to turn it on again.";
 const PASS_TAKEN_MESSAGE = "The guard takes your Shantay Pass as you go through the gate.";
-const NO_PASS_LINE = "You need a Shantay pass to get through this gate. See Shantay, he will sell you one for a very reasonable price.";
 
-const BILLBOARD = [
-  "You look at the huge stone gate.<br>Near the gate is a large billboard poster, it reads:",
+const POSTER = [
   "<col=800000>The Desert is a VERY Dangerous place. Do not enter if you are<br><col=800000>afraid of dying. Beware of high temperatures, sand storms, robbers,<br><col=800000>and slavers. No responsibility is taken by Shantay if anything bad<br><col=800000>should happen to you in any circumstances whatsoever.",
   "Despite this warning lots of people seem to pass through the gate.",
 ];
 
+/**
+ * `desert` is the side the desert is on, `lanes` the columns (or, for an east gate, rows)
+ * players cross on, and `guard` names the NPC that turns players back.
+ */
+const MAIN_GATE = {
+  minX: 3302, maxX: 3305, minY: 3116, maxY: 3116, desert: "south", lanes: [3302, 3305],
+  guard: "SHANTAY_GUARD_2",
+  noPassLine: "You need a Shantay pass to get through this gate. See Shantay, he will sell you one for a very reasonable price.",
+  billboard: ["You look at the huge stone gate.<br>Near the gate is a large billboard poster, it reads:", ...POSTER],
+};
+/** The Ruins of Unkah's gates are kept by the guards there who sell passes. */
+const UNKAH_GATE = {
+  guard: "SHANTAY_GUARD_3",
+  noPassLine: "You need a Shantay pass to get through this gate. I'll sell you one for a very reasonable price.",
+  billboard: ["You look at the huge dilapidated gate.<br>Near the gate is a large billboard poster, it reads:", ...POSTER],
+};
+const GATES = [
+  MAIN_GATE,
+  { ...UNKAH_GATE, minX: 3194, maxX: 3195, minY: 2841, maxY: 2844, desert: "east", lanes: [2842, 2843] },
+  { ...UNKAH_GATE, minX: 3166, maxX: 3169, minY: 2817, maxY: 2818, desert: "south", lanes: [3167, 3168] },
+];
+
+/** cws_warning_10: the desert warning (565). */
+const DESERT_WARNING = 10;
+
 const DESERT_ROBES_TASK = "enter-the-desert-with-a-set-of-desert-robes-equi";
-const FACE_SOUTH = [0, -1];
-const FACE_NORTH = [0, 1];
+
+/** The tiles from `from` (not included) straight across to `to`. */
+function line([fromX, fromY], [toX, toY]) {
+  const dx = Math.sign(toX - fromX);
+  const dy = Math.sign(toY - fromY);
+  const path = [];
+  for (let x = fromX, y = fromY; x !== toX || y !== toY;) {
+    x += dx;
+    y += dy;
+    path.push([x, y]);
+  }
+  return path;
+}
+
+/** The crossing through `gate` from the tile `x, y` beside it, or null when not beside it. */
+function crossingThrough(gate, x, y) {
+  const across = (desert, to) => ({ gate, desert, path: line([x, y], to) });
+  const [firstLane, lastLane] = gate.lanes;
+  if (gate.desert === "south") {
+    if (x < firstLane || x > lastLane) return null;
+    if (y === gate.maxY + 1) return across(true, [x, gate.minY - 1]);
+    if (y === gate.minY - 1) return across(false, [x, gate.maxY + 1]);
+    return null;
+  }
+  if (y < firstLane || y > lastLane) return null;
+  if (x === gate.minX - 1) return across(true, [gate.maxX + 1, y]);
+  if (x === gate.maxX + 1) return across(false, [gate.minX - 1, y]);
+  return null;
+}
 
 /**
- * The two steps through the gate from `source`, the tile north or south of it the player
- * stands on: `desert` when they head south into the desert.
+ * The steps through a gate from `source`, the tile beside it the player stands on: `desert`
+ * when they head into the desert.
  */
 function crossingFor(source) {
   if (!source || !Number.isInteger(source.x) || !Number.isInteger(source.y) || source.z !== 0) return null;
-  if (source.x < GATE_X || source.x >= GATE_X + GATE_WIDTH) return null;
-  if (source.y === GATE_Y + 1) return { desert: true, path: [[source.x, GATE_Y], [source.x, GATE_Y - 1]] };
-  if (source.y === GATE_Y - 1) return { desert: false, path: [[source.x, GATE_Y], [source.x, GATE_Y + 1]] };
+  for (const gate of GATES) {
+    const crossing = crossingThrough(gate, source.x, source.y);
+    if (crossing) return crossing;
+  }
   return null;
 }
 
@@ -78,58 +116,109 @@ function wearsDesertRobes(player) {
     && worn(Equipment.FEET_SLOT) === ItemIdentifiers.DESERT_BOOTS;
 }
 
-/** The two steps, a tick apart, then facing on; the pass goes as the first step is taken. */
-function walkThrough(player, crossing) {
+/**
+ * Server custom (kofi, 2026-11-26: "they couldn't get into the desert", "they are gonna need waterskins while they are
+ * there too"): a bot buys what it needs from Shantay as it goes through: the pass (5 coins) and waterskins, up to four
+ * full ones (30 coins each; empties are refilled), paid from the coins it carries (what it can't pay it still gets, so a
+ * bot never stands at the gate). The desert heat then makes it drink like any player (DesertHeat.plugin.js).
+ */
+function botSupplies(player) {
+  const core = Common.getCore();
+  const Items = core.ItemIdentifiers;
+  const inventory = player.getInventory();
+  let coins = inventory.getAmount(Items.COINS);
+  const pay = (cost) => {
+    const paid = Math.min(coins, cost);
+    if (paid > 0) {
+      inventory.deleteNumber(Items.COINS, paid);
+      coins -= paid;
+    }
+  };
+  if (inventory.getAmount(Items.SHANTAY_PASS) > 0) inventory.deleteNumber(Items.SHANTAY_PASS, 1);
+  else pay(5);
+  const full = Items.WATERSKIN_4_;
+  let have = inventory.getAmount(full);
+  for (const id of [Items.WATERSKIN_0_, Items.WATERSKIN_1_, Items.WATERSKIN_2_, Items.WATERSKIN_3_]) {
+    const amount = inventory.getAmount(id);
+    if (amount <= 0) continue;
+    inventory.deleteNumber(id, amount);
+    for (let each = 0; each < amount; each++) inventory.addItem(new core.Item(full, 1));
+    have += amount;
+  }
+  while (have < 4 && inventory.getFreeSlots() > 0) {
+    inventory.addItem(new core.Item(full, 1));
+    pay(30);
+    have++;
+  }
+  inventory.refreshItems();
+}
+
+/** The steps, a tick apart, then facing on; the pass goes as the first step is taken. */
+function walkThrough(player, crossing, bot = false) {
   const core = Common.getCore();
   const queue = player.getMovementQueue();
   queue.reset();
   queue.setBlockMovement(true);
-  if (crossing.desert && !Common.diaryComplete(player, "elite")) {
+  if (crossing.desert && !bot && !Common.diaryComplete(player, "elite")) {
     player.getInventory().deleteNumber(core.ItemIdentifiers.SHANTAY_PASS, 1);
     player.getInventory().refreshItems();
     player.sendMessage(PASS_TAKEN_MESSAGE);
   }
-  Common.step(player, crossing.path[0]);
-  Common.later(player, 1, () => {
-    Common.step(player, crossing.path[1]);
-    if (crossing.desert && wearsDesertRobes(player)) {
-      Common.getApi().emitCustomEvent("diary:task", { player, diary: "desert", task: DESERT_ROBES_TASK });
-    }
-    Common.later(player, 1, () => {
-      queue.setBlockMovement(false);
-      const at = player.getLocation();
-      const [dx, dy] = crossing.desert ? FACE_SOUTH : FACE_NORTH;
-      player.setPositionToFace(Common.tile(at.getX() + dx, at.getY() + dy, at.getZ()));
-    });
-  });
+  stepThrough(player, crossing, 0);
 }
 
-function showWarning(player, crossing) {
-  const sender = player.getPacketSender();
-  const shown = Number(player.getAttribute(WARNINGS_ATTRIBUTE)) || 0;
-  player.setAttribute(PENDING_ATTRIBUTE, crossing);
-  if (shown >= WARNING_OFFER_TOGGLE) {
-    sender.sendInterfaceDisplayState(WARNING_DONT_ASK_LAYER, false);
-  } else {
-    player.setAttribute(WARNINGS_ATTRIBUTE, shown + 1);
-    sender.sendVarbit(WARNING_VARBIT, shown + 1);
+/** Step `index` of the crossing; after the last, the desert robes task and the facing. */
+function stepThrough(player, crossing, index) {
+  Common.step(player, crossing.path[index]);
+  if (index < crossing.path.length - 1) {
+    Common.later(player, 1, () => stepThrough(player, crossing, index + 1));
+    return;
   }
-  sender.sendInterfaceScript(SCRIPT_MAINMODAL_OPEN, [-1, -1]);
-  sender.sendInterface(WARNING);
+  if (crossing.desert && wearsDesertRobes(player)) {
+    Common.getApi().emitCustomEvent("diary:task", { player, diary: "desert", task: DESERT_ROBES_TASK });
+  }
+  Common.later(player, 1, () => faceOn(player, crossing));
 }
 
-/** A tick after arriving: the guard, the warning or straight through. */
+/** Facing on the way the player went, and free to move again. */
+function faceOn(player, crossing) {
+  player.getMovementQueue().setBlockMovement(false);
+  const { path } = crossing;
+  const [lastX, lastY] = path[path.length - 1];
+  const [beforeX, beforeY] = path[path.length - 2];
+  const at = player.getLocation();
+  player.setPositionToFace(Common.tile(at.getX() + lastX - beforeX, at.getY() + lastY - beforeY, at.getZ()));
+}
+
+/** Into the desert once the warning has been answered, if the player is still at the gate. */
+function enterDesert(player, crossing) {
+  const now = crossingFor(sourceOf(player));
+  if (!now || now.gate !== crossing.gate || !now.desert || !mayEnterDesert(player)) return;
+  walkThrough(player, now);
+}
+
+/** On the tick the op runs: the guard, the warning or straight through. */
 function cross(player, crossing) {
+  if (crossing.desert && player.isPlayerBot?.() === true) {
+    try {
+      botSupplies(player);
+    } catch {
+      // through either way
+    }
+    walkThrough(player, crossing, true);
+    return;
+  }
   if (crossing.desert && !mayEnterDesert(player)) {
-    Common.npcLine(player, GATE_GUARD, NO_PASS_LINE);
+    Common.npcLine(player, Common.getCore().NpcIdentifiers[crossing.gate.guard], crossing.gate.noPassLine);
     return;
   }
-  const warned = (Number(player.getAttribute(WARNINGS_ATTRIBUTE)) || 0) >= WARNING_OFF;
-  if (crossing.desert && !warned) {
-    showWarning(player, crossing);
+  if (!crossing.desert) {
+    walkThrough(player, crossing);
     return;
   }
-  walkThrough(player, crossing);
+  const warning = { player, warning: DESERT_WARNING, proceed: () => enterDesert(player, crossing) };
+  Common.getApi().emitCustomEvent("warning-screen:show", warning);
+  if (!warning.handled) walkThrough(player, crossing);
 }
 
 function goThrough(event) {
@@ -137,19 +226,19 @@ function goThrough(event) {
   const crossing = crossingFor(sourceOf(player));
   if (!crossing) return false;
   player.getMovementQueue().reset();
-  Common.later(player, 1, () => cross(player, crossing));
+  cross(player, crossing);
   return true;
 }
 
-/** The gate guard's "Pass": through the gate from where the player stands north of it. */
+/** The main gate guard's "Pass": through the gate from where the player stands north of it. */
 function passGuard(event) {
   const { player } = event;
   const at = player.getLocation();
-  if (at.getZ() !== 0 || at.getY() <= GATE_Y) return false;
-  const x = Math.min(GATE_X + GATE_WIDTH - 1, Math.max(GATE_X, at.getX()));
-  const approach = [x, GATE_Y + 1];
+  if (at.getZ() !== 0 || at.getY() <= MAIN_GATE.maxY) return false;
+  const x = Math.min(MAIN_GATE.lanes[1], Math.max(MAIN_GATE.lanes[0], at.getX()));
+  const approach = [x, MAIN_GATE.maxY + 1];
   player.getMovementQueue().reset();
-  walkThen(player, approach, () => cross(player, crossingFor({ x, y: GATE_Y + 1, z: 0 })));
+  walkThen(player, approach, () => cross(player, crossingFor({ x, y: approach[1], z: 0 })));
   return true;
 }
 
@@ -166,50 +255,26 @@ function walkThen(player, target, action) {
   });
 }
 
-function warningClick(event) {
-  const buttonId = Number(event.buttonId ?? 0);
-  if ((event.groupId ?? (buttonId >>> 16)) !== WARNING) return;
-  const child = event.childId ?? (buttonId & 0xffff);
-  const { player } = event;
-  if (child === WARNING_DONT_ASK) {
-    event.handled = true;
-    player.setAttribute(WARNINGS_ATTRIBUTE, WARNING_OFF);
-    player.getPacketSender().sendVarbit(WARNING_VARBIT, WARNING_OFF);
-    player.sendMessage(TOGGLED_OFF_MESSAGE);
-    return;
-  }
-  if (child !== WARNING_PROCEED && child !== WARNING_STAY_OUT) return;
-  event.handled = true;
-  const crossing = player.getAttribute(PENDING_ATTRIBUTE);
-  player.setAttribute(PENDING_ATTRIBUTE, null);
-  player.getPacketSender().sendInterfaceRemoval();
-  if (child !== WARNING_PROCEED || !crossing) return;
-  // The player may have walked off while the warning was up.
-  const now = crossingFor(sourceOf(player));
-  if (!now || now.desert !== crossing.desert || !mayEnterDesert(player)) return;
-  walkThrough(player, now);
+/** The gate whose footprint holds `location` (the clicked loc's corner). */
+function gateAt(location) {
+  return GATES.find((gate) => location
+    && location.x >= gate.minX && location.x <= gate.maxX
+    && location.y >= gate.minY && location.y <= gate.maxY) ?? MAIN_GATE;
 }
 
-function lookAt({ player }) {
+function lookAt({ player, location }) {
   const { DialogueChainBuilder, StatementDialogue, EndDialogue } = Common.getCore();
+  const { billboard } = gateAt(location);
   const chain = new DialogueChainBuilder();
-  BILLBOARD.forEach((text, index) => chain.add(new StatementDialogue(index, text)));
-  chain.add(new EndDialogue(BILLBOARD.length));
+  billboard.forEach((text, index) => chain.add(new StatementDialogue(index, text)));
+  chain.add(new EndDialogue(billboard.length));
   player.getDialogueManager().startDialogues(chain);
   return true;
 }
 
-function restoreWarningVarbit({ player }) {
-  const shown = Number(player.getAttribute(WARNINGS_ATTRIBUTE)) || 0;
-  if (shown > 0) player.getPacketSender().sendVarbit(WARNING_VARBIT, shown);
-}
-
 function attach(api) {
-  api.persistAttribute(WARNINGS_ATTRIBUTE, 0);
   api.onObjectInteraction("Shantay pass", { "Go-through": goThrough, "Look-at": lookAt });
   api.onNpcInteraction("Shantay Guard", { Pass: passGuard });
-  api.onInterfaceActionClick(warningClick);
-  api.onPlayerLogin(restoreWarningVarbit);
 }
 
 module.exports = attach;

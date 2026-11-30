@@ -6,7 +6,6 @@
  */
 module.exports = {
   name: "TheatreOfBlood",
-  description: "Adds the Theatre of Blood raid: parties at Ver Sinhaza, the rooms in a private copy of the theatre and the retrieval chest.",
   members: true,
   register(api) {
     require("./tob/Entry.TheatreOfBlood")(api);
@@ -22,11 +21,10 @@ module.exports = {
     require("./tob/Verzik.TheatreOfBlood")(api);
     require("./tob/Rewards.TheatreOfBlood")(api);
     require("./tob/InfoBoard.TheatreOfBlood")(api);
-    require("./tob/Stats.TheatreOfBlood")(api);
-    require("./tob/CombatAchievements.TheatreOfBlood")(api);
-    require("./tob/EscapeCrystal.TheatreOfBlood")(api);
-    require("./tob/Spectate.TheatreOfBlood")(api);
-    require("./tob/Books.TheatreOfBlood")(api);
+    require("./tob/Residents.TheatreOfBlood")(api);
     require("./tob/Commands.TheatreOfBlood")(api);
+    require("./tob/Bots.TheatreOfBlood")(api);
+    // Server custom (kofi, 2026-11-22): /lft in the Grouping channel brings a bot team to Ver Sinhaza.
+    require("./tob/GroupFinder.TheatreOfBlood")(api);
   },
 };

@@ -6,11 +6,8 @@
  * 12 -> 6 minutes (Wiki rock pages). Amethyst keeps its own 75 seconds (Wiki Amethyst crystals).
  * Docs: docs/mining.md.
  */
-const ObstacleRunner = require("../skills/agility/ObstacleRunner.Agility");
 
 const REQUIRED_LEVEL = 60;
-const MAIN_DOOR_SOUND = 81;
-const MAIN_DOOR_OPEN_ROTATION = 2;
 /** Wiki Mining Guild: the invisible boost inside the members' area. */
 const MEMBERS_AREA_BOOST = 7;
 /** Rocks that already have the area's own time on their Wiki page. */
@@ -46,7 +43,19 @@ const MINERAL_FOUND = "You find some minerals while you mine.";
 // The Wiki gives Belona's dialogue lines but not the game message her right-click option prints.
 const MINERALS_ON = "You will now receive unidentified minerals when you mine here.";
 const MINERALS_OFF = "You will no longer receive unidentified minerals when you mine here.";
+/**
+ * Belona's "Can you combine my mining gloves?" (https://oldschool.runescape.wiki/w/Expert_mining_gloves,
+ * https://oldschool.runescape.wiki/w/Belona): Mining gloves and Superior mining gloves, for a fee of 40
+ * unidentified minerals, become Expert mining gloves. The transcript guards the hand-over with prose
+ * conditions and a "receive" action, answered here. Ours: only gloves in the inventory count
+ * (her line asks the player to bring them; no source covers worn gloves). No capture covers it.
+ */
+const MINING_GLOVES = 21343;
+const SUPERIOR_MINING_GLOVES = 21345;
+const EXPERT_MINING_GLOVES = 21392;
+const COMBINE_FEE = 40;
 let core;
+let pluginApi;
 let membersArea = null;
 
 function inMembersArea(location) {
@@ -69,13 +78,25 @@ function halveRespawn(request) {
  * rsprox_transcripts/234/03285.txt:506107 (the guild door at 56 Mining): "...to access..." as a mesbox chat line and,
  * the same tick, the message box.
  */
+const hasMiningLevel = (player) => player.getSkillManager().getCurrentLevel(core.Skill.MINING) >= REQUIRED_LEVEL;
+
 function canEnter(player) {
-  if (player.getSkillManager().getCurrentLevel(core.Skill.MINING) >= REQUIRED_LEVEL) return true;
-  const { DialogueChainBuilder, StatementDialogue, ChatType } = core;
+  if (hasMiningLevel(player)) return true;
+  const { DialogueChainBuilder, StatementDialogue } = core;
   const text = `You need a Mining level of ${REQUIRED_LEVEL} to access the Mining Guild.`;
-  player.getPacketSender().sendTypedMessage(ChatType.MESBOX, text);
   player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0, text)));
   return false;
+}
+
+// CUSTOM(autoskill): describe this chest with the same entrance rule the doors and ladders use.
+function describeBank(request) {
+  const { bank, from, player } = request;
+  const location = ({ x, y, z }) => new core.Location(x, y, z);
+  if (!inMembersArea(location(bank.at))) return;
+  request.name = "Mining Guild bank";
+  if (!player) return;
+  if (!core.WorldDefinition.isMembersWorld()) request.reason = "Members only";
+  else if ((!from || !inMembersArea(location(from))) && !hasMiningLevel(player)) request.reason = `Needs Mining ${REQUIRED_LEVEL}`;
 }
 
 function guardLadder(request) {
@@ -83,64 +104,26 @@ function guardLadder(request) {
   if (!canEnter(request.player)) request.handled = true;
 }
 
-/** RSProx 3241 and 3131 show an invisible wall, a quarter-turned leaf and a two-tick close. */
-function passMainDoor(player, object, x, y) {
-  const { CacheDefinitions, GameObject, Location } = core;
-  const tile = object.getLocation();
-  const wall = new GameObject(CacheDefinitions.getLocId("inviswall"), tile, object.getType(), object.getFace(), null);
-  const leaf = new GameObject(CacheDefinitions.getLocId("inactivepoordoor"), new Location(x, tile.getY() + 1, tile.getZ()),
-    object.getType(), MAIN_DOOR_OPEN_ROTATION, null);
-  const sender = player.getPacketSender();
-  let opened = false;
-  ObstacleRunner.run({ player }, [
-    { wait: 1 },
-    { run: () => {
-      // Remove the cached door mesh before replacing it with the invisible wall.
-      sender.sendObjectRemoval(object);
-      sender.sendObject(wall);
-      sender.sendObject(leaf);
-      sender.sendSound(MAIN_DOOR_SOUND, 1, 0);
-      opened = true;
-    } },
-    { walk: [[x, y]], arrive: true },
-    { wait: 2 },
-  ], {
-    onFinish: () => {
-      if (!opened) return;
-      sender.sendObjectRemoval(leaf);
-      sender.sendObject(object);
-    },
-  });
-}
-
+/**
+ * The guild doors' Mining level and members checks. Doors.plugin.js opens the door for everyone in
+ * view (its PASS_THROUGH_GATES entry, RSProx 3241 and 3131) when this leaves the request unhandled.
+ */
 function useDoor(request) {
   if (request.handled) return;
   const { DOOR_562, DOOR_563, DOOR_564 } = core.ObjectIdentifiers;
   if (![DOOR_562, DOOR_563, DOOR_564].includes(request.objectId)) return;
-  request.handled = true;
   const { player, object } = request;
-  if (ObstacleRunner.isBusy(player) || player.getMovementQueue().isMovementBlocked()) return;
-  const door = object.getLocation();
-  const from = player.getLocation();
   // All three cache doors are north-facing walls: the guild side is the door's own tile.
-  const entering = from.getY() > door.getY();
-  if (entering && !canEnter(player)) return;
-  if (entering && request.objectId !== DOOR_562 && !core.WorldDefinition.isMembersWorld()) {
+  const entering = player.getLocation().getY() > object.getLocation().getY();
+  if (!entering) return;
+  if (!canEnter(player)) {
+    request.handled = true;
+    return;
+  }
+  if (request.objectId !== DOOR_562 && !core.WorldDefinition.isMembersWorld()) {
+    request.handled = true;
     player.sendMessage("You need to be on a members' world to enter this part of the Mining Guild.");
-    return;
   }
-  const x = door.getX(), y = door.getY() + (entering ? 0 : 1);
-  if (from.getZ() !== door.getZ() || Math.abs(from.getX() - x) + Math.abs(from.getY() - y) !== 1) return;
-  if (request.objectId === DOOR_562) {
-    passMainDoor(player, object, x, y);
-    return;
-  }
-  const sender = player.getPacketSender();
-  sender.sendObjectRemoval(object);
-  // Keep the shared wall closed so another player cannot bypass the entry check.
-  ObstacleRunner.run({ player }, [{ wait: 1 }, { walk: [[x, y]] }], {
-    onFinish: () => sender.sendObject(object),
-  });
 }
 
 function mineralsEnabled(player) {
@@ -158,13 +141,45 @@ function toggleMinerals({ player }) {
   return true;
 }
 
-/** The two dialogue branches are guarded by wiki prose; answer them from the toggle. */
+function hasGloves(player) {
+  const inventory = player.getInventory();
+  return inventory.contains(MINING_GLOVES) && inventory.contains(SUPERIOR_MINING_GLOVES);
+}
+
+function hasFee(player) {
+  return player.getInventory().getAmount(MINERAL_ITEM) >= COMBINE_FEE;
+}
+
+/** Belona's dialogue branches are guarded by wiki prose; answer them from the toggle and the inventory. */
 function answerMineralCondition({ npcId, player, text }) {
   if (npcId !== BELONA) return null;
   const value = String(text).toLowerCase();
   if (value.includes("currently receiving unidentified minerals")) return mineralsEnabled(player);
   if (value.includes("currently not receiving unidentified minerals")) return !mineralsEnabled(player);
+  // The three combine branches, in the transcript's order: no gloves, too few minerals, everything.
+  if (value.includes("does not have all the items needed to create expert mining gloves")) return !hasGloves(player);
+  if (value.includes("does not enough unidentified minerals")) return hasGloves(player) && !hasFee(player);
+  if (value.includes("has all the items needed to create expert mining gloves")) return hasGloves(player) && hasFee(player);
   return null;
+}
+
+/** The "receive" step of the combine branch: both pairs and the fee become Expert mining gloves. */
+function combineGloves(event) {
+  const { player, npcId, action, text } = event;
+  if (npcId !== BELONA || action !== "receive" || !/expert mining gloves/i.test(String(text ?? ""))) return;
+  event.handled = true;
+  // Checked again: the inventory may have changed since the condition was answered.
+  if (!hasGloves(player) || !hasFee(player)) {
+    event.end = true;
+    return;
+  }
+  const inventory = player.getInventory();
+  inventory.delete(MINING_GLOVES, 1);
+  inventory.delete(SUPERIOR_MINING_GLOVES, 1);
+  inventory.delete(MINERAL_ITEM, COMBINE_FEE);
+  inventory.adds(EXPERT_MINING_GLOVES, 1);
+  // They fill their slot in the collection log's Other > Miscellaneous page (the cache's category).
+  pluginApi.emitCustomEvent("collection-log:obtain", { player, itemId: EXPERT_MINING_GLOVES, amount: 1 });
 }
 
 /** The branches carry no action of their own, so the choice itself flips the toggle. */
@@ -190,19 +205,21 @@ function rollMinerals({ player, itemId, location }) {
 
 module.exports = {
   name: "MiningGuild",
-  description: "Mining Guild entry needs 60 Mining; its members' area gives an invisible +7 Mining level, halves rock respawn times and rolls unidentified minerals.",
-  _test: { mineralsEnabled, setMinerals, toggleMinerals, answerMineralCondition, chooseMinerals, rollMinerals, inMembersArea, MINERALS_ATTRIBUTE, MINERAL_ITEM },
+  description: "Mining Guild entry needs 60 Mining; its members' area gives an invisible +7 Mining level, halves rock respawn times and rolls unidentified minerals; Belona combines mining gloves into Expert mining gloves.",
+  _test: { mineralsEnabled, setMinerals, toggleMinerals, answerMineralCondition, chooseMinerals, combineGloves, rollMinerals, inMembersArea, MINERALS_ATTRIBUTE, MINERAL_ITEM },
   register(api) {
     core = api.core;
-    ObstacleRunner.init(api);
+    pluginApi = api;
     api.persistAttribute(MINERALS_ATTRIBUTE, true);
     api.onCustomEvent("ladders:climb", guardLadder);
     api.onCustomEvent("door:toggle", useDoor);
+    api.onCustomEvent?.("bank:describe-site", describeBank);
     api.onCustomEvent("mining:level-boost", boostMining);
     api.onCustomEvent("mining:respawn-ticks", halveRespawn);
     api.onCustomEvent("mining:success", rollMinerals);
     api.onNpcInteraction("Belona", { "Toggle-minerals": toggleMinerals });
     api.onNpcDialogueCondition(answerMineralCondition);
     api.onCustomEvent("npc-dialogue:choice", chooseMinerals);
+    api.onCustomEvent("npc-dialogue:action", combineGloves);
   },
 };

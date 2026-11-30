@@ -8,10 +8,10 @@ import { TaskManager } from "../TaskManager";
 import { NPCRespawnTask } from '../impl/NPCRespawnTask'
 import { PluginManager } from "../../../plugins/PluginManager";
 import type { PluginNpcDeathEvent } from "../../../plugins/PluginTypes";
-import { Sound } from "../../Sound";
-import { Sounds } from "../../Sounds";
+import { NpcCombatSounds } from "../../definition/NpcCombatSounds";
 import { ArceuusSpells } from "../../content/combat/magic/ArceuusSpells";
 import { CombatSpecial } from "../../content/combat/CombatSpecial";
+import { Equipment } from "../../model/container/impl/Equipment";
 
 
 export class NPCDeathTask extends Task {
@@ -19,6 +19,8 @@ export class NPCDeathTask extends Task {
     private ticks: number;
     private killer: Player | null;
     private damagers: Player[] = [];
+    private lastDamager: Player | null = null;
+    private lastDamagerWeaponId = -1;
     private remains: { ticks: number; respawnTicks?: number } | null = null;
     
     /**
@@ -38,10 +40,12 @@ export class NPCDeathTask extends Task {
                 this.npc.getMovementQueue().setBlockMovement(true).reset();
                 // Every player who damaged it, before getKiller clears the record.
                 this.damagers = this.npc.getCombat().getRecentDamagers();
+                // Wiki (Death Charge): the last player to hit it, not the top damager, gets the restore.
+                this.lastDamager = this.npc.getCombat().getLastDamager();
+                this.lastDamagerWeaponId = this.lastDamager?.getEquipment().getItems()[Equipment.WEAPON_SLOT]?.getId() ?? -1;
                 this.killer = this.npc.getCombat().getKiller(true);
                 this.npc.performAnimation(new Animation(this.npc.getCurrentDefinition().getDeathAnim()));
-                const deathSound = this.npc.getCurrentDefinition().getDeathSound();
-                if (deathSound > 0) Sounds.sendSound(this.npc, new Sound(deathSound, 1, 0, 0));
+                NpcCombatSounds.death(this.npc, this.damagers.length > 0 ? this.damagers : this.killer ? [this.killer] : []);
                 this.npc.getCombat().reset();
                 this.npc.getCombat().setUnderAttack(null);
                 this.npc.setMobileInteraction(null);
@@ -52,6 +56,8 @@ export class NPCDeathTask extends Task {
                     const event: PluginNpcDeathEvent = {
                         killer: this.killer,
                         damagers: this.damagers,
+                        lastDamager: this.lastDamager,
+                        lastDamagerWeaponId: this.lastDamagerWeaponId,
                         npc: this.npc,
                         npcId: this.npc.getContentId(this.killer),
                         location: {
@@ -63,9 +69,10 @@ export class NPCDeathTask extends Task {
                     };
                     PluginManager.emitNpcDeath(event);
                     if (event.remains && event.remains.ticks > 0) this.remains = event.remains;
-                    if (ArceuusSpells.useDeathCharge(this.killer, this.npc)) {
-                        this.killer.setSpecialPercentage(Math.min(100, this.killer.getSpecialPercentage() + 15));
-                        CombatSpecial.updateBar(this.killer);
+                    const charged = this.lastDamager;
+                    if (charged?.isRegistered() && ArceuusSpells.useDeathCharge(charged, this.npc)) {
+                        charged.setSpecialPercentage(Math.min(100, charged.getSpecialPercentage() + 15));
+                        CombatSpecial.updateBar(charged);
                     }
                 }
                 this.stop();
@@ -87,6 +94,11 @@ export class NPCDeathTask extends Task {
         this.remove();
     }
 
+    /** Whether the npc is still in the world (its remains can be taken out early by a plugin). */
+    public isNpcRegistered(): boolean {
+        return this.npc.isRegistered();
+    }
+
     /** Takes the npc out of the world and queues its respawn. */
     public remove(respawnTicks?: number): void {
         const skipDefaultRespawn = (this.npc as any).__skipDefaultRespawn === true;
@@ -94,7 +106,8 @@ export class NPCDeathTask extends Task {
 
         if (this.npc.getArea() !== null) {
             const area = this.npc.getArea();
-            area.leave(this.npc, false);
+            // Through callArea like every other leave: the area's plugin context, and a throw is logged, not fatal.
+            PluginManager.callArea(area, "leave", this.npc, false);
             if (this.npc.getArea() === area) {
                 this.npc.setArea(null);
             }
@@ -117,6 +130,8 @@ class NPCRemainsTask extends Task {
 
     public execute(): void {
         this.stop();
+        // A plugin may have taken its remains out of the world already (a plucked chompy carcass).
+        if (!this.death.isNpcRegistered()) return;
         this.death.remove(this.respawnTicks);
     }
 }

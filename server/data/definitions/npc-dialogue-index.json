@@ -1183,6 +1183,14 @@
         "avan-talking-to-avan-after-assembling-the-family-crest",
         "post-quest-dialogue-talking-to-avan-after-the-quest"
       ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "avan-talking-to-avan",
+        "avan-talking-to-avan-again",
+        "post-miniquest-dialogue-avan"
+      ]
     }
   ],
   "386": [
@@ -1207,6 +1215,14 @@
         "avan-talking-to-avan-after-assembling-the-family-crest",
         "post-quest-dialogue-talking-to-avan-after-the-quest"
       ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "avan-talking-to-avan",
+        "avan-talking-to-avan-again",
+        "post-miniquest-dialogue-avan"
+      ]
     }
   ],
   "387": [
@@ -1230,6 +1246,14 @@
         "avan-talking-to-avan-after-obtaining-all-crest-pieces",
         "avan-talking-to-avan-after-assembling-the-family-crest",
         "post-quest-dialogue-talking-to-avan-after-the-quest"
+      ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "avan-talking-to-avan",
+        "avan-talking-to-avan-again",
+        "post-miniquest-dialogue-avan"
       ]
     }
   ],
@@ -2085,6 +2109,7 @@
         "stagnant-water-talking-to-captain-braindeath-after-using-blindweed-on-the-hopper",
         "stagnant-water-talking-to-captain-braindeath-again-before-getting-stagnant-water",
         "stagnant-water-talking-to-captain-braindeath-before-pouring-in-the-stagnant-in-the-hopper",
+        "stagnant-water-talking-to-captain-braindeath-before-pouring-in-the-stagnant-in-the-hopper-using-the-bucket-of-stagnant-water-on-captain-braindeath",
         "sluglings-talking-to-captain-braindeath-after-using-the-water-on-the-hopper",
         "sluglings-talking-to-captain-braindeath-again-before-catching-the-sluglings",
         "sluglings-using-karamthultu-on-captain-braindeath",
@@ -4637,13 +4662,15 @@
       "variants": [
         "the-council-members-olaf-the-bard",
         "the-council-members-olaf-the-bard-talking-to-him-again",
+        "the-council-members-olaf-the-bard-talking-to-him-again-talking-to-him-again-afterwards",
         "the-council-members-olaf-the-bard-performing-with-the-lyre",
         "the-council-members-olaf-the-bard-subsequent-dialogue-with-olaf",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-olaf",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-olaf-the-bard",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-olaf",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-boots-to-olaf",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-olaf-again"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-olaf-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-olaf"
       ]
     }
   ],
@@ -5457,6 +5484,7 @@
         "investigating-b-vahn-ringing-the-bell-outside-the-wizards-guild",
         "investigating-b-vahn-talking-to-zavistic-rarve-inside-the-guild",
         "investigating-b-vahn-use-the-black-prism-on-zavistic-rarve-after-he-has-already-it",
+        "investigating-b-vahn-use-the-black-prism-on-zavistic-rarve-after-giving-sithik-the-potion",
         "investigating-b-vahn-use-the-torn-page-on-zavistic-rarve",
         "investigating-b-vahn-using-the-bad-portrait-on-zavistic-rarve",
         "investigating-b-vahn-using-the-good-portrait-on-zavistic-rarve",
@@ -6138,6 +6166,7 @@
         "finding-filliman-using-a-mirror-on-filliman-again",
         "finding-filliman-subsequent-dialogue-with-filliman-2",
         "talking-to-filliman",
+        "talking-to-filliman-brown-stone",
         "talking-to-filliman-grey-stone",
         "talking-to-filliman-talking-to-filliman-again-on-the-orange-stone",
         "talking-to-filliman-talking-to-filliman-outside-the-grove-again",
@@ -6172,6 +6201,7 @@
         "finding-filliman-using-a-mirror-on-filliman-again",
         "finding-filliman-subsequent-dialogue-with-filliman-2",
         "talking-to-filliman",
+        "talking-to-filliman-brown-stone",
         "talking-to-filliman-grey-stone",
         "talking-to-filliman-talking-to-filliman-again-on-the-orange-stone",
         "talking-to-filliman-talking-to-filliman-outside-the-grove-again",
@@ -6704,7 +6734,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -6762,7 +6792,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -6820,7 +6850,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -6878,7 +6908,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -6936,7 +6966,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -9405,6 +9435,7 @@
         "talking-to-dr-fenkenstrain-with-the-body-parts-talking-to-dr-fenkenstrain-again-after-sewing-the-body-parts-together",
         "getting-the-conductor-talking-to-dr-fenkenstrain-with-the-conductor",
         "talking-to-dr-fenkenstrain-after-using-the-conductor",
+        "talking-to-dr-fenkenstrain-after-using-the-conductor-talking-to-dr-fenkenstrain-again",
         "convincing-dr-fenkenstrain-to-stop-his-experiments",
         "post-quest-dialogue-dr-fenkenstrain"
       ]
@@ -14176,6 +14207,7 @@
       "page": "Transcript:Maria Gunnars",
       "variants": [
         "before-the-fremennik-trials",
+        "travelling-to-neitiznot-before-the-fremennik-isles",
         "after-the-fremennik-isles",
         "talking-to-maria-gunnars-on-neitiznot"
       ]
@@ -14206,6 +14238,7 @@
       "page": "Transcript:Maria Gunnars",
       "variants": [
         "before-the-fremennik-trials",
+        "travelling-to-neitiznot-before-the-fremennik-isles",
         "after-the-fremennik-isles",
         "talking-to-maria-gunnars-on-neitiznot"
       ]
@@ -14469,6 +14502,7 @@
       "page": "Transcript:Mord Gunnars",
       "variants": [
         "before-the-fremennik-trials",
+        "travelling-to-jatizso-before-the-fremennik-isles",
         "after-the-fremennik-isles-at-rellekka",
         "after-the-fremennik-isles-on-jatizso"
       ]
@@ -14874,6 +14908,7 @@
       "page": "Transcript:Mord Gunnars",
       "variants": [
         "before-the-fremennik-trials",
+        "travelling-to-jatizso-before-the-fremennik-isles",
         "after-the-fremennik-isles-at-rellekka",
         "after-the-fremennik-isles-on-jatizso"
       ]
@@ -20793,6 +20828,12 @@
       ]
     },
     {
+      "page": "Transcript:The Lost Tribe",
+      "variants": [
+        "a-hole-in-the-wall-asking-father-aereck"
+      ]
+    },
+    {
       "page": "Transcript:The Restless Ghost",
       "variants": [
         "starting-out",
@@ -26510,7 +26551,10 @@
       "page": "Transcript:Gertrude's Cat",
       "variants": [
         "talking-to-shilop-and-wilough",
-        "finding-fluffs-talking-to-shilop-and-wilough-again"
+        "talking-to-shilop-and-wilough-talking-to-wilough",
+        "talking-to-shilop-and-wilough-talking-to-them-again",
+        "finding-fluffs-talking-to-shilop-and-wilough-again",
+        "finding-fluffs-talking-to-wilough-again"
       ]
     }
   ],
@@ -26535,9 +26579,10 @@
     {
       "page": "Transcript:Gertrude's Cat",
       "variants": [
-        "talking-to-shilop-and-wilough",
-        "talking-to-shilop-and-wilough-talking-to-them-again",
-        "finding-fluffs-talking-to-shilop-and-wilough-again"
+        "talking-to-shilop-and-wilough-talking-to-wilough",
+        "talking-to-shilop-and-wilough-talking-to-wilough-again",
+        "finding-fluffs-talking-to-shilop-and-wilough-again",
+        "finding-fluffs-talking-to-wilough-again"
       ]
     }
   ],
@@ -26714,6 +26759,7 @@
       "page": "Transcript:Merlin's Crystal",
       "variants": [
         "investigating-merlin-s-entrapment-sir-gawain",
+        "investigating-keep-le-faye-sir-gawain",
         "searching-for-excalibur-asking-the-knights-sir-gawain"
       ]
     }
@@ -28942,6 +28988,8 @@
     {
       "page": "Transcript:The Fremennik Trials",
       "variants": [
+        "the-non-council-members-sailor",
+        "the-non-council-members-sailor-travelling-to-miscellania-during-the-trials",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-the-sailor",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-the-sailor",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-ballad-to-the-sailor",
@@ -33809,6 +33857,7 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-peer-the-seer-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-peer-the-seer-the-bodyguard-contract",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-peer-the-seer-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-peer-the-seer",
         "the-council-members-peer-the-seer",
         "the-council-members-peer-the-seer-s-trial",
         "the-council-members-peer-the-seer-s-trial-talking-to-peer-the-seer-again",
@@ -33838,8 +33887,10 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-thorvald",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-thorvald",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-convincing-thorvald-to-be-a-bodyguard",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-thorvald-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-thorvald-his-token",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-thorvald-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-thorvald",
         "the-council-members-thorvald-the-warrior",
         "the-council-members-thorvald-the-warrior-talking-to-thorvald-again",
         "the-council-members-peer-the-seer-entering-the-arena",
@@ -34275,7 +34326,8 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-the-reveller",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-manni-his-legendary-cocktail",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-again-2"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-manni"
       ]
     }
   ],
@@ -34317,8 +34369,10 @@
         "the-council-members-sigli-the-huntsman-talking-to-sigli-after-defeating-the-draugen-subsequent-dialogue-with-sigli",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-sigli",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-sigli-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-bowstring-to-sigli",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-sigli-again"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-sigli-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-sigli"
       ]
     }
   ],
@@ -34337,6 +34391,7 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-swensen-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-swensen-the-forecast",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-swensen-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-swensen",
         "the-council-members-swensen-s-trial-attempting-to-climb-down-the-ladder-or-trapdoor-before-accepting-the-challenge",
         "the-council-members-swensen-s-trial-talking-to-swensen",
         "the-council-members-swensen-s-trial-talking-to-swensen-again",
@@ -34379,12 +34434,14 @@
     {
       "page": "Transcript:The Fremennik Trials",
       "variants": [
+        "the-non-council-members-yrsa",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-yrsa",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-yrsa",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-yrsa-talking-to-yrsa-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-yrsa",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-fiscal-statement-to-yrsa",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-yrsa-again"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-yrsa-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-yrsa"
       ]
     }
   ],
@@ -34405,7 +34462,8 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-the-fisherman",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-the-fisherman-talking-to-the-fisherman-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-fisherman-the-map",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-the-fisherman-again"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-the-fisherman-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-the-fisherman"
       ]
     }
   ],
@@ -34426,7 +34484,8 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-skulgrimen",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-skulgrimen-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-fish-to-skulgrimen",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-skulgrimen-again"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-skulgrimen-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-skulgrimen"
       ]
     }
   ],
@@ -34456,6 +34515,8 @@
     {
       "page": "Transcript:The Fremennik Trials",
       "variants": [
+        "the-non-council-members-sailor",
+        "the-non-council-members-sailor-travelling-to-miscellania-during-the-trials",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-the-sailor",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-the-sailor",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-ballad-to-the-sailor",
@@ -34478,6 +34539,12 @@
       "variants": [
         "investigating-the-disturbance-after-acquiring-the-unsealed-letter-brundt",
         "longhall-celebration"
+      ]
+    },
+    {
+      "page": "Transcript:The Fremennik Trials",
+      "variants": [
+        "the-non-council-members-agnar"
       ]
     }
   ],
@@ -38183,7 +38250,8 @@
         "getting-started-talking-to-the-guard-after-starting-the-quest",
         "presenting-the-evidence-talking-to-the-guard-with-some-but-not-all-evidence",
         "presenting-the-evidence-talking-to-the-guard-with-all-evidence",
-        "post-quest-talking-to-the-guard-after-the-quest"
+        "post-quest-talking-to-the-guard-after-the-quest",
+        "post-quest-talking-to-the-guard-outside-the-mansion-after-the-quest"
       ]
     }
   ],
@@ -38346,6 +38414,8 @@
       "variants": [
         "visiting-the-poison-salesman-talking-to-the-poison-salesman",
         "visiting-the-poison-salesman-talking-to-the-poison-salesman-if-the-player-also-has-progress-in-fremennik-trials",
+        "visiting-the-poison-salesman-talking-to-the-poison-salesman-after-learning-who-bought-the-poison",
+        "visiting-the-poison-salesman-talking-to-the-poison-salesman-after-learning-who-bought-the-poison-if-the-player-also-has-progress-in-fremennik-trials",
         "post-quest-talking-to-the-poison-salesman-after-the-quest",
         "post-quest-talking-to-the-poison-salesman-after-the-quest-if-the-player-has-progress-in-fremennik-trials"
       ]
@@ -39864,9 +39934,18 @@
       "variants": [
         "caleb",
         "caleb-talking-to-caleb-again",
+        "caleb-talking-to-caleb-after-getting-his-crest-piece",
         "caleb-talking-to-caleb-again-after-obtaining-the-first-crest-piece",
         "caleb-talking-to-caleb-after-assembling-the-family-crest",
         "post-quest-dialogue-talking-to-caleb-after-the-quest"
+      ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "caleb-talking-to-caleb",
+        "caleb-talking-to-caleb-again",
+        "post-miniquest-dialogue-caleb"
       ]
     }
   ],
@@ -40515,7 +40594,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -40923,6 +41002,7 @@
       "page": "Transcript:Merlin's Crystal",
       "variants": [
         "investigating-merlin-s-entrapment-sir-gawain",
+        "investigating-keep-le-faye-sir-gawain",
         "searching-for-excalibur-asking-the-knights-sir-gawain"
       ]
     }
@@ -41026,6 +41106,7 @@
       "page": "Transcript:Merlin's Crystal",
       "variants": [
         "investigating-merlin-s-entrapment-sir-gawain",
+        "investigating-keep-le-faye-sir-gawain",
         "searching-for-excalibur-asking-the-knights-sir-gawain"
       ]
     }
@@ -41182,6 +41263,7 @@
       "page": "Transcript:Merlin's Crystal",
       "variants": [
         "investigating-merlin-s-entrapment-sir-gawain",
+        "investigating-keep-le-faye-sir-gawain",
         "searching-for-excalibur-asking-the-knights-sir-gawain"
       ]
     }
@@ -41387,7 +41469,8 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
-        "ogre-investigations-grew-facing-gorad"
+        "ogre-investigations-grew-facing-gorad",
+        "ogre-investigations-grew-talking-to-gorad-after-getting-his-tooth"
       ]
     }
   ],
@@ -41402,7 +41485,11 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "entering-gu-tanoth-east-gate-guard",
         "entering-gu-tanoth-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-again",
+        "entering-gu-tanoth-city-guard-using-another-item-on-the-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-after-giving-him-the-relic",
         "entering-gu-tanoth-ogre-guard",
         "entering-gu-tanoth-ogre-guard-talking-to-the-ogre-guard-again",
         "entering-gu-tanoth-talking-to-the-southern-ogre-guard",
@@ -41421,7 +41508,11 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "entering-gu-tanoth-east-gate-guard",
         "entering-gu-tanoth-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-again",
+        "entering-gu-tanoth-city-guard-using-another-item-on-the-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-after-giving-him-the-relic",
         "entering-gu-tanoth-ogre-guard",
         "entering-gu-tanoth-ogre-guard-talking-to-the-ogre-guard-again",
         "entering-gu-tanoth-talking-to-the-southern-ogre-guard",
@@ -41440,7 +41531,11 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "entering-gu-tanoth-east-gate-guard",
         "entering-gu-tanoth-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-again",
+        "entering-gu-tanoth-city-guard-using-another-item-on-the-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-after-giving-him-the-relic",
         "entering-gu-tanoth-ogre-guard",
         "entering-gu-tanoth-ogre-guard-talking-to-the-ogre-guard-again",
         "entering-gu-tanoth-talking-to-the-southern-ogre-guard",
@@ -41459,7 +41554,11 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "entering-gu-tanoth-east-gate-guard",
         "entering-gu-tanoth-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-again",
+        "entering-gu-tanoth-city-guard-using-another-item-on-the-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-after-giving-him-the-relic",
         "entering-gu-tanoth-ogre-guard",
         "entering-gu-tanoth-ogre-guard-talking-to-the-ogre-guard-again",
         "entering-gu-tanoth-talking-to-the-southern-ogre-guard",
@@ -41478,7 +41577,11 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "entering-gu-tanoth-east-gate-guard",
         "entering-gu-tanoth-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-again",
+        "entering-gu-tanoth-city-guard-using-another-item-on-the-city-guard",
+        "entering-gu-tanoth-city-guard-talking-to-the-city-guard-after-giving-him-the-relic",
         "entering-gu-tanoth-ogre-guard",
         "entering-gu-tanoth-ogre-guard-talking-to-the-ogre-guard-again",
         "entering-gu-tanoth-talking-to-the-southern-ogre-guard",
@@ -41501,7 +41604,7 @@
         "entering-gu-tanoth-seeking-passage",
         "entering-gu-tanoth-seeking-passage-talking-to-the-city-guard-again",
         "entering-gu-tanoth-seeking-passage-using-the-wrong-item-on-the-guard",
-        "entering-gu-tanoth-seeking-passage-using-the-death-rune-on-the-guard",
+        "entering-gu-tanoth-seeking-passage-using-the-death-rune-on-the-guard-or-talking-to-him-with-it",
         "entering-gu-tanoth-seeking-passage-talking-to-him-after-having-given-him-the-rune"
       ]
     }
@@ -41535,9 +41638,12 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "skavid-search-learning-skavid",
         "skavid-search-learning-skavid-skavid-1",
         "skavid-search-learning-skavid-skavid-2",
-        "skavid-search-learning-skavid-skavid-3"
+        "skavid-search-learning-skavid-talking-to-a-skavid-again",
+        "skavid-search-learning-skavid-skavid-3",
+        "skavid-search-learning-skavid-skavid-4"
       ]
     }
   ],
@@ -41545,9 +41651,12 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "skavid-search-learning-skavid",
         "skavid-search-learning-skavid-skavid-1",
         "skavid-search-learning-skavid-skavid-2",
-        "skavid-search-learning-skavid-skavid-3"
+        "skavid-search-learning-skavid-talking-to-a-skavid-again",
+        "skavid-search-learning-skavid-skavid-3",
+        "skavid-search-learning-skavid-skavid-4"
       ]
     }
   ],
@@ -41555,9 +41664,12 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "skavid-search-learning-skavid",
         "skavid-search-learning-skavid-skavid-1",
         "skavid-search-learning-skavid-skavid-2",
-        "skavid-search-learning-skavid-skavid-3"
+        "skavid-search-learning-skavid-talking-to-a-skavid-again",
+        "skavid-search-learning-skavid-skavid-3",
+        "skavid-search-learning-skavid-skavid-4"
       ]
     }
   ],
@@ -41565,9 +41677,12 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "skavid-search-learning-skavid",
         "skavid-search-learning-skavid-skavid-1",
         "skavid-search-learning-skavid-skavid-2",
-        "skavid-search-learning-skavid-skavid-3"
+        "skavid-search-learning-skavid-talking-to-a-skavid-again",
+        "skavid-search-learning-skavid-skavid-3",
+        "skavid-search-learning-skavid-skavid-4"
       ]
     }
   ],
@@ -41575,9 +41690,12 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "skavid-search-learning-skavid",
         "skavid-search-learning-skavid-skavid-1",
         "skavid-search-learning-skavid-skavid-2",
-        "skavid-search-learning-skavid-skavid-3"
+        "skavid-search-learning-skavid-talking-to-a-skavid-again",
+        "skavid-search-learning-skavid-skavid-3",
+        "skavid-search-learning-skavid-skavid-4"
       ]
     }
   ],
@@ -41591,6 +41709,7 @@
     {
       "page": "Transcript:Watchtower",
       "variants": [
+        "entering-the-enclave-talking-to-an-enclave-guard-before-getting-the-mad-skavid-s-crystal",
         "entering-the-enclave-attempting-to-enter-the-ogre-enclave-before-distracting-the-guards",
         "entering-the-enclave-talking-to-an-enclave-guard",
         "entering-the-enclave-using-cave-nightshade-on-an-enclave-guard"
@@ -41603,7 +41722,8 @@
       "variants": [
         "skavid-search-scared-skavid",
         "entering-the-enclave-inside-the-enclave",
-        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman"
+        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman",
+        "entering-the-enclave-inside-the-enclave-attacking-an-ogre-shaman"
       ]
     }
   ],
@@ -41613,7 +41733,8 @@
       "variants": [
         "skavid-search-scared-skavid",
         "entering-the-enclave-inside-the-enclave",
-        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman"
+        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman",
+        "entering-the-enclave-inside-the-enclave-attacking-an-ogre-shaman"
       ]
     }
   ],
@@ -41623,7 +41744,8 @@
       "variants": [
         "skavid-search-scared-skavid",
         "entering-the-enclave-inside-the-enclave",
-        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman"
+        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman",
+        "entering-the-enclave-inside-the-enclave-attacking-an-ogre-shaman"
       ]
     }
   ],
@@ -41633,7 +41755,8 @@
       "variants": [
         "skavid-search-scared-skavid",
         "entering-the-enclave-inside-the-enclave",
-        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman"
+        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman",
+        "entering-the-enclave-inside-the-enclave-attacking-an-ogre-shaman"
       ]
     }
   ],
@@ -41643,7 +41766,8 @@
       "variants": [
         "skavid-search-scared-skavid",
         "entering-the-enclave-inside-the-enclave",
-        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman"
+        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman",
+        "entering-the-enclave-inside-the-enclave-attacking-an-ogre-shaman"
       ]
     }
   ],
@@ -41653,7 +41777,8 @@
       "variants": [
         "skavid-search-scared-skavid",
         "entering-the-enclave-inside-the-enclave",
-        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman"
+        "entering-the-enclave-inside-the-enclave-talking-to-an-ogre-shaman",
+        "entering-the-enclave-inside-the-enclave-attacking-an-ogre-shaman"
       ]
     }
   ],
@@ -41673,8 +41798,10 @@
       "variants": [
         "getting-started-speaking-to-the-watchtower-wizard",
         "searching-for-evidence-talking-to-the-watchtower-wizard",
+        "searching-for-evidence-using-evidence-other-than-the-fingernails-on-the-watchtower-wizard",
         "ogre-investigations-talking-to-the-watchtower-wizard",
         "ogre-investigations-assembling-the-relic",
+        "ogre-investigations-using-a-crystal-on-the-watchtower-wizard",
         "ogre-investigations-talking-to-the-watchtower-wizard-again",
         "entering-gu-tanoth-talking-to-the-watchtower-wizard-after-gaining-access-to-the-city",
         "skavid-search-talking-to-the-watchtower-wizard-after-getting-the-skavid-map",
@@ -41682,6 +41809,7 @@
         "entering-the-enclave-talking-to-the-watchtower-wizard-after-discovering-the-shamans-are-invincible",
         "entering-the-enclave-talking-to-the-watchtower-wizard-after-discovering-the-shamans-are-invincible-talking-to-the-watchtower-wizard-again",
         "entering-the-enclave-talking-to-the-watchtower-wizard-after-making-the-potion",
+        "entering-the-enclave-talking-to-the-watchtower-wizard-before-killing-the-shamans",
         "entering-the-enclave-returning-to-the-watchtower-wizard-after-killing-the-shamans-without-mining-the-rock",
         "reviving-the-watchtower-talking-to-the-watchtower-wizard-with-all-the-crystals",
         "reviving-the-watchtower-talking-to-the-watchtower-wizard-again",
@@ -44486,6 +44614,8 @@
       "page": "Transcript:Shilo Village",
       "variants": [
         "starting-out-using-the-wampum-belt-on-trufitus",
+        "starting-out-talking-to-trufitus-with-the-wampum-belt",
+        "starting-out-talking-to-trufitus-without-the-wampum-belt",
         "starting-out-talking-to-trufitus-again",
         "starting-out-use-any-unrelated-item-on-trufitus",
         "visiting-ah-za-rhoon-talking-to-trufitus-after-visiting-ah-za-rhoon",
@@ -45669,6 +45799,7 @@
       "page": "Transcript:Tai Bwo Wannai Trio",
       "variants": [
         "starting-off-talking-to-timfraku",
+        "starting-off-talking-to-timfraku-again-before-jungle-potion",
         "starting-off-if-the-player-refused-to-start-the-quest-and-talks-to-timfraku-again",
         "starting-off-talking-to-timfraku-after-starting-the-quest",
         "making-the-burnt-marinated-jogre-bones-talking-to-timfraku-after-getting-all-three-sons-home"
@@ -45687,6 +45818,7 @@
       "variants": [
         "talking-to-tiadeche",
         "talking-to-tiadeche-talking-to-tiadeche-again",
+        "talking-to-tiadeche-talking-to-tiadeche-after-he-traps-a-karambwan",
         "talking-to-tiadeche-subsequent-dialogue-with-tiadeche",
         "post-quest-dialogue-with-the-brothers-talking-to-tiadeche",
         "post-quest-dialogue-with-the-brothers-subsequent-dialogue-with-tiadeche"
@@ -45705,6 +45837,7 @@
       "variants": [
         "talking-to-tiadeche",
         "talking-to-tiadeche-talking-to-tiadeche-again",
+        "talking-to-tiadeche-talking-to-tiadeche-after-he-traps-a-karambwan",
         "talking-to-tiadeche-subsequent-dialogue-with-tiadeche",
         "post-quest-dialogue-with-the-brothers-talking-to-tiadeche",
         "post-quest-dialogue-with-the-brothers-subsequent-dialogue-with-tiadeche"
@@ -45882,6 +46015,7 @@
         "second-experiment",
         "talking-to-him-after-the-second-experiment",
         "preparing-for-the-expedition",
+        "preparing-for-the-expedition-talking-to-him-before-planting-his-sapling-but-after-delivering-all-the-required-materials",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients-using-a-willow-branch-on-auguste",
@@ -45921,6 +46055,7 @@
         "second-experiment",
         "talking-to-him-after-the-second-experiment",
         "preparing-for-the-expedition",
+        "preparing-for-the-expedition-talking-to-him-before-planting-his-sapling-but-after-delivering-all-the-required-materials",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients-using-a-willow-branch-on-auguste",
@@ -45960,6 +46095,7 @@
         "second-experiment",
         "talking-to-him-after-the-second-experiment",
         "preparing-for-the-expedition",
+        "preparing-for-the-expedition-talking-to-him-before-planting-his-sapling-but-after-delivering-all-the-required-materials",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients-using-a-willow-branch-on-auguste",
@@ -45999,6 +46135,7 @@
         "second-experiment",
         "talking-to-him-after-the-second-experiment",
         "preparing-for-the-expedition",
+        "preparing-for-the-expedition-talking-to-him-before-planting-his-sapling-but-after-delivering-all-the-required-materials",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients",
         "preparing-for-the-expedition-talking-to-him-after-planting-his-sapling-and-handing-in-all-the-ingredients-using-a-willow-branch-on-auguste",
@@ -46710,9 +46847,10 @@
       "page": "Transcript:The Slug Menace",
       "variants": [
         "witchaven-talking-to-col-o-niall",
+        "witchaven-talking-to-col-o-niall-again-before-getting-any-information",
         "witchaven-talking-to-col-o-niall-before-getting-all-the-information",
         "witchaven-talking-to-col-o-niall-after-talking-to-mayor-hobb",
-        "the-pages-talking-to-col-o-niall-after-learning-abotu-mother-mallum",
+        "the-pages-talking-to-col-o-niall-after-learning-about-mother-mallum",
         "the-pages-talking-to-col-o-niall-again",
         "the-pages-talking-to-col-o-niall-while-looking-for-the-final-page",
         "crafting-the-runes-talking-to-col-o-niall-after-losing-the-commorb"
@@ -46724,9 +46862,10 @@
       "page": "Transcript:The Slug Menace",
       "variants": [
         "witchaven-talking-to-col-o-niall",
+        "witchaven-talking-to-col-o-niall-again-before-getting-any-information",
         "witchaven-talking-to-col-o-niall-before-getting-all-the-information",
         "witchaven-talking-to-col-o-niall-after-talking-to-mayor-hobb",
-        "the-pages-talking-to-col-o-niall-after-learning-abotu-mother-mallum",
+        "the-pages-talking-to-col-o-niall-after-learning-about-mother-mallum",
         "the-pages-talking-to-col-o-niall-again",
         "the-pages-talking-to-col-o-niall-while-looking-for-the-final-page",
         "crafting-the-runes-talking-to-col-o-niall-after-losing-the-commorb"
@@ -46740,6 +46879,7 @@
         "witchaven-talking-to-mayor-hobb",
         "witchaven-talking-to-mayor-hobb-2",
         "witchaven-talking-to-mayor-hobb-again",
+        "the-pages-during-the-cutscene-where-maledict-is-possessed",
         "the-imposing-door-opening-the-door-with-the-runes-and-commorb",
         "the-imposing-door-reentering-the-fight",
         "the-imposing-door-after-killing-the-slug-prince"
@@ -46753,6 +46893,7 @@
         "witchaven-talking-to-mayor-hobb",
         "witchaven-talking-to-mayor-hobb-2",
         "witchaven-talking-to-mayor-hobb-again",
+        "the-pages-during-the-cutscene-where-maledict-is-possessed",
         "the-imposing-door-opening-the-door-with-the-runes-and-commorb",
         "the-imposing-door-reentering-the-fight",
         "the-imposing-door-after-killing-the-slug-prince"
@@ -46885,7 +47026,8 @@
       "variants": [
         "witchaven-talking-to-jeb",
         "witchaven-talking-to-jeb-after-holgart-says-to-ask-him-about-a-boat",
-        "witchaven-talking-to-jeb-at-the-fishing-platform"
+        "witchaven-talking-to-jeb-at-the-fishing-platform",
+        "witchaven-talking-to-jeb-before-holgart-mentions-the-boat"
       ]
     }
   ],
@@ -46903,7 +47045,8 @@
       "variants": [
         "witchaven-talking-to-jeb",
         "witchaven-talking-to-jeb-after-holgart-says-to-ask-him-about-a-boat",
-        "witchaven-talking-to-jeb-at-the-fishing-platform"
+        "witchaven-talking-to-jeb-at-the-fishing-platform",
+        "witchaven-talking-to-jeb-before-holgart-mentions-the-boat"
       ]
     }
   ],
@@ -48087,9 +48230,13 @@
       "page": "Transcript:The Slug Menace",
       "variants": [
         "starting-off-contact-with-commorb-v2",
+        "witchaven-contacting-savant-after-talking-to-col-o-niall",
+        "witchaven-scanning-mayor-hobb",
+        "witchaven-savant-asking-to-scan-the-mayor",
         "the-shrine-contacting-commorb-before-scanning-the-shrine",
         "the-shrine-scanning-the-commorb-near-the-door",
         "the-shrine-scanning-commorb-near-the-door",
+        "the-shrine-picking-up-the-dead-sea-slug",
         "the-shrine-contacting-the-commorb-after-scanning-the-doors",
         "the-pages-talking-to-jorral",
         "the-pages-after-talking-to-jorral",
@@ -48664,6 +48811,16 @@
         "starting-off-dimintheis-talking-to-dimintheis-again",
         "starting-off-dimintheis-talking-to-dimintheis-again-after-obtaining-a-crest-piece",
         "the-crest-reassembled-talking-to-dimintheis"
+      ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "starting-out-talking-to-dimintheis",
+        "starting-out-talking-to-dimintheis-again",
+        "returning-to-dimintheis-talking-to-dimintheis",
+        "returning-to-dimintheis-talking-to-dimintheis-again-before-handing-out-the-money",
+        "post-miniquest-dialogue-dimintheis"
       ]
     }
   ],
@@ -49397,6 +49554,7 @@
       "page": "Transcript:The Slug Menace",
       "variants": [
         "witchaven-talking-to-bailey-at-the-fishing-platform",
+        "the-pages-talking-to-bailey-before-learning-about-the-glue",
         "the-pages-talking-to-bailey-after-learning-about-the-glue"
       ]
     }
@@ -50170,7 +50328,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -50385,7 +50543,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -50443,7 +50601,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -50501,7 +50659,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -50559,7 +50717,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -50617,7 +50775,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -53078,7 +53236,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -53136,7 +53294,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -53332,7 +53490,7 @@
       "variants": [
         "a-hole-in-the-wall-the-duke-s-adviser",
         "a-hole-in-the-wall-the-duke-s-adviser-talking-to-sigmund-again-after-starting-the-quest",
-        "a-hole-in-the-wall-asking-bob-talking-to-sigmund-after-talking-to-bob",
+        "a-hole-in-the-wall-talking-to-the-npc-who-saw-the-goblin-talking-to-sigmund-after-talking-to-who-saw-the-goblin",
         "a-hole-in-the-wall-convincing-horacio",
         "a-hole-in-the-wall-convincing-horacio-talking-to-sigmund-again",
         "a-hole-in-the-wall-opening-the-tunnel-talking-to-the-duke-after-opening-the-tunnel",
@@ -53457,6 +53615,7 @@
       "page": "Transcript:Shilo Village",
       "variants": [
         "starting-out-talking-to-mosol-rei",
+        "starting-out-search-broken-cart",
         "starting-out-talking-to-mosol-rei-after-getting-the-wampum-belt"
       ]
     }
@@ -54167,9 +54326,18 @@
       "variants": [
         "caleb",
         "caleb-talking-to-caleb-again",
+        "caleb-talking-to-caleb-after-getting-his-crest-piece",
         "caleb-talking-to-caleb-again-after-obtaining-the-first-crest-piece",
         "caleb-talking-to-caleb-after-assembling-the-family-crest",
         "post-quest-dialogue-talking-to-caleb-after-the-quest"
+      ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "caleb-talking-to-caleb",
+        "caleb-talking-to-caleb-again",
+        "post-miniquest-dialogue-caleb"
       ]
     }
   ],
@@ -54266,6 +54434,14 @@
         "johnathon-returning-after-defeating-chronozon",
         "post-quest-dialogue-talking-to-johnathon-after-the-quest"
       ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "johnathon-talking-to-johnathon",
+        "johnathon-talking-to-johnathon-again",
+        "post-miniquest-dialogue-johnathon"
+      ]
     }
   ],
   "5444": [
@@ -54294,6 +54470,14 @@
         "johnathon-talking-to-johnathon-again-2",
         "johnathon-returning-after-defeating-chronozon",
         "post-quest-dialogue-talking-to-johnathon-after-the-quest"
+      ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "johnathon-talking-to-johnathon",
+        "johnathon-talking-to-johnathon-again",
+        "post-miniquest-dialogue-johnathon"
       ]
     }
   ],
@@ -56693,6 +56877,12 @@
       "variants": [
         "standard-dialogue"
       ]
+    },
+    {
+      "page": "Transcript:Fairytale I - Growing Pains",
+      "variants": [
+        "entering-zanaris-trying-to-talk-to-the-fairy-godfather-again"
+      ]
     }
   ],
   "5839": [
@@ -56700,12 +56890,6 @@
       "page": "Transcript:Fat Rocco",
       "variants": [
         "standard-dialogue"
-      ]
-    },
-    {
-      "page": "Transcript:Fairytale I - Growing Pains",
-      "variants": [
-        "entering-zanaris-trying-to-talk-to-the-fairy-godfather-again"
       ]
     }
   ],
@@ -70652,8 +70836,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -71905,8 +72091,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -71933,8 +72121,10 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-thorvald",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-thorvald",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-convincing-thorvald-to-be-a-bodyguard",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-thorvald-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-thorvald-his-token",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-thorvald-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-thorvald",
         "the-council-members-thorvald-the-warrior",
         "the-council-members-thorvald-the-warrior-talking-to-thorvald-again",
         "the-council-members-peer-the-seer-entering-the-arena",
@@ -71970,6 +72160,7 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-peer-the-seer-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-peer-the-seer-the-bodyguard-contract",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-peer-the-seer-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-peer-the-seer",
         "the-council-members-peer-the-seer",
         "the-council-members-peer-the-seer-s-trial",
         "the-council-members-peer-the-seer-s-trial-talking-to-peer-the-seer-again",
@@ -71993,6 +72184,7 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-swensen-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-swensen-the-forecast",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-swensen-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-swensen",
         "the-council-members-swensen-s-trial-attempting-to-climb-down-the-ladder-or-trapdoor-before-accepting-the-challenge",
         "the-council-members-swensen-s-trial-talking-to-swensen",
         "the-council-members-swensen-s-trial-talking-to-swensen-again",
@@ -72111,8 +72303,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -72498,8 +72692,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -72827,8 +73023,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -78607,6 +78805,7 @@
       "page": "Transcript:Shilo Village",
       "variants": [
         "starting-out-talking-to-mosol-rei",
+        "starting-out-search-broken-cart",
         "starting-out-talking-to-mosol-rei-after-getting-the-wampum-belt"
       ]
     }
@@ -85275,8 +85474,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85379,8 +85580,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85462,8 +85665,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85545,8 +85750,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85628,8 +85835,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85684,6 +85893,12 @@
         "investigating-the-disturbance-after-acquiring-the-unsealed-letter-brundt",
         "longhall-celebration"
       ]
+    },
+    {
+      "page": "Transcript:The Fremennik Trials",
+      "variants": [
+        "the-non-council-members-agnar"
+      ]
     }
   ],
   "9274": [
@@ -85706,13 +85921,15 @@
       "variants": [
         "the-council-members-olaf-the-bard",
         "the-council-members-olaf-the-bard-talking-to-him-again",
+        "the-council-members-olaf-the-bard-talking-to-him-again-talking-to-him-again-afterwards",
         "the-council-members-olaf-the-bard-performing-with-the-lyre",
         "the-council-members-olaf-the-bard-subsequent-dialogue-with-olaf",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-olaf",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-olaf-the-bard",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-olaf",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-boots-to-olaf",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-olaf-again"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-olaf-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-olaf"
       ]
     }
   ],
@@ -85744,7 +85961,8 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-the-reveller",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-manni-his-legendary-cocktail",
-        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-again-2"
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-manni-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-manni"
       ]
     }
   ],
@@ -85844,8 +86062,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85927,8 +86147,10 @@
         "starting-off-talking-to-brundt-the-chieftain",
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-brundt-talking-to-brundt-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-the-map-to-brundt",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-brundt-again",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-brundt",
         "the-council-members-talking-to-brundt",
         "post-quest-dialogue"
       ]
@@ -85955,8 +86177,10 @@
         "the-council-members-sigmund-the-merchant-s-small-favour-finding-the-unique-flower-s-whereabouts-talking-to-thorvald",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-sigli-s-bowstring-talking-to-thorvald",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-convincing-thorvald-to-be-a-bodyguard",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-thorvald-again",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-giving-thorvald-his-token",
         "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-talking-to-swensen-the-navigator-talking-to-thorvald-again-2",
+        "the-council-members-sigmund-the-merchant-s-small-favour-the-sailor-s-favor-finding-askeladden-s-written-promise-talking-to-thorvald",
         "the-council-members-thorvald-the-warrior",
         "the-council-members-thorvald-the-warrior-talking-to-thorvald-again",
         "the-council-members-peer-the-seer-entering-the-arena",
@@ -93467,8 +93691,7 @@
     {
       "page": "Transcript:The Lost Tribe",
       "variants": [
-        "a-hole-in-the-wall-asking-bob",
-        "a-hole-in-the-wall-asking-bob-talking-to-bob-again"
+        "a-hole-in-the-wall-asking-bob"
       ]
     }
   ],
@@ -109082,6 +109305,16 @@
         "starting-off-dimintheis-talking-to-dimintheis-again-after-obtaining-a-crest-piece",
         "the-crest-reassembled-talking-to-dimintheis"
       ]
+    },
+    {
+      "page": "Transcript:Family Pest",
+      "variants": [
+        "starting-out-talking-to-dimintheis",
+        "starting-out-talking-to-dimintheis-again",
+        "returning-to-dimintheis-talking-to-dimintheis",
+        "returning-to-dimintheis-talking-to-dimintheis-again-before-handing-out-the-money",
+        "post-miniquest-dialogue-dimintheis"
+      ]
     }
   ],
   "12630": [
@@ -113306,6 +113539,7 @@
         "a-missing-fox-talking-to-wolf-after-inspecting-the-cat-bed",
         "a-missing-fox-talking-to-wolf-after-inspecting-the-cat-bed-talking-to-wolf-again",
         "fox-tracking-talking-to-guild-hunter-wolf-after-talking-to-fox",
+        "fox-tracking-talking-to-guild-hunter-wolf-for-the-first-time-after-giving-fox-the-poultice",
         "fox-tracking-talking-to-guild-hunter-wolf-after-giving-fox-the-poultice",
         "finishing-up-talking-to-guild-hunter-wolf-after-turning-in-the-report",
         "finishing-up-talking-to-guild-hunter-wolf-after-repairing-the-bed"
@@ -114901,6 +115135,7 @@
       "page": "Transcript:Oriana",
       "variants": [
         "standard-dialogue-initial-dialogue",
+        "standard-dialogue-without-50-thieving",
         "standard-dialogue-after-stealing-valuables-for-the-first-time",
         "standard-dialogue-subsequent-dialogue",
         "standard-dialogue-if-trading-valuables-to-oriana-after-starting",
@@ -114913,6 +115148,7 @@
       "page": "Transcript:Oriana",
       "variants": [
         "standard-dialogue-initial-dialogue",
+        "standard-dialogue-without-50-thieving",
         "standard-dialogue-after-stealing-valuables-for-the-first-time",
         "standard-dialogue-subsequent-dialogue",
         "standard-dialogue-if-trading-valuables-to-oriana-after-starting",
@@ -114965,6 +115201,7 @@
       "variants": [
         "standard-dialogue-initial-dialogue",
         "standard-dialogue-subsequent-dialogue",
+        "standard-dialogue-without-50-thieving",
         "overhead-dialogue-when-a-wealthy-citizen-is-about-to-re-enter-their-house"
       ]
     }
@@ -114975,6 +115212,7 @@
       "variants": [
         "standard-dialogue-initial-dialogue",
         "standard-dialogue-subsequent-dialogue",
+        "standard-dialogue-without-50-thieving",
         "overhead-dialogue-when-a-wealthy-citizen-is-about-to-re-enter-their-house"
       ]
     }
@@ -114985,6 +115223,7 @@
       "variants": [
         "standard-dialogue-initial-dialogue",
         "standard-dialogue-subsequent-dialogue",
+        "standard-dialogue-without-50-thieving",
         "overhead-dialogue-when-a-wealthy-citizen-is-about-to-re-enter-their-house"
       ]
     }
@@ -114995,6 +115234,7 @@
       "variants": [
         "standard-dialogue-initial-dialogue",
         "standard-dialogue-subsequent-dialogue",
+        "standard-dialogue-without-50-thieving",
         "overhead-dialogue-when-a-wealthy-citizen-is-about-to-re-enter-their-house",
         "giving-oli-a-bowl-of-stew"
       ]

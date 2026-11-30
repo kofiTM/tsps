@@ -5,6 +5,7 @@
  * All encoding methods match OSRS buffer patterns.
  */
 import { encodePluginMessagePayload } from "../../common/network/PluginMessage";
+import { LOGIN_FLAG_NPC_TRANSFORM } from "../serverConnection/constants";
 import { CLIENT_PACKET_LENGTHS, ClientPacketId } from "../../common/packets/ClientPacketId";
 import {
     FriendsChatActionCode,
@@ -304,6 +305,7 @@ export class ClientBinaryEncoder {
         level?: number,
         action?: string,
         opNum?: number,
+        subOpId?: number,
     ): Uint8Array {
         this.buffer.reset();
         this.buffer.writeShort(id);
@@ -312,6 +314,7 @@ export class ClientBinaryEncoder {
         this.buffer.writeByte(level ?? 0);
         this.buffer.writeString(action ?? "");
         this.buffer.writeByte(opNum ?? 0);
+        this.buffer.writeByte(subOpId ?? 0);
         return this.buffer.toPacket(ClientPacketId.LOC_INTERACT);
     }
 
@@ -647,7 +650,7 @@ export function encodeClientMessage(msg: { type: string; payload: any }): Uint8A
                 payload.username,
                 payload.password,
                 payload.revision,
-                payload.flags,
+                (payload.flags | 0) | LOGIN_FLAG_NPC_TRANSFORM,
             );
 
         case "login_forget":
@@ -689,6 +692,7 @@ export function encodeClientMessage(msg: { type: string; payload: any }): Uint8A
                 payload.level,
                 payload.action,
                 payload.opNum,
+                payload.subOpId,
             );
 
         case "ground_item_action":

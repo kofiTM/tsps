@@ -45,6 +45,7 @@ import { ObjectManager } from "../game/entity/impl/object/ObjectManager";
 import { MapRegionReplacementManager } from "../game/collision/MapRegionReplacementManager";
 import { CacheDefinitions } from "../game/cache/CacheDefinitions";
 import { CachePipeline } from "../game/cache/CachePipeline";
+import { GameConstants } from "../game/GameConstants";
 import type { PrivateArea } from "../game/model/areas/impl/PrivateArea";
 
 /** A finished area track fades out into silence. */
@@ -75,6 +76,21 @@ const NETWORK_PERF_LOG_INTERVAL_MS = 10000;
 const WS_CLOSE_BACKPRESSURE = 1013;
 const WS_CLOSE_SEND_FAILURE = 1011;
 
+/** The centre zone of a 104-tile scene whose base (8-aligned, in tiles) is `sceneBase`. */
+export function sceneCentreZone(sceneBase: number): number {
+  return (sceneBase >> 3) + 6;
+}
+
+/**
+ * A weapon's own turning animation (item-gameplay.json standTurnAnim / turn180Anim / turn90...),
+ * or the human one: weapons that only list the generic turns (820-823) keep the standard set, so
+ * only weapons with turns of their own (the Obligator, Zorya's tome) change how they turn.
+ */
+const GENERIC_TURNS = new Set([820, 821, 822, 823]);
+function weaponTurn(value: number | undefined, fallback: number): number {
+  return Number.isInteger(value) && (value as number) > 0 && !GENERIC_TURNS.has(value as number) ? (value as number) : fallback;
+}
+
 /**
  * The map rebuild a changed scene needs: `region` draws a templated instance from its palette,
  * `normal` the cache map. A plain private area is drawn from the cache map without one, unless
@@ -90,6 +106,17 @@ export function sceneRebuildFor(
   if (area instanceof TemplatedInstanceArea) return "region";
   if (area == null || replayedArea instanceof TemplatedInstanceArea) return "normal";
   return null;
+}
+
+/** The world-list type bit of a skill total world (RuneLite `WorldType.SKILL_TOTAL`). */
+export const SKILL_TOTAL_WORLD_FLAG = 1 << 7;
+
+/**
+ * Appearance's skill level. The client's right-click shows "(skill-N)" for a non-zero value and
+ * "(level-N)", the combat level, for 0; only a skill total world shows total levels.
+ */
+export function appearanceSkillLevel(player: Player): number {
+  return (GameConstants.WORLD_TYPE.flags & SKILL_TOTAL_WORLD_FLAG) !== 0 ? player.getSkillManager().getTotalLevel() : 0;
 }
 
 export class PlayerSession {
@@ -123,6 +150,8 @@ export class PlayerSession {
   private hasReplayedScene = false;
   private playerSyncState?: PlayerSyncState;
   private npcSyncState: NpcSyncState = createNpcSyncState();
+  /** The client reads the npc transformation block; otherwise a type change is a re-add. */
+  private npcTransformSupported = false;
   private readonly npcSpecificEffects = new NpcSpecificEffects();
 
   public queueNpcSpecificEffect(npc: NPC, packet: Buffer): void {
@@ -211,6 +240,11 @@ export class PlayerSession {
 
   /** Set by the client connection: acts on the packets received since the player's last turn. */
   private turnPacketProcessor?: () => void;
+
+  public setNpcTransformSupported(supported: boolean): void {
+    // Off for every client until the Maiden's form change is tested with it (kofi saw her vanish, 2026-11-03).
+    this.npcTransformSupported = supported;
+  }
 
   constructor(channel: SessionChannel) {
     this.channel = channel;
@@ -316,13 +350,13 @@ export class PlayerSession {
 
   /**
    * Logs out as an accepted logout button does: the client is told, then the socket closes.
-   * Live first sets clicks back to walking, as the client keeps interaction modes (rsprox).
+   * Live first sets clicks back to walking, as the client keeps interaction modes (rsprox). It
+   * sends no hidenpcops/hideobjops reset: none of the 3,157 recorded logouts has one, 47 of them
+   * with NPC ops hidden; the client clears both itself on logout (OsrsClient).
    */
   public logout(): void {
     this.npcSpecificEffects.clear();
     this.sendClientPacket(encodeWalkInteractionMode());
-    this.sendClientPacket(encodeHideNpcOps(false));
-    this.sendClientPacket(encodeHideObjOps(false));
     this.sendClientPacket(encodeLogoutResponse());
     this.flushPackets();
     this.channel.close?.(1000, "logout");
@@ -485,9 +519,21 @@ export class PlayerSession {
       || this.replayedPrivateArea !== privateArea
       || this.replayedSceneVersion !== sceneVersion
     ));
+    if (rebuild) {
+      // A rebuild centres the whole scene on the player, as live's does, so the base moves on both
+      // axes with it. The base above moves one axis at a time; a rebuild for one axis (or for a new
+      // instance palette) used to leave the other axis's base where it was while the client was sent
+      // a scene centred on the player. A client that builds only the 104x104 scene it is sent (the
+      // official client, through the RuneLite gateway) was then up to five zones off the scene the
+      // next rebuild is judged against, and the player walked off it onto black (Chambers of Xeric).
+      this.sceneBaseX = Math.max(0, (sceneTile.x - 48) & ~7);
+      this.sceneBaseY = Math.max(0, (sceneTile.y - 48) & ~7);
+    }
+    const sceneZoneX = sceneCentreZone(this.sceneBaseX);
+    const sceneZoneY = sceneCentreZone(this.sceneBaseY);
     if (rebuild && !(rebuild === "region"
-      ? this.sendClientPacket(templated!.encodeScene(sceneTile.x >> 3, sceneTile.y >> 3))
-      : this.sendRebuildNormal(sceneTile.x >> 3, sceneTile.y >> 3, this.replayedPrivateArea != null))) {
+      ? this.sendClientPacket(templated!.encodeScene(sceneZoneX, sceneZoneY))
+      : this.sendRebuildNormal(sceneZoneX, sceneZoneY, this.replayedPrivateArea != null))) {
       return;
     }
     const replacementWindowChanged = !this.hasReplayedScene
@@ -505,13 +551,6 @@ export class PlayerSession {
       );
       if (!this.isBinaryChannelOpen()) return;
     }
-    // xrsps replays the initial scene during login; later scene replays follow
-    // the authoritative player-sync base below.
-    if (initialSync && sceneChanged) {
-      ObjectManager.onRegionChange(player, this.sceneBaseX, this.sceneBaseY);
-      if (!this.isBinaryChannelOpen()) return;
-    }
-
     let playerSync: Buffer;
     let observerViews: PlayerView[] | undefined;
     if (initialSync) {
@@ -542,8 +581,11 @@ export class PlayerSession {
       );
     }
 
+    // Boats first, so a player on a deck refers to a boat the client already has. Built before
+    // the NPC views: an NPC on a deck is sent only once the client has its boat (#6599).
+    const worldEntities = ServerPerf.measurePhase("network.flush.world_entities", () => WorldEntitySync.flush(player));
     const npcViews = ServerPerf.measurePhase("network.flush.build_npc_views", () =>
-      player.getLocalNpcs().map((npc) => {
+      player.getLocalNpcs().filter((npc) => WorldEntitySync.showsActor(player, npc)).map((npc) => {
         const location = npc.getLocation();
         const npcBoat = BoatManager.getBoatAboard(npc);
         const face = npc.getFace()?.getDirection?.();
@@ -555,6 +597,7 @@ export class PlayerSession {
           interactionIndex: this.interactionIndex(npc.getInteractingMobile()),
           index: npc.getIndex(),
           typeId: npc.getId(),
+          spawnTypeId: npc.getRealId(),
           worldView: npcBoat?.entityIndex,
           headIcon: npc.getHeadIcon(),
           x: location.getX(),
@@ -568,8 +611,11 @@ export class PlayerSession {
           faceTile: npc.getFaceTile?.() ?? (positionToFace
             ? { x: positionToFace.getX(), y: positionToFace.getY() }
             : undefined),
+          faceAngle: npc.getFaceAngle?.() ?? undefined,
           crawl: npc.isCrawling?.() || undefined,
+          jump: npc.isTeleportingWithoutJump?.() ? false : undefined,
           modelCustomisation: npc.getModelCustomisationForUpdate?.() ?? undefined,
+          typeCustomisation: npc.getTypeCustomisationForUpdate?.() ?? undefined,
           baseAnimations: npc.getBaseAnimationsForUpdate?.() ?? undefined,
           transparency: npc.getTransparency?.() ?? undefined,
           tint: npc.getTint?.() ?? undefined,
@@ -607,13 +653,12 @@ export class PlayerSession {
           return boat ? { x: boat.deckBaseX, y: boat.deckBaseY, level: 0 } : undefined;
         },
         CrossFloor.enabled(),
+        this.npcTransformSupported,
       )
     );
 
     const syncSent = ServerPerf.measurePhase("network.flush.socket_send", () => {
       const tickFrame = encodeTick(tick, Date.now());
-      // Boats first, so a player on a deck refers to a boat the client already has.
-      const worldEntities = WorldEntitySync.flush(player);
       if (!this.sendClientPacket(tickFrame)
         || !worldEntities.every((packet) => this.sendClientPacket(packet))
         || !this.sendClientPacket(playerSync)
@@ -645,7 +690,8 @@ export class PlayerSession {
       player, tick, npcs: [...visibleNpcs].filter(npc => sentIndices.has(npc.getIndex()) && npc.isRegistered()),
     });
 
-    if (!initialSync && sceneChanged) {
+    // The gateway initializes its login scene from player sync; earlier loc overrides are out of scene and lost.
+    if (sceneChanged) {
       ObjectManager.onRegionChange(player, this.sceneBaseX, this.sceneBaseY);
       if (!this.isBinaryChannelOpen()) return;
     }
@@ -667,7 +713,7 @@ export class PlayerSession {
     const cached = this.appearanceCache.get(player.getIndex());
     let payload = cached?.player === player && !dirty ? cached.payload : undefined;
     if (!payload) {
-      const look = player.getAppearance().getLook();
+      const look = player.getAppearanceLook();
       const equipment = player.getEquipment().getItems();
       const skillAnimation = player.getSkillAnimation();
       const weapon = equipment[3]?.getDefinition?.();
@@ -690,16 +736,17 @@ export class PlayerSession {
             ]
         : [
             weapon?.getStandAnim?.() ?? 808,
-            823,
+            weaponTurn(weapon?.getStandTurnAnim?.(), 823),
             weapon?.getWalkAnim?.() ?? 819,
-            820,
-            821,
-            822,
+            weaponTurn(weapon?.getTurn180Anim?.(), 820),
+            weaponTurn(weapon?.getTurn90CWAnim?.(), 821),
+            weaponTurn(weapon?.getTurn90CCWAnim?.(), 822),
             weapon?.getRunAnim?.() ?? 824,
           ];
       payload = encodePlayerAppearance(
         {
           gender: look[Appearance.GENDER] ?? 0,
+          hidden: player.isAppearanceHidden(),
           pronouns: player.getAppearance().getPronouns(),
           colors: [
             look[Appearance.HAIR_COLOUR],
@@ -727,7 +774,7 @@ export class PlayerSession {
         },
         player.getDisplayName(),
         player.getSkillManager().getCombatLevel(),
-        player.getSkillManager().getTotalLevel(),
+        appearanceSkillLevel(player),
         animations
       );
       this.appearanceCache.set(player.getIndex(), { player, payload });
@@ -762,6 +809,7 @@ export class PlayerSession {
       movementType: player.getRunningDirection().getId() >= 0
         ? 2
         : player.getWalkingDirection().getId() >= 0 ? 1 : undefined,
+      temporaryMovementType: player.getTemporaryMovementType(),
       appearanceDirty: dirty,
       faceDirection: player.getUpdateFlag().flagged(Flag.FACE_POSITION) && positionToFace
         ? this.faceDirection(location, positionToFace)

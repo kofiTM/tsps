@@ -9,6 +9,7 @@
 // Opening a pop-up interrupts what the player is doing: it emits "level-up:popup-opened"
 // { player, skill, pause }, which holds skilling until Continue. With pop-ups off, nothing stops.
 // World owners can also disable the blocking pop-up with SkillLevelUp:interruptActions.
+const HOLD_EVENT = "skill-level-up:hold";
 const GROUP = 233;
 const TEXT1 = (GROUP << 16) | 1;
 const TEXT2 = (GROUP << 16) | 2;
@@ -72,6 +73,9 @@ const COMBAT_LEVEL_ATTRIBUTE = "level-up:combat-level";
 // The combat level the queued combat pop-up started from, or undefined when none is queued.
 const COMBAT_POPUP_FROM_ATTRIBUTE = "level-up:combat-popup-from";
 const POPUP_OPENED_EVENT = "level-up:popup-opened";
+// { player, skill, oldLevel, newLevel, unlocks }: a skill level-up is being announced (after any
+// conversation); unlocks is whether the levels gained unlock anything.
+const ANNOUNCED_EVENT = "level-up:announced";
 
 // What the game tells the player they just unlocked, per skill and level, as the OSRS Wiki
 // records it (see the file's _source). A nested entry carries the transcript's own qualifier.
@@ -114,16 +118,30 @@ function conditionHolds(player, condition) {
   return condition.not ? level < condition.min : level >= condition.min;
 }
 
+/** The data's spellbook tag for the player's book (Transcript:Magic has a section per book). */
+function spellbookKey(player) {
+  const { MagicSpellbook } = pluginApi.core;
+  const book = player.getSpellbook?.();
+  if (book === MagicSpellbook.ANCIENT) return "ancient";
+  if (book === MagicSpellbook.LUNAR) return "lunar";
+  if (book === MagicSpellbook.ARCEUUS) return "arceuus";
+  return "standard";
+}
+
 /**
  * "You can now wear Rune Armour!": what the wiki records for every level crossed, so a lamp
- * taking a skill from 1 to 10 still says what 2 through 9 unlocked.
+ * taking a skill from 1 to 10 still says what 2 through 9 unlocked. A Magic line tagged with a
+ * spellbook is only the line of a player on that book (rsprox_transcripts/227/00073.txt: one box
+ * at Magic 80, the standard book's).
  */
 function unlockEntries(player, skill, fromLevel, toLevel) {
   const entries = [];
+  let book = null;
   for (let level = fromLevel + 1; level <= toLevel; level++) {
     for (const entry of UNLOCK_MESSAGES[skill.getName()]?.[level] ?? []) {
-      if (typeof entry === "string") entries.push({ text: entry });
-      else if (!entry.when || conditionHolds(player, entry.when)) entries.push(entry);
+      if (typeof entry === "string") { entries.push({ text: entry }); continue; }
+      if (entry.spellbook && entry.spellbook !== (book ??= spellbookKey(player))) continue;
+      if (!entry.when || conditionHolds(player, entry.when)) entries.push(entry);
     }
   }
   return entries;
@@ -171,7 +189,7 @@ function unlockDialogue(index, items, text) {
  * a message-box line. False when those levels unlock nothing.
  */
 function showUnlockBox(player, state, skill, fromLevel, toLevel) {
-  const { DialogueChainBuilder, EndDialogue, ChatType } = pluginApi.core;
+  const { DialogueChainBuilder, EndDialogue } = pluginApi.core;
   const chain = new DialogueChainBuilder();
   const texts = [];
   for (let level = fromLevel + 1; level <= toLevel; level++) {
@@ -184,7 +202,6 @@ function showUnlockBox(player, state, skill, fromLevel, toLevel) {
   if (texts.length === 0) return false;
   chain.add(new EndDialogue(texts.length));
   const sender = player.getPacketSender();
-  for (const text of texts) sender.sendTypedMessage(ChatType.MESBOX, text.replace(/<br>/g, " "));
   // The box takes the pop-up's place in the chatbox; that is no reason to stop the level-up.
   if (state) state.replacing = true;
   try {
@@ -244,8 +261,10 @@ function showSkillPopup(player, skill, oldLevel, newLevel, boxed) {
   const state = pending.get(player);
   if (state) state.current = { skill, from: oldLevel, to: newLevel, boxed };
   const name = skill.getName();
-  openPopup(player, SKILL_LAYERS[skill.getIndex()],
-    `Congratulations, you just advanced a ${name} level.`, `Your ${name} level is now ${newLevel}.`);
+  // As recorded: "an Agility level" (10), "an Attack level" (3); "Your Hitpoints are now N." (18).
+  const article = /^[AEIOU]/i.test(name) ? "an" : "a";
+  const now = name === "Hitpoints" ? `Your Hitpoints are now ${newLevel}.` : `Your ${name} level is now ${newLevel}.`;
+  openPopup(player, SKILL_LAYERS[skill.getIndex()], `Congratulations, you just advanced ${article} ${name} level.`, now);
 }
 
 function openCombatPopup(player, from) {
@@ -275,16 +294,67 @@ function trackCombatLevel({ player }) {
   player.setAttribute(COMBAT_LEVEL_ATTRIBUTE, player.getSkillManager().getCombatLevel());
 }
 
-function showLevelUp({ player, skill, oldLevel, newLevel }) {
+/**
+ * rsprox captures (Mahogany Homes, the user's rev 241/242 runs: 20261111T012755 t897-903,
+ * 20261029T203602 t7336-7346): experience paid mid-conversation lands at once, but its level-up
+ * (message, jingle, pop-up) waits until the conversation has closed, the tick after.
+ */
+function showLevelUp(event) {
+  if (inConversation(event.player)) return awaitDialogueEnd(event);
+  announceLevelUp(event);
+}
+
+/**
+ * A plugin's option menu (sendMultiChatboxPrompt) resets the dialogue chain that showed it, but the
+ * conversation is still open until the player picks an option (rsprox 3170 t281, rev 232: Ali's casket
+ * offer menu straight after the Force box line).
+ */
+function inConversation(player) {
+  return !!(player.getDialogueManager?.()?.isActive?.() || pluginApi.core.MultiChatboxPrompt?.getPending?.(player))
+    || heldBack(player);
+}
+
+/**
+ * A plugin can hold the announcement back for a talk it is about to play: `skill-level-up:hold`
+ * ({ player, hold }). The Fremennik Trials' naming line comes after the quest scroll, and live
+ * announces the reward's level-ups once it is continued (rsprox 1002313 t7538 -> t7546).
+ */
+function heldBack(player) {
+  const request = { player, hold: false };
+  pluginApi.emitCustomEvent(HOLD_EVENT, request);
+  return request.hold === true;
+}
+
+function awaitDialogueEnd(event) {
+  const { Task, TaskManager } = pluginApi.core;
+  const player = event.player;
+  TaskManager.submit(new (class extends Task {
+    constructor() { super(1, player); }
+    execute() {
+      if (!player.isRegistered()) return this.stop();
+      if (inConversation(player)) return;
+      this.stop();
+      announceLevelUp(event);
+    }
+  })());
+}
+
+function announceLevelUp({ player, skill, oldLevel, newLevel }) {
   const skills = player.getSkillManager();
   const name = skill.getName();
+  // Before the message, as live sends the skill guide's levelup_list varbit (SkillGuide).
+  const unlocks = unlockEntries(player, skill, oldLevel, newLevel).length > 0;
+  pluginApi.emitCustomEvent(ANNOUNCED_EVENT, { player, skill, oldLevel, newLevel, unlocks });
   if (newLevel >= MAX_LEVEL) {
     celebrate(player, `Congratulations, you've reached the highest possible ${name} level of ${MAX_LEVEL}.`, LEVELUP_99_ANIM);
     pluginApi.core.World.sendMessage(`<shad=15536940>News: ${player.getDisplayName()} has just achieved the highest possible level in ${name}!`);
   } else {
     celebrate(player, `Congratulations, you've just advanced your ${name} level. You are now level ${newLevel}.`, LEVELUP_ANIM);
   }
-  const popupOpens = popupsEnabled(player) && pluginApi.getPluginConfig(INTERRUPT_ACTIONS_CONFIG, true) !== false;
+  // Server custom (kofi, 2026-11-23): never for bots. Nothing clicks Continue for them, so the pop-up held their
+  // skilling session paused for good (miners, woodcutters and fishers standing "busy" until the watchdog).
+  const popupOpens = player.isPlayerBot?.() !== true && popupsEnabled(player) &&
+    pluginApi.getPluginConfig(INTERRUPT_ACTIONS_CONFIG, true) !== false;
   // With "Show level & unlocks" the unlock box says it, and logs it in the chat as it opens.
   // The setting at level-up decides Continue and cancelling, even if it changes while the pop-up is open.
   const boxed = popupOpens && listsUnlocks(player);

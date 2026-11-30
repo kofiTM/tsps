@@ -1,4 +1,5 @@
 import Denque from "denque";
+import { GEAR_TEXTURE_START, isGearTextureId } from "../../../custom/items/GearVisualRegistry";
 import { mat4, vec2, vec3, vec4 } from "gl-matrix";
 import { button, folder } from "leva";
 import { Schema } from "leva/dist/declarations/src/types";
@@ -196,57 +197,31 @@ export function initTextureArray(host: WebGLOsrsRendererHost, ) {
             host.textureArray = undefined;
         }
         host.loadedTextureIds.clear();
+        host.textureMipmapsDirty = false;
+        host.textureMipmapsDirtyUpdates = 0;
         host.textureLayerCount = host.textureIds.length + 1;
 
-        console.time("load textures");
-
-        const pixelCount = TEXTURE_SIZE * TEXTURE_SIZE;
-
-        const textureCount = host.textureIds.length;
-        const pixels = new Int32Array(host.textureLayerCount * pixelCount);
-
-        // Initialize ALL layers to white so missing textures don't render black
-        // Layer 0 remains white (non-textured faces sample this)
-        pixels.fill(0xffffffff);
-
-        const cacheInfo = host.osrsClient.loadedCache?.info;
-        if (!cacheInfo) return;
-
-        let maxPreloadTextures = textureCount;
-        // we should check if the texture loader is procedural instead
-        if (cacheInfo.game === "runescape" && cacheInfo.revision >= 508) {
-            maxPreloadTextures = 64;
-        }
-
-        for (let i = 0; i < Math.min(textureCount, maxPreloadTextures); i++) {
-            const textureId = host.textureIds[i];
-            try {
-                const texturePixels = host.osrsClient.textureLoader.getPixelsArgb(
-                    textureId,
-                    TEXTURE_SIZE,
-                    true,
-                    1.0,
-                );
-                if (texturePixels.length === 0) continue;
-                pixels.set(texturePixels, (i + 1) * pixelCount);
-                host.loadedTextureIds.add(textureId);
-            } catch (e) {
-                console.error("Failed loading texture", textureId, e);
-            }
-        }
+        const pixels = new Uint8Array(host.textureLayerCount * TEXTURE_SIZE * TEXTURE_SIZE * 4);
+        // Missing layers stay white until the worker or a map loads them.
+        pixels.fill(255);
 
         host.textureArray = createTextureArray(
             host.app,
-            new Uint8Array(pixels.buffer),
+            pixels,
             TEXTURE_SIZE,
             TEXTURE_SIZE,
-            textureCount + 1,
+            host.textureLayerCount,
             {},
         );
 
         host.updateTextureFiltering();
 
-        console.timeEnd("load textures");
+        const textureArray = host.textureArray;
+        void host.osrsClient.workerPool.preloadWorldTextures(host.textureIds.filter(id=>id<GEAR_TEXTURE_START), TEXTURE_SIZE).then((textures) => {
+            if (host.textureArray === textureArray) host.updateTextureArray(textures);
+        }).catch((error) => {
+            if (host.textureArray === textureArray) console.warn("World texture preload failed", error);
+        });
     
 }
 
@@ -323,21 +298,13 @@ export function updateTextureArray(host: WebGLOsrsRendererHost, textures: Map<nu
                 continue;
             }
 
-            host.gl.texSubImage3D(
-                PicoGL.TEXTURE_2D_ARRAY,
-                0,
-                0,
-                0,
-                index,
-                TEXTURE_SIZE,
-                TEXTURE_SIZE,
-                1,
-                PicoGL.RGBA,
-                PicoGL.UNSIGNED_BYTE,
-                new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
-            );
+            if (isGearTextureId(id)) {
+                uploadGearTextureLevels(host.gl, index, pixels);
+            } else {
+                uploadTextureLevel(host.gl, index, 0, TEXTURE_SIZE, pixels);
+                updatedCount++;
+            }
             host.loadedTextureIds.add(id);
-            updatedCount++;
         }
         if (updatedCount > 0) {
             // Mipmap generation for a large TEXTURE_2D_ARRAY is expensive and can stall hard.
@@ -350,15 +317,49 @@ export function updateTextureArray(host: WebGLOsrsRendererHost, textures: Map<nu
     
 }
 
+function uploadTextureLevel(
+    gl: WebGL2RenderingContext,
+    layer: number,
+    level: number,
+    size: number,
+    pixels: Int32Array,
+): void {
+    gl.texSubImage3D(
+        PicoGL.TEXTURE_2D_ARRAY, level, 0, 0, layer, size, size, 1, PicoGL.RGBA, PicoGL.UNSIGNED_BYTE,
+        new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength),
+    );
+}
+
+function uploadGearTextureLevels(gl: WebGL2RenderingContext, layer: number, pixels: Int32Array): void {
+    // Gear frames change independently of map streaming. Build only this layer's mip chain.
+    uploadTextureLevel(gl, layer, 0, TEXTURE_SIZE, pixels);
+    for (let size = TEXTURE_SIZE, level = 1; size > 1; size >>= 1, level++) {
+        const nextSize = size >> 1;
+        const next = new Int32Array(nextSize * nextSize);
+        for (let y = 0; y < nextSize; y++) {
+            for (let x = 0; x < nextSize; x++) {
+                const offset = (y * size + x) * 2;
+                const a = pixels[offset], b = pixels[offset + 1];
+                const c = pixels[offset + size], d = pixels[offset + size + 1];
+                let word = 0;
+                for (let shift = 0; shift < 32; shift += 8) {
+                    const sum = ((a >>> shift) & 255) + ((b >>> shift) & 255) +
+                        ((c >>> shift) & 255) + ((d >>> shift) & 255);
+                    word |= ((sum + 2) >> 2) << shift;
+                }
+                next[y * nextSize + x] = word;
+            }
+        }
+        uploadTextureLevel(gl, layer, level, nextSize, next);
+        pixels = next;
+    }
+}
+
 export function maybeRegenerateTextureMipmaps(host: WebGLOsrsRendererHost, nowMs: number): void {
 
         if (!host.textureMipmapsDirty || !host.textureArray) return;
-        if (host.textureFilterMode === TextureFilterMode.DISABLED) {
-            // No mipmaps required for nearest sampling.
-            host.textureMipmapsDirty = false;
-            host.textureMipmapsDirtyUpdates = 0;
-            return;
-        }
+        // Keep pending uploads dirty in case filtering is enabled later.
+        if (host.textureFilterMode === TextureFilterMode.DISABLED) return;
 
         // Off-screen preloads can stay busy after the foreground scene and texture uploads settle.
         const quietForMs = nowMs - host.textureMipmapsDirtyAtMs;

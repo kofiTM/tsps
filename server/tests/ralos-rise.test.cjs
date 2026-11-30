@@ -1,11 +1,13 @@
 // Run after `yarn build`: node --test tests/ralos-rise.test.cjs
 // Ralos' Rise prayer training (docs/ralos-rise.md): the exposed altar's blessing, the chisel's
-// shards, and the libation bowl's fill, sacrifice loop, refill, refusals, Check and saved state.
+// shards, the libation bowl's fill, sacrifice loop, refill, refusals, Check and saved state, and
+// making sunfire wine from splinters.
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { test, before, afterEach } = require("node:test");
 
 const { Server } = require("../dist/Server");
+const { Dialogue } = require("../dist/game/model/dialogues/entries/Dialogue");
 Server.installProductionPathResolver();
 const { CacheDefinitions } = require("../dist/game/cache/CacheDefinitions");
 const { ObjectDefinition } = require("../dist/game/definition/ObjectDefinition");
@@ -15,6 +17,7 @@ const RalosRise = require("../plugins/skills/RalosRise.plugin");
 const Altar = require("../plugins/skills/ralosrise/ExposedAltar.RalosRise");
 const Bones = require("../plugins/skills/ralosrise/BlessedBones.RalosRise");
 const Bowl = require("../plugins/skills/ralosrise/LibationBowl.RalosRise");
+const Sunfire = require("../plugins/skills/ralosrise/SunfireWine.RalosRise");
 const BONES = require("../plugins/skills/data/bones.json");
 const DATA = require("../plugins/skills/data/ralos-rise.json");
 const LEAGUE = require("../plugins/modes/data/league-relics.json");
@@ -49,7 +52,10 @@ before(async () => {
   core = {
     ...PluginManager.getCoreApi(),
     World: { getProcessCycle: () => cycle },
-    TaskManager: { submit: (task) => { task.setRunning(true); submitted.push(task); } },
+    TaskManager: {
+      submit: (task) => { task.setRunning(true); submitted.push(task); },
+      cancelTasks: (key) => submitted.filter((task) => task.key === key).forEach((task) => task.stop()),
+    },
   };
   api.core = core;
   RalosRise.register(api);
@@ -89,6 +95,8 @@ function playerWith(items, { prayer = 99, points = prayer, worn = [], attributes
   const amountOf = (itemId) => slots.reduce((sum, item) => sum + (item?.getId() === itemId ? item.getAmount() : 0), 0);
   const inventory = {
     getItems: () => slots,
+    getCopiedItems: () => slots.map((item) => item?.clone() ?? new core.Item(-1, 0)),
+    full: () => sent.messages.push("Not enough space in your inventory."),
     setItem: (slot, item) => { slots[slot] = item; },
     refreshItems() {},
     getSlotForItemId: (itemId) => slots.findIndex((item) => item?.getId() === itemId),
@@ -122,7 +130,8 @@ function playerWith(items, { prayer = 99, points = prayer, worn = [], attributes
     getPacketSender: () => packets,
     getInventory: () => inventory,
     getEquipment: () => ({ getItems: () => worn.map((name) => ({ getId: () => id(name) })) }),
-    getDialogueManager: () => ({ startDialogues: (builder) => sent.boxes.push(builder.getDialogues().get(0)) }),
+    // The box logs its own chat line as it opens, as the real one does.
+    getDialogueManager: () => ({ startDialogues: (builder) => { sent.boxes.push(builder.getDialogues().get(0)); Dialogue.sendBoxChatLine(player, builder.getDialogues().get(0)?.getText?.()); } }),
     getSkillManager: () => ({
       getMaxLevel: () => prayer,
       getCurrentLevel: () => skills.points,
@@ -143,7 +152,7 @@ test("the plugin is members-only and hooks the altar, the bowl and every breakab
   assert.equal(RalosRise.members, true);
   assert.deepEqual(Object.keys(objectActions.get("Exposed altar")), ["Bless"]);
   assert.deepEqual(Object.keys(bowl()), ["Fill", "Sacrifice", "Check"]);
-  for (const name of ["Blessed bones", "Blessed superior dragon bones", "Sun-kissed bones", "Blessed bone statuette"]) {
+  for (const name of ["Blessed bones", "Blessed superior dragon bones", "Sun-kissed bones", "Blessed bone statuette", "Alan's blessed bones"]) {
     assert.ok(itemActions.get(name)?.["Break-down"], name);
     assert.ok(itemOnItem.some((hook) => hook.a === "Chisel" && hook.b === name), name);
   }
@@ -152,7 +161,7 @@ test("the plugin is members-only and hooks the altar, the bowl and every breakab
 test("every blessable bone names a real blessed obj, with the Wiki's (and Soul Harvest's) shard count", () => {
   const league = LEAGUE.effects.soulHarvest.shards;
   const blessed = BONES.bones.filter((row) => row.blessed);
-  assert.equal(blessed.length, 19);
+  assert.equal(blessed.length, 20);
   for (const row of blessed) {
     assert.ok(Number.isInteger(id(row.blessed)), row.blessed);
     assert.ok(Number.isInteger(row.shards) && row.shards > 0, row.obj);
@@ -162,6 +171,7 @@ test("every blessable bone names a real blessed obj, with the Wiki's (and Soul H
   assert.equal(byObj.dragon_bones, league.DRAGON_BONES);
   assert.equal(byObj.dagannoth_king_bones, league.DAGANNOTH_BONES);
   assert.equal(byObj.dragon_bones_superior, league.SUPERIOR_DRAGON_BONES);
+  assert.equal(byObj.alan_bones, 5, "Wiki: Alan's blessed bones break into 5 shards");
   // Wiki: these cannot be blessed.
   for (const name of ["bones_burnt", "wolf_bones", "tbwt_jogre_bones", "mm_normal_monkey_bones", "tbwt_beast_bones", "dorgesh_construction_bone"]) {
     assert.equal(BONES.bones.find((row) => row.obj === name).blessed, undefined, name);
@@ -180,6 +190,17 @@ test("Bless turns every wine and blessable bone at once, leaving noted, unblessa
   assert.deepEqual(player.sent.animations, [CacheDefinitions.getSeqId("human_lockedchest")]);
   assert.deepEqual(player.sent.sounds, [2674]);
   assert.deepEqual(player.sent.xp, [], "no experience for blessing");
+});
+
+test("Alan's bones bless into Alan's blessed bones, which break down into 5 shards for 5 Crafting XP (Wiki)", () => {
+  const player = playerWith(["alan_bones", "chisel"]);
+  objectActions.get("Exposed altar").Bless({ player });
+  assert.equal(player.slots[0].getId(), id("blessed_alan_bones"));
+  cycle++;
+  itemActions.get("Alan's blessed bones")["Break-down"]({ player, itemId: id("blessed_alan_bones") });
+  assert.equal(player.amountOf(id("blessed_alan_bones")), 0);
+  assert.equal(player.amountOf(id("blessed_bone_shard")), 5);
+  assert.deepEqual(player.sent.xp.map(([skill, xp]) => [skill, xp]), [[core.Skill.CRAFTING, 5]]);
 });
 
 test("Bless refuses nothing suitable, low Prayer, and superior dragon bones under 70", () => {
@@ -437,4 +458,174 @@ test("Check tells the charges left; the bowl's state is saved and sent again at 
   const fresh = playerWith([]);
   logins.forEach((login) => login({ player: fresh }));
   assert.equal(fresh.sent.varbits.size, 0, "nothing to send for an empty bowl");
+});
+
+function realBreakPlayer(t, shardAmount, boneCount = 2) {
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PlayerSession } = require("../dist/net/PlayerSession");
+  const player = new Player(new PlayerSession({ kind: "test", isOpen: () => true, send: () => true,
+    close() {}, onData() {}, onError() {}, onClose() {} }));
+  player.setIndex(9136).setUsername("shardcheck9136").setRegistered(true);
+  t.after(() => { Bones.sessions.get(player)?.stop(); player.setRegistered(false); });
+  player.getSkillManager().setMaxLevels(core.Skill.PRAYER, 99, false);
+  player.getSkillManager().setMaxLevels(core.Skill.CRAFTING, 99, false);
+  player.getSkillManager().setExperience(core.Skill.CRAFTING, 14000000);
+  const inventory = player.getInventory();
+  inventory.adds(id("chisel"), 1);
+  inventory.adds(id("blessed_bones"), boneCount);
+  if (shardAmount > 0) inventory.adds(id("blessed_bone_shard"), shardAmount);
+  return player;
+}
+
+for (const room of [0, 1, 3, 4]) {
+  test(`real conversion requires the complete four-shard reward: cap headroom ${room}`, (t) => {
+    const MAX = 2147483647;
+    const player = realBreakPlayer(t, MAX - room);
+    const inventory = player.getInventory();
+    const bones = inventory.getAmount(id("blessed_bones"));
+    const originalItems = inventory.getItems().slice();
+    const originalState = originalItems.map((item) => [item.getId(), item.getAmount(), item.getMeta()]);
+    let refreshed = 0;
+    const refreshItems = inventory.refreshItems.bind(inventory);
+    inventory.refreshItems = () => { refreshed++; return refreshItems(); };
+    const xp = player.getSkillManager().getExperience(core.Skill.CRAFTING);
+    itemActions.get("Blessed bones")["Break-down"]({ player, itemId: id("blessed_bones") });
+    assert.equal(inventory.getAmount(id("blessed_bones")), bones - (room === 4 ? 1 : 0));
+    assert.equal(inventory.getAmount(id("blessed_bone_shard")), room === 4 ? MAX : MAX - room);
+    assert.equal(player.getSkillManager().getExperience(core.Skill.CRAFTING), xp + (room === 4 ? 5 : 0));
+    if (room < 4) {
+      assert.equal(refreshed, 0, "preview cannot send a phantom inventory update");
+      inventory.getItems().forEach((item, slot) => assert.equal(item, originalItems[slot], "source item identity preserved"));
+      assert.deepEqual(inventory.getItems().map((item) => [item.getId(), item.getAmount(), item.getMeta()]), originalState);
+    }
+    runTicks(8);
+    assert.equal(inventory.getAmount(id("blessed_bones")), bones - (room === 4 ? 1 : 0), "remaining bones survive queued attempts");
+    assert.equal(inventory.getAmount(id("blessed_bone_shard")), room === 4 ? MAX : MAX - room);
+  });
+}
+
+test("real conversion uses the consumed bone's slot in a full pack without merging preset shards", (t) => {
+  const player = realBreakPlayer(t, 0, 1);
+  const inventory = player.getInventory();
+  const preset = new core.Item(id("blessed_bone_shard"), 90).setMetaValue(core.Item.PRESET_META, true);
+  inventory.addItem(preset);
+  while (inventory.getFreeSlots() > 0) inventory.adds(id("logs"), 1);
+  const heldPreset = inventory.getItems().find((item) => item.isPresetItem());
+  const xp = player.getSkillManager().getExperience(core.Skill.CRAFTING);
+  itemActions.get("Blessed bones")["Break-down"]({ player, itemId: id("blessed_bones") });
+  assert.equal(inventory.getAmount(id("blessed_bones")), 0);
+  assert.equal(inventory.getFreeSlots(), 0, "the new plain shard stack uses the freed input slot");
+  assert.equal(heldPreset.getAmount(), 90);
+  assert.equal(heldPreset.isPresetItem(), true);
+  const plain = inventory.getItems().find((item) => item.getId() === id("blessed_bone_shard") && item.getMeta() == null);
+  assert.equal(plain.getAmount(), 4);
+  assert.equal(player.getSkillManager().getExperience(core.Skill.CRAFTING), xp + 5);
+});
+
+test("a real refused conversion preserves item metadata through save/load and can retry without losing the tick", (t) => {
+  const player = realBreakPlayer(t, 2147483647, 1);
+  const inventory = player.getInventory();
+  const bone = inventory.getItems().find((item) => item.getId() === id("blessed_bones"));
+  bone.setMetaValue("test:origin", "retained");
+  itemActions.get("Blessed bones")["Break-down"]({ player, itemId: bone.getId() });
+  assert.equal(inventory.getItems().includes(bone), true);
+  const { PlayerSave } = require("../dist/game/entity/impl/player/persistence/PlayerSave");
+  const persistence = require("../plugins/persistence/JsonPlayerPersistence.plugin");
+  persistence.register({ getSkillManager: () => require("../dist/game/content/skill/SkillManager").SkillManager,
+    setPlayerPersistence() {}, log() {} });
+  const { JsonPlayerPersistence } = persistence;
+  const codec = new JsonPlayerPersistence();
+  const loaded = realBreakPlayer(t, 0, 1);
+  codec.hydratePlayerSave(JSON.parse(JSON.stringify(PlayerSave.fromPlayer(player), codec.replacer.bind(codec)), codec.reviver.bind(codec)))
+    .applyToPlayer(loaded);
+  assert.equal(loaded.getInventory().getAmount(id("blessed_bone_shard")), 2147483647);
+  assert.equal(loaded.getInventory().getItems().find((item) => item.getId() === id("blessed_bones")).getMetaValue("test:origin"), "retained");
+  inventory.deleteAtSlot(inventory.getSlotForItemId(id("blessed_bone_shard")), 4);
+  itemActions.get("Blessed bones")["Break-down"]({ player, itemId: bone.getId() });
+  assert.equal(inventory.getAmount(id("blessed_bones")), 0, "a refused attempt did not spend the tick");
+  assert.equal(inventory.getAmount(id("blessed_bone_shard")), 2147483647);
+});
+
+const sunfireHook = () => itemOnItem.find((entry) => entry.a === "Sunfire splinters" && entry.b === "Jug of wine");
+
+test("splinters on a jug of wine make one jug at once and one every 4 ticks, 2 splinters each (rsprox 4054)", () => {
+  const player = playerWith(["pestle_and_mortar", ["sunfiresplinter", 5], "jug_wine", "jug_wine", "jug_wine"]);
+  assert.equal(sunfireHook().handler({ player, usedItemId: id("sunfiresplinter"), usedWithItemId: id("jug_wine") }), true);
+  assert.equal(player.slots[2].getId(), id("jug_sunfire_wine"), "made in the wine's own slot");
+  assert.equal(player.amountOf(id("sunfiresplinter")), 3);
+  assert.deepEqual(player.sent.animations, [CacheDefinitions.getSeqId("human_herbing_grind_restart")]);
+  assert.deepEqual(player.sent.sounds, [2608]);
+  runTicks(3);
+  assert.equal(player.amountOf(id("jug_sunfire_wine")), 1);
+  runTicks(1);
+  assert.equal(player.amountOf(id("jug_sunfire_wine")), 2);
+  assert.equal(player.amountOf(id("sunfiresplinter")), 1);
+  runTicks(8);
+  assert.equal(player.amountOf(id("jug_sunfire_wine")), 2, "one splinter left is not enough");
+  assert.equal(player.amountOf(id("jug_wine")), 1);
+  assert.equal(player.amountOf(id("pestle_and_mortar")), 1, "the pestle and mortar is kept");
+  assert.deepEqual(player.sent.xp, [], "no experience");
+  assert.deepEqual(player.sent.boxes, [], "running out stops silently");
+  assert.equal(submitted.at(-1).isRunning(), false);
+});
+
+test("the jug used on the splinters works too, and several clicks in one tick make one jug", () => {
+  const player = playerWith(["pestle_and_mortar", ["sunfiresplinter", 10], "jug_wine", "jug_wine", "jug_wine"]);
+  cycle++;
+  for (let i = 0; i < 3; i++) sunfireHook().handler({ player, usedItemId: id("jug_wine"), usedWithItemId: id("sunfiresplinter") });
+  assert.equal(player.amountOf(id("jug_sunfire_wine")), 1);
+  assert.equal(player.amountOf(id("sunfiresplinter")), 8);
+  cycle++;
+  sunfireHook().handler({ player, usedItemId: id("sunfiresplinter"), usedWithItemId: id("jug_wine") });
+  assert.equal(player.amountOf(id("jug_sunfire_wine")), 2, "a click a tick later makes the next at once");
+});
+
+test("without a pestle and mortar or two splinters, a message box and nothing made (rsprox 4054 tick 3939)", () => {
+  const text = "You need two sunfire splinters, a jug of wine, and a pestle and<br>mortar to create sunfire wine.";
+  for (const items of [[["sunfiresplinter", 2], "jug_wine"], ["pestle_and_mortar", "sunfiresplinter", "jug_wine"]]) {
+    const player = playerWith(items);
+    assert.equal(sunfireHook().handler({ player, usedItemId: id("sunfiresplinter"), usedWithItemId: id("jug_wine") }), true);
+    assert.deepEqual(boxText(player), [text]);
+    assert.equal(player.amountOf(id("jug_wine")), 1);
+    assert.equal(player.amountOf(id("jug_sunfire_wine")), 0);
+  }
+});
+
+test("only plain wine takes splinters: other jugs pass through to Nothing interesting happens", () => {
+  // The hook is on the names; "Jug of wine" is the plain jug's alone, but the ids are checked anyway.
+  const player = playerWith(["pestle_and_mortar", ["sunfiresplinter", 4], "jug_wine_blessed"]);
+  assert.equal(sunfireHook().handler({ player, usedItemId: id("sunfiresplinter"), usedWithItemId: id("jug_wine_blessed") }), false);
+  assert.equal(player.amountOf(id("sunfiresplinter")), 4);
+});
+
+test("a real player's inventory: splinters stack, wine becomes sunfire wine in its slot", (t) => {
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PlayerSession } = require("../dist/net/PlayerSession");
+  const player = new Player(new PlayerSession({ kind: "test", isOpen: () => true, send: () => true,
+    close() {}, onData() {}, onError() {}, onClose() {} }));
+  player.setIndex(9137).setUsername("sunfire9137").setRegistered(true);
+  t.after(() => { Sunfire.sessions.get(player)?.stop(); player.setRegistered(false); });
+  const inventory = player.getInventory();
+  inventory.adds(id("pestle_and_mortar"), 1);
+  inventory.adds(id("sunfiresplinter"), 3);
+  inventory.adds(id("jug_wine"), 1);
+  inventory.adds(id("jug_wine"), 1);
+  const wineSlot = inventory.getSlotForItemId(id("jug_wine"));
+  cycle++;
+  sunfireHook().handler({ player, usedItemId: id("sunfiresplinter"), usedWithItemId: id("jug_wine") });
+  assert.equal(inventory.getItems()[wineSlot].getId(), id("jug_sunfire_wine"));
+  assert.equal(inventory.getAmount(id("sunfiresplinter")), 1);
+  runTicks(4);
+  assert.equal(inventory.getAmount(id("jug_wine")), 1, "one splinter left");
+});
+
+test("starting sunfire wine stops a chisel loop the player had running", () => {
+  const player = playerWith(["chisel", "blessed_bones", "blessed_bones", "blessed_bones", "pestle_and_mortar", ["sunfiresplinter", 6], "jug_wine", "jug_wine", "jug_wine"]);
+  itemActions.get("Blessed bones")["Break-down"]({ player, itemId: id("blessed_bones") });
+  cycle++;
+  sunfireHook().handler({ player, usedItemId: id("sunfiresplinter"), usedWithItemId: id("jug_wine") });
+  runTicks(8);
+  assert.equal(player.amountOf(id("blessed_bones")), 2, "only the first bone broke");
+  assert.equal(player.amountOf(id("jug_sunfire_wine")), 3);
+  assert.equal(submitted[0].isRunning(), false, "the chisel loop was cancelled");
 });

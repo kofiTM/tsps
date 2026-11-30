@@ -24,6 +24,7 @@ const Fight = require("../plugins/bosses/thermonuclear/Fight.ThermonuclearSmokeD
 const Typeless = require("../plugins/bosses/thermonuclear/Typeless.ThermonuclearSmokeDevil");
 const Area = require("../plugins/bosses/thermonuclear/Area.ThermonuclearSmokeDevil");
 const Entrance = require("../plugins/bosses/thermonuclear/Entrance.ThermonuclearSmokeDevil");
+const Echo = require("../plugins/bosses/thermonuclear/Echo.ThermonuclearSmokeDevil");
 const Teleports = require("../plugins/interface/TeleportInterface.plugin");
 
 const core = PluginManager.getCoreApi();
@@ -161,7 +162,7 @@ test("protection prayers do not reduce the boss hit", () => {
 });
 
 test("the room is multicombat and the boss walks through the room", () => {
-  assert.equal(areas.length, 1);
+  assert.equal(areas.length, 2, "the boss room, then the dungeon outside it");
   assert.equal(typeof areas[0].isMulti === "function" ? areas[0].isMulti() : areas[0].isMulti, true);
   assert.ok(typeof core.NPC.WALK_THROUGH_ENTITIES_FLAG === "string" && core.NPC.WALK_THROUGH_ENTITIES_FLAG.length > 0, "walk-through flag missing from api.core.NPC");
   const flags = [];
@@ -188,6 +189,82 @@ test("the room refuses an attack off a smoke devil task", () => {
   onTaskAnswer = (request) => npcs.includes(request.npc);
   for (const npc of npcs) assert.equal(area.canAttack(player, npc), null);
   assert.equal(area.canAttack(player, { isNpc: () => false }), null);
+});
+
+function fightingPlayer({ target = null, retaliating = false } = {}) {
+  const player = {
+    target,
+    messages: [],
+    chains: [],
+    isPlayer: () => true,
+    getAsPlayer: () => player,
+    sendMessage: (text) => player.messages.push(text),
+    getCombat: () => ({ getTarget: () => player.target, isAutoRetaliating: () => retaliating }),
+    getDialogueManager: () => ({ startDialogues: (chain) => player.chains.push(chain) }),
+    getSkillManager: () => ({ getMaxLevel: () => 99 }),
+  };
+  return player;
+}
+
+test("the dungeon area covers every smoke devil outside the room, and the room none of its tiles", () => {
+  const dungeon = areas[1];
+  const inside = (a, x, y) => a.getBoundaries().some((b) => b.inside(new Location(x, y, 0)));
+  const spawns = require("../data/definitions/npc-spawns.json")
+    .filter((spawn) => spawn.id === Common.SMOKE_DEVIL_ID || spawn.id === Common.BOSS_ID);
+  assert.ok(spawns.length >= 30, "the cache's smoke devil spawns");
+  for (const spawn of spawns) {
+    const inRoom = Common.inLair(new Location(spawn.x, spawn.y, 0));
+    assert.equal(inside(dungeon, spawn.x, spawn.y), !inRoom, `${spawn.id} at ${spawn.x},${spawn.y}`);
+    assert.equal(inside(areas[0], spawn.x, spawn.y), inRoom, `${spawn.id} at ${spawn.x},${spawn.y}`);
+  }
+  assert.ok(inside(dungeon, 2404, 9415), "the entrance landing tile");
+  assert.ok(inside(dungeon, 2379, 9452), "the crevice's outside tile");
+  assert.ok(!inside(dungeon, 2376, 9452), "the crevice's inside tile is the room's");
+  assert.ok(!inside(dungeon, 2410, 9474), "the Castle Wars tunnels to the north are not the dungeon");
+  // Wiki (Smoke devil): a multicombat area; rsprox 1510 turns multiway_indicator on at the entrance landing.
+  assert.equal(dungeon.isMulti(), true, "the dungeon is multicombat");
+});
+
+test("an off-task attack in the room or the dungeon gets Breive's message and line (rsprox 1510)", () => {
+  onTaskAnswer = () => false;
+  diaryStarted = () => false;
+  const cases = [[areas[0], Common.BOSS_ID], [areas[0], Common.SMOKE_DEVIL_ID], [areas[1], Common.SMOKE_DEVIL_ID]];
+  for (const [area, id] of cases) {
+    const npc = { isNpc: () => true, getId: () => id };
+    const player = fightingPlayer({ target: npc });
+    assert.equal(area.canAttack(player, npc), false);
+    assert.deepEqual(player.messages, ["Breive wants you to stick to your Slayer assignments."]);
+    assert.equal(player.chains.length, 1, "one dialogue chain");
+    const line = player.chains[0].getDialogues().get(0);
+    assert.equal(line.getNpcId(), 7654);
+    assert.equal(gamevals.namesOf(GamevalKind.NPC).get(7654), "smoke_devil_guardian");
+    assert.equal(line.getText(), "<col=0000ff>*cough*</col> that isn't your assignment <col=0000ff>*wheeze*</col>");
+  }
+});
+
+test("auto-retaliation and permission probes are refused without Breive's lines", () => {
+  onTaskAnswer = () => false;
+  const npc = { isNpc: () => true, getId: () => Common.SMOKE_DEVIL_ID };
+  for (const area of areas) {
+    for (const player of [fightingPlayer({ target: npc, retaliating: true }), fightingPlayer(), fightingPlayer({ target: {} })]) {
+      assert.equal(area.canAttack(player, npc), false);
+      assert.deepEqual(player.messages, []);
+      assert.equal(player.chains.length, 0);
+    }
+  }
+});
+
+test("the dungeon lets a smoke devil task through and gives no Western diary exception", () => {
+  const npc = { isNpc: () => true, getId: () => Common.SMOKE_DEVIL_ID };
+  const boss = { isNpc: () => true, getId: () => Common.BOSS_ID };
+  onTaskAnswer = (request) => request.npc === npc;
+  assert.equal(areas[1].canAttack(fightingPlayer({ target: npc }), npc), null);
+  onTaskAnswer = () => false;
+  diaryStarted = () => true;
+  diaryDone = () => false;
+  assert.equal(areas[0].canAttack(fightingPlayer({ target: boss }), boss), null, "the room keeps the diary kill");
+  assert.equal(areas[1].canAttack(fightingPlayer({ target: boss }), boss), false, "the diary kill is the room's only");
+  diaryStarted = () => false;
 });
 
 test("the boss allows its one off-task Western diary kill at base 93 Slayer, only before the task is done", () => {
@@ -275,4 +352,76 @@ test("the crevice only moves players by the boss room", () => {
   assert.equal(Entrance.peek({ player: peeker, location: new Location(2379, 9452, 0), objectId: Common.CREVICE_OUTSIDE_ID }), true);
   assert.deepEqual(said, ["You peek through the crevice and see no adventurers inside."]);
   assert.equal(Entrance.peek({ player: peeker, location: new Location(3000, 3000, 0), objectId: Common.CREVICE_OUTSIDE_ID }), false);
+});
+
+test('Echo entry keeps 93 Slayer but does not require a task, isolates players and completes once', () => {
+  const events=[], spawned=[];
+  const makeCombat=()=>({reset(){},attack(){},getHitQueue(){return {clear:()=>{this.cleared=true;}};}});
+  class PrivateArea {
+    constructor(){this.entities=[];}
+    add(npc){this.entities.push(npc);}
+    enter(player){player.area=this;}
+    destroy(){this.destroyed=true;}
+    postLeave(){}
+  }
+  // The entry and the respawn run on tasks: stepped here a tick at a time.
+  const tasks=[];
+  const tick=(n=1)=>{for(let i=0;i<n;i++)for(const task of tasks.splice(0)){if(task.isRunning()&&task.tick()!==false&&task.isRunning())tasks.push(task);}};
+  const echoApi={
+    core:{...core,PrivateArea,Projectile:{centreOf:npc=>npc},TaskManager:{submit(task){task.setRunning(true);tasks.push(task);}}},
+    registerNpcCombatMethodProvider(){assert.fail('Echo uses the normal devil\'s controller');},
+    // Its fight is tested in echo-thermonuclear-smoke-devil.test.cjs: at 0 HP here it stops at once.
+    spawnNpc(options){const combat=makeCombat();const npc={id:options.id,at:[options.x,options.y,options.z],setFlag(){},getCombat:()=>combat,getHitpoints:()=>0,isRegistered:()=>true,getMovementQueue:()=>({setBlockMovement(b){npc.blocked=b;}}),
+      performGraphic(graphic){npc.graphic=graphic.getId?.()??graphic.id;},performAnimation(animation){npc.animation=animation.getId?.()??animation.id;}};
+      spawned.push(npc);return npc;},
+    emitCustomEvent(name,event){events.push(name);if(name==='echo-boss:configure')event.configured=true;if(name==='echo-boss:claim')event.token='thermy-'+spawned.length;},
+  };
+  const makePlayer=level=>{const combat=makeCombat();const p={getSkillManager:()=>({getMaxLevel:()=>level}),setAttribute(){},getCombat:()=>combat,moveTo(to){p.to=[to.getX(),to.getY()];},sendMessage(){},
+    getPrivateArea:()=>p.area,getHitpoints:()=>99,isRegistered:()=>true,getLocation:()=>core.Location?new core.Location(2376,9452,0):null,
+    getPacketSender:()=>({sendSoundEffect(){},sendTypedMessage(type,text){p.said=text;}})};return p;};
+  Common.init(echoApi);
+  try {
+    Echo.start({player:makePlayer(92),boss:'thermonuclear-smoke-devil'});
+    assert.equal(events.length,0,'level gate precedes claiming a session');
+    const a=makePlayer(93),b=makePlayer(99);
+    Echo.start({player:a,boss:'thermonuclear-smoke-devil'});
+    Echo.start({player:a,boss:'thermonuclear-smoke-devil'});
+    Echo.start({player:b,boss:'thermonuclear-smoke-devil'});
+    // Recorded (rsprox.net 1161, 29 entries): the fade and "You enter the Smokey Cave." at once, the
+    // move in 2 ticks later (29 of 29), the Echo 2 ticks after that (16 of 29; a tick later in 13).
+    assert.equal(a.said,'You enter the Smokey Cave.');
+    assert.equal(spawned.length,0,'no Echo before the player is in');
+    tick(2);
+    assert.deepEqual(a.to,[2376,9452],'moved in at 2');
+    assert.equal(spawned.length,0);
+    tick(2);
+    assert.equal(spawned.length,2,'the Echoes appear at 4');
+    assert.deepEqual(spawned.map(npc=>npc.id),[Common.BOSS_ID,Common.BOSS_ID],'the normal Thermonuclear smoke devil');
+    assert.equal(spawned[0].graphic,core.CacheDefinitions.getSpotanimId('leagues_6_lore_dust_devil_spawn_spotanim'),'live\'s Echo spawn spotanim');
+    assert.equal(spawned[0].animation,core.CacheDefinitions.getSeqId('lore_lust_devil_spawn'),'live\'s Echo spawn sequence');
+    assert.deepEqual(spawned[0].at,[2362,9448,0],'live\'s Echo tile, in the middle of its pools (rsprox.net 1161)');
+    assert.notEqual(a.area,b.area);
+    assert.equal(events.includes('slayer:on-task'),false);
+    assert.ok(spawned[0].__thermonuclearEchoSession.fight,'each Echo runs its own fight');
+    const method=new (Fight.methodClass())();
+    assert.deepEqual(method.hits(spawned[0],a),[],'the Echo has no attack-turn attack: its fight shoots');
+    assert.equal(method.attackDistance(spawned[0]),64,'and never walks to reach the player');
+    assert.equal(spawned[0].blocked,true,'nor steps off a player under it (rsprox.net 1161: none of 36 Echoes walked)');
+    Echo.death({npc:spawned[0]});Echo.death({npc:spawned[0]});
+    assert.equal(events.filter(n=>n==='echo-boss:completed').length,1);
+    assert.equal(spawned[0].__thermonuclearEchoSession.fight.stopped,true,'its shots go with it');
+    // Recorded: with the player still in the room, the next Echo appears 25 ticks after the death,
+    // as its own encounter (released and claimed again).
+    tick(24);
+    assert.equal(spawned.length,2,'not before 25 ticks');
+    tick(1);
+    assert.equal(spawned.length,3,'the next Echo');
+    assert.equal(spawned[2].__thermonuclearEchoSession,spawned[0].__thermonuclearEchoSession,'in the same room');
+    assert.equal(events.filter(n=>n==='echo-boss:release').length,1,'the last encounter released');
+    assert.equal(spawned[0].__thermonuclearEchoSession.token,'thermy-2','a new claim for it');
+    Echo.end(spawned[0].__thermonuclearEchoSession);
+    Echo.end(spawned[1].__thermonuclearEchoSession);
+    assert.equal(a.getCombat().cleared,true);
+    assert.equal(a.area.destroyed,true);
+  } finally {Common.init(api);}
 });

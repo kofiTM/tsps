@@ -5,14 +5,13 @@ const { CachePipeline } = require('../dist/game/cache/CachePipeline');
 const { PluginManager } = require('../dist/plugins/PluginManager');
 const Shared = require('../plugins/minigames/guardiansoftherift/Shared.GuardiansOfTheRift');
 const Records = require('../plugins/minigames/guardiansoftherift/Records.GuardiansOfTheRift');
-let variant, condition, itemUse, inspect;
+let variant, condition, itemUse;
 const custom = new Map();
 const api = new Proxy({
   core: PluginManager.getCoreApi(),
   onNpcDialogueVariant: handler => { variant = handler; },
   onNpcDialogueCondition: handler => { condition = handler; },
   onItemOnNpc: handler => { itemUse = handler; },
-  onItemAction: (name, actions) => { if (name === "Tarnished locket") inspect = actions.Inspect; },
   onCustomEvent: (name, handler) => custom.set(name, [...(custom.get(name) ?? []), handler]),
   emitCustomEvent(name, event) { if (name === 'quest:is-complete') event.complete = event.key === 'temple_of_the_eye' && event.player.questDone; for (const handler of custom.get(name) ?? []) handler(event); },
 }, { get: (target, key) => target[key] ?? (() => {}) });
@@ -25,7 +24,7 @@ before(async () => {
 function player({ unlocked = false, questDone = true, free = 1, ownedAt, ownedId = 26914 } = {}) {
   const attributes = new Map();
   const items = new Map();
-  const sender = { sendVarbit: () => sender };
+  const sender = { sendVarbit: () => sender, sendString: () => sender, sendInterface: () => sender };
   if (ownedAt === 'inventory') items.set(ownedId, 1);
   const p = {
     questDone, messages: [],
@@ -61,7 +60,9 @@ test('space condition and handout recheck prevent a false full warning, duplicat
   const full=player({unlocked:true,free:0});assert.equal(condition({...event(full),stepId:'9nafop'}),true);assert.equal(reclaim(full).end,true);assert.equal(full.items.size,0);
 });
 test('legitimate locket exchange establishes the persisted unlock and frees its occupied slot', () => {
-  const p=player({free:0});p.items.set(26910,1);inspect({player:p});
+  const p=player({free:0});p.items.set(26910,1);
+  // Inspect, then Read it. (tests/tarnished-locket.test.cjs drives the dialogue itself).
+  require('../plugins/minigames/guardiansoftherift/Amulet.GuardiansOfTheRift')._test.readLocketNote(p);
   const exchange={...event(p),kind:'message',stepId:'HnwS8y'};
   api.emitCustomEvent('npc-dialogue:action',exchange);
   assert.equal(p.items.has(26910),false);assert.equal(p.items.get(26914),1);
@@ -75,4 +76,16 @@ test('an uninspected locket cannot be exchanged and another page cannot trigger 
   assert.equal(uninspected.end,true);assert.equal(p.items.has(26910),true);assert.equal(p.items.has(26914),false);
   const other={...event(player({unlocked:true})),pages:[{page:'Other NPC'}],kind:'message',stepId:'xm3rMD'};
   api.emitCustomEvent('npc-dialogue:action',other);assert.equal(other.handled,undefined);
+});
+
+// Wiki (Amulet of the Eye): "If the amulet was recoloured before it was destroyed, then it will still be recoloured when
+// it is reclaimed."
+test('a recoloured amulet is reclaimed in its colour', () => {
+  const p = player({ unlocked: true, ownedAt: 'inventory', ownedId: 26990 }); // gotr_amulet_of_the_eye_red
+  assert.equal(reclaim(p).end, true, 'still owned: no reclaim');
+  p.items.delete(26990);
+  const granted = reclaim(p);
+  assert.equal(p.items.get(26990), 1);
+  assert.deepEqual(granted.box, { items: [26990] });
+  assert.equal(p.items.has(26914), false, 'not the plain amulet');
 });

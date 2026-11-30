@@ -8,6 +8,7 @@ const { PluginManager } = require("../dist/plugins/PluginManager");
 const core = PluginManager.getCoreApi();
 const plugin = require("../plugins/treasuretrails/TreasureTrails.plugin");
 const Runtime = require("../plugins/treasuretrails/trails/Runtime.TreasureTrails");
+const Dialogue = require("../plugins/treasuretrails/trails/Dialogue.TreasureTrails");
 const Caskets = require("../plugins/treasuretrails/trails/Caskets.TreasureTrails");
 const Stash = require("../plugins/treasuretrails/trails/Stash.TreasureTrails");
 const Catalogue = require("../plugins/treasuretrails/trails/Catalogue.TreasureTrails");
@@ -23,7 +24,7 @@ function fixture() {
   let position = new core.Location(3222, 3218, 0), chain, placed = 0;
   const items = Array(28).fill(null), worn = [];
   const inventory = {
-    getItems: () => items, refreshItems() {}, setItem(slot, item) { items[slot] = item; return inventory; },
+    getItems: () => items, getAmount: id => items.reduce((sum, item) => sum + (item?.getId() === id ? item.getAmount() : 0), 0), refreshItems() {}, setItem(slot, item) { items[slot] = item; return inventory; },
     getFreeSlots: () => items.filter(i => !i).length, isFull() { return this.getFreeSlots() === 0; },
     delete(id, amount) { while (amount > 0) { const slot = items.findIndex(i => i?.getId() === id); if (slot < 0) return; const take = Math.min(amount, items[slot].getAmount()); this.deleteAtSlot(slot, take); amount -= take; } },
     deleteAtSlot(slot, amount) { const item = items[slot]; if (!item) return; if (item.getAmount() <= amount) items[slot] = null; else item.setAmount(item.getAmount() - amount); },
@@ -33,12 +34,12 @@ function fixture() {
   const sender = new Proxy({}, { get: (_, name) => (...args) => (sent.push([name, ...args]), sender) });
   const skills = { level: 1, xp: 0, getCurrentLevel() { return this.level; }, addExperiences(skill, xp) { this.xp += xp; } };
   const player = { getInventory: () => inventory, getSkillManager: () => skills, getEquipment: () => ({ getItems: () => worn }),
-    getPacketSender: () => sender, getLocation: () => position, getPrivateArea: () => null,
+    getPacketSender: () => sender, getLocation: () => position, getPrivateArea: () => null, isPlayer: () => true, getAsPlayer: () => player,
     getAttribute: key => attributes.get(key), setAttribute: (key, value) => attributes.set(key, value),
     sendMessage: message => sent.push(["message", message]), performAnimation: value => sent.push(["animation", value]),
     getDialogueManager: () => ({ startDialogues: value => { chain = value; } }) };
   const api = { core, persistAttribute() {}, onItemAction: (name, handlers) => actions.set(name, { ...actions.get(name), ...handlers }),
-    onBeforeNpcInteraction() {}, onItemOnNpc() {}, onBeforeObjectInteraction() {}, onCanUseItem() {},
+    onBeforeNpcInteraction() {}, onItemOnNpc() {}, onBeforeObjectInteraction() {}, onObjectInteraction() {}, onCanUseItem() {},
     onCustomEvent: (name, fn) => { if (!events.has(name)) events.set(name, []); events.get(name).push(fn); },
     emitCustomEvent: (name, request) => { for (const fn of events.get(name) ?? []) fn(request); },
     onPlayerLogout() {}, onPlayerDisconnect() {}, onPlayerLogin() {}, onPlayerDeath() {}, onNpcDeath() {}, onInterfaceActionButton() {},
@@ -47,6 +48,10 @@ function fixture() {
   plugin.register(api);
   // ClueCapacity answers milestones in the game; the casket must refuse to open without it.
   api.onCustomEvent("treasure-trails:milestone-rewards", request => { request.handled = true; });
+  // ...and answers for its scroll cases, which it pays itself.
+  api.onCustomEvent("treasure-trails:case-eligible", request => {
+    if (/scroll case/i.test(core.ItemDefinition.forId(request.itemId)?.getName?.() ?? "")) request.eligible = false;
+  });
   function place(step, length = 2, slot = 0) {
     items[slot] = new core.Item(step.itemId, 1).setMetaValue(Runtime.metaKey(EASY),
       { version: 1, token: `t${slot}-${++placed}`, revision: 0, completed: 0, length, row: step.row });
@@ -128,7 +133,7 @@ test("a fresh easy scroll starts a 2-4 step trail on a random step once, and rer
   assert.equal(f.items[0], first);
   assert.deepEqual(f.items[0].getMetaValue(Runtime.metaKey(EASY)), state);
   f.actions.get("Clue scroll (easy)")["Check steps"](f.event());
-  assert.deepEqual(f.sent.at(-1), ["message", "You have completed 0 steps on this easy Treasure Trail."]);
+  assert.deepEqual(f.sent.at(-1), ["message", "You have completed 0 steps on this easy clue scroll."]);
 });
 
 test("a solved step hands over another step item, and the last step a reward casket", () => {
@@ -176,6 +181,34 @@ test("every searched object step needs the exact object at the exact tile", () =
     assert.equal(right.handled, true, step.key);
     assert.equal(f.items[0].getMetaValue(Runtime.metaKey(EASY)).completed, 1, step.key);
   }
+});
+
+test("a drawers step still completes when someone has left the drawers open", () => {
+  // LocTeleports opens drawers for everyone and answers loc-swaps:states with the other state.
+  const f = fixture();
+  const partner = { 7195: 7194, 351: 350, 5619: 5618 };
+  const searchOp = { 7195: 1, 351: 2, 5619: 2 };
+  f.on("loc-swaps:states", request => { if (request.clickType === searchOp[request.objectId] && partner[request.objectId]) request.states.push(partner[request.objectId]); });
+  const drawers = steps().filter(step => ["loc", "key"].includes(step.target) && step.locIds.some(id => [7194, 350, 5618].includes(id)));
+  assert.ok(drawers.some(step => step.location.x === 3206 && step.location.y === 3419), "Thessalia's drawers are a step");
+  for (const step of drawers) {
+    f.items.fill(null);
+    f.place(step, 2);
+    const open = Number(Object.keys(partner).find(id => step.locIds.includes(partner[id])));
+    if (step.target === "key") f.items[1] = new core.Item(step.keyItem, 1);
+    const close = { player: f.player, objectId: open, clickType: searchOp[open] + 1, location: step.location, handled: false };
+    Runtime.search(close);
+    assert.equal(close.handled, false, `${step.key}: Close still closes the drawers`);
+    const event = { player: f.player, objectId: open, clickType: searchOp[open], location: step.location, handled: false };
+    Runtime.search(event);
+    assert.equal(event.handled, true, step.key);
+    assert.equal(f.items[0].getMetaValue(Runtime.metaKey(EASY)).completed, 1, step.key);
+  }
+  const other = { player: f.player, objectId: 7196, clickType: 1, location: drawers[0].location, handled: false };
+  f.items.fill(null);
+  f.place(drawers[0], 2);
+  Runtime.search(other);
+  assert.equal(other.handled, false, "an unrelated loc on the tile does not count");
 });
 
 test("dig and map steps dig only on the exact tile and plane with a spade", () => {
@@ -331,7 +364,6 @@ test("the Large spade comes with the 500th easy casket, while scroll cases stay 
   const ids = count => Caskets.itemMilestones(f.player, EASY, count).map(drop => drop.itemId);
   assert.deepEqual(ids(500), [I.LARGE_SPADE]);
   assert.deepEqual(ids(499), []);
-  assert.deepEqual(ids(501), []);
   f.attributes.set(Runtime.completedAttribute(EASY), 499);
   f.items[0] = new core.Item(I.REWARD_CASKET_EASY_, 1);
   Caskets.open(f.event());
@@ -340,13 +372,43 @@ test("the Large spade comes with the 500th easy casket, while scroll cases stay 
   assert.ok([...f.items, ...f.ground].some(item => item?.getId() === I.LARGE_SPADE));
 });
 
+// Wiki (Large spade): "If lost, it can be re-obtained by completing another easy clue scroll."
+test("a lost Large spade comes back with any later easy casket, but not while the player still has one", () => {
+  const f = fixture();
+  const ids = count => Caskets.itemMilestones(f.player, EASY, count).map(drop => drop.itemId);
+  assert.deepEqual(ids(501), [I.LARGE_SPADE], "past 500 with none: given again");
+  assert.deepEqual(ids(400), [], "not before the milestone");
+  f.items[3] = new core.Item(I.LARGE_SPADE, 1);
+  assert.deepEqual(ids(501), [], "carried");
+  f.items[3] = null;
+  f.worn[3] = new core.Item(I.LARGE_SPADE, 1);
+  assert.deepEqual(ids(501), [], "worn");
+  f.worn[3] = null;
+  const bank = [new core.Item(I.LARGE_SPADE, 1)];
+  f.player.getBank = tab => ({ getItems: () => (tab === 2 ? bank : []) });
+  assert.deepEqual(ids(501), [], "banked");
+  bank[0] = new core.Item(I.LARGE_SPADE, 0);
+  assert.deepEqual(ids(501), [I.LARGE_SPADE], "a bank placeholder is not the spade");
+  f.player.getBank = tab => ({ getItems: () => (tab === core.Bank.BANK_SEARCH_TAB_INDEX ? [new core.Item(I.LARGE_SPADE, 1)] : []) });
+  assert.deepEqual(ids(501), [I.LARGE_SPADE], "the search tab is not storage");
+  delete f.player.getBank;
+  // Opened twice before closing the reward screen: the first spade is still waiting there.
+  f.attributes.set(Runtime.completedAttribute(EASY), 600);
+  f.items[0] = new core.Item(I.REWARD_CASKET_EASY_, 2);
+  Caskets.open(f.event());
+  Caskets.open(f.event());
+  Screen.closed({ player: f.player, interfaceId: 73 });
+  assert.equal([...f.items, ...f.ground].filter(item => item?.getId() === I.LARGE_SPADE).length, 1, "one spade from two caskets");
+});
+
 test("an easy STASH unit is built with Construction 27, then stores and returns its full outfit", () => {
   const f = fixture();
   const units = [...Stash.stashes().values()].filter(unit => unit.tier === EASY);
   assert.equal(units.length, 31);
   const unit = units[0];
   const locId = unit.step.stash.locId;
-  const use = () => { const event = { player: f.player, objectId: locId, location: unit.location, handled: false }; Stash.interact(event); return event.handled; };
+  // A build finishes a tick after the click (227/01768.txt ticks 10836-10837).
+  const use = () => { const event = { player: f.player, objectId: locId, location: unit.location, handled: false }; Stash.interact(event); core.TaskManager.process(); return event.handled; };
   f.items.fill(null);
   [[I.HAMMER, 1], [I.SAW, 1], [I.PLANK, 2], [I.DRAGON_NAILS, 10]].forEach(([id, amount], slot) => { f.items[slot] = new core.Item(id, amount); });
   f.skills.level = 26;
@@ -390,4 +452,17 @@ test("\"Have nothing equipped at all\" steps accept only an empty outfit", () =>
     f.worn.push(new core.Item(I.GOLD_RING, 1));
     assert.equal(Runtime.emoteReady(f.player, step), false, step.key);
   }
+});
+
+test("a dig that gives the next easy clue plays the dig sound and says \"You've found another clue!\"", t => {
+  const boxes = [];
+  t.mock.method(Dialogue, "itemBox", (player, itemId, text) => boxes.push(text));
+  const f = fixture();
+  f.place(ofFamily("map", "coord")[0], 3);
+  f.items[1] = new core.Item(I.SPADE, 1);
+  const event = { player: f.player, itemId: I.SPADE, option: "Dig", allow: true };
+  Runtime.dig(event);
+  assert.equal(event.allow, false);
+  assert.ok(f.sent.some(([kind, id]) => kind === "sendSoundEffect" && id === 1470), "dig sound 1470");
+  assert.deepEqual(boxes, ["You've found another clue!"]);
 });

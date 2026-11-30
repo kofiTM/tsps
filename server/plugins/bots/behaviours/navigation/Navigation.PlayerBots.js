@@ -286,6 +286,13 @@ function queueRouteAndFlagAppearance(player, targetX, targetY, options = {}) {
   return requestMovement(player, targetX, targetY, options);
 }
 
+// Server custom (kofi, 2026-11-22): a travel hook (progressive bots' teleports) is asked first; true
+// means it is teleporting and the walk waits. options.noTeleport skips it.
+let travelHook = null;
+function setTravelHook(fn) {
+  travelHook = typeof fn === "function" ? fn : null;
+}
+
 function requestMovement(player, targetX, targetY, options = {}) {
   if (!player) {
     return false;
@@ -297,6 +304,13 @@ function requestMovement(player, targetX, targetY, options = {}) {
   const z = Number.isFinite(options.z) ? Math.floor(options.z) : loc?.getZ?.();
   const pvpOnly = isPvpOnlyState(options.state ?? null);
   const target = sanitizeTargetTile(player, pvpOnly, targetX, targetY);
+  if (travelHook && options.noTeleport !== true) {
+    try {
+      if (travelHook(player, target.x, target.y, Number.isFinite(z) ? z : 0, options) === true) return true;
+    } catch {
+      // a broken hook never stops a walk
+    }
+  }
   const requestedAtMs = Number.isFinite(options.nowMs) ? options.nowMs : Date.now();
   const maxRouteSegmentTiles =
     Number.isFinite(options.maxRouteSegmentTiles) &&
@@ -576,6 +590,7 @@ function approachBlockedObject(player, object, { nowMs, reason, canReach }) {
 }
 
 module.exports = {
+  setTravelHook,
   approachBlockedObject,
   approachObject,
   calculateStrictWalkRoute,

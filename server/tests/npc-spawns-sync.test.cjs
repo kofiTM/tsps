@@ -207,6 +207,10 @@ test("reads the Wiki's coordinate forms", () => {
   assert.deepEqual(parsePoint('x:2580,y:8589'), { x: 2580, y: 8589 });
   assert.deepEqual(parsePoint('2615,8625'), { x: 2615, y: 8625 });
   assert.equal(parsePoint('zoom=3'), null);
+  // Frost Crab's LocLine carries marker options after the coordinate; the point still counts.
+  assert.deepEqual(parsePoint('x:1704,y:9631,icon:bluePin,title:Small version'), { x: 1704, y: 9631 });
+  assert.deepEqual(parsePoint('x:1718,y:9610,title:Large version'), { x: 1718, y: 9610 });
+  assert.equal(parsePoint('title:Small version'), null);
   // Cormac: a square around one tile; Mortimer: named coordinates on a plane.
   assert.deepEqual(parseInfoboxMaps('|map = {{Map|2576,2253|mtype=square|r=3|zoom=3}}'),
     [{ version: null, points: [{ x: 2576, y: 2253 }], plane: 0, mapId: null }]);
@@ -309,21 +313,31 @@ test('Varlamore spawns come from the Wiki, without the NPCs plugins spawn themse
   assert.ok(varlamore.filter((spawn) => spawn.name === 'Sandy rocks').every((spawn) => spawn.wanderRadius === 0));
 });
 
-test('the Sailing islands and seas, without minigame, plugin and Group Ironman NPCs', () => {
+test('the Sailing islands and seas, without minigame and plugin NPCs', () => {
   const spawns = require('../data/definitions/npc-spawns.json');
   const conch = spawns.filter((spawn) => spawn.source === 'wiki' && inBoxes(spawn, [parseBox('3072,2240,3391,2623,0')]));
   assert.ok(conch.length >= 150, `${conch.length} on The Great Conch`);
-  const left = ['Tempoross', '<col=00ffff>Ammunition crate</col>', 'Avatar of Creation', 'Group Ironman tutor', 'D3ad1i F15her'];
+  const left = ['Tempoross', '<col=00ffff>Ammunition crate</col>', 'Avatar of Creation'];
   assert.deepEqual(spawns.filter((spawn) => spawn.source === 'wiki' && left.includes(spawn.name)), []);
   // Pest Control's island is the plugin's: no Wiki Void Knight or squire there.
   assert.deepEqual(spawns.filter((spawn) => spawn.source === 'wiki' && inBoxes(spawn, [parseBox('2624,2560,2687,2623,0')])), []);
 });
 
+test("The Node's NPCs, spawned now that only Group Ironmen reach it (GroupIronman.plugin.js)", () => {
+  const spawns = require('../data/definitions/npc-spawns.json');
+  const node = spawns.filter((spawn) => spawn.source === 'wiki' && inBoxes(spawn, [parseBox('3072,3008,3135,3071,0')]));
+  assert.equal(node.length, 12);
+  for (const name of ['Group Ironman tutor', 'Group Storage tutor', 'D3ad1i F15her', 'Enraged Boar']) {
+    assert.ok(node.some((spawn) => spawn.name === name), name);
+  }
+});
+
 test("Varlamore's underground, without the bosses that have no fight yet", () => {
   const spawns = require('../data/definitions/npc-spawns.json');
   const below = spawns.filter((spawn) => (spawn.source === 'wiki' || spawn.source === 'capture-1693') && inBoxes(spawn, [parseBox('1216,9344,1727,9855')]));
-  // 448: the shrine's two Wiki Eyatlallis are now the one rsprox 237/01104 records (source rsprox).
-  assert.ok(below.length >= 448, `${below.length} spawns`);
+  // 447: the shrine's two Wiki Eyatlallis are now the one rsprox 237/01104 records, and Sonalo is
+  // where rsprox 237/01098 adds him (both source rsprox).
+  assert.ok(below.length >= 447, `${below.length} spawns`);
   assert.ok(below.some((spawn) => spawn.name === 'Banker' && spawn.level === 1), "Cam Torum's bank");
   assert.ok(below.filter((spawn) => spawn.name === 'Wyrmling').every((spawn) => spawn.id === 13031), "Neypotzli's own wyrmlings");
   assert.deepEqual(spawns.filter((spawn) => ['Blood Moon', 'Blue Moon', 'Eclipse Moon', 'Amoxliatl', 'Araxxor'].includes(spawn.name) && spawn.source === 'wiki'), []);
@@ -349,11 +363,12 @@ test("an infobox's map N belongs to its id N, whatever order the data bucket lis
 test("multi-version NPCs: each place has its own version, and quest stages are left out", () => {
   const spawns = require("../data/definitions/npc-spawns.json");
   const ids = (x, y, level = 0) => spawns.filter((spawn) => spawn.x === x && spawn.y === y && (spawn.level ?? 0) === level).map((spawn) => spawn.id).sort();
-  // The Hunter Guild has Guild Hunter Fox after At First Light, not the quest's injured hunter;
-  // in live OSRS he walks within about 2 tiles.
+  // Guild Hunter Fox is At First Light's two multinpcs, as live spawns them (the user's rev 243 capture):
+  // afl_hunter_fox_normal (13422) by the Hunter Guild, shown as 13426 from stage 11 and walking within
+  // about 2 tiles; afl_hunter_fox_multi (13400) in the Avium Savannah, shown injured (12932) at 4-10.
   const fox = spawns.find((spawn) => spawn.x === 1548 && spawn.y === 3048);
-  assert.deepEqual([fox.id, fox.name, fox.wanderRadius], [13426, "Guild Hunter Fox", 2]);
-  assert.deepEqual(ids(1623, 2982), [], "the injured hunter in the Avium Savannah is a quest stage");
+  assert.deepEqual([fox.id, fox.name, fox.wanderRadius], [13422, "Guild Hunter Fox", 2]);
+  assert.deepEqual(ids(1623, 2982), [13400], "the injured hunter in the Avium Savannah is the quest's multinpc");
   assert.deepEqual(ids(1647, 3093), [14241], "Forebearer Janus at home, as a civilian");
   assert.deepEqual(ids(1435, 3124), [], "Attala moved to Cam Torum after Perilous Moons");
   assert.deepEqual(ids(1297, 9753), [], "Shas and Etz are injured only during the quest");

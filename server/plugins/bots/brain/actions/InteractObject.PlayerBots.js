@@ -48,16 +48,22 @@ const ARRIVED_TILES = 20;
 // (the raw router cannot leave the bot's spot: a walled pen, a gate it cannot see)
 // is dropped in seconds instead of being retried every tick.
 const WALK_STALL_MS = 15000;
+// A search the route planner keeps putting off (its per-tick budget spent) walks anyway after this.
+const PLAN_WAIT_MS = 6000;
 const CLAIMS = new Map();
-// Past this many claims, expired ones are swept (they hold players, which would keep
-// logged-out bots in memory on a long-running server).
+// Claims hold players, so while bots keep claiming, expired ones are swept at least once per
+// claim lifetime (and whenever the map passes this size). Once claiming stops, the last claims
+// stay until the next one.
 const MAX_CLAIMS = 2000;
-function claim(key, player, nowMs) {
-  if (CLAIMS.size > MAX_CLAIMS) {
-    for (const [stale, entry] of CLAIMS) {
-      if (entry.until <= nowMs || entry.player.isRegistered?.() === false) CLAIMS.delete(stale);
-    }
+let nextClaimSweepAt = 0;
+function sweepClaims(nowMs) {
+  nextClaimSweepAt = nowMs + CLAIM_MS;
+  for (const [stale, entry] of CLAIMS) {
+    if (entry.until <= nowMs || entry.player.isRegistered?.() === false) CLAIMS.delete(stale);
   }
+}
+function claim(key, player, nowMs) {
+  if (CLAIMS.size > MAX_CLAIMS || nowMs >= nextClaimSweepAt) sweepClaims(nowMs);
   CLAIMS.set(key, { player, until: nowMs + CLAIM_MS });
 }
 function claimedByOther(key, player, nowMs) {
@@ -195,6 +201,7 @@ function createInteractObjectAction(spec, world) {
     } else {
       bot.crowdedSince ??= nowMs;
       if (nowMs - bot.crowdedSince < CROWDED_MOVE_ON_MS) {
+        bot.note = "crowd-wait";
         return; // a rock is about to respawn or be freed: wait here
       }
       if (!bot.movingOn) {
@@ -218,6 +225,9 @@ function createInteractObjectAction(spec, world) {
       }
     }
     // The nearest spot the route planner can reach (an island is never picked).
+    // Server custom (kofi, 2026-11-23): `bot.note` says what this search decided (shown in describe()).
+    let unreachable = 0;
+    bot.note = bot.searchTarget ? "has-spot" : "no-spot";
     for (let attempt = 0; !bot.searchTarget && attempt < 4; attempt += 1) {
       const minDistance = bot.crowded ? MAX_TARGET_TILES : 0;
       const spot = world.objectSearch?.findNearestIndexedLocation?.(player, objectIds, {
@@ -228,13 +238,24 @@ function createInteractObjectAction(spec, world) {
       if (!spot) {
         break;
       }
-      const reachable = routeExists(player, spot, nowMs);
+      let reachable = routeExists(player, spot, nowMs);
       if (reachable === undefined) {
         // Not planned yet (this tick's planning budget is spent): ask again next
         // tick rather than set off straight-line toward a spot across the sea.
-        return;
+        // Server custom (kofi, 2026-11-23): with 300+ players the budget was spent nearly every tick and
+        // woodcutters stood at the bank with no target until the watchdog fired. After a short wait the
+        // spot is taken anyway (the walk plans its route on a later dispatch), as Fish does.
+        bot.planWaitSince ||= nowMs;
+        if (nowMs - bot.planWaitSince < PLAN_WAIT_MS) {
+          bot.note = "plan-wait";
+          return;
+        }
+        reachable = true;
       }
+      bot.planWaitSince = 0;
       if (reachable === false) {
+        unreachable += 1;
+        bot.note = `unreachable x${unreachable} (${spot.x},${spot.y})`;
         bot.skips.set(spotKey(spot.x, spot.y, spot.z ?? here.getZ()), nowMs + SKIP_MS);
         continue;
       }
@@ -244,16 +265,23 @@ function createInteractObjectAction(spec, world) {
     }
     // Keep walking the current leg: re-randomising every tick zig-zags the bot.
     if (peekMovementRequest(player) || player.getMovementQueue?.()?.size?.() > 0) {
+      bot.note = `${bot.note ?? ""}+walking`;
       return;
     }
+    bot.note = `${bot.note ?? ""}+walk-asked`;
     const home = bot.searchTarget ?? state?.home ?? { x: here.getX(), y: here.getY() };
     const targetX = home.x + randomInRange(-SEARCH_WALK_RADIUS, SEARCH_WALK_RADIUS);
     const targetY = home.y + randomInRange(-SEARCH_WALK_RADIUS, SEARCH_WALK_RADIUS);
+    // Server custom (kofi, 2026-11-23): nothing found and upstairs (Lumbridge castle after the bank or
+    // Duke Horacio): trees, rocks and spots are on the ground, so it heads down instead of searching that
+    // floor until the watchdog moved it (12-24 min). A spot it found upstairs keeps its own floor.
+    const homeZ = Number.isFinite(home.z) ? home.z : (!bot.searchTarget && here.getZ() > 0 ? 0 : undefined);
+    if (homeZ === 0 && here.getZ() > 0) bot.note = `${bot.note}+downstairs`;
     queueRouteAndFlagAppearance(player, targetX, targetY, {
       reason: "brain_search_walk",
       basicPather: true,
       // Home's floor: a bot left upstairs (a bank floor) takes the stairs back down.
-      z: Number.isFinite(home.z) ? home.z : undefined,
+      z: homeZ,
     });
   }
 
@@ -295,7 +323,8 @@ function createInteractObjectAction(spec, world) {
       const bot = stateFor(ctx.player);
       const target = bot.target;
       return `gather target=${target ? `${target.objectId}@${target.x},${target.y}` : "none"} ` +
-        `far=${bot.searchTarget ? `${bot.searchTarget.x},${bot.searchTarget.y}` : "none"} failedClicks=${bot.failedClicks}`;
+        `far=${bot.searchTarget ? `${bot.searchTarget.x},${bot.searchTarget.y}` : "none"} failedClicks=${bot.failedClicks}` +
+        ` note=${bot.note ?? "-"} skips=${bot.skips?.size ?? 0}`;
     },
     update(ctx) {
       const { player, state, nowMs } = ctx;
@@ -483,5 +512,6 @@ function createInteractObjectAction(spec, world) {
 
 module.exports = {
   CLAIMS,
+  claim,
   createInteractObjectAction,
 };

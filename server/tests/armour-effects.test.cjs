@@ -12,6 +12,7 @@ const { CachePipeline } = require("../dist/game/cache/CachePipeline");
 CachePipeline.initialize();
 
 const { Equipment } = require("../dist/game/model/container/impl/Equipment");
+const { Bank } = require("../dist/game/model/container/impl/Bank");
 const { Item } = require("../dist/game/model/Item");
 const { Flag } = require("../dist/game/model/Flag");
 const { CombatType } = require("../dist/game/content/combat/CombatType");
@@ -46,7 +47,7 @@ function buildApi(overrides = {}) {
   const listeners = new Map();
   const noop = () => {};
   const api = {
-    core: { Equipment, ItemIdentifiers, CombatType, Flag, WeaponInterfaceManager, ItemDefinition },
+    core: { Bank, Equipment, ItemIdentifiers, CombatType, Flag, WeaponInterfaceManager, ItemDefinition },
     onCustomEvent(name, handler) {
       listeners.set(name, [...(listeners.get(name) ?? []), handler]);
     },
@@ -545,14 +546,23 @@ test("the equipment panel shows weight and set effects and re-renders on an equi
 
   api.emitCustomEvent("equipment:changed", { player });
   const weightRow = () => sent.filter((entry) => entry.uid === ((84 << 16) | 50)).at(-1).text;
-  assert.equal(weightRow(), "-25.0 kg");
+  assert.equal(weightRow(), "-25 kg");
   assert.ok(EquipmentStats._test.describeEffects(player).lines.includes("Graceful set: +30% run energy restore"));
   assert.deepEqual(messages, [], "set effects are shown in the panel, not spammed in chat");
 
   items[1] = new Item(-1);
   api.emitCustomEvent("equipment:changed", { player });
-  assert.equal(weightRow(), "-21.0 kg");
+  assert.equal(weightRow(), "-21 kg");
   assert.ok(!EquipmentStats._test.describeEffects(player).lines.some((line) => line.startsWith("Graceful set:")));
+});
+
+// Wiki (Weight): the Equipment Stats screen shows whole kilograms; 9.979 kg shows 9 kg, -4.535 kg shows -4 kg.
+test("the equipment panel weight drops the fraction toward zero", () => {
+  const weight = (grams) => EquipmentStats._test.getWeight({ getCarriedWeightGrams: () => grams });
+  assert.equal(`${weight(9979)} kg`, "9 kg");
+  assert.equal(`${weight(-4535)} kg`, "-4 kg");
+  assert.equal(`${weight(-500)} kg`, "0 kg");
+  assert.equal(`${weight(0)} kg`, "0 kg");
 });
 
 test("Skillcape.forId resolves every cape variant", () => {
@@ -608,13 +618,14 @@ test("Barrows login task uses eligible combat ticks only, preserves stages and r
   const assign = WeaponInterfaceManager.assign;
   WeaponInterfaceManager.assign = () => {};
   try {
-    let login, logout, task, combat = false;
+    let login, logout, task, combat = false, cycle = 0;
     const { api } = buildApi({
       onPlayerLogin: (handler) => { login = handler; },
       onPlayerLogout: (handler) => { logout = handler; },
       getTaskManager: () => ({ submit: (submitted) => { task = submitted; } }),
       getCombatFactory: () => ({ inCombat: () => combat }),
     });
+    api.core.World = { getProcessCycle: () => cycle };
     BarrowsEquipment.register(api);
     const { Barrows } = require("../dist/game/content/combat/Barrows");
     for (const base of [4708, 4716, 4724, 4732, 4745, 4753]) {
@@ -622,11 +633,16 @@ test("Barrows login task uses eligible combat ticks only, preserves stages and r
       const { player, items, inventory, counts } = fixture;
       inventory.push(new Item(base));
       login({ player });
-      const tick = (count) => { for (let i = 0; i < count; i++) task.execute(); };
+      const tick = (count) => { for (let i = 0; i < count; i++) { cycle++; task.execute(); } };
+      // Combat for the gear starts on a swing, either side's (issue 6061).
+      const swing = () => api.emitCustomEvent("combat:attack-started", { attacker: player, target: {} });
       combat = false;
       tick(1000);
       assert.equal(items[0].getId(), base, "idle does not degrade");
       combat = true;
+      tick(50);
+      assert.equal(items[0].getId(), base, "a target picked but not yet swung at does not degrade");
+      swing();
       tick(1);
       assert.equal(BarrowsEquipment._test.durability(items[0]), 999, "combat entry spends one point");
       assert.equal(Barrows.stageOf(items[0].getId()), 0);
@@ -644,7 +660,8 @@ test("Barrows login task uses eligible combat ticks only, preserves stages and r
         combat = false; tick(100);
         assert.equal(BarrowsEquipment._test.durability(items[0]), remaining, "serialized item survives relog and idle");
         combat = true;
-        // Re-entry consumes a point; do it before the next accelerated interval.
+        // Re-entry consumes a point on its first swing; do it before the next accelerated interval.
+        swing();
         if (remaining) tick(1);
       }
       BarrowsEquipment._test.repairAll(player);
@@ -686,4 +703,103 @@ test("Check distinguishes every pristine Echo Ahrim piece from its used 100% var
       }
     }
   }
+});
+
+const { CacheDefinitions } = require("../dist/game/cache/CacheDefinitions");
+const registerJusticiarEffects = require("../plugins/combat/effects/JusticiarArmour.EquipmentEffects");
+
+function setTexts(api, player) {
+  const request = { player, lines: [], slotWeights: {}, setTexts: [] };
+  api.emitCustomEvent("equipment:effects", request);
+  return request.setTexts;
+}
+
+const GUTHANS = {
+  [Equipment.HEAD_SLOT]: 4724,
+  [Equipment.WEAPON_SLOT]: 4726,
+  [Equipment.BODY_SLOT]: 4728,
+  [Equipment.LEG_SLOT]: 4730,
+};
+
+// Enum 3047 is the panel's text by worn_items_set_text: 3 Guthan's, 2003 with the amulet of the damned.
+test("a full Barrows set reports its brother's set text, the damned text with the amulet", () => {
+  const { api } = buildApi();
+  api.onCustomEvent("equipment:effects", BarrowsEquipment._test.addSetTexts);
+  const player = playerWithEquipment(GUTHANS);
+  player.getEquipment = () => ({ getItems: () => player.items, get: (slot) => player.items[slot] });
+  assert.deepEqual(setTexts(api, player), [3]);
+  player.items[Equipment.AMULET_SLOT] = item(12851);
+  assert.deepEqual(setTexts(api, player), [2003]);
+  player.items[Equipment.WEAPON_SLOT] = item(0);
+  assert.deepEqual(setTexts(api, player), [], "the set needs the warspear");
+  const degraded = playerWithEquipment({ ...GUTHANS, [Equipment.BODY_SLOT]: 4916 });
+  assert.deepEqual(setTexts(api, degraded), [3], "a degraded piece still counts");
+});
+
+test("void, obsidian and justiciar sets report their set texts", () => {
+  const { api } = buildApi();
+  VoidEquipment.register(api);
+  registerObsidianEffects(api);
+  api.registerIncomingDamageModifier = () => {};
+  registerJusticiarEffects(api);
+  const voidSet = (helm, top, robe) => playerWithEquipment({ 0: helm, 4: top, 7: robe, 9: ItemIdentifiers.VOID_KNIGHT_GLOVES });
+  assert.deepEqual(setTexts(api, voidSet(ItemIdentifiers.VOID_MELEE_HELM, ItemIdentifiers.ELITE_VOID_TOP, ItemIdentifiers.ELITE_VOID_ROBE)), [10]);
+  assert.deepEqual(setTexts(api, voidSet(ItemIdentifiers.VOID_RANGER_HELM, ItemIdentifiers.VOID_KNIGHT_TOP, ItemIdentifiers.VOID_KNIGHT_ROBE)), [11]);
+  assert.deepEqual(setTexts(api, voidSet(ItemIdentifiers.VOID_RANGER_HELM, ItemIdentifiers.ELITE_VOID_TOP, ItemIdentifiers.ELITE_VOID_ROBE)), [12]);
+  assert.deepEqual(setTexts(api, voidSet(ItemIdentifiers.VOID_MAGE_HELM, ItemIdentifiers.VOID_KNIGHT_TOP, ItemIdentifiers.VOID_KNIGHT_ROBE)), [13]);
+  assert.deepEqual(setTexts(api, voidSet(ItemIdentifiers.VOID_MAGE_HELM, ItemIdentifiers.ELITE_VOID_TOP, ItemIdentifiers.ELITE_VOID_ROBE)), [14]);
+
+  const obsidian = playerWithEquipment({
+    0: ItemIdentifiers.OBSIDIAN_HELMET, 4: ItemIdentifiers.OBSIDIAN_PLATEBODY, 7: ItemIdentifiers.OBSIDIAN_PLATELEGS,
+  });
+  assert.deepEqual(setTexts(api, obsidian), [9], "the armour set shows without a TzHaar weapon");
+
+  const justiciar = playerWithEquipment({
+    0: ItemIdentifiers.JUSTICIAR_FACEGUARD, 4: ItemIdentifiers.JUSTICIAR_CHESTGUARD, 7: ItemIdentifiers.JUSTICIAR_LEGGUARDS,
+  });
+  assert.deepEqual(setTexts(api, justiciar), [15]);
+  justiciar.items[0] = item(0);
+  assert.deepEqual(setTexts(api, justiciar), []);
+});
+
+test("the equipment effects panel's set text varbit follows the worn set", () => {
+  const { api } = buildApi();
+  api.core.CacheDefinitions = CacheDefinitions;
+  api.onPlayerProcess = () => {};
+  api.onInterfaceActionButton = () => {};
+  api.getBonusManager = () => ({ update: () => {} });
+  let login;
+  api.onPlayerLogin = (handler) => { login = handler; };
+  EquipmentStats.register(api);
+  api.onCustomEvent("equipment:effects", BarrowsEquipment._test.addSetTexts);
+  VoidEquipment.register(buildApi().api);
+  api.onCustomEvent("equipment:effects", VoidEquipment._test.addVoidEffects);
+
+  const varbit = CacheDefinitions.getVarbitId("worn_items_set_text");
+  assert.equal(varbit, 10535);
+  const varbits = new Map();
+  const sent = [];
+  const player = playerWithEquipment(GUTHANS);
+  const sender = {
+    getVarbit: (id) => varbits.get(id) ?? 0,
+    sendVarbit(id, value) { varbits.set(id, value); sent.push(value); return sender; },
+  };
+  player.getPacketSender = () => sender;
+  player.getInterfaceId = () => -1;
+
+  login({ player });
+  assert.equal(varbits.get(varbit), 3, "Guthan's shows its Infestation text from login");
+  api.emitCustomEvent("equipment:changed", { player });
+  assert.deepEqual(sent, [3], "an unchanged set is not resent");
+
+  Object.assign(player.items, {
+    0: item(ItemIdentifiers.VOID_MELEE_HELM), 4: item(ItemIdentifiers.VOID_KNIGHT_TOP),
+    7: item(ItemIdentifiers.VOID_KNIGHT_ROBE), 9: item(ItemIdentifiers.VOID_KNIGHT_GLOVES),
+  });
+  api.emitCustomEvent("equipment:changed", { player });
+  assert.equal(varbits.get(varbit), 10);
+
+  player.items.fill(item(0));
+  api.emitCustomEvent("equipment:changed", { player });
+  assert.equal(varbits.get(varbit), 0, "no set brings back the default line");
 });

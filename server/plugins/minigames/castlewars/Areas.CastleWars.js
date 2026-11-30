@@ -13,12 +13,15 @@ let data;
 
 /**
  * Wiki (Castle Wars, 2013 update): "Your prayer points and other stats are now restored when you leave Castle Wars".
- * Drained skills, Hitpoints and Prayer back to their levels and run energy full, prayers off; a boost stays.
+ * (2015): "Active prayers will now be disabled upon leaving a game of Castle Wars". Runs on leaving a waiting room and
+ * the game. Drained skills, Hitpoints and Prayer back to their resting levels (a permanent boost such as a League one
+ * included, as natural restoration has it) and run energy full, prayers off; a boost stays.
  */
 function restoreStats(player) {
   const skills = player.getSkillManager();
   for (const skill of core.Skill.values()) {
-    if (skills.getCurrentLevel(skill) < skills.getMaxLevel(skill)) skills.setCurrentLevel(skill, skills.getMaxLevel(skill), true);
+    const resting = skills.getRestingLevel(skill);
+    if (skills.getCurrentLevel(skill) < resting) skills.setCurrentLevel(skill, resting, true);
   }
   player.setRunEnergy(100);
   core.PrayerHandler.deactivatePrayers(player);
@@ -164,6 +167,7 @@ function defineAreas() {
       game.dropCarriedFlag(player);
       game.clearCastleWarsItems(player);
       game.clearBraceletEffect(player);
+      restoreStats(player);
       if (logout) {
         game.returnToLobby(player);
       }
@@ -321,8 +325,10 @@ function friendlyFireVerdict(attackerMobile, targetMobile) {
  */
 const dyingInCastleWars = new WeakSet();
 
+/** Every death starts here, so one begun outside drops a mark an earlier death left (handled first, or never finished). */
 function rememberDying(event) {
   if (game.castleWarsAreas.has(event.player?.getArea?.())) dyingInCastleWars.add(event.player);
+  else if (event.player) dyingInCastleWars.delete(event.player);
 }
 
 function respawnInStartRoom(event) {
@@ -358,17 +364,36 @@ function allowBountyHunterWeapons(event) {
   if (event.attacker?.getArea?.() === game.gameArea && event.target?.getArea?.() === game.gameArea) event.allowed = true;
 }
 
+/** A fact about these opponents' protected game, never permission to start combat. */
+function describeSafePvp(event) {
+  if (event.attacker?.getArea?.() !== game.gameArea || event.target?.getArea?.() !== game.gameArea) return;
+  if (!game.inGameBounds(event.attacker.getLocation()) || !game.inGameBounds(event.target.getLocation())) return;
+  const team = game.getTeamId(event.attacker), other = game.getTeamId(event.target);
+  if (game.getTeamData(team) && game.getTeamData(other) && team !== other) event.safe = true;
+}
+
+/** Wiki (Boost Potion Share): this spell is disabled during Castle Wars. */
+function refuseBoostPotionShare(event) {
+  const { player, spellId } = event;
+  if (!game.isPlaying(player) || player.getArea() !== game.gameArea) return;
+  if (spellId !== core.CacheDefinitions.getSpellByName("Boost Potion Share")?.widgetId) return;
+  event.disabled = true;
+  player.sendMessage("You don't want to help your enemies");
+}
+
 module.exports = function attachCastleWarsAreas(api, castleWars) {
   game = castleWars;
   core = api.core;
   data = castleWars.data;
   registerAreas(api);
   api.onCustomEvent("bounty-hunter:weapon-area", allowBountyHunterWeapons);
+  api.onCustomEvent("combat:safe-pvp", describeSafePvp);
   api.onCustomEvent("player:death-bones", preventBonesOnDeath);
   api.onServerStartup(setUpCastle);
   api.onPlayerLogin(restoreLoginInsideCastleWars);
   api.onCanEquip(protectTeamColours);
   api.onCanUnequip(protectTeamColours);
+  api.onSpellDisabled(refuseBoostPotionShare);
   api.onPlayerBeforeDeath(rememberDying);
   api.onPlayerDeath(respawnInStartRoom);
   api.onShouldDropItemsOnDeath(keepItemsOnDeath);

@@ -50,8 +50,26 @@ register(api) {
   instance can claim a player before moving them.
 - Rules still read the actor's live state (tile, combat level); membership only decides who
   is asked, and can trail a teleport by a tick.
+- Music in an area or instance comes from the area's `getMusicTrack(player)`, not `sendSong`.
+  The session replaces a song sent on entry with the tile's music area (an instance's copied
+  tiles), so follow [music.md](../music.md#music-areas).
+
+The PvP preset plugin also asks an area's optional `canLoadPreset(player)` policy. `true`
+permits re-gearing despite that area's teleport refusal, `false` refuses it, and `null` or
+an absent method keeps the teleport fallback. Account, custom-event, wilderness, duel,
+combat and global teleport vetoes still apply. Bounty Hunter's safe lobby permits loads
+only while the player's live tile is inside the lobby; arena loads and lobby teleports
+remain refused.
 
 See `plugins/areas/Wilderness.plugin.js` for the worked example.
+
+The target area's optional `canFreeze(target, source)` policy is asked by `CombatFactory.freezeTicks`
+after existing freeze/immunity and NPC resistance/explicit-immunity refusals. Only literal `false` prevents a
+new freeze before duration listeners, timers, movement reset, messages and `combat:frozen`.
+`null`, `undefined`, `true` or an absent method retain the canonical path; `true` does not
+bypass immunity or resistance. The source may be null. Only the target's area is consulted,
+through the existing profiled `PluginManager.callArea` dispatch; its logged exception-to-null
+behavior stays unchanged. A policy does not remove existing freezes or immunity.
 
 ## Content spread across the map
 

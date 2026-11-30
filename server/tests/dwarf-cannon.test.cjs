@@ -23,6 +23,7 @@ const Decay = require("../plugins/items/dwarfcannon/Decay.DwarfCannon");
 const Nulodion = require("../plugins/items/dwarfcannon/Nulodion.DwarfCannon");
 const Ornament = require("../plugins/items/dwarfcannon/Ornament.DwarfCannon");
 const Restrictions = require("../plugins/items/dwarfcannon/Restrictions.DwarfCannon");
+const SlayerEquipment = require("../plugins/skills/slayer/Equipment.Slayer");
 
 /** A cache floor decoration (type 22) that blocks walking: the TzHaar sulphur vent. */
 const SULPHUR_VENT = 11851;
@@ -41,6 +42,11 @@ before(async () => {
   core.RegionManager.loadMapFiles(3165, 3490);
   CENTRE = new core.Location(3260, 3260, 0);
   Cannon.init({ core, emitCustomEvent: () => {} });
+  const api = PluginManager.createApi("DwarfCannonTest");
+  api.onCombatHitResolved(Firing.payExperience);
+  require("../plugins/combat/FlatArmour.plugin").register(PluginManager.createApi("CannonFlatArmour"));
+  SlayerEquipment.init(api);
+  api.onNpcHitModify(SlayerEquipment.npcHit);
 });
 
 afterEach(() => {
@@ -218,6 +224,33 @@ test("firing: the flag the next tick, then a turn a tick; a target is shot befor
   }
 });
 
+// Wiki (Harpie Bug Swarm): a lit bug lantern must be worn to damage them, so the cannon's 0 hit pays no Ranged XP;
+// the XP follows the damage that lands, not the roll.
+test("a cannonball zeroed on landing (a harpie bug swarm, no lantern) pays no Ranged XP", () => {
+  const p = gunner();
+  const cannon = built(p);
+  const swarm = spawnNpc(core.NpcIdentifiers.HARPIE_BUG_SWARM, 3260, 3262);
+  const bat = spawnNpc(core.NpcIdentifiers.GIANT_BAT, 3262, 3262);
+  const { rollAccuracy } = core.AccuracyFormulasDpsCalc;
+  const random = Math.random;
+  core.AccuracyFormulasDpsCalc.rollAccuracy = () => true;
+  Math.random = () => 0.5;
+  try {
+    const hitpoints = swarm.getHitpoints();
+    Firing.shoot(cannon, p, swarm);
+    assert.equal(p.getSkillManager().getExperience(core.Skill.RANGED), 0, "nothing paid on the roll");
+    runTicks(p, 2);
+    assert.equal(swarm.getHitpoints(), hitpoints, "no damage without a lit bug lantern");
+    assert.equal(p.getSkillManager().getExperience(core.Skill.RANGED), 0, "no XP for the zeroed hit");
+    Firing.shoot(cannon, p, bat);
+    runTicks(p, 2);
+    assert.equal(p.getSkillManager().getExperience(core.Skill.RANGED), 15 * Data.RANGED_XP_PER_DAMAGE, "the bat's 15 still pays");
+  } finally {
+    core.AccuracyFormulasDpsCalc.rollAccuracy = rollAccuracy;
+    Math.random = random;
+  }
+});
+
 test("targeting: singles only what fights you; never through walls or at cannon-immune monsters", () => {
   const p = gunner();
   const cannon = built(p);
@@ -279,6 +312,33 @@ test("accuracy: a powered staff uses whichever of Ranged and melee is higher; ot
     core.CombatFactory.getMethod = getMethod;
     core.AccuracyFormulasDpsCalc.specialRolls = specialRolls;
     core.AccuracyFormulasDpsCalc.rollAccuracy = rollAccuracy;
+  }
+});
+
+test("accuracy: an uncharged powered staff counts as any other staff, a charged one as powered", () => {
+  require("../plugins/items/Trident.plugin").register(PluginManager.createApi("TridentCannonTest"));
+  const p = gunner();
+  built(p);
+  const bat = spawnNpc(core.NpcIdentifiers.GIANT_BAT, 3260, 3262);
+  const { specialRolls, rollAccuracy } = core.AccuracyFormulasDpsCalc;
+  let used = null;
+  core.AccuracyFormulasDpsCalc.specialRolls = (_a, _t, style) => ({ attack: style === core.CombatType.RANGED ? 9000 : 100, defence: 1 });
+  core.AccuracyFormulasDpsCalc.rollAccuracy = (_a, _t, style) => ((used = style), true);
+  const styleWearing = (staff) => {
+    p.getEquipment().setItem(core.Equipment.WEAPON_SLOT, staff);
+    assert.equal(core.CombatFactory.getMethod(p).poweredStaff, true, "the trident's own method");
+    used = null;
+    Firing.shoot(Cannon.cannonOf(p), p, bat);
+    return used;
+  };
+  try {
+    assert.equal(styleWearing(new core.Item(Items.TRIDENT_OF_THE_SEAS, 1, { "trident-charges": 100 })), core.CombatType.RANGED,
+      "charged: the higher Ranged roll");
+    assert.equal(styleWearing(new core.Item(Items.UNCHARGED_TRIDENT, 1)), core.CombatType.MELEE, "uncharged: melee, as any staff");
+  } finally {
+    core.AccuracyFormulasDpsCalc.specialRolls = specialRolls;
+    core.AccuracyFormulasDpsCalc.rollAccuracy = rollAccuracy;
+    p.getEquipment().setItem(core.Equipment.WEAPON_SLOT, new core.Item(-1, 0));
   }
 });
 
@@ -374,6 +434,43 @@ test("logging out mid-setup leaves the parts so far; the cannon stays up for its
   assert.ok(p.ticks[p.ticks.length - 1].includes("varp 2=1"), "its vars again on login");
 });
 
+test("a part used on an unfinished cannon carries the setup on, as captured (local 1001565 ticks 8747-8756)", () => {
+  Setup(PluginManager.createApi("DwarfCannonResumeTest"));
+  const use = (player, itemId, cannon) => PluginManager.emitItemOnObject({
+    player, object: cannon.object, objectId: cannon.object.getId(), item: new core.Item(itemId, 1), itemId,
+    itemSlot: 0, interfaceType: 0, location: { x: cannon.sw.getX(), y: cannon.sw.getY(), z: 0 }, handled: false,
+  });
+  const p = gunner();
+  Setup.setUp({ player: p, itemId: Items.CANNON_BASE });
+  runTicks(p, 2);
+  const cannon = Cannon.cannonOf(p);
+  const beside = p.getLocation().clone();
+  p.setLocation(CENTRE.transform(8, 0));
+  runTicks(p, 8);
+  assert.equal(cannon.stage, 1, "walked off: the setup stopped at the base");
+  p.setLocation(beside);
+
+  const stranger = gunner({ at: CENTRE.transform(3, 0), parts: [Items.CANNON_STAND] });
+  assert.equal(use(stranger, Items.CANNON_STAND, cannon), true);
+  assert.deepEqual(stranger.ticks[0], [Ammo.MESSAGE.NOT_YOURS]);
+  assert.equal(use(p, Items.CANNON_STAND_OR_, cannon), false, "another kind's part falls through");
+
+  const from = p.ticks.length;
+  assert.equal(use(p, Items.CANNON_STAND, cannon), true);
+  runTicks(p, 3);
+  assert.equal(use(p, Items.CANNON_STAND, cannon), true, "a second use while a part is on its way");
+  runTicks(p, 6);
+  const at = (tick) => p.ticks[from - 1 + tick];
+  assert.ok(at(2).includes("spam You add the stand.") && at(2).includes("varp 2=2") && at(2).includes("anim 827"), "the stand 2 ticks after the use");
+  assert.ok(at(5).includes("spam You add the barrels.") && at(5).includes("varp 2=3"), "the barrels 3 ticks later");
+  assert.ok(at(8).includes("spam You add the furnace.") && at(8).includes("varp 2=4"), "the furnace 3 ticks later");
+  assert.ok(at(9).includes("You load the cannon with 30 cannonballs."), "loaded the tick after");
+  assert.equal(p.ticks.slice(from).flat().filter((line) => line.startsWith("spam You add")).length, 3, "each part once");
+  assert.equal(cannon.stage, 4);
+  assert.ok(locAt(cannon.sw).includes(core.ObjectIdentifiers.DWARF_MULTICANNON));
+  assert.equal(use(p, Items.CANNON_BASE, cannon), false, "a whole cannon takes no parts");
+});
+
 test("a cannon saved on a player but not in the world (a restart) is lost to Nulodion on login", () => {
   const p = gunner();
   p.setAttribute(Cannon.STATE_ATTRIBUTE, { kind: "ornament", x: 3259, y: 3259, z: 0, stage: 2, steel: 0, granite: 0 });
@@ -402,13 +499,18 @@ test("the ornament kit on each part, Dismantle back; an ornament cannon uses its
 
 test("restrictions: every Wiki area has its message; outlines are polygons; instances refuse", () => {
   const data = Restrictions.load();
-  assert.equal(data.restrictions.length, 72);
+  assert.equal(data.restrictions.length, 74);
   for (const r of data.restrictions) {
     assert.ok(r.name && r.message, r.name);
     for (const area of r.areas ?? []) assert.ok(area.points.length >= 3 && r.source, r.name);
   }
   assert.equal(Restrictions.restrictionAt(new core.Location(3165, 3490, 0)), "The Grand Exchange staff prefer not to have heavy artillery operated around their premises.");
   assert.equal(Restrictions.restrictionAt(new core.Location(3200, 10100, 0)), "You can't set up a cannon here.", "the Revenant Caves");
+  // Wiki (Ynysdail Cavern): the whole cavern, from beside its exit to its far end; not the island above.
+  for (const [x, y] of [[2292, 9914], [2243, 9832], [2298, 9918]]) {
+    assert.equal(Restrictions.restrictionAt(new core.Location(x, y, 0)), "The ground is too damp to set up a cannon here.", `${x},${y}`);
+  }
+  assert.equal(Restrictions.restrictionAt(new core.Location(2219, 3477, 0)), null, "Ynysdail's surface");
   assert.equal(Restrictions.restrictionAt(CENTRE), null);
   assert.equal(Restrictions.restrictionAt(CENTRE, {}), data.default, "an instance");
 });
@@ -598,6 +700,7 @@ test("Tower of Magic restriction applies only during Ascent of Arceuus, through 
 
 test("cache-derived room restrictions match closed walkable components and cannot include another valid cannon room", () => {
   const rooms = [
+    ['Elven rabbit cave', 3295, 12581, 0, 95, [3291, 12574, 3300, 12583]],
     ['Fight Arena interior', 2603, 3156, 0, 382, [2583, 3152, 2606, 3170]],
     ['Karuulm Slayer Dungeon', 1259, 10154, 0, 299, [1251, 10147, 1276, 10170]],
     ['Karuulm Slayer Dungeon', 1268, 10191, 0, 603, [1256, 10175, 1301, 10206]],
@@ -789,12 +892,62 @@ for (const steelHeadroom of [1, 20]) {
 
 // Wiki (Turoth): "the dwarf multicannon is ineffective"; (Vyrewatch Sentinel): Cannons "Immune". The cannon targeted
 // both, and on Turoth its cannonballs could even land with the owner's broad ammo worn.
-test("a Turoth and a Vyrewatch Sentinel are never targeted (Wiki)", () => {
+test("a Turoth, a Vyrewatch Sentinel and the leafy superiors are never targeted (Wiki)", () => {
   const p = gunner();
   built(p);
-  for (const [id, x, y] of [[core.NpcIdentifiers.TUROTH, 3260, 3262], [core.NpcIdentifiers.VYREWATCH_SENTINEL, 3261, 3262]]) {
+  for (const [id, x, y] of [
+    [core.NpcIdentifiers.TUROTH, 3260, 3262], [core.NpcIdentifiers.VYREWATCH_SENTINEL, 3261, 3262],
+    // The superiors are "leafy" like Turoth and Kurask (Wiki: Spiked Turoth, King kurask).
+    [core.NpcIdentifiers.SPIKED_TUROTH, 3258, 3262], [core.NpcIdentifiers.KING_KURASK, 3262, 3264],
+  ]) {
     const npc = spawnNpc(id, x, y);
     npc.getCombat().setUnderAttack(p);
     assert.equal(Firing.canTarget(p, npc), false, `${npc.getDefinition().getName()} ${id}`);
   }
+});
+
+// Wiki (Dwarf multicannon, 18 March 2026): "The dwarf multicannon no longer fires at sea creatures." The cannon
+// shot any of them in its zones that had an Attack option.
+test("sea creatures are never targeted (Wiki)", () => {
+  const p = gunner();
+  const cannon = built(p);
+  const shark = spawnNpc(core.NpcIdentifiers.BULL_SHARK, 3260, 3262);
+  shark.getCombat().setUnderAttack(p);
+  assert.ok(shark.getDefinition().getActions().includes("Attack"), "a sea creature has Attack");
+  assert.equal(Firing.canTarget(p, shark), false);
+  assert.equal(Firing.targetFor(cannon, p), null);
+});
+
+
+test("6782: a cannon's supplied roll gets flat armour once, with only 2 Ranged XP per damage", t => {
+  const p = gunner();
+  const cannon = built(p);
+  const npc = spawnNpc(core.CacheDefinitions.getNpcId('frost_nagua'), 3260, 3262);
+  npc.setHitpoints(100);
+  const hpXp = p.getSkillManager().getExperience(core.Skill.HITPOINTS);
+  t.mock.method(core.AccuracyFormulasDpsCalc, 'rollAccuracy', () => true);
+  t.mock.method(Math, 'random', () => 1 / 31 + 0.001); // steel cannon roll 1
+  Firing.shoot(cannon, p, npc);
+  assert.equal(p.getSkillManager().getExperience(core.Skill.RANGED), 0, 'no ordinary swing-time XP');
+  runTicks(p, 2);
+  assert.equal(npc.getHitpoints(), 95, 'rolled1 plus4 armour, not overwritten or applied twice');
+  assert.equal(p.getSkillManager().getExperience(core.Skill.RANGED), 10);
+  assert.equal(p.getSkillManager().getExperience(core.Skill.HITPOINTS), hpXp);
+});
+
+test("6782: a cannon miss stays zero and never rolls the owner's worn weapon effects", t => {
+  const p = gunner();
+  const cannon = built(p);
+  const npc = spawnNpc(core.CacheDefinitions.getNpcId('frost_nagua'), 3260, 3262);
+  npc.setHitpoints(100);
+  // These are the mutation points used by minimum-damage arrows and enchanted bolts.
+  const weaponRoll = t.mock.method(core.CombatFactory, 'getHitDamage', () => { throw new Error('cannon rolled worn weapon'); });
+  const weaponEffects = t.mock.method(PluginManager, 'emitCombatHitDamage', () => { throw new Error('cannon triggered worn weapon effect'); });
+  t.mock.method(core.AccuracyFormulasDpsCalc, 'rollAccuracy', () => false);
+  Firing.shoot(cannon, p, npc);
+  runTicks(p, 2);
+  assert.equal(weaponRoll.mock.calls.length, 0);
+  assert.equal(weaponEffects.mock.calls.length, 0);
+  assert.equal(npc.getHitpoints(), 100);
+  assert.equal(p.getSkillManager().getExperience(core.Skill.RANGED), 0);
 });

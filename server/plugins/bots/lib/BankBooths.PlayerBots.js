@@ -10,7 +10,9 @@ const BANK_BOOTH_IDS = new Set(
     .filter(
       ([name, id]) =>
         typeof name === "string" &&
-        name.includes("BANK_BOOTH") &&
+        // Server custom (kofi, 2026-11-23): the Grand Exchange's booths bank too (a bot at the GE
+        // walked or teleported to another bank before).
+        (name.includes("BANK_BOOTH") || name.startsWith("GRAND_EXCHANGE_BOOTH")) &&
         Number.isInteger(id)
     )
     .map(([, id]) => id)

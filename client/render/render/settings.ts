@@ -188,6 +188,7 @@ import {
 import { KNOWN_WATER_TEXTURE_IDS } from "../water/WaterTextureIds";
 import type { WebGLOsrsRendererHost } from "./hostInterface";
 import { RENDER_CONSTANTS } from "./constants";
+import { requestedMsaaSamples } from "../../game/performance/PerformancePolicy";
 
 export function setSkyColor(host: WebGLOsrsRendererHost, r: number, g: number, b: number, explicit = false) {
 
@@ -251,8 +252,7 @@ export function setMsaa(host: WebGLOsrsRendererHost, enabled: boolean): void {
 /** The GPU plugin's MSAA samples while it is on, else every sample the GPU has when MSAA is. */
 export function getRequestedMsaaSamples(host: WebGLOsrsRendererHost): number {
     const gpu = host.osrsClient.clientPlugins.gpuSettings();
-    if (gpu) return gpu.msaaSamples;
-    return host.msaaEnabled ? Number.MAX_SAFE_INTEGER : 0;
+    return requestedMsaaSamples(gpu?.msaaSamples, host.msaaEnabled, host.performanceMsaaSamples ?? 0);
 }
 
 export function setFxaa(host: WebGLOsrsRendererHost, enabled: boolean): void {
@@ -272,8 +272,7 @@ export function finishRenderFrame(host: WebGLOsrsRendererHost,
 
         let geoBytes = 0;
         for (const map of host.mapManager.mapSquares.values()) {
-            geoBytes += (map.interleavedBuffer as any)?.byteLength ?? 0;
-            geoBytes += (map.indexBuffer as any)?.byteLength ?? 0;
+            geoBytes += map.geometryGpuBytes ?? ((map.interleavedBuffer?.byteLength ?? 0) + (map.indexBuffer?.byteLength ?? 0));
         }
         try {
             const pr: any = host.playerRenderer as any;
@@ -335,6 +334,13 @@ export function onResize(host: WebGLOsrsRendererHost, width: number, height: num
                 return;
             }
 
+            // A mobile Interface scaling change reaches here with the same canvas buffer:
+            // only the logical widget layout changed. Deleting and rebuilding the scene
+            // texture for that would run mid-CS2 and churn GPU memory for no reason.
+            const app = host.app as unknown as { width?: number; height?: number };
+            const bufferSizeChanged =
+                app.width !== width || app.height !== height || !host.textureFramebuffer;
+
             host.app.resize(width, height);
 
             // Explicitly update app dimensions in case PicoGL doesn't
@@ -360,10 +366,12 @@ export function onResize(host: WebGLOsrsRendererHost, width: number, height: num
             if (host.groundItemOverlay) host.groundItemOverlay.scale = overlayScale;
             (host.canvas as any).__uiRenderScale = overlayScale;
 
-            // Trigger framebuffer recreation
-            host.needsFramebufferUpdate = true;
+            if (bufferSizeChanged) {
+                // Trigger framebuffer recreation
+                host.needsFramebufferUpdate = true;
 
-            host.initTextureFramebuffer(width, height);
+                host.initTextureFramebuffer(width, height);
+            }
         } catch (e) {
             console.warn("[webgl] onResize error", e);
         }

@@ -14,6 +14,12 @@ const { createEquipToolAction } = require("./EquipTool.PlayerBots");
 const Cooking = require("../../../skills/Cooking.plugin");
 const Firemaking = require("../../../skills/Firemaking.plugin");
 const { ItemIds } = require("../../../../src/main/typescript/elvarg/util/IdEnums");
+// Server custom (kofi, 2026-11-23): its own tinderbox and spare logs go through its bank (earned bots, team banks).
+const EarnedGear = require("../../lib/EarnedGear.PlayerBots");
+const { requestMovement } = require("../../behaviours/navigation/Navigation.PlayerBots");
+// A fire that hasn't started this long after the try (the tile can't take one): step aside and try again.
+const FIRE_RETRY_MS = 4000;
+const FIRE_TRIES = 4;
 
 // A range further than this is not worth the walk: light a fire instead.
 const RANGE_SEARCH_TILES = 24;
@@ -52,14 +58,17 @@ function createCookAction(spec, world) {
   const equipAxe = createEquipToolAction({ tool: "axe" });
   const stateFor = (player) => playerState(action, player, () => ({
     lastUseAt: 0, failedUses: 0, lastTargetKey: null, avoid: new Map(), chopping: false, moved: false, position: null,
+    fireTriedAt: 0, fireTries: 0,
   }));
 
-  /** The first raw item in the inventory the bot has the Cooking level for. */
+  /**
+   * The first raw item in the inventory the bot may cook: the Cooking level, and the quest and
+   * Hunters' Rumours gates the cooking plugin applies.
+   */
   function rawToCook(player) {
-    const level = player.getSkillManager().getCurrentLevel(world.core.Skill.COOKING);
     for (const [slot, item] of player.getInventory().getItems().entries()) {
       const cookable = item ? Cooking.COOKABLE_BY_RAW?.get(item.getId()) : null;
-      if (cookable && cookable.level <= level && !cookable.rangeOnly) return { item, slot };
+      if (cookable && !cookable.rangeOnly && Cooking.canCookFood(player, cookable)) return { item, slot };
     }
     return null;
   }
@@ -122,11 +131,47 @@ function createCookAction(spec, world) {
     const inventory = player.getInventory();
     const log = logIds.find((id) => inventory.getAmount(id) > 0 && Firemaking.canPlayerBurnLog?.(player, id));
     if (log !== undefined) {
+      // Server custom (kofi, 2026-11-23): a log in hand ends the chopping for good: the woodcutting session itself
+      // kept going (stopping the action didn't stop it), filled the bag with logs and threw the raw fish away.
       if (bot.chopping) {
         chopLog.stop?.(ctx);
         bot.chopping = false;
+        world.emitCustomEvent?.("player:interaction-cleared", { player });
+        clearMovementRequest(player);
       }
-      if (inventory.getAmount(TINDERBOX) <= 0) inventory.adds(TINDERBOX, 1);
+      // One log is enough for a fire: the rest go to its bank (a team's bank for Group Ironman bots).
+      for (const id of logIds) {
+        const extra = inventory.getAmount(id) - (id === log ? 1 : 0);
+        if (extra > 0 && EarnedGear.isEarned(player)) {
+          inventory.deleteNumber(id, extra);
+          EarnedGear.putAway(player, id, extra);
+        }
+      }
+      // Its own tinderbox from the bank; a full bag makes room for it (a raw fish goes, as a player would drop one).
+      if (inventory.getAmount(TINDERBOX) <= 0 && EarnedGear.isEarned(player)) EarnedGear.withdraw(player, TINDERBOX, 1);
+      if (inventory.getAmount(TINDERBOX) <= 0) {
+        if (inventory.isFull()) inventory.deleteNumber(raw.item.getId(), 1);
+        inventory.adds(TINDERBOX, 1);
+      }
+      inventory.refreshItems?.();
+      const nowMs = ctx.nowMs ?? Date.now();
+      if (bot.fireTriedAt && nowMs - bot.fireTriedAt < FIRE_RETRY_MS) return "running";
+      if (bot.fireTriedAt) {
+        // The last try didn't light it here: one tile aside, then again; a few failures and it gives up.
+        bot.fireTries += 1;
+        if (bot.fireTries >= FIRE_TRIES) {
+          bot.fireTries = 0;
+          bot.fireTriedAt = 0;
+          return "failed";
+        }
+        const at = player.getLocation();
+        const dx = [1, -1, 0, 0][bot.fireTries % 4];
+        const dy = [0, 0, 1, -1][bot.fireTries % 4];
+        requestMovement(player, at.getX() + dx, at.getY() + dy, { nowMs, z: at.getZ(), reason: "brain_cook_fire_step" });
+        bot.fireTriedAt = 0;
+        return "running";
+      }
+      bot.fireTriedAt = nowMs;
       // The fire takes the tile the bot stands on and steps it aside; the next update finds it.
       return Firemaking.startBotInventoryFiremaking?.(player, log) === false ? "failed" : "running";
     }
@@ -153,6 +198,8 @@ function createCookAction(spec, world) {
       }
       if (Cooking.isCookingActive?.(player) || Firemaking.isFiremakingActive?.(player)) {
         bot.failedUses = 0;
+        bot.fireTriedAt = 0;
+        bot.fireTries = 0;
         return "running";
       }
       const raw = rawToCook(player);

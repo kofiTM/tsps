@@ -7,14 +7,15 @@
  * pickpocketing) lands a tick later, the stun message and damage a tick after that.
  * The Ardougne Diary's +10% success and 56/84/140 coin pouches answer "thieving:pickpocket-target"
  * from plugins/items/diaryrewards/Pickpocketing.DiaryRewards.js.
- * Not modelled: the Wealthy citizen's urchin distraction and the H.A.M. camp's concussion and
- * ejection on a failure.
+ * The Wealthy citizen's urchin distraction and house key dry streak are WealthyCitizens.Thieving.js.
+ * Not modelled: the H.A.M. camp's concussion and ejection on a failure.
  *
  * rsprox captures (recordings 335, 338, 339, 691, 2601, 3059, 3228 and Leagues/Grid Master 95,
  * 1723, 3275): every line is a spam message except a target's own `channel` (the Digsite
  * workman's are game messages); the success line is followed by the loot's own lines: the
  * Master Farmer counts his seeds (`lootLines: "count"`), an entry's `steal` names its item,
- * and a clue scroll is always announced.
+ * and a clue scroll is always announced. Too low a level is a message box with its mesbox line.
+ * A success reports its loot to the client's loot tracker (script 7192) after the sound.
  */
 const fs = require("fs");
 const path = require("path");
@@ -44,6 +45,8 @@ const DODGY_NECKLACE_ATTRIBUTE = "thieving.dodgy-necklace-charges";
 const SHADOW_VEIL_CHANCE = 0.15;
 // Wiki (Rogue equipment): 15% double loot per piece; all five always double.
 const ROGUE_PIECES = ["rogue mask", "rogue top", "rogue trousers", "rogue gloves", "rogue boots"];
+/** The full Rogue kit in the equipment effects panel (enum 3047). */
+const ROGUE_SET_TEXT = 22;
 const ROGUE_SLOTS = ["HEAD_SLOT", "BODY_SLOT", "LEG_SLOT", "HANDS_SLOT", "FEET_SLOT"];
 const ROGUE_CHANCE_PER_PIECE = 0.15;
 const FIRE_CAPES = new Set(["fire cape", "fire max cape", "infernal cape", "infernal max cape"]);
@@ -124,12 +127,24 @@ function targetFor(name, npcId) {
 /**
  * How the messages name the NPC: "the man", "the Master Farmer", or a named NPC's own name.
  * `messageNames` names single NPCs, by id or by name ("Martin", "the woman").
+ * `messageNamesByGameval` names them by a part of their gameval: rsprox captures 237/1098 and
+ * 237/1102 show Varlamore citizens (varlamore_citizen_rich_m_4, _rich_f_2, _normal_f_4,
+ * aldarin_citizen_normal_m_2) and a tourist (varlamore_tourist_m_1) as "the man" / "the woman".
  */
 function messageName(target, npcName, npcId) {
-  const named = target.messageNames?.[npcId] ?? target.messageNames?.[npcName];
+  const named = target.messageNames?.[npcId] ?? target.messageNames?.[npcName] ?? nameByGameval(target, npcId);
   if (named) return named;
   if (target.properNames) return npcName;
   return `the ${target.messageName ?? npcName.toLowerCase()}`;
+}
+
+/** The `messageNamesByGameval` entry whose key is part of the NPC's gameval, or null. */
+function nameByGameval(target, npcId) {
+  if (!target.messageNamesByGameval) return null;
+  const gameval = core.CacheDefinitions.getNpcNames().get(npcId);
+  if (!gameval) return null;
+  const key = Object.keys(target.messageNamesByGameval).find((part) => gameval.includes(part));
+  return key ? target.messageNamesByGameval[key] : null;
 }
 
 /** A line in the target's channel: spam, or the game channel for a target with `channel: "game"`. */
@@ -207,11 +222,33 @@ function ownsClue(player, tier) {
   return holds(player.getInventory()) || Array.from({ length: core.Bank.TOTAL_BANK_TABS }, (_, tab) => player.getBank(tab)).some(holds);
 }
 
-/** The loot of one successful pickpocket: [{ id, amount, clue? }]. */
+/** Any of these items carried, worn or banked: a target that hands out one at a time refuses. */
+function ownsAny(player, ids) {
+  const wanted = new Set(ids);
+  const holds = (container) => container?.getItems?.().some((item) => item?.getAmount?.() > 0 && wanted.has(item.getId()));
+  return holds(player.getInventory()) || holds(player.getEquipment()) ||
+    Array.from({ length: core.Bank.TOTAL_BANK_TABS }, (_, tab) => player.getBank(tab)).some(holds);
+}
+
+/**
+ * "drops:chance" for a target with a `dropSource` (a league's boosted drops: vyres' blood shard,
+ * Prifddinas elves' teleport seed): an item name's multiplier, or null when nothing is boosted.
+ */
+function dropBoost(player, target) {
+  if (!target.dropSource) return null;
+  const rules = [];
+  pluginApi?.emitCustomEvent?.("drops:chance", { player, source: target.dropSource, rules });
+  if (rules.length === 0) return null;
+  return (name) => rules.reduce((value, rule) => (rule.pattern.test(name) ? value * rule.multiplier : value), 1);
+}
+
+/** The loot of one successful pickpocket: [{ id, amount, clue? }]; a `first` roll takes dropBoost's multiplier. */
 function rollLoot(player, target, random = Math.random) {
   const loot = (target.always ?? []).map((entry) => rolled(entry, roll(entry.amount, random)));
+  const boost = dropBoost(player, target);
   for (const entry of target.first ?? []) {
-    if (random() >= rateOf(entry.rate)) continue;
+    const multiplier = boost && entry.name ? boost(entry.name) : 1;
+    if (random() >= rateOf(entry.rate) * multiplier) continue;
     if (entry.clue) {
       // Wiki: rolling a clue while already holding one of that tier gives nothing.
       if (ownsClue(player, entry.clue)) return loot;
@@ -251,11 +288,20 @@ function storedGems(player, id, amount) {
  * Returns the loot as given (amounts doubled), for its lines.
  */
 function giveLoot(player, target, loot, random = Math.random, multiplier = 1) {
-  const times = (random() < rogueDoubleChance(player) ? 2 : 1) * Math.max(1, multiplier | 0);
+  // `single` (the Desert Phoenix: one feather owned at a time, Wiki) is never doubled.
+  const times = target.single ? 1 : (random() < rogueDoubleChance(player) ? 2 : 1) * Math.max(1, multiplier | 0);
   const inventory = player.getInventory();
   const given = [];
   for (const item of loot) {
     const { id, amount, clue } = item;
+    // Server custom (kofi, 2026-11-23): bots get the coins straight away, as thieving was before coin pouches.
+    if (id === core.ItemIdentifiers.COINS && target.coinPouch && player.isPlayerBot?.() === true) {
+      let coins = 0;
+      for (let pouch = 0; pouch < times; pouch++) coins += roll(target.coinPouch.coins, random);
+      if (coins > 0) inventory.forceAdd(player, new core.Item(core.ItemIdentifiers.COINS, coins));
+      given.push({ ...item, amount: coins, tracked: [[core.ItemIdentifiers.COINS, coins]] });
+      continue;
+    }
     if (id === core.ItemIdentifiers.COINS && target.coinPouch) {
       // The full-inventory check ran at the click; worn gear taken off before this resolves can fill the last slot.
       inventory.forceAdd(player, new core.Item(target.coinPouch.id, 1));
@@ -264,7 +310,9 @@ function giveLoot(player, target, loot, random = Math.random, multiplier = 1) {
       let coins = 0;
       for (let extra = 1; extra < times; extra++) coins += roll(target.coinPouch.coins, random);
       if (coins > 0) inventory.forceAdd(player, new core.Item(core.ItemIdentifiers.COINS, coins));
-      given.push({ ...item, amount: 1 });
+      const tracked = [[target.coinPouch.id, 1]];
+      if (coins > 0) tracked.push([core.ItemIdentifiers.COINS, coins]);
+      given.push({ ...item, amount: 1, tracked });
       continue;
     }
     const total = clue ? amount : amount * times;
@@ -272,10 +320,46 @@ function giveLoot(player, target, loot, random = Math.random, multiplier = 1) {
     // Wiki (Seed box): "Seeds pickpocketed from Master Farmers will now be directly placed into an open seed box."
     const request = { player, itemId: id, amount: left, stored: 0 };
     if (target.key === "master_farmer") pluginApi.emitCustomEvent("seed-box:gather", request);
+    // Wiki (Rune pouch), 25 February 2026: stolen runes go into the pouch when it already holds them and has room.
+    else pluginApi.emitCustomEvent("rune-pouch:gather", request);
     if (left > request.stored) inventory.forceAdd(player, new core.Item(id, left - request.stored));
     given.push({ ...item, amount: total });
   }
   return given;
+}
+
+/**
+ * Wiki (Gloves of silence): Check names the wear, which belongs to the player (every pair shows the same), by the
+ * failures left: each line from 62, 61, 33, 19, 9 and 1 left down to the next (the table keeps each line's lowest).
+ */
+const GLOVES_CONDITION = [
+  [GLOVES_OF_SILENCE_FAILURES, "Your gloves are new."],
+  [34, "Your gloves are in good condition."],
+  [20, "Your gloves are starting to look quite shabby."],
+  [10, "Your gloves are starting to need repair."],
+  [2, "Your gloves are in need of repair!"],
+  [1, "Your gloves are about to fall apart!"],
+];
+
+function glovesFailuresLeft(player) {
+  return GLOVES_OF_SILENCE_FAILURES - (Number(player.getAttribute(GLOVES_OF_SILENCE_ATTRIBUTE)) || 0);
+}
+
+function checkGloves({ player }) {
+  const left = glovesFailuresLeft(player);
+  player.sendMessage((GLOVES_CONDITION.find(([atLeast]) => left >= atLeast) ?? GLOVES_CONDITION.at(-1))[1]);
+}
+
+/** The necklace's charges, the player's own (Wiki: "all dodgy necklaces will show the same charge when checked"). */
+function dodgyNecklaceCharges(player) {
+  const stored = player.getAttribute(DODGY_NECKLACE_ATTRIBUTE);
+  return stored === undefined || stored === null ? DODGY_NECKLACE_CHARGES : Number(stored);
+}
+
+/** Check, carried or worn. No recording or Wiki quote gives the line: it follows the protect line's wording. */
+function checkDodgyNecklace({ player }) {
+  const charges = dodgyNecklaceCharges(player);
+  player.sendMessage(`Your dodgy necklace has ${charges} charge${charges === 1 ? "" : "s"} left.`);
 }
 
 function wearOutGloves(player) {
@@ -283,6 +367,8 @@ function wearOutGloves(player) {
   const failures = (Number(player.getAttribute(GLOVES_OF_SILENCE_ATTRIBUTE)) || 0) + 1;
   if (failures < GLOVES_OF_SILENCE_FAILURES) {
     player.setAttribute(GLOVES_OF_SILENCE_ATTRIBUTE, failures);
+    // Wiki (Gloves of silence): with one failure left, a chatbox warning.
+    if (failures === GLOVES_OF_SILENCE_FAILURES - 1) player.sendMessage("Your gloves of silence are going to fall apart!");
     return;
   }
   player.setAttribute(GLOVES_OF_SILENCE_ATTRIBUTE, 0);
@@ -294,8 +380,7 @@ function wearOutGloves(player) {
 /** Wiki (Dodgy necklace): one charge per stun it prevents; the last one crumbles it. */
 function dodgyNecklaceProtects(player, random = Math.random) {
   if (wornName(player, core.Equipment.AMULET_SLOT) !== "dodgy necklace" || random() >= DODGY_NECKLACE_CHANCE) return false;
-  const stored = player.getAttribute(DODGY_NECKLACE_ATTRIBUTE);
-  const charges = (stored === undefined || stored === null ? DODGY_NECKLACE_CHARGES : Number(stored)) - 1;
+  const charges = dodgyNecklaceCharges(player) - 1;
   if (charges <= 0) {
     player.setAttribute(DODGY_NECKLACE_ATTRIBUTE, DODGY_NECKLACE_CHARGES);
     player.getEquipment().set(core.Equipment.AMULET_SLOT, new core.Item(-1));
@@ -308,7 +393,7 @@ function dodgyNecklaceProtects(player, random = Math.random) {
   return true;
 }
 
-function succeed(player, npc, target, name) {
+function succeed(player, npc, target, name, npcId) {
   player.performAnimation(new core.Animation(target.pickpocketAnimation ?? THIEVING_ANIMATION));
   // Content may change the loot before it is handed over ("thieving:loot", a league relic's doubled or noted loot),
   // or multiply it as the rogue outfit does (`multiplier`, a league fragment's double loot).
@@ -317,23 +402,32 @@ function succeed(player, npc, target, name) {
   // RuneLite snapshots the inventory when it sees the success message.
   say(player, target, target.successLine ?? `You pick ${name}'s pocket.`);
   const given = giveLoot(player, target, loot.loot, Math.random, loot.multiplier);
+  // `thieving:looted` { player, npc, target, loot }: the loot as handed over, after every "thieving:loot" listener
+  // has changed it (a wealthy citizen's dry-streak key, a relic's doubling).
+  pluginApi.emitCustomEvent("thieving:looted", { player, npc, target: target.name, loot: given.map((item) => ({ id: item.id, amount: item.amount })) });
   for (const item of given) {
     const line = lootLine(target, item);
     if (line) say(player, target, line);
   }
   core.Sounds.sendSound(player, core.Sound.THIEVING_PICKPOCKET);
+  // The client's loot tracker gets the loot as it landed, one entry per success.
+  if (target.lootTracker !== false) pluginApi.emitCustomEvent("loot-tracker:add-npc", { player, npcId, items: given.flatMap((item) => item.tracked ?? [[item.id, item.amount]]) });
   player.getSkillManager().addExperiences(core.Skill.THIEVING, target.xp);
   pluginApi.emitCustomEvent("thieving:success", { player, skill: core.Skill.THIEVING, petBase: target.petBase, method: "pickpocket", target: target.name });
 }
 
 /** Caught: the message and the NPC's line now (no pickpocket animation); the stun follows. */
-function fail(player, npc, target, name) {
+function fail(player, npc, target, name, npcId) {
+  // `thieving:failure` { player, method, target, npcId }: a pick that failed, noticed or not (a league's
+  // "10 times in a row without failing" starts again).
+  pluginApi.emitCustomEvent("thieving:failure", { player, method: "pickpocket", target: target.name, npcId });
   if (core.ArceuusSpells.hasShadowVeil(player) && Math.random() < SHADOW_VEIL_CHANCE) {
     player.sendMessage("Your shadow veil prevents you from being noticed.");
     return;
   }
-  say(player, target, `You fail to pick ${name}'s pocket.`);
-  npc.forceChat(target.catchLine ?? DEFAULT_CATCH_LINE);
+  say(player, target, target.failLine ?? `You fail to pick ${name}'s pocket.`);
+  if (target.catchSound) core.Sounds.sendSound(player, new core.Sound(target.catchSound, 1, 0, 0));
+  npc.forceChat(target.catchLines?.[npcId] ?? target.catchLine ?? DEFAULT_CATCH_LINE);
   wearOutGloves(player);
   caughtAt.set(player, core.World.getProcessCycle());
   core.TaskManager.submit(caughtTask(player, npc, target));
@@ -374,17 +468,21 @@ function caughtTask(player, npc, target) { return new (class extends core.Task {
     }
     if (npc.isRegistered()) {
       npc.setPositionToFace(player.getLocation());
-      npc.performAnimation(new core.Animation(npc.getAttackAnim()));
+      npc.performAnimation(new core.Animation(target.catchAnimation ?? npc.getAttackAnim()));
     }
     caughtAt.delete(player);
     if (dodgyNecklaceProtects(player)) {
       this.stop();
       return;
     }
+    // `thieving:struck` { player, npc, target }: the NPC's blow lands (the H.A.M. Hideout's concussions).
+    pluginApi.emitCustomEvent("thieving:struck", { player, npc, target });
     player.performAnimation(new core.Animation(player.getBlockAnim()));
     core.Sounds.sendSound(player, core.Sound.THIEVING_STUNNED);
     core.CombatFactory.stunTicks(player, PICKPOCKET_STUN_TICKS, true, { graphic: new core.Graphic(STUN_GRAPHIC_ID, 0, 124), message: false });
     this.stunned = true;
+    // `stunTogether` (the Desert Phoenix, rsprox rec 3168 tick 526): the message and damage land with the strike.
+    if (target.stunTogether) this.execute();
   }
 })(player, npc, target); }
 
@@ -413,8 +511,8 @@ function pickpocketTask(player, npc, target, name, event) { return new (class ex
     if (this.succeeded && (this.ticks = (this.ticks ?? 0) + 1) < (target.successTicks ?? 1)) return;
     this.stop();
     const succeeded = this.succeeded;
-    if (succeeded) succeed(player, npc, target, name);
-    else fail(player, npc, target, name);
+    if (succeeded) succeed(player, npc, target, name, event.npcId);
+    else fail(player, npc, target, name, event.npcId);
     // Content may ask for another go ("thieving:done", a league relic that keeps pickpocketing): the same click, a tick later.
     const done = { player, kind: "pickpocket", npc, succeeded, again: false };
     pluginApi.emitCustomEvent("thieving:done", done);
@@ -445,6 +543,11 @@ function pickpocketAgain(event) {
   event.player.getMovementQueue().walkToEntity(event.npc, () => pickpocket({ ...event, repeat: true }));
 }
 
+/** Too low a level: a message box, with its text as a mesbox line in the chat history. */
+function levelRefusal(player, text) {
+  player.getDialogueManager().startDialogues(new core.DialogueChainBuilder().add(new core.StatementDialogue(0, text)));
+}
+
 function pickpocket(event) {
   const { player, npc } = event;
   const npcName = event.definition.getName();
@@ -456,8 +559,13 @@ function pickpocket(event) {
   event.handled = true;
 
   if (!event.repeat && !player.getClickDelay().elapsedTime(PICKPOCKET_COOLDOWN_MS)) return;
+  const name = messageName(target, npcName, event.npcId);
+  if (target.owned && ownsAny(player, target.owned.ids)) {
+    player.sendMessage(target.owned.line);
+    return;
+  }
   if (player.getSkillManager().getCurrentLevel(core.Skill.THIEVING) < target.level) {
-    player.sendMessage(`You need a Thieving level of at least ${target.level} to do this.`);
+    levelRefusal(player, `You need level ${target.level} thieving to pick ${name}'s pocket.`);
     return;
   }
   const missing = requirementMessage(player, target);
@@ -475,7 +583,7 @@ function pickpocket(event) {
     player.sendMessage("That npc is currently in combat and cannot be pickpocketed.");
     return;
   }
-  const pouches = target.coinPouch ? player.getInventory().getAmount(target.coinPouch.id) : 0;
+  const pouches = target.coinPouch && player.isPlayerBot?.() !== true ? player.getInventory().getAmount(target.coinPouch.id) : 0;
   if (!request.unconscious && pouches >= Math.max(1, request.pouchLimit | 0)) {
     player.sendMessage("You need to empty your coin pouches before you can continue pickpocketing.");
     return;
@@ -488,7 +596,6 @@ function pickpocket(event) {
   request.onAttempt?.();
   player.getMovementQueue().reset();
   player.setPositionToFace(npc.getLocation());
-  const name = messageName(target, npcName, event.npcId);
   say(player, target, target.attemptLine ?? `You attempt to pick ${name}'s pocket.`);
   player.getClickDelay().reset();
   npc.getTimers().registers(core.TimerKey.ATTACK_IMMUNITY, 10);
@@ -512,15 +619,27 @@ function stunDeathSkipsRetribution(check) {
   if (stunHits.has(check.hit)) check.allow = false;
 }
 
+function addRogueSetText(request) {
+  const player = request?.player;
+  if (!player?.getEquipment || !core) return;
+  if (ROGUE_SLOTS.every((slot, i) => wornName(player, core.Equipment[slot]) === ROGUE_PIECES[i])) request.setTexts?.push(ROGUE_SET_TEXT);
+}
+
 function register(api) {
   core = api.core;
   pluginApi = api;
   api.onCustomEvent("retribution:trigger", stunDeathSkipsRetribution);
+  api.onCustomEvent("equipment:effects", addRogueSetText);
   // The gloves' wear and the necklace's charges outlast a relog (Wiki: both wear out on use, not per session).
   api.persistAttribute(GLOVES_OF_SILENCE_ATTRIBUTE, 0);
   api.persistAttribute(DODGY_NECKLACE_ATTRIBUTE, DODGY_NECKLACE_CHARGES);
   api.onNpcsInteraction([...new Set(TARGETS.filter((t) => !t.option).flatMap((t) => t.npcs))], { Pickpocket: pickpocket });
-  api.onNpcInteraction("Digsite workman", { "Steal-from": pickpocket });
+  // Targets stolen from under another option: the Digsite workman's Steal-from, the Desert Phoenix's Grab-feather.
+  for (const target of TARGETS.filter((t) => t.option)) {
+    for (const name of target.npcs) api.onNpcInteraction(name, { [target.option]: pickpocket });
+  }
+  api.onItemAction("Dodgy necklace", { Check: checkDodgyNecklace });
+  api.onItemAction("Gloves of silence", { Check: checkGloves });
 }
 
 module.exports = {
@@ -529,5 +648,5 @@ module.exports = {
   POUCH_COINS,
   TARGETS,
   targetFor,
-  _test: { stunHits, stunDeathSkipsRetribution, pickpocket, successChance, rollLoot, giveLoot, lootLine, targetFor, messageName, dodgyNecklaceProtects, wearOutGloves, rateOf },
+  _test: { addRogueSetText, stunHits, stunDeathSkipsRetribution, pickpocket, successChance, rollLoot, dropBoost, giveLoot, lootLine, targetFor, messageName, dodgyNecklaceProtects, wearOutGloves, checkGloves, checkDodgyNecklace, rateOf },
 };

@@ -14,6 +14,7 @@
     "Doom of Mokhaiotl", "Araxxor",
     "Scurrius",
     "Skotizo",
+    "Hespori",
     "Callisto",
     "Venenatis",
     "Vet'ion",
@@ -26,6 +27,9 @@
     "Zulrah",
     "Moons of Peril",
     "Royal Titans",
+    "Nightmare, The",
+    "Phosani's Nightmare",
+    "Hueycoatl, The",
     "Chambers of Xeric",
     "CM: Chambers of Xeric",
     "Theatre of Blood",
@@ -55,11 +59,6 @@
     "Crystalline Hunllef": "The Gauntlet",
     "Corrupted Hunllef": "The Gauntlet",
     "Phosanis Nightmare": "The Nightmare",
-    "Chambers of Xeric: Challenge Mode": "Chambers of Xeric",
-    "Theatre of Blood: Entry Mode": "Theatre of Blood",
-    "Theatre of Blood: Hard Mode": "Theatre of Blood",
-    "Tombs of Amascut: Entry Mode": "Tombs of Amascut",
-    "Tombs of Amascut: Expert Mode": "Tombs of Amascut",
     "The Royal Titans": "Royal Titans"
   },
   "ownRules": [
@@ -68,6 +67,8 @@
     "Royal Titans",
     "Nightmare, The",
     "Phosani's Nightmare",
-    "Vorkath"
+    "Vorkath",
+    "Alchemical Hydra",
+    "Chaos Elemental"
   ]
 }

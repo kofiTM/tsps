@@ -33,9 +33,13 @@ const EMPTY_RECENT = -1;
 const COUNTS_DELAY = 5;
 /** OSRS's day number: days since 27 February 2002 (8986 on 2026-10-05, as captured). */
 const DAY_ZERO = Date.UTC(2002, 1, 27);
+/** current_runeday: today's day number, which the overview's Check-obtained counts back from. */
+const RUNEDAY_VARBIT = 9535;
 
 const ITEMS_ATTRIBUTE = "clog.items";
 const COUNTS_ATTRIBUTE = "clog.counts";
+/** A category's second and third counters by struct ({ struct: [second, third] }), where no plugin answers them. */
+const EXTRA_COUNTS_ATTRIBUTE = "clog.extra-counts";
 const RECENT_ATTRIBUTE = "clog.recent";
 const NOTIFY_ATTRIBUTE = "collection-log:notifications";
 
@@ -44,6 +48,13 @@ let core;
 
 function today(now = Date.now()) {
   return Math.floor((now - DAY_ZERO) / 86_400_000);
+}
+
+/** Sends today's day number when the client doesn't have it yet. */
+function sendRuneday(player) {
+  const sender = player.getPacketSender();
+  const day = today();
+  if (sender.getVarbit(RUNEDAY_VARBIT) !== day) sender.sendVarbit(RUNEDAY_VARBIT, day);
 }
 
 const items = (player) => ({ ...(player.getAttribute(ITEMS_ATTRIBUTE) ?? {}) });
@@ -60,9 +71,11 @@ function uniqueCount(player, inTab = null) {
 function categoryCounts(player, category) {
   const request = { player, category: category.name, struct: category.struct, count: null };
   pluginApi?.emitCustomEvent("collection-log:category-count", request);
+  const stored = player.getAttribute(EXTRA_COUNTS_ATTRIBUTE)?.[category.struct];
   return [
     Number.isFinite(request.count) ? request.count : Number(counts(player)[category.struct]) || 0,
-    ...[0, 1].map((index) => Number.isFinite(request.extraCounts?.[index]) ? request.extraCounts[index] : 0),
+    ...[0, 1].map((index) => Number.isFinite(request.extraCounts?.[index]) ? request.extraCounts[index]
+      : Number(Array.isArray(stored) ? stored[index] : 0) || 0),
   ];
 }
 
@@ -70,10 +83,17 @@ function categoryCount(player, category) {
   return categoryCounts(player, category)[0];
 }
 
+/** The log's own fallback tally, before any plugin's kept count (a migration source). */
+function storedCategoryCount(player, category) {
+  return Math.max(0, Number(counts(player)[category.struct]) || 0);
+}
+
 /** Cache script 2735 reads up to three mode counters; clear unused ones on every category. */
 function sendCategoryCounts(player, category) {
   const values = categoryCounts(player, category);
   VARP.CATEGORY_COUNTS.forEach((varp, index) => player.getPacketSender().sendConfig(varp, values[index]));
+  // A page whose script reads its own varbits (Gnome Restaurant's deliveries) sends them here.
+  pluginApi?.emitCustomEvent("collection-log:category-shown", { player, category: category.name, struct: category.struct });
 }
 
 function addCategoryCount(player, category, amount = 1) {
@@ -230,6 +250,7 @@ module.exports = function attachProgress(api) {
   core = api.core;
   api.persistAttribute(ITEMS_ATTRIBUTE, {});
   api.persistAttribute(COUNTS_ATTRIBUTE, {});
+  api.persistAttribute(EXTRA_COUNTS_ATTRIBUTE, {});
   api.persistAttribute(RECENT_ATTRIBUTE, []);
   api.persistAttribute(NOTIFY_ATTRIBUTE, NOTIFY_DEFAULT);
   api.onPlayerLogin(restore);
@@ -239,7 +260,7 @@ module.exports = function attachProgress(api) {
 
 Object.assign(module.exports, {
   VARP, ITEMS_ATTRIBUTE, COUNTS_ATTRIBUTE, RECENT_ATTRIBUTE, NOTIFY_ATTRIBUTE,
-  NOTIFY_VARBIT, NOTIFY_VARP,
-  today, items, obtained, uniqueCount, categoryCount, sendCategoryCounts, addCategoryCount, setCategoryCount,
-  obtain, restore, reset,
+  NOTIFY_VARBIT, NOTIFY_VARP, RUNEDAY_VARBIT,
+  today, sendRuneday, items, obtained, uniqueCount, categoryCount, storedCategoryCount, sendCategoryCounts,
+  addCategoryCount, setCategoryCount, obtain, restore, reset,
 });

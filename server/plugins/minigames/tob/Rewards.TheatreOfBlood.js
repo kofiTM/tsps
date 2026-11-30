@@ -14,32 +14,27 @@
  *   non-stackables noted; deaths lower the amounts for everyone. A player with no contribution
  *   gets a cabbage and a message.
  * - Tertiaries, scaled by the player's own performance: an elite clue (3/25), Lil' Zik (1/650).
- * - Unclaimed loot can be claimed from the chest outside the bank in Ver Sinhaza; it is lost
- *   on logging out. Players also report it lost on starting another raid, so entering one
- *   clears it too. Lil' Zik is delivered first rather than lost.
+ * - Unclaimed loot can be claimed from the chest outside the bank in Ver Sinhaza.
  * Cache: the chests (33086-33090), each a multiloc on its varbit (6450-6454): 0 someone else's,
  * 1 someone else's with a unique, 2 the player's, 3 the player's with a unique; opened 32994
  * (41746 with a unique). Interface 23: Bank-all (6), Take-all (8), Discard-all (10), the items
  * (12). The Rewards Chest (41437) shows on varbit 11958.
  * Captured: the loot interface (23), "Your completed Theatre of Blood count is: N.".
- * Estimates: the chests' tiles and order (party slot), their facing, the player's opening
+ * Each player gets a random one of the five chests (kofi), bots too (Bots: lootChest).
+ * Estimates: the chests' tiles, their facing, the player's opening
  * animation (536), inventory 612 for the loot.
- * Inventory 612 has six slots in the cache, but a Hard Mode roll in the target time can hold
- * seven items (three commons, the clue, the dust and both kits). The Wiki gives no rule, so the
- * interface shows the first six; Bank-all, Take-all and Discard-all act on those, and the rest
- * move into view as slots empty (our handling; the line saying so is our wording).
  * Estimates (the Wiki gives no formula): each death costs a fifth of a player's share - of the
  * unique chance (averaged over the team), of the unique weighting (with damage dealt), of the
  * common amounts (averaged) and of their tertiary odds; Rewards Chest varbit values (0 empty,
- * 1 loot waiting).
- * Collection log: opening the loot interface logs what is in it (as the Tombs' sarcophagus
- * does); Lil' Zik is logged through the pet delivery.
+ * 1 loot waiting); loot left behind is kept on the player rather than lost on logout.
  */
 
 const Shared = require("./Shared.TheatreOfBlood");
 const Raid = require("./RaidState.TheatreOfBlood");
+const DropNews = require("../../npcs/DropNews.NpcDrops");
 
 const ATTR_LOOT = "tob:loot";
+const ATTR_COMPLETIONS = "tob:completions";
 const INTERFACE = 23;
 const LOOT_INVENTORY = 612;
 const LOOT_SLOTS = 6;
@@ -48,6 +43,8 @@ const ITEMS_UID = (INTERFACE << 16) | COMPONENT.ITEMS;
 const SCRIPT_ITEM_OPS = 149;
 const OPS = (1 << 1) | (1 << 10);
 const OPEN_ANIMATION = 536;
+/** The colour of "<name> received a drop: ..." as each chest is opened (Nex's). */
+const DROP_COLOUR = "005f00";
 
 const CHEST_BASE = { x: 3200, y: 4288 };
 const CHESTS = [[33, 42], [40, 39], [26, 39], [26, 35], [40, 35]].map(([x, y], slot) => ({
@@ -56,25 +53,15 @@ const CHESTS = [[33, 42], [40, 39], [26, 39], [26, 35], [40, 35]].map(([x, y], s
 const CHEST_STATE = { OTHERS: 0, OTHERS_UNIQUE: 1, MINE: 2, MINE_UNIQUE: 3 };
 const OPENED = { REGULAR: 32994, UNIQUE: 41746 };
 const CLAIM_CHEST = { id: 41437, varbit: 11958 };
-/** "Message (Theatre of Blood)", the Wiki's id. */
-const DEADWEIGHT_MESSAGE = 22475;
 
-/**
- * By mode (Wiki, Monumental chest; Hard Mode): Entry has no uniques or pet, and 80% less common
- * loot; Hard has 1/7.7, the hilt's weight down by one, 15% more common loot and 15% more within
- * the target time, whose tertiaries (dust, kits) need the target met. Clue: 1/25, 3/25, 3.5/25.
- */
-const LOOT_BY_MODE = {
-  entry: { unique: 0, hilt: 8, common: 0.2, clue: 1 / 25, pet: 0 },
-  normal: { unique: 1 / 9.1, hilt: 8, common: 1, clue: 3 / 25, pet: 1 / 650 },
-  hard: { unique: 1 / 7.7, hilt: 7, common: 1.15, targetCommon: 1.3, clue: 3.5 / 25, pet: 1 / 500, dust: 1 / 275, sanguineKit: 1 / 150, holyKit: 1 / 100 },
-};
+const UNIQUE_CHANCE = 1 / 9.1;
 const DEATH_PENALTY = 0.2;
 const COMMON_ROLLS = 3;
+const TERTIARY = { clue: 3 / 25, pet: 1 / 650 };
 
-function uniqueTable(I, hilt = 8) {
+function uniqueTable(I) {
   return [
-    [I.AVERNIC_DEFENDER_HILT, hilt], [I.GHRAZI_RAPIER, 2], [I.SANGUINESTI_STAFF_UNCHARGED_, 2],
+    [I.AVERNIC_DEFENDER_HILT, 8], [I.GHRAZI_RAPIER, 2], [I.SANGUINESTI_STAFF_UNCHARGED_, 2],
     [I.JUSTICIAR_FACEGUARD, 2], [I.JUSTICIAR_CHESTGUARD, 2], [I.JUSTICIAR_LEGGUARDS, 2],
     [I.SCYTHE_OF_VITUR_UNCHARGED_, 1],
   ];
@@ -101,6 +88,75 @@ function commonTable(I) {
 /** A player's standing: a fifth off per death, never below nothing. */
 function standing(member) {
   return Math.max(0, 1 - DEATH_PENALTY * (member?.deaths ?? 0));
+}
+
+/**
+ * Raid points (kofi: every room's damage and deaths count, Maiden to Verzik; the Wiki's Theatre of Blood
+ * calculator module): 3 per room fought (18 for all six), 4 off per death, and the 14 MVP points - Maiden 2,
+ * Bloat 2, Nylocas 1, Sotetseg 1, Xarpus 2, Verzik 2 per phase (6) - each room's to whoever dealt it most
+ * damage (estimate: Verzik's six go to her MVP over the whole fight, phases not kept apart).
+ */
+const ROOM_POINTS = 3;
+const DEATH_POINTS = 4;
+const MVP_POINTS = { MAIDEN: 2, BLOAT: 2, NYLOCAS: 1, SOTETSEG: 1, XARPUS: 2, VERZIK: 6 };
+const RAID_ROOMS = Object.keys(MVP_POINTS);
+const TEAM_BONUS = Object.values(MVP_POINTS).reduce((sum, points) => sum + points, 0);
+
+/**
+ * Each player's points and the team's (`members`: [{ player, member }]): personal = rooms fought x 3 - deaths
+ * x 4 + the MVP points it won; the team's = everyone's room points less deaths, plus the MVP points awarded,
+ * out of 18 a player + 14. A room counts as fought if the player crossed into it or hit its boss.
+ */
+function raidPoints(members) {
+  const personal = new Map();
+  let team = 0;
+  for (const { player, member } of members) {
+    const fought = RAID_ROOMS.filter((key) => member?.rooms?.[key]?.fought || (member?.rooms?.[key]?.damage ?? 0) > 0).length;
+    const base = fought * ROOM_POINTS - DEATH_POINTS * (member?.deaths ?? 0);
+    personal.set(player, base);
+    team += base;
+  }
+  for (const key of RAID_ROOMS) {
+    let mvp = null;
+    for (const { player, member } of members) {
+      const dealt = member?.rooms?.[key]?.damage ?? 0;
+      if (dealt > 0 && (!mvp || dealt > mvp.dealt)) mvp = { player, dealt };
+    }
+    if (!mvp) continue;
+    personal.set(mvp.player, personal.get(mvp.player) + MVP_POINTS[key]);
+    team += MVP_POINTS[key];
+  }
+  for (const [player, points] of personal) personal.set(player, Math.max(0, points));
+  // Out of the most a team of those who fought could have (one who fought nothing, a watcher, isn't counted).
+  const fighters = members.filter(({ member }) => RAID_ROOMS.some((key) => member?.rooms?.[key]?.fought || (member?.rooms?.[key]?.damage ?? 0) > 0)).length;
+  const max = RAID_ROOMS.length * ROOM_POINTS * Math.max(1, fighters) + TEAM_BONUS;
+  return { personal, team: Math.max(0, team), max, fraction: Math.max(0, Math.min(1, team / max)) };
+}
+
+/**
+ * What one room gave a player (kofi: told in the chatbox at the end of each kill): its 3 for fighting there,
+ * 4 off for each death in it, its MVP points if it dealt the room the most damage - and the raid so far.
+ */
+function roomPoints(raid, player, key) {
+  const members = raid.players.map((each) => ({ player: each, member: raid.member(each) }));
+  const stats = raid.member(player)?.rooms?.[key];
+  const fought = stats?.fought || (stats?.damage ?? 0) > 0 ? ROOM_POINTS : 0;
+  const deaths = (stats?.deaths ?? 0) * DEATH_POINTS;
+  let mvp = null;
+  for (const { player: each, member } of members) {
+    const dealt = member?.rooms?.[key]?.damage ?? 0;
+    if (dealt > 0 && (!mvp || dealt > mvp.dealt)) mvp = { player: each, dealt };
+  }
+  const bonus = mvp?.player === player ? MVP_POINTS[key] ?? 0 : 0;
+  const total = raid.maxPoints ? maxRaidPoints(raid.players).personal.get(player) : raidPoints(members).personal.get(player) ?? 0;
+  return { fought, deaths, bonus, gained: fought - deaths + bonus, total };
+}
+
+/** ::tobmaxpoints: everyone on the most a raid gives (18 and an equal share of the 14 MVP points), the team full. */
+function maxRaidPoints(players) {
+  const each = RAID_ROOMS.length * ROOM_POINTS + TEAM_BONUS / Math.max(1, players.length);
+  const max = RAID_ROOMS.length * ROOM_POINTS * Math.max(1, players.length) + TEAM_BONUS;
+  return { personal: new Map(players.map((player) => [player, each])), team: max, max, fraction: 1 };
 }
 
 function damageDealt(member) {
@@ -135,26 +191,33 @@ function addLoot(loot, id, amount) {
 }
 
 /** Rolls everyone's loot once, as the party reaches the vault. */
+/** TEMPORARY (kofi, for the showcase video): King of TOB's chest always purple. false = normal loot. Off again
+ * after the video (kofi, 2026-11-06). */
+const KING_ALWAYS_PURPLE = false;
+
 function rollRaid(raid, random = Math.random) {
   const I = Shared.core().ItemIdentifiers;
   const players = [...raid.players];
-  const members = players.map((player) => raid.member(player));
-  const teamStanding = members.reduce((sum, member) => sum + standing(member), 0) / Math.max(1, members.length);
+  // The Wiki's points (raidPoints): the team's share of its most sets the unique chance and the commons' size,
+  // a player's own points its weight for the unique and its tertiaries; none at all is a cabbage.
+  const points = raid.maxPoints ? maxRaidPoints(players) : raidPoints(players.map((player) => ({ player, member: raid.member(player) })));
+  const teamStanding = points.fraction;
   const result = new Map();
   let uniqueWinner = null;
   let uniqueId = -1;
-  const table = LOOT_BY_MODE[raid.mode];
-  const target = Shared.MODES[raid.mode].challengeTicks?.[raid.size];
-  const inTarget = !!target && raid.overallTicks <= target;
-  const commonScale = (inTarget ? table.targetCommon : table.common) * teamStanding;
-  if (random() < table.unique * teamStanding) {
-    const pick = weightedPick(players, (player) => {
-      const member = raid.member(player);
-      return standing(member) * Math.max(1, damageDealt(member));
-    }, random);
+  // ::tobmaxpoints and the skips to the vault (a developer's test, kofi): every point kept, and the purple certain -
+  // anyone's, the player's or a bot's, by their points as in any raid.
+  // TEMPORARY (kofi, 2026-11-06, for the showcase video): King of TOB always gets the purple when he's in the raid.
+  // Set KING_ALWAYS_PURPLE to false to go back to normal loot.
+  const king = KING_ALWAYS_PURPLE ? players.find((player) => player.getUsername?.() === "King of TOB") : null;
+  if (king) {
+    uniqueWinner = king;
+    uniqueId = weightedPick(uniqueTable(I), ([, weight]) => weight, random)[0];
+  } else if (raid.maxPoints || random() < UNIQUE_CHANCE * teamStanding) {
+    const pick = weightedPick(players, (player) => points.personal.get(player) ?? 0, random);
     if (pick) {
       uniqueWinner = pick;
-      uniqueId = weightedPick(uniqueTable(I, table.hilt), ([, weight]) => weight, random)[0];
+      uniqueId = weightedPick(uniqueTable(I), ([, weight]) => weight, random)[0];
     }
   }
   const commons = commonTable(I);
@@ -163,23 +226,19 @@ function rollRaid(raid, random = Math.random) {
     const loot = [];
     if (player === uniqueWinner) {
       loot.push({ id: uniqueId, amount: 1 });
-    } else if (damageDealt(member) <= 0) {
-      loot.push({ id: I.CABBAGE, amount: 1 }, { id: DEADWEIGHT_MESSAGE, amount: 1 });
+    } else if ((points.personal.get(player) ?? 0) <= 0 || (!raid.maxPoints && damageDealt(member) <= 0)) {
+      loot.push({ id: I.CABBAGE, amount: 1 }, { id: I.MESSAGE_4, amount: 1 });
     } else {
       for (let roll = 0; roll < COMMON_ROLLS; roll++) {
         const [id, , min, max] = weightedPick(commons, ([, weight]) => weight, random);
-        const amount = Math.max(1, Math.floor((min + Math.floor(random() * (max - min + 1))) * commonScale));
+        const amount = Math.max(1, Math.floor((min + Math.floor(random() * (max - min + 1))) * teamStanding));
         addLoot(loot, noted(id), amount);
       }
     }
-    const own = standing(member);
-    if (random() < table.clue * own) addLoot(loot, I.CLUE_SCROLL_ELITE_, 1);
-    if (random() < table.pet * own) addLoot(loot, I.LIL_ZIK, 1);
-    if (inTarget) {
-      if (random() < table.dust * own) addLoot(loot, I.SANGUINE_DUST, 1);
-      if (random() < table.sanguineKit * own) addLoot(loot, I.SANGUINE_ORNAMENT_KIT, 1);
-      if (random() < table.holyKit * own) addLoot(loot, I.HOLY_ORNAMENT_KIT, 1);
-    }
+    // Tertiaries by its own showing (Wiki: scaled down by the individual's performance), full at 18 points.
+    const own = Math.min(1, (points.personal.get(player) ?? 0) / (RAID_ROOMS.length * ROOM_POINTS));
+    if (random() < TERTIARY.clue * own) addLoot(loot, I.CLUE_SCROLL_ELITE_, 1);
+    if (random() < TERTIARY.pet * own) addLoot(loot, I.LIL_ZIK, 1);
     result.set(player, loot);
   }
   return { loot: result, uniqueWinner, uniqueId };
@@ -195,63 +254,29 @@ function setLoot(player, loot) {
   player.getPacketSender().sendVarbit(CLAIM_CHEST.varbit, loot.length > 0 ? 1 : 0);
 }
 
-/**
- * Unclaimed loot is lost on logging out (Wiki) and on starting another raid (players' reports).
- * Lil' Zik still goes to the pet delivery rather than being lost with the rest.
- */
-function loseLoot(player) {
-  if (lootOf(player).length === 0) return;
-  claimPetLoot(player);
-  setLoot(player, []);
-}
-
-/** Entering a raid that hasn't reached its vault starts a new run. */
-function enterRaid({ raid, player }) {
-  if (!(raid.room instanceof RewardsRoom)) loseLoot(player);
-}
-
-/**
- * The chest's loot reaches the collection log when the interface is opened, as the Tombs' loot
- * does. Lil' Zik is left to the pet delivery (`npc-drops:roll`), which already logs it, so it
- * is not counted twice. `loggedAmount` is marked, so reopening a part-claimed chest adds
- * nothing.
- */
-function logLoot(player) {
-  const loot = lootOf(player);
-  let changed = false;
-  const { LIL_ZIK } = Shared.core().ItemIdentifiers;
-  for (const entry of loot) {
-    const seen = Math.min(entry.amount, Number(entry.loggedAmount) || 0);
-    const amount = entry.amount - seen;
-    if (amount > 0 && entry.id !== LIL_ZIK) Shared.api().emitCustomEvent("collection-log:obtain", { player, itemId: entry.id, amount });
-    if (entry.loggedAmount !== entry.amount) {
-      entry.loggedAmount = entry.amount;
-      changed = true;
-    }
-  }
-  if (changed) player.setAttribute(ATTR_LOOT, loot);
-}
-
 // ------------------------------------------------------------------ the vault
 
 class RewardsRoom extends Raid.Room {
   onBuild() {
     const raid = this.raid;
-    this.slots = new Map(raid.players.map((player, slot) => [player, slot]));
+    // Each player a random one of the five chests (kofi), the owner and the bots alike.
+    const chests = Shared.shuffle(CHESTS.map((chest, index) => index));
+    this.slots = new Map(raid.players.map((player, slot) => [player, chests[slot]]));
     this.opened = new Set();
+    this.openedLoot = new Map();
     this.chests = [];
+    // Verzik's treasure room door kept for whoever's still in her room: hers went with it once the first one
+    // came through (kofi was left with no way in after his bots).
+    const door = Shared.ROOMS.VERZIK.exit;
+    if (door) this.placeObject(door.id, door, door.type, door.face);
     const { loot, uniqueWinner, uniqueId } = rollRaid(raid);
     for (const [player, items] of loot) setLoot(player, items);
     this.uniqueSlot = uniqueWinner ? this.slots.get(uniqueWinner) : -1;
-    raid.players.forEach((player, slot) => {
+    for (const slot of this.slots.values()) {
       const chest = CHESTS[slot];
       if (chest) this.chests[slot] = this.placeObject(chest.id, chest, 10, chest.face);
-    });
-    if (uniqueWinner) {
-      const name = Shared.core().ItemDefinition.forId(uniqueId)?.getName?.() ?? "a unique";
-      // Captured (227/01852, 227/01764): both names in red.
-      for (const player of raid.players) player.sendMessage(`<col=ff0000>${Shared.displayName(uniqueWinner)}</col> found something special: <col=ff0000>${name}</col>`);
     }
+    // "found something special" is said as the purple's chest is opened (openChest, kofi: it came as they walked in).
   }
 
   onArrive(player) {
@@ -283,15 +308,32 @@ class RewardsRoom extends Raid.Room {
       return true;
     }
     this.opened.add(slot);
+    // What it held as opened, for the bots to react to (Bots: Team.vaultWait).
+    this.openedLoot.set(slot, lootOf(player).map((entry) => ({ ...entry })));
+    // Everyone in the raid sees what each chest held (kofi), as the group bosses do: "<name> received a drop: ...".
+    for (const { id, amount } of lootOf(player)) {
+      const name = Shared.core().ItemDefinition.forId(id)?.getName?.() ?? "an item";
+      const text = `<col=${DROP_COLOUR}>${Shared.displayName(player)} received a drop: ${amount > 1 ? `${amount} x ${name}` : name}</col>`;
+      for (const other of this.raid.players) other.sendMessage(text);
+      // A purple or the pet is news to everyone online (kofi: as RuneScape 3), a bot's naming whose raid it was.
+      if (isUnique(id) || /lil' zik/i.test(name)) {
+        DropNews.announce(Shared.core(), { player, item: name, amount, source: "the Theatre of Blood", owner: DropNews.humanOf(this.raid.players), group: "raid" });
+      }
+    }
+    // The purple's own line to the raid, as its chest opens (kofi: not as they walked in).
+    if (slot === this.uniqueSlot) {
+      const unique = lootOf(player).find((entry) => isUnique(entry.id));
+      const name = unique ? Shared.core().ItemDefinition.forId(unique.id)?.getName?.() ?? "a unique" : "a unique";
+      for (const other of this.raid.players) other.sendMessage(`<col=ef1020>${Shared.displayName(player)} found something special: ${name}</col>`);
+    }
     claimPetLoot(player);
     const { Animation, ObjectManager } = Shared.core();
     player.performAnimation(new Animation(OPEN_ANIMATION));
     const chest = CHESTS[slot];
-    this.later(1, () => {
-      ObjectManager.deregister(this.chests[slot], true);
-      this.chests[slot] = this.placeObject(slot === this.uniqueSlot ? OPENED.UNIQUE : OPENED.REGULAR, chest, 10, chest.face);
-      openLoot(player);
-    });
+    // Open at once, as it's clicked (kofi): the opened chest takes the closed one's place in the same tick.
+    ObjectManager.deregister(this.chests[slot], true);
+    this.chests[slot] = this.placeObject(slot === this.uniqueSlot ? OPENED.UNIQUE : OPENED.REGULAR, chest, 10, chest.face);
+    openLoot(player);
     return true;
   }
 }
@@ -301,7 +343,6 @@ class RewardsRoom extends Raid.Room {
 function openLoot(player) {
   // Includes persisted rewards recovered outside the Theatre, not only this raid's chest.
   claimPetLoot(player);
-  logLoot(player);
   const loot = lootOf(player);
   if (loot.length === 0) {
     player.sendMessage("Your reward chest is empty.");
@@ -331,14 +372,8 @@ function claimPetLoot(player) {
   return consumed;
 }
 
-/** What the six slots show; anything after them waits until slots empty. */
-function shown(loot) {
-  return loot.slice(0, LOOT_SLOTS);
-}
-
 function sendLoot(player, loot) {
-  player.getPacketSender().sendInventory(LOOT_INVENTORY, LOOT_SLOTS, shown(loot).map(({ id, amount }) => ({ id, amount })));
-  if (loot.length > LOOT_SLOTS) player.sendMessage("More rewards are waiting in the chest. Take some to make room for them.");
+  player.getPacketSender().sendInventory(LOOT_INVENTORY, LOOT_SLOTS, loot.map(({ id, amount }) => ({ id, amount })));
 }
 
 function bankFor(player, id) {
@@ -358,19 +393,20 @@ function bankFor(player, id) {
 function take(player, entry, destination) {
   // Also protect a saved pet reached through a transfer click without reopening the UI.
   if (entry.id === Shared.core().ItemIdentifiers.LIL_ZIK && claimPetLoot(player).has(entry)) return entry.amount;
-  const { Item } = Shared.core();
+  const { Item, ItemDefinition } = Shared.core();
   if (destination === "bank") {
     const bank = bankFor(player, entry.id);
-    const banked = bank ? bank.getAddableAmount(new Item(entry.id, entry.amount)) : 0;
-    if (banked <= 0) {
+    if (!bank) {
       player.sendMessage("You need more space in your bank.");
       return 0;
     }
-    bank.add(new Item(entry.id, banked), false);
-    return banked;
+    bank.add(new Item(entry.id, entry.amount), false);
+    return entry.amount;
   }
   const inventory = player.getInventory();
-  const moved = inventory.getAddableAmount(new Item(entry.id, entry.amount));
+  const stackable = ItemDefinition.forId(entry.id)?.isStackable?.() === true || ItemDefinition.forId(entry.id)?.isNoted?.() === true;
+  const moved = stackable ? (inventory.contains(entry.id) || inventory.getFreeSlots() > 0 ? entry.amount : 0)
+    : Math.min(entry.amount, inventory.getFreeSlots());
   if (moved <= 0) {
     player.sendMessage("You don't have enough inventory space.");
     return 0;
@@ -381,9 +417,11 @@ function take(player, entry, destination) {
 }
 
 function takeAll(player, destination) {
-  const loot = lootOf(player);
-  for (const entry of shown(loot)) entry.amount -= take(player, entry, destination);
-  const left = loot.filter((entry) => entry.amount > 0);
+  const left = [];
+  for (const entry of lootOf(player)) {
+    entry.amount -= take(player, entry, destination);
+    if (entry.amount > 0) left.push(entry);
+  }
   setLoot(player, left);
   sendLoot(player, left);
 }
@@ -405,11 +443,8 @@ function clickDiscardAll({ player }) {
   if (lootOf(player).length === 0) return;
   Shared.options(player, "Are you sure you want to destroy the items?",
     "<col=ff0000>DESTROY!", () => {
-      // Only what the player could see; anything waiting behind it comes into view.
-      const left = lootOf(player).slice(LOOT_SLOTS);
-      setLoot(player, left);
-      if (left.length > 0) openLoot(player);
-      else sendLoot(player, left);
+      setLoot(player, []);
+      sendLoot(player, []);
     },
     "Cancel", () => openLoot(player));
 }
@@ -440,17 +475,13 @@ function useChest(event) {
   return room.openChest(player, event.location ?? Shared.tileOf(event.object));
 }
 
-/** The teleport crystal takes the player out of the theatre, asking first (captured, 227/01764). */
+/** The teleport crystal takes the player out of the theatre. */
 function useCrystal(event) {
   const { player } = event;
   const raid = Raid.raidOf(player);
   if (!raid) return false;
-  Shared.options(player, "Make sure you've collected all your stuff!",
-    "Leave the Theatre.", () => {
-      if (lootOf(player).length > 0) player.sendMessage("Your unclaimed rewards can be collected from the Rewards Chest by the bank in Ver Sinhaza.");
-      raid.leave(player, "");
-    },
-    "Stay in the Theatre.", () => {});
+  if (lootOf(player).length > 0) player.sendMessage("Your unclaimed rewards can be collected from the Rewards Chest by the bank in Ver Sinhaza.");
+  raid.leave(player, "");
   return true;
 }
 
@@ -467,31 +498,39 @@ function showClaimChest({ player }) {
   player.getPacketSender().sendVarbit(CLAIM_CHEST.varbit, lootOf(player).length > 0 ? 1 : 0);
 }
 
-/**
- * The chest's buttons answer only while it is open: a click on them with it closed took or banked the loot from
- * anywhere (the Wilderness and other no-bank areas too).
- */
-function whileOpen(handler) {
-  return function openChestOnly(event) {
-    if (event?.player?.getInterfaceId?.() !== INTERFACE) return true;
-    return handler(event);
-  };
+/** Verzik beaten: the completion count goes up for everyone still in the raid. */
+function countCompletion(player) {
+  const completions = (Number(player.getAttribute(ATTR_COMPLETIONS)) || 0) + 1;
+  player.setAttribute(ATTR_COMPLETIONS, completions);
+  player.sendMessage(`Your completed Theatre of Blood count is: <col=ff0000>${completions}</col>.`);
+  // The raid is over for normal mode too, so the quests waiting on a clear hear it.
+  Shared.api()?.emitCustomEvent("tob:completed", { player, mode: "normal" });
+}
+
+/** A normal-mode clear counts as a Theatre of Blood completion. */
+function hasCompletion(request) {
+  if ((Number(request.player.getAttribute(ATTR_COMPLETIONS)) || 0) > 0) request.complete = true;
 }
 
 module.exports = function registerTheatreRewards(api) {
   Shared.bind(api);
   Raid.registerRoom("REWARDS", RewardsRoom);
   api.persistAttribute(ATTR_LOOT);
+  api.persistAttribute(ATTR_COMPLETIONS);
   Shared.onObject(api, ["Monumental chest", ...CHESTS.map((chest) => chest.id)], useChest);
   Shared.onObject(api, Shared.OBJECT.TELEPORT_CRYSTAL, useCrystal);
   Shared.onObject(api, CLAIM_CHEST.id, claimChest);
   api.onPlayerLogin(showClaimChest);
-  api.onPlayerLogout(({ player }) => loseLoot(player));
-  api.onCustomEvent("tob:raid-entered", enterRaid);
-  api.onInterfaceActionButton((INTERFACE << 16) | COMPONENT.BANK_ALL, whileOpen(clickBankAll));
-  api.onInterfaceActionButton((INTERFACE << 16) | COMPONENT.TAKE_ALL, whileOpen(clickTakeAll));
-  api.onInterfaceActionButton((INTERFACE << 16) | COMPONENT.DISCARD_ALL, whileOpen(clickDiscardAll));
-  api.onInterfaceActionButton(ITEMS_UID, whileOpen(clickLootItem));
+  api.onInterfaceActionButton((INTERFACE << 16) | COMPONENT.BANK_ALL, clickBankAll);
+  api.onInterfaceActionButton((INTERFACE << 16) | COMPONENT.TAKE_ALL, clickTakeAll);
+  api.onInterfaceActionButton((INTERFACE << 16) | COMPONENT.DISCARD_ALL, clickDiscardAll);
+  api.onInterfaceActionButton(ITEMS_UID, clickLootItem);
+  api.onCustomEvent("tob:has-completion", hasCompletion);
 };
 
-Object.assign(module.exports, { RewardsRoom, rollRaid, standing, lootOf, setLoot, loseLoot, logLoot, openLoot, CHESTS, ATTR_LOOT, LOOT_BY_MODE });
+/** Whether `id` is one of the vault's uniques (a purple). */
+function isUnique(id) {
+  return uniqueTable(Shared.core().ItemIdentifiers).some(([unique]) => unique === id);
+}
+
+Object.assign(module.exports, { RewardsRoom, rollRaid, raidPoints, roomPoints, standing, lootOf, setLoot, countCompletion, isUnique, CHESTS, ATTR_LOOT, ATTR_COMPLETIONS });

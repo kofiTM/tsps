@@ -31,8 +31,9 @@
  *   hit for at least 1/20 of its health at once. Phases: at least four, one more per 8 raiders.
  *   In the last claw phase the left claw sometimes heals from damage (the infinity sign) and
  *   both claws must fall close together or they come back.
- * - Mitigation (Wiki's DPS calculator): the head takes a third from Magic; the left (melee) claw
- *   a third from Magic and Ranged; the right (mage) claw a third from Ranged.
+ * - Mitigation (Wiki, Great Olm: "66% mitigation from all non-ranged / non-melee / non-magic attacks"): the head
+ *   takes a third from Melee and Magic; the left (melee) claw a third from Magic and Ranged; the right (mage) claw
+ *   a third from Melee and Ranged. (kofi 22:16: was a third from Magic only on the head, Ranged only on the right.)
  * - Transition and final-stand falling crystals: 16-25 under, 10-16 beside.
  * - Life Siphon (last phase): two safe tiles; everyone else takes moderate damage and the Olm
  *   heals five times the total; a 10-attack cooldown (2023). Swap's lone tile is within 10 tiles,
@@ -180,8 +181,12 @@ const T = {
   ],
 };
 
-/** Whether Dream Mentor's spells (Humidify among them) are open to the player: the quest, or a relic's unlock. */
+/**
+ * Whether Dream Mentor's spells (Humidify among them) are open to the player: the quest, a relic's unlock, or the
+ * world's quests:equipment-requirements switch off (as LunarSpells.refuseBeforeDreamMentor).
+ */
 function dreamMentorOpen(player, PluginManager) {
+  if (PluginManager.getPluginConfig("quests:equipment-requirements", true) === false) return true;
   const query = { player, key: "dream_mentor", complete: false };
   PluginManager.emitCustomEvent("quest:is-complete", query);
   if (query.complete === true) return true;
@@ -258,7 +263,9 @@ class OlmRoom extends Raid.Room {
   }
 
   raiders() {
-    return [...this.raid.players].filter((player) => player.getHitpoints() > 0 && this.inChamber(player.getLocation()));
+    // An ::invis developer is out of the Olm's attacks too (kofi 22:01).
+    return [...this.raid.players].filter((player) => player.getHitpoints() > 0 && this.inChamber(player.getLocation())
+      && player.getAttribute?.("admin:invisible") !== true);
   }
 
   /** Everyone near enough to see the chamber's animations. */
@@ -1248,12 +1255,10 @@ class OlmRoom extends Raid.Room {
       hit.updateTotalDamage();
       return;
     }
-    const { CombatType } = Shared.core();
-    const type = hit.getCombatType?.();
     const attacker = hit.getAttacker?.()?.isPlayer?.() ? hit.getAttacker().getAsPlayer() : null;
-    let factor = 1;
-    if (npc === this.head) factor = type === CombatType.MAGIC ? 1 / 3 : 1;
-    else if (npc === this.leftClaw) {
+    // A third against some styles: already taken off the rolled hitsplats (Room.resistance).
+    let factor = hit.rolledResistance ? 1 : this.resistance(npc, hit);
+    if (npc === this.leftClaw) {
       if (npc.__coxClenched) {
         if (this.isLastPhase()) {
           // The infinity sign: the damage heals it.
@@ -1265,10 +1270,10 @@ class OlmRoom extends Raid.Room {
         }
         factor = 0;
         attacker?.sendMessage("The Great Olm is currently protecting its left claw! You cannot see a way to attack it successfully.");
-      } else if (type === CombatType.MAGIC || type === CombatType.RANGED) factor = 1 / 3;
-    } else if (npc === this.rightClaw) factor = type === CombatType.RANGED ? 1 / 3 : 1;
+      }
+    }
     if (factor !== 1) {
-      for (const part of hit.getHits()) part.setDamage(Math.floor(part.getDamage() * factor));
+      for (const part of hit.getHits()) part.setDamage(Shared.reducedDamage(npc, part.getDamage(), factor));
       hit.updateTotalDamage();
     }
     if (hit.getTotalDamage() > 0) {
@@ -1276,6 +1281,19 @@ class OlmRoom extends Raid.Room {
       else if (npc === this.rightClaw) this.clawHitAt.right = this.raid.ticks;
     }
     if (npc === this.leftClaw && !npc.__coxClenched) this.checkClench(npc, hit.getTotalDamage());
+  }
+
+  /** A third from magic on the head, magic and ranged on the left claw, ranged on the right. */
+  resistance(npc, hit) {
+    if (!npc.__coxOlm || npc.__coxDown || (npc === this.leftClaw && npc.__coxClenched)) return 1;
+    const { CombatType } = Shared.core();
+    const type = hit.getCombatType?.();
+    // Wiki (Great Olm, kofi "1:1"): the head takes 66% less from everything but Ranged.
+    if (npc === this.head) return type === CombatType.RANGED ? 1 : 1 / 3;
+    if (npc === this.leftClaw) return type === CombatType.MAGIC || type === CombatType.RANGED ? 1 / 3 : 1;
+    // Wiki: the right (mage) claw takes 66% less from everything but Magic.
+    if (npc === this.rightClaw) return type === CombatType.MAGIC ? 1 : 1 / 3;
+    return 1;
   }
 
   /** Wiki (Mod Ash): a hit of at least 1/20 of its base health makes it clench. */

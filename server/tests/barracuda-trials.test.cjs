@@ -17,6 +17,7 @@ const { BoatManager } = require("../dist/game/content/sailing/BoatManager");
 const { Mobile } = require("../dist/game/entity/impl/Mobile");
 const { Location } = require("../dist/game/model/Location");
 const { Inventory } = require("../dist/game/model/container/impl/Inventory");
+const { Bank } = require("../dist/game/model/container/impl/Bank");
 const { emptySailingState } = require("../dist/game/content/sailing/SailingState");
 const { TaskManager } = require("../dist/game/task/TaskManager");
 const { World } = require("../dist/game/World");
@@ -98,8 +99,9 @@ function captain({ level = 99 } = {}) {
       getMaxLevel: (skill) => levels.get(skill.getName?.() ?? skill) ?? 1,
       addExperiences: (skill, amount) => xp.push(amount),
     }),
-    getEquipment: () => ({ get: () => undefined, getItems: () => [], contains: () => false }),
-    getBank: () => ({ contains: () => false }),
+    getEquipment: () => ({ get: () => undefined, getItems: () => [], contains: () => false, getAmount: () => 0 }),
+    getBanks: () => player.banks,
+    getBank: (tab) => player.banks[tab],
     getDialogueManager: () => ({
       startDialogues: (chain) => { player.chain = chain; current = [...chain.getDialogues().values()][0]; },
       getCurrent: () => current,
@@ -107,11 +109,13 @@ function captain({ level = 99 } = {}) {
     }),
     getPacketSender: () => sender,
     getInterfaceId: () => player.interfaceId ?? -1,
+    getStatus: () => null,
     setInterfaceId: (id) => { player.interfaceId = id; },
   });
   player.inventory = new Inventory(player);
   player.inventory.resetItems();
   player.getInventory = () => player.inventory;
+  player.banks = Array.from({ length: Bank.TOTAL_BANK_TABS }, () => new Bank(player).resetItems());
   World.getPlayers().get = ((get) => (i) => (i === index ? player : get(i)))(World.getPlayers().get.bind(World.getPlayers()));
   return player;
 }
@@ -621,6 +625,29 @@ test("Gwenith Glide: the crystallised helm hurts its holder, up to 5, and takes 
 });
 
 
+test("Gwenith Glide: the crystallised helm's headbar NPC stands on the deck's level and leaves the deck with the crystals", () => {
+  const player = captain();
+  const boat = atTheHelm(player);
+  BoatManager.teleport(boat, GWENITH().start);
+  try {
+    resonance.crystallise(player, boat);
+    const { npc } = resonance.helmOf(boat);
+    assert.ok(npc, "the headbar NPC");
+    const helm = BoatManager.getSpec(boat).locs.find((loc) => loc.id === 59597);
+    assert.equal(helm.level, 1, "the helm loc sits on the template's deck plane");
+    assert.deepEqual([npc.getLocation().getX(), npc.getLocation().getY(), npc.getLocation().getZ()],
+      [boat.deckBaseX + helm.x, boat.deckBaseY + helm.y, 0], "on the helm, on the level the people aboard stand on");
+    const deck = BoatManager.getDeck(boat);
+    assert.ok(deck.getNpcs().includes(npc), "on the boat's deck");
+    for (let i = 0; i < 3; i++) resonance.strike(player, boat);
+    assert.equal(resonance.helmOf(boat), undefined, "the crystals off");
+    assert.equal(deck.getNpcs().includes(npc), false, "and the NPC off the deck");
+    assert.equal(npc.getArea() ?? null, null);
+  } finally {
+    leave(player);
+  }
+});
+
 const cutscene = require("../plugins/skills/sailing/barracudatrials/Cutscene.BarracudaTrials");
 
 /** A transcript line reaching the screen: its `before` runs, as NpcDialogues does. */
@@ -750,6 +777,8 @@ test("wind catcher: switched on it keeps trimmed gusts as motes, up to 2, and re
       "You trim the sails, catching the wind and storing a wind mote in your helm.",
       "For storing a wind mote, you'll receive full XP the next time you consume one.",
     ]);
+    // rsprox: both are spam lines (105), 432 times each.
+    assert.deepEqual(player.sent.filter(([key]) => key === "sendTypedMessage").slice(-2).map(([, type]) => type), [105, 105]);
     assert.equal(catcher.storeFromTrim(player, boat), false, "full at 2: an ordinary trim");
     tick();
     assert.equal(player.varbits.get(19178), 2, "the charges a tick later");
@@ -804,4 +833,247 @@ test("All Settings' Barracuda trials hint arrow off: the trial's boat gets no ar
       leave(player);
     }
   }
+});
+
+/** What a run sends around its fades: the minimap varbit, the fade scripts and the HP bar resets. */
+function fadeLog(player) {
+  return player.sent.flatMap(([key, ...args]) => {
+    if (key === "sendVarbit" && args[0] === 6719) return [`minimap ${args[1]}`];
+    if (key === "sendSubInterface" && args[1] === 174) return [`fade ${args[3].postScripts[0].args[1] === 255 ? "out" : "in"}`];
+    if (key === "hpbar") return ["hp hidden"];
+    return [];
+  });
+}
+
+let fadeEvents;
+function watchFadeEvents() {
+  if (fadeEvents) return;
+  fadeEvents = PluginManager.createApi("BarracudaTrialsFadeTest");
+  fadeEvents.onCustomEvent("boss-hud:reset", ({ player }) => player.sent?.push(["hpbar"]));
+  fadeEvents.onCustomEvent("music:unlock-track", ({ player, trackId }) => {
+    if (trackId === 835) player.sendMessage("You have unlocked a new music track: <col=ff3045>Test Your Sails");
+  });
+}
+
+test("a run's fades leave the minimap shown and hide the HP bar: start, restart, exit, completion (rsprox)", () => {
+  watchFadeEvents();
+  const player = captain();
+  atTheHelm(player);
+  try {
+    const current = begin(player, TEMPOR(), 1);
+    assert.deepEqual(fadeLog(player), ["fade out", "hp hidden", "fade in", "hp hidden"], "start");
+    player.sent.length = 0;
+    run.restart(player, current);
+    tick(2);
+    assert.deepEqual(fadeLog(player), ["fade out", "hp hidden", "fade in", "hp hidden"], "restart");
+    player.sent.length = 0;
+    run.exit(player, common.runs.get(player));
+    tick(4);
+    assert.deepEqual(fadeLog(player), ["fade out", "hp hidden", "fade in", "hp hidden"], "exit");
+    const again = begin(player, TEMPOR(), 1);
+    again.remaining.clear();
+    again.crates = 14;
+    tempor.collect(player, again);
+    tempor.deliver(player, again);
+    player.sent.length = 0;
+    tick(4);
+    assert.deepEqual(fadeLog(player), ["fade out", "hp hidden", "fade in", "hp hidden"], "completion");
+  } finally {
+    leave(player);
+  }
+});
+
+test("the first start: the music unlock line comes before the two start lines (rsprox 3467)", () => {
+  watchFadeEvents();
+  const player = captain();
+  atTheHelm(player);
+  try {
+    run.start(player, TEMPOR(), 1);
+    tick();
+    assert.deepEqual(player.messages().slice(-3), [
+      "You have unlocked a new music track: <col=ff3045>Test Your Sails",
+      "You prepare to begin the <col=0090bc>Tempor Tantrum</col>...",
+      "The timer will start as soon as your boat begins to move.",
+    ]);
+  } finally {
+    leave(player);
+  }
+});
+
+test("Gwenith Glide: with colourful fades off, a portal's fade leaves the minimap and HP bar alone (rsprox 936)", () => {
+  watchFadeEvents();
+  const player = captain();
+  const boat = atTheHelm(player);
+  BoatManager.teleport(boat, GWENITH().start);
+  try {
+    begin(player, GWENITH(), 3);
+    player.varbits.set(varbit("settings_colourful_fade_disabled"), 1);
+    player.sent.length = 0;
+    sailInto(boat, [2258, 3495]);
+    tick(2);
+    assert.deepEqual(fadeLog(player), ["fade out", "fade in"]);
+  } finally {
+    leave(player);
+  }
+});
+
+const chests = require("../plugins/skills/sailing/barracudatrials/Chests.BarracudaTrials");
+const { GameObject } = require("../dist/game/entity/impl/object/GameObject");
+const { Item } = require("../dist/game/model/Item");
+
+/** A trial's key chest as the map places it, and the Open click on it. */
+function openChest(player, gameval) {
+  const objectId = CacheDefinitions.getLocId(gameval);
+  const object = new GameObject(objectId, new Location(3058, 9370, 0), 10, 0, null);
+  return chests.open({ player, object, objectId, option: "Open" });
+}
+
+const sounds = (player) => player.sent.filter(([key]) => key === "sendSoundEffect").map(([, id, , delay]) => [id, delay]);
+const obj = (name) => CacheDefinitions.getObjId(name);
+const TEMPOR_OUTFIT = ["head", "chest", "legs", "feet"].map((piece) => obj(`tempor_tantrum_cosmetic_${piece}`));
+
+test("trial key chests: without the key, the locked box and sound (rsprox 936)", () => {
+  const player = captain();
+  assert.equal(openChest(player, "locked_chest_anglers_light"), true);
+  assert.deepEqual(sounds(player), [[2402, 0]]);
+  assert.equal(player.getDialogueManager().getCurrent().constructor.name, "StatementDialogue");
+  assert.equal(player.getDialogueManager().getCurrent().getText(), "The chest is securely locked. It looks like it needs a key to open it.");
+  assert.equal(chests.open({ player, objectId: 59231, object: null }), false, "other chests are left alone");
+});
+
+test("trial key chests: the Stormy key opens the Pandemonium chest once, as captured (rsprox 3461) with the Wiki's coins", () => {
+  const player = captain();
+  player.inventory.add(new Item(obj("stormy_key"), 1));
+  assert.equal(openChest(player, "locked_chest_pandemonium"), true);
+  assert.deepEqual(sounds(player), [[2419, 0], [52, 10]]);
+  tick();
+  assert.equal(player.inventory.contains(obj("stormy_key")), false, "the key goes with the loot (ours: 3461 takes it a tick earlier)");
+  assert.deepEqual(sounds(player).slice(2), [[51, 45]]);
+  for (const id of TEMPOR_OUTFIT) assert.equal(player.inventory.getAmount(id), 1);
+  assert.equal(player.inventory.getAmount(obj("cert_uncut_sapphire")), 10);
+  assert.equal(player.inventory.getAmount(obj("coins")), 10000, "Wiki: 10,000 coins");
+  assert.equal(player.varbits.get(varbit("sailing_bt_stormy_key_used")), 1);
+  assert.equal(common.keyUsed(player, TEMPOR()), true);
+  const box = player.getDialogueManager().getCurrent();
+  assert.equal(box.constructor.name, "DoubleItemStatementDialogue");
+  assert.deepEqual(box.getItemIds(), TEMPOR_OUTFIT.slice(0, 2));
+  assert.equal(box.getText(), "You unlock the chest with the key you're carrying and<br>find some treasure inside.");
+  tick(2);
+  // Logged in again: the used key's varbit comes back with the trials' progress.
+  player.varbits.clear();
+  common.sendProgress(player);
+  assert.equal(player.varbits.get(varbit("sailing_bt_stormy_key_used")), 1);
+});
+
+test("trial key chests: once used, no key is needed and only missing pieces come out (Wiki)", () => {
+  const player = captain();
+  common.updateProgress(player, TEMPOR(), (saved) => { saved.extra = { keyUsed: true }; });
+  player.inventory.add(new Item(TEMPOR_OUTFIT[0], 1));
+  player.inventory.add(new Item(TEMPOR_OUTFIT[2], 1));
+  openChest(player, "locked_chest_pandemonium");
+  tick();
+  for (const id of TEMPOR_OUTFIT) assert.equal(player.inventory.getAmount(id), 1);
+  assert.equal(player.inventory.getAmount(obj("coins")), 0, "coins and gems only the first time");
+  assert.equal(player.getDialogueManager().getCurrent().constructor.name, "ItemStatementDialogue");
+  assert.equal(player.getDialogueManager().getCurrent().getText(), "You open the chest and find some treasure inside.");
+  tick(2);
+  openChest(player, "locked_chest_pandemonium");
+  tick();
+  assert.equal(player.getDialogueManager().getCurrent().constructor.name, "StatementDialogue");
+  assert.equal(player.getDialogueManager().getCurrent().getText(), "You open the chest, but find nothing of note inside.");
+  tick(2);
+});
+
+test("trial key chests: with no room the key isn't used (Wiki, 26 November 2025)", () => {
+  const player = captain();
+  player.inventory.add(new Item(obj("stormy_key"), 1));
+  for (let i = 0; i < 27; i++) player.inventory.add(new Item(obj("bronze_dagger"), 1));
+  openChest(player, "locked_chest_pandemonium");
+  tick(3);
+  assert.equal(player.inventory.contains(obj("stormy_key")), true);
+  assert.equal(common.keyUsed(player, TEMPOR()), false);
+  assert.deepEqual(player.messages(), ["You don't have enough inventory space."]);
+});
+
+test("trial key chests: the key's own slot and stacks already carried count as room (review)", () => {
+  const filled = (count, extra = []) => {
+    const player = captain();
+    player.inventory.add(new Item(obj("stormy_key"), 1));
+    for (const [id, amount] of extra) player.inventory.add(new Item(id, amount));
+    for (let i = 0; i < count; i++) player.inventory.add(new Item(obj("bronze_dagger"), 1));
+    openChest(player, "locked_chest_pandemonium");
+    tick(3);
+    return player;
+  };
+  assert.equal(common.keyUsed(filled(22), TEMPOR()), true, "5 free + the key's slot fit 6 items");
+  assert.equal(common.keyUsed(filled(23), TEMPOR()), false, "4 free + the key's slot don't");
+  const stacked = filled(22, [[obj("coins"), 5]]);
+  assert.equal(common.keyUsed(stacked, TEMPOR()), true, "coins carried: 4 free + the key's slot fit 5 new");
+  assert.equal(stacked.inventory.getAmount(obj("coins")), 10005);
+});
+
+test("trial key chests: a stack that can't take the whole reward keeps the key; a bag filled before the loot gets it back (review)", () => {
+  const MAX = 0x7fffffff;
+  for (const stack of ["coins", "cert_uncut_sapphire"]) {
+    const player = captain();
+    player.inventory.add(new Item(obj("stormy_key"), 1));
+    player.inventory.add(new Item(obj(stack), MAX - 1));
+    openChest(player, "locked_chest_pandemonium");
+    tick(3);
+    assert.equal(player.inventory.contains(obj("stormy_key")), true, `${stack}: the key is kept`);
+    assert.equal(player.inventory.getAmount(obj(stack)), MAX - 1, `${stack}: nothing credited`);
+    assert.equal(common.keyUsed(player, TEMPOR()), false);
+    assert.deepEqual(player.messages(), ["You don't have enough inventory space."]);
+  }
+  const player = captain();
+  player.inventory.add(new Item(obj("stormy_key"), 1));
+  openChest(player, "locked_chest_pandemonium");
+  for (let i = 0; i < 26; i++) player.inventory.add(new Item(obj("bronze_dagger"), 1));
+  tick(3);
+  assert.equal(player.inventory.contains(obj("stormy_key")), true, "the key comes back");
+  assert.equal(player.inventory.getAmount(TEMPOR_OUTFIT[0]), 0);
+  assert.equal(common.keyUsed(player, TEMPOR()), false);
+  assert.deepEqual(player.messages(), ["You don't have enough inventory space."]);
+  for (let i = 0; i < 26; i++) player.inventory.deleteNumber(obj("bronze_dagger"), 1);
+  openChest(player, "locked_chest_pandemonium");
+  tick(3);
+  assert.equal(common.keyUsed(player, TEMPOR()), true, "and opens the chest once there's room");
+});
+
+test("trial key chests: a bank placeholder isn't an owned piece, a banked piece is (review)", () => {
+  const player = captain();
+  common.updateProgress(player, TEMPOR(), (saved) => { saved.extra = { keyUsed: true }; });
+  for (const id of TEMPOR_OUTFIT.slice(1)) player.inventory.add(new Item(id, 1));
+  player.banks[0].add(new Item(TEMPOR_OUTFIT[0], 1), false);
+  player.banks[0].getItems().find((item) => item.getId() === TEMPOR_OUTFIT[0]).setAmount(0);
+  openChest(player, "locked_chest_pandemonium");
+  tick(3);
+  assert.equal(player.inventory.getAmount(TEMPOR_OUTFIT[0]), 1, "the hat behind a placeholder comes back");
+  player.inventory.deleteNumber(TEMPOR_OUTFIT[0], 1);
+  player.banks[0].getItems().find((item) => item.getId() === TEMPOR_OUTFIT[0]).setAmount(1);
+  openChest(player, "locked_chest_pandemonium");
+  tick(3);
+  assert.equal(player.inventory.getAmount(TEMPOR_OUTFIT[0]), 0, "a banked hat is owned");
+  assert.equal(player.getDialogueManager().getCurrent().getText(), "You open the chest, but find nothing of note inside.");
+});
+
+test("trial key chests: a logout between the click and the loot keeps the key and the chest unused (review)", () => {
+  const player = captain();
+  player.inventory.add(new Item(obj("stormy_key"), 1));
+  openChest(player, "locked_chest_pandemonium");
+  assert.equal(player.inventory.contains(obj("stormy_key")), true, "a save on the click tick still has the key");
+  player.isRegistered = () => false;
+  tick(3);
+  assert.equal(player.inventory.contains(obj("stormy_key")), true);
+  assert.equal(player.inventory.getAmount(TEMPOR_OUTFIT[0]), 0);
+  assert.equal(common.keyUsed(player, TEMPOR()), false);
+});
+
+test("Ralph hands back a lost Stormy key only before it opened its chest", () => {
+  const player = captain();
+  const ask = (text) => master.answerCondition({ player, npcId: 15096, text });
+  common.updateProgress(player, TEMPOR(), (saved) => { saved.firsts = [true, false, false]; });
+  assert.equal(ask("If the player lost the stormy key before opening its chest:"), true);
+  common.updateProgress(player, TEMPOR(), (saved) => { saved.extra = { keyUsed: true }; });
+  assert.equal(ask("If the player lost the stormy key before opening its chest:"), false);
 });

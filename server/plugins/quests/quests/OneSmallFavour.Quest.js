@@ -781,7 +781,9 @@ module.exports = function registerOneSmallFavourQuest(api) {
 
   function brewGuthixRest(player) {
     if (!knowsGuthixRest(player)) {
-      player.sendMessage(GUTHIX_REST_LOCKED_MESSAGE);
+      // Wiki (Guthix rest): "If players attempt to make Guthix rest before starting One Small Favour, they will receive a
+      // message in their chatbox stating, 'You have no idea what effect this would have.'" Once started, the old line.
+      player.sendMessage(quest.getStage(player) === 0 ? "You have no idea what effect this would have." : GUTHIX_REST_LOCKED_MESSAGE);
       return;
     }
     if (player.getSkillManager().getCurrentLevel(Skill.HERBLORE) < 18) {
@@ -1474,7 +1476,10 @@ module.exports = function registerOneSmallFavourQuest(api) {
         }
         return;
       case "-A_EOB":
-        if (!hasItem(player, STEEL_KEY_RING)) addItem(player, STEEL_KEY_RING, 1);
+        if (!hasItem(player, STEEL_KEY_RING)) {
+          addItem(player, STEEL_KEY_RING, 1);
+          if (hasItem(player, STEEL_KEY_RING)) api.emitCustomEvent("steel-key-ring:received", { player });
+        }
         return;
       case "_KicpJ":
         if (!quest.isComplete(player)) quest.complete(player);
@@ -1998,6 +2003,7 @@ module.exports = function registerOneSmallFavourQuest(api) {
   api.persistAttribute(GUTHIX_REST_LEARNED_ATTRIBUTE, false);
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [SLAGILITH],
     key: "one_small_favour",
     name: "One Small Favour",
     varpId: VARP_ONE_SMALL_FAVOUR,

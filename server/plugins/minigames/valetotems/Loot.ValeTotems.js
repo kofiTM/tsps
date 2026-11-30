@@ -3,7 +3,7 @@
 /**
  * One roll of the Vale offerings loot table (Wiki "Vale offerings"): a 1/100 pre-roll for a
  * unique, then resources, roots, nests or seeds out of 399, the seeds by Fletching level tier.
- * Captured loot lines: "You find some loot: 26 x Dirty arrowtips", "You find some loot: Bird nest".
+ * Loot lines are filterable (spam): "You find some loot: 26 x Dirty arrowtips", "You find some loot: Bird nest".
  */
 const Shared = require("./Shared.ValeTotems");
 
@@ -30,10 +30,32 @@ function seedTier(level) {
   return LOOT.seedTiers.find((tier) => level >= tier.level) ?? LOOT.seedTiers[LOOT.seedTiers.length - 1];
 }
 
-/** { id, amount, nests } for this player's next rummage. */
+/** The uniques' row on a league's Boosted drops page. */
+const DROP_SOURCE = "Vale offerings";
+
+/**
+ * The uniques with their weights times what content makes each likelier: "drops:chance"
+ * { player, source, rules } (a league's boosted drops) answers rules on the items' names.
+ */
+function boostedUniques(player) {
+  const rules = [];
+  Shared.api()?.emitCustomEvent?.("drops:chance", { player, source: DROP_SOURCE, rules });
+  return LOOT.uniques.map((entry) => {
+    const name = String(Shared.itemName(Shared.obj(entry.item)));
+    const multiplier = rules.reduce((value, rule) => (rule.pattern.test(name) ? value * rule.multiplier : value), 1);
+    return { ...entry, weight: entry.weight * multiplier, base: entry.weight };
+  });
+}
+
+/**
+ * { id, amount, nests } for this player's next rummage. The unique pre-roll grows with the
+ * uniques' boosts averaged over their weights, so each unique is as many times likelier as its own boost.
+ */
 function roll(player) {
-  if (Math.floor(Math.random() * LOOT.uniqueChance) === 0) {
-    return { id: Shared.obj(pick(LOOT.uniques).item), amount: 1 };
+  const uniques = boostedUniques(player);
+  const boost = uniques.reduce((sum, entry) => sum + entry.weight, 0) / uniques.reduce((sum, entry) => sum + entry.base, 0);
+  if (Math.random() * LOOT.uniqueChance < boost) {
+    return { id: Shared.obj(pick(uniques).item), amount: 1 };
   }
   let entry = pick(LOOT.table);
   const level = Shared.level(player, "FLETCHING");
@@ -53,12 +75,12 @@ function lootLine(id, count) {
 function give(player, reward) {
   const { Item, ItemOnGroundManager } = Shared.core();
   player.getInventory().adds(reward.id, reward.amount);
-  player.sendMessage(lootLine(reward.id, reward.amount));
+  Shared.spam(player, lootLine(reward.id, reward.amount));
   for (let nest = 1; nest < (reward.nests ?? 1); nest++) {
     const id = Shared.obj(pick(LOOT.nests).item);
     if (Shared.hasRoomFor(player, id)) player.getInventory().adds(id, 1);
     else ItemOnGroundManager.registers(player, new Item(id, 1));
-    player.sendMessage(lootLine(id, 1));
+    Shared.spam(player, lootLine(id, 1));
   }
   const name = LOOT.collectionLog.find((item) => Shared.obj(item) === reward.id);
   if (name) Shared.api().emitCustomEvent("collection-log:obtain", { player, itemId: reward.id, amount: reward.amount });

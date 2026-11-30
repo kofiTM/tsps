@@ -29,11 +29,17 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   const DAVE_STEW_ATTRIBUTE = "recipe-for-disaster:evil-dave-stew";
   const SKRACH_STATE_ATTRIBUTE = "recipe-for-disaster:skrach-state";
   const SKRACH_STAGE_ATTRIBUTE = "recipe-for-disaster:skrach-stage";
-  const SKRACH_SPIT_ROAST_OBJECT = ObjectIdentifiers.OGRE_SPIT_ROAST_4; // 3375
-  const SKRACH_SPIT_ROAST_TILE = { x: 2632, y: 2985, z: 0 };
-  const SKRACH_SPIT_ROAST_BY_PLAYER = new WeakMap();
+  /**
+   * Rantz's spit-roast at 2630,2990 is this multiloc (6895, varbit ogre_spit_roaster); a use on it names the
+   * parent, never the 3372-12563 child shown. No generated ObjectIdentifiers entry.
+   */
+  const CHOMPY_SPIT_ROAST_MULTILOC = "multi_chompybird_spitroast_entity";
   const AWOWOGEI_STATE_ATTRIBUTE = "recipe-for-disaster:awowogei-state";
   const AWOWOGEI_STAGE_ATTRIBUTE = "recipe-for-disaster:awowogei-stage";
+  /** Filling already added to the snake corpse: 1 sliced red banana, 2 tchiki nut paste. */
+  const AWOWOGEI_STUFFING_ATTRIBUTE = "recipe-for-disaster:awowogei-stuffing";
+  const STUFFING_RED_BANANA = 1;
+  const STUFFING_NUT_PASTE = 2;
   const AMIK_STATE_ATTRIBUTE = "recipe-for-disaster:amik-state";
   const AMIK_STAGE_ATTRIBUTE = "recipe-for-disaster:amik-stage";
   const AMIK_DRAGON_DROP_ATTRIBUTE = "recipe-for-disaster:amik-dragon-drop";
@@ -50,6 +56,8 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   const SKRACH_FREE_RIDE_TAKEN = 512;
   const AWOWOGEI_SNAKE_FOUND = 128;
   const AWOWOGEI_RED_TREE_FOUND = 2048;
+  /** The wise monkeys' first conversation (the surprise-party recipe briefing) has been shown. */
+  const AWOWOGEI_MONKEYS_BRIEFED = 4096;
   const START_HOOK = "quest:recipe-for-disaster:start";
   const VARP_RFD = 678;
   const VARBIT_RFD = 1850;
@@ -93,6 +101,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   const EVIL_CHICKEN_LAIR_BOSS = { x: 2455, y: 4399, z: 0 };
   const EVIL_CHICKEN_LAIR_ZONE = { minX: 2430, maxX: 2492, minY: 4355, maxY: 4407, z: 0 };
   const AWOWOGEI_SNAKE_HOLE = { minX: 3019, maxX: 3028, minY: 5484, maxY: 5492, z: 0 };
+  const AWOWOGEI_HOT_COAL_ROOM = { minX: 3054, maxX: 3069, minY: 5478, maxY: 5491, z: 0 };
   const ACTIVE_FINAL_NPC_BY_PLAYER = new WeakMap();
   const JUBBLY_BY_PLAYER = new WeakMap();
   const LAMP_PENDING = new WeakMap();
@@ -288,6 +297,11 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   }
   function has(player, itemId, amount = 1) {
     return player.getInventory().getAmount(itemId) >= amount;
+  }
+  /** Carried or banked (bank tabs only: the search tab repeats them, placeholders hold 0). */
+  function owns(player, itemId) {
+    return has(player, itemId) || (player.getBanks?.() ?? []).some((bank, tab) =>
+      tab !== api.core.Bank.BANK_SEARCH_TAB_INDEX && Number(bank?.getAmount?.(itemId) ?? 0) > 0);
   }
   function hasSpace(player, count = 1) {
     return player.getInventory().getFreeSlots() >= count;
@@ -531,7 +545,31 @@ module.exports = function registerRecipeForDisasterQuest(api) {
       "sir-amik": 64,
       "king-awowogei": 128,
     }[rescue];
-    if (player && flag !== undefined) event.complete = hasFlag(player, flag);
+    // A finished quest means every rescue, as the subquest stage readers above already treat it.
+    if (player && flag !== undefined) event.complete = quest.isComplete(player) || hasFlag(player, flag);
+  }
+  /**
+   * A rescue by its Wiki name: "Recipe for Disaster/Freeing Pirate Pete", "Freeing Pirate Pete", or
+   * the Shattered Relics /Unlocks table's "Freeing Awowogei" for King Awowogei's.
+   */
+  function rescueNamed(name) {
+    const wanted = String(name ?? "").replace(/^Recipe for Disaster\//, "");
+    return RESCUES.find(({ page }) => {
+      const own = page.replace(/^Recipe for Disaster\//, "");
+      return own === wanted || own.replace("Freeing King ", "Freeing ") === wanted;
+    }) ?? null;
+  }
+  /**
+   * `recipe-for-disaster:complete-rescue` { player, name } -> { known, completed }: a league completes a
+   * rescue as part of a quest pack or area (Shattered Relics /Unlocks: "Completes part of Recipe for
+   * Disaster"): the rescue's flag, its quest list entry and its quest point, with none of the
+   * rescue's own XP or item handover. `known` is false for a name that is no rescue.
+   */
+  function handleCompleteRescue(event) {
+    const rescue = event?.player ? rescueNamed(event.name) : null;
+    event.known = rescue !== null;
+    if (!rescue) return;
+    event.completed = completed(event.player, rescue.flag);
   }
   function ensureEntryPortal() {
     const { GameObject, ObjectManager, Location, ObjectIdentifiers } = api.core;
@@ -602,7 +640,6 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     if (hasFlag(player, flag)) return false;
     setFlag(player, flag);
     syncRescueQuestVarbits(player);
-    syncSkrachSpitRoast(player);
     awardPoint(player);
     spawnCouncil(player);
     return true;
@@ -641,29 +678,6 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   function setSkrachBit(player, bit) {
     player.setAttribute(SKRACH_STATE_ATTRIBUTE, skrachState(player) | bit);
     syncSkrachQuestVarbits(player);
-  }
-  /** The Feldip chompy-grounds spit-roast is missing from the map; show it to this player while Skrach can be rescued. */
-  function syncSkrachSpitRoast(player) {
-    const { GameObject, Location, ObjectManager } = api.core;
-    const existing = SKRACH_SPIT_ROAST_BY_PLAYER.get(player);
-    if (stage(player) < STAGE_OPENING_COMPLETE || hasFlag(player, 32)) {
-      if (!existing) return;
-      ObjectManager.deregister(existing, true);
-      SKRACH_SPIT_ROAST_BY_PLAYER.delete(player);
-      return;
-    }
-    if (existing) return;
-    const object = new GameObject(SKRACH_SPIT_ROAST_OBJECT,
-      new Location(SKRACH_SPIT_ROAST_TILE.x, SKRACH_SPIT_ROAST_TILE.y, SKRACH_SPIT_ROAST_TILE.z), 10, 0, null)
-      .setOwner(player);
-    ObjectManager.register(object, true);
-    SKRACH_SPIT_ROAST_BY_PLAYER.set(player, object);
-  }
-  function clearSkrachSpitRoast(player) {
-    const object = SKRACH_SPIT_ROAST_BY_PLAYER.get(player);
-    if (!object) return;
-    api.core.ObjectManager.deregister(object, true);
-    SKRACH_SPIT_ROAST_BY_PLAYER.delete(player);
   }
   function completedQuest(player, key) {
     return require("../QuestRuntime").getRegisteredQuests()
@@ -1164,6 +1178,16 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   function isItemPair(event, first, second) {
     return (event.usedItemId === first && event.usedWithItemId === second)
       || (event.usedItemId === second && event.usedWithItemId === first);
+  }
+
+  /**
+   * "recipe-for-disaster:breadcrumbs" { player, available }: whether a knife on bread can make
+   * breadcrumbs, which only Pirate Pete's fishcake needs. Below Ice Mountain's steak sandwich
+   * shares the knife and bread and only offers the choice while this is true (rsprox 1636, mid-way
+   * through Pirate Pete, gets the make menu; local 1001343, with no Recipe for Disaster, doesn't).
+   */
+  function handleBreadcrumbsQuery(request) {
+    if (stage(request.player) >= STAGE_OPENING_COMPLETE && !hasFlag(request.player, 4)) request.available = true;
   }
 
   function handlePirateFoodItems(event) {
@@ -1717,8 +1741,18 @@ module.exports = function registerRecipeForDisasterQuest(api) {
         ? "ape-atoll-talking-to-the-monkeys-with-a-stuffed-snake"
         : has(player, ItemIdentifiers.SNAKE_CORPSE)
           ? "ape-atoll-talking-to-the-wise-monkeys-with-a-snake"
-          : !(awowogeiState(player) & 48) ? "ape-atoll-talking-to-the-monkeys-again-without-bananas-or-nuts"
-            : "ape-atoll-talking-to-the-three-wise-monkeys";
+          : !(awowogeiState(player) & AWOWOGEI_MONKEYS_BRIEFED)
+            ? "ape-atoll-talking-to-the-three-wise-monkeys"
+            : awowogeiState(player) & 48
+              ? "ape-atoll-showing-the-wise-monkeys-the-wrong-ingredients-talking-to-them-again"
+              : "ape-atoll-talking-to-the-monkeys-again-without-bananas-or-nuts";
+    // The first conversation (Wiki: "Talking to the three wise monkeys") precedes any
+    // banana or nut hand-over; once it has been shown, later talks are the "again" page. After
+    // an ordinary banana or monkey nuts were shown (bits 16/32), the Wiki's "Showing the wise
+    // monkeys the wrong ingredients" section's own "Talking to them again" page plays instead.
+    if (variant === "ape-atoll-talking-to-the-three-wise-monkeys") {
+      player.setAttribute(AWOWOGEI_STATE_ATTRIBUTE, awowogeiState(player) | AWOWOGEI_MONKEYS_BRIEFED);
+    }
     require("../QuestRuntime").startTranscript(api, player, npcId,
       "Recipe for Disaster/Freeing King Awowogei", variant);
     return true;
@@ -1980,8 +2014,8 @@ module.exports = function registerRecipeForDisasterQuest(api) {
         if (!mobile?.isPlayer?.() || mobile.getAsPlayer?.() !== this.owner) return;
         const npc = ACTIVE_FINAL_NPC_BY_PLAYER.get(this.owner);
         if (!npc || npc.getArea?.() !== this) return;
-        // Keep the core's idle-NPC regeneration timer fresh only for the owner
-        // in this encounter. Incoming hits stay on the ordinary combat path.
+        // Keep the NPC's combat stopwatch fresh only for the owner in this
+        // encounter. Incoming hits stay on the ordinary combat path.
         npc.getCombat?.()?.getLastAttack?.()?.reset?.();
         const mother = MOTHER_PHASES.get(npc);
         if (mother) {
@@ -2358,6 +2392,34 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     return fill(steps);
   }
 
+  /**
+   * The barmaid's answer to "What can you tell me about dwarves and ale?", from her Golden Nectar talk's "again"
+   * variant.
+   */
+  function startDwarvesTalk(player, npcId) {
+    const { startTranscript } = require("../QuestRuntime");
+    const first = dwarfNpcVariant(player, npcId);
+    const variant = first.endsWith("-again") ? first : `${first}-again`;
+    const speaker = api.core.NpcDefinition.forId(npcId)?.getName?.();
+    return startTranscript(api, player, npcId, DWARF_PAGE, variant, (steps) => {
+      const filled = fillDwarfBartenderJump(steps, npcId, variant, speaker);
+      const menu = filled?.find((step) => step?.type === "choice");
+      return menu?.options?.find((option) => option.text === "What can you tell me about dwarves and ale?")?.steps ?? null;
+    });
+  }
+
+  /**
+   * Whether the barmaid's Talk-to is the Golden Nectar talk: Alfred Grimhand's Barcrawl then adds its option to that
+   * menu, as the Wiki's Barcrawl transcript shows the two together. Once the Mountain Dwarf is freed the barmaids
+   * still offer "What can you tell me about dwarves and ale?" (rsprox 3241, 1636); `again` plays the talk's "again"
+   * variant for the Barcrawl's menu.
+   */
+  function answerDwarfTalk(query) {
+    if (!DWARF_NPCS.has(query.npcId) || stage(query.player) < STAGE_OPENING_COMPLETE) return;
+    if (!hasFlag(query.player, 1)) query.applies = true;
+    else query.again = () => startDwarvesTalk(query.player, query.npcId);
+  }
+
   function handleDwarfNpc(event) {
     const { player, npcId } = event;
     if (!DWARF_NPCS.has(npcId) || stage(player) < STAGE_OPENING_COMPLETE || hasFlag(player, 1)) return false;
@@ -2476,6 +2538,13 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     }
   }
 
+  /** Suck on the swamp bubbles fills the bellows just as using them on the bubbles does (SwampBubbles). */
+  function handleSkrachGasCollected({ player }) {
+    if (stage(player) < STAGE_OPENING_COMPLETE || hasFlag(player, 32)
+      || !(Number(player.getAttribute(SKRACH_STATE_ATTRIBUTE)) & 1)) return;
+    setSkrachStage(player, 110);
+  }
+
   function handleSkrachItemOnObject(event) {
     const { player, objectId, itemId } = event;
     if (stage(player) < STAGE_OPENING_COMPLETE || hasFlag(player, 32)
@@ -2524,7 +2593,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
       ObjectIdentifiers.OGRE_SPIT_ROAST_3, ObjectIdentifiers.OGRE_SPIT_ROAST_4,
       ObjectIdentifiers.OGRE_SPIT_ROAST_5, ObjectIdentifiers.OGRE_SPIT_ROAST_6,
       ObjectIdentifiers.OGRE_SPIT_ROAST_7, ObjectIdentifiers.OGRE_SPIT_ROAST_8,
-      ObjectIdentifiers.OGRE_SPIT_ROAST_9];
+      ObjectIdentifiers.OGRE_SPIT_ROAST_9, api.core.CacheDefinitions.getLocId(CHOMPY_SPIT_ROAST_MULTILOC)];
     if (spitRoasts.includes(objectId) && itemId === ItemIdentifiers.SKEWERED_CHOMPY) {
       event.handled = true;
       player.getInventory().deleteNumber(ItemIdentifiers.SKEWERED_CHOMPY, 1);
@@ -2711,8 +2780,16 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   function handleEvilChickenShrine(event) {
     const { player, objectId, itemId } = event;
     if (objectId !== api.core.ObjectIdentifiers.CHICKEN_SHRINE || itemId !== ItemIdentifiers.RAW_CHICKEN
-      || stage(player) < STAGE_OPENING_COMPLETE || hasFlag(player, 64)
-      || Number(player.getAttribute(AMIK_STATE_ATTRIBUTE)) !== 1) return;
+      || stage(player) < STAGE_OPENING_COMPLETE) return;
+    // Wiki (Evil Chicken's Lair): the lair is open during and after Freeing Sir Amik Varze. Once he is
+    // freed the Evil Chicken's egg is no longer needed, so the shrine only lets the player in.
+    if (hasFlag(player, 64)) {
+      event.handled = true;
+      player.getInventory().deleteNumber(ItemIdentifiers.RAW_CHICKEN, 1);
+      moveTo(player, EVIL_CHICKEN_LAIR_ENTRY.x, EVIL_CHICKEN_LAIR_ENTRY.y, EVIL_CHICKEN_LAIR_ENTRY.z);
+      return;
+    }
+    if (Number(player.getAttribute(AMIK_STATE_ATTRIBUTE)) !== 1) return;
     event.handled = true;
     let npc = EVIL_CHICKEN_BY_PLAYER.get(player);
     if (npc?.isRegistered?.() === false) {
@@ -2768,7 +2845,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
         ItemOnGroundManager.registerLocation(player, new Item(ItemIdentifiers.EVIL_CHICKENS_EGG, 1), player.getLocation());
       }
     } else if (BLACK_DRAGON_IDS.has(event.npcId) && Number(player.getAttribute(AMIK_STATE_ATTRIBUTE)) === 1
-      && inZone(player, EVIL_CHICKEN_LAIR_ZONE) && !has(player, ItemIdentifiers.DRAGON_TOKEN)) {
+      && inZone(player, EVIL_CHICKEN_LAIR_ZONE) && !owns(player, ItemIdentifiers.DRAGON_TOKEN)) {
       player.setAttribute(AMIK_DRAGON_DROP_ATTRIBUTE, true);
       syncAmikQuestVarbits(player);
       if (hasSpace(player)) player.getInventory().adds(ItemIdentifiers.DRAGON_TOKEN, 1);
@@ -2841,6 +2918,10 @@ module.exports = function registerRecipeForDisasterQuest(api) {
 
   function awowogeiState(player) {
     return Number(player.getAttribute(AWOWOGEI_STATE_ATTRIBUTE)) || 0;
+  }
+
+  function stuffingState(player) {
+    return Number(player.getAttribute(AWOWOGEI_STUFFING_ATTRIBUTE)) || 0;
   }
 
   function hasUnmaskedMonkeyRecipe(player) {
@@ -2980,14 +3061,31 @@ module.exports = function registerRecipeForDisasterQuest(api) {
       player.getInventory().adds(ItemIdentifiers.TCHIKI_NUT_PASTE, 1);
       return;
     }
-    const filling = [ItemIdentifiers.SLICED_RED_BANANA, ItemIdentifiers.TCHIKI_NUT_PASTE];
-    const fillingId = [event.usedItemId, event.usedWithItemId].find((id) => filling.includes(id));
-    if (fillingId && [event.usedItemId, event.usedWithItemId].includes(ItemIdentifiers.SNAKE_CORPSE)) {
+    // Stuffing takes both ingredients: each is consumed on its own use and the
+    // corpse only becomes the raw stuffed snake once the other one follows
+    // (Wiki: Snake corpse's product is 1 corpse + 1 sliced red banana + 1 paste).
+    const fillings = [
+      [ItemIdentifiers.SLICED_RED_BANANA, STUFFING_RED_BANANA, "sliced red banana", "tchiki nut paste"],
+      [ItemIdentifiers.TCHIKI_NUT_PASTE, STUFFING_NUT_PASTE, "tchiki nut paste", "sliced red banana"],
+    ];
+    const used = [event.usedItemId, event.usedWithItemId];
+    const filling = fillings.find(([id]) => used.includes(id));
+    if (filling && used.includes(ItemIdentifiers.SNAKE_CORPSE)) {
       event.handled = true;
-      if (!hasSpace(player)) return player.sendMessage("You need an empty inventory slot to stuff the snake.");
-      player.getInventory().deleteNumber(ItemIdentifiers.SNAKE_CORPSE, 1);
+      if (!has(player, ItemIdentifiers.SNAKE_CORPSE)) return;
+      const [fillingId, bit, name, other] = filling;
+      const state = stuffingState(player);
+      // The live lines are not captured; these two are ours.
+      if (state & bit) return player.sendMessage(`The snake corpse already has ${name} in it.`);
       player.getInventory().deleteNumber(fillingId, 1);
+      const next = state | bit;
+      if (next !== (STUFFING_RED_BANANA | STUFFING_NUT_PASTE)) {
+        player.setAttribute(AWOWOGEI_STUFFING_ATTRIBUTE, next);
+        return player.sendMessage(`You stuff the snake corpse with the ${name}. It still needs ${other}.`);
+      }
+      player.getInventory().deleteNumber(ItemIdentifiers.SNAKE_CORPSE, 1);
       player.getInventory().adds(ItemIdentifiers.RAW_STUFFED_SNAKE, 1);
+      player.setAttribute(AWOWOGEI_STUFFING_ATTRIBUTE, 0);
       setAwowogeiStage(player, 30);
     }
   }
@@ -3432,11 +3530,31 @@ module.exports = function registerRecipeForDisasterQuest(api) {
       player.sendMessage("You squeeze through the crack and cross the hot coals as a zombie monkey.");
       return;
     }
-    if (objectId === 16100 && option === "Enter" && (awowogeiState(player) & 1024)) {
+    if (objectId === ObjectIdentifiers.EXIT_15 && option === "Enter" && (awowogeiState(player) & 1024)) {
       event.handled = true;
+      if (!isAwowogeiDungeonExit(event) || !inZone(player, AWOWOGEI_HOT_COAL_ROOM)) return;
+      if (!equippedMonkey(player, ZOMBIE_GREEGREE_IDS)) {
+        require("../QuestRuntime").startTranscript(api, player, NpcIdentifiers.AWOWOGEI,
+          "Recipe for Disaster/Freeing King Awowogei",
+          "ape-atoll-entering-exiting-the-cave-to-cook-the-snake-standing-on-the-rockets-without-being-a-zombie-monkey");
+        return;
+      }
       moveTo(player, 2808, 9200, 0);
       player.sendMessage("You squeeze back through the crack into the temple dungeon.");
     }
+  }
+
+  function isAwowogeiDungeonExit(event) {
+    const at = event.object?.getLocation();
+    return event.objectId === ObjectIdentifiers.EXIT_15 && at?.getX() === 3069 && at.getY() === 5485 && at.getZ() === 0;
+  }
+
+  function routeAwowogeiDungeonExit(event) {
+    const from = event.sourceLocation;
+    if (!isAwowogeiDungeonExit(event) || !from || from.x > 3062 || !inZone(event.player, AWOWOGEI_HOT_COAL_ROOM)
+      || !(awowogeiState(event.player) & 1024) || !equippedMonkey(event.player, ZOMBIE_GREEGREE_IDS)) return;
+    // Cache inviswalls at x3063 block the coals; walk to their edge, then use the existing scripted exit.
+    event.destination = { x: 3062, y: 5485, z: 0 };
   }
 
   function handleAwowogeiSnakePit(event) {
@@ -3452,11 +3570,27 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     if (objectId === ObjectIdentifiers.ROPE_21 && ["Climb", "Climb-up"].includes(option)
       && inZone(player, AWOWOGEI_SNAKE_HOLE)) {
       event.handled = true;
-      moveTo(player, 2922, 2722, 0);
-      player.sendMessage("You climb up the rope and out of the snake pit.");
+      // Ladders' rope climb: the climb-up animation, then the move a cycle later.
+      api.emitCustomEvent("ladders:climbUp", {
+        player,
+        destination: new api.core.Location(2922, 2722, 0),
+        onArrival: () => player.sendMessage("You climb up the rope and out of the snake pit."),
+      });
       return true;
     }
     return false;
+  }
+
+  /**
+   * Ladders.plugin.js owns every "Rope" + "Climb" click and registers before the quests, so it
+   * claimed the snake pit's exit rope and never reached handleAwowogeiSnakePit. It asks
+   * "ladders:climb" whether anyone owns the object first; the pit rope answers with the same handler.
+   */
+  function claimSnakePitRope(request) {
+    if (request.handled || request.objectId !== ObjectIdentifiers.ROPE_21) return;
+    const event = { player: request.player, objectId: request.objectId, clickType: request.clickType,
+      definition: request.object?.getDefinition?.(), handled: false };
+    if (handleAwowogeiSnakePit(event)) request.handled = true;
   }
 
   function handleBigSnakeDeath(event) {
@@ -3464,6 +3598,9 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     if (!player || event.npcId !== NpcIdentifiers.BIG_SNAKE || stage(player) < STAGE_OPENING_COMPLETE
       || hasFlag(player, 128)) return;
     player.setAttribute(AWOWOGEI_STATE_ATTRIBUTE, awowogeiState(player) | AWOWOGEI_SNAKE_FOUND);
+    // A spare corpse must not erase filling already consumed by an owned corpse.
+    // Only replacement of a lost corpse starts preparation again.
+    if (!owns(player, ItemIdentifiers.SNAKE_CORPSE)) player.setAttribute(AWOWOGEI_STUFFING_ATTRIBUTE, 0);
     syncAwowogeiQuestVarbits(player);
     if (hasSpace(player)) player.getInventory().adds(ItemIdentifiers.SNAKE_CORPSE, 1);
     else {
@@ -3518,7 +3655,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     if (![ItemIdentifiers.OGRE_BOW, ItemIdentifiers.COMP_OGRE_BOW].includes(weapon)
       || arrows !== ItemIdentifiers.OGRE_ARROW) {
       event.allow = false;
-      attacker.sendMessage("Jubblies can only be hunted with an ogre bow and ogre arrows.");
+      event.message = "Jubblies can only be hunted with an ogre bow and ogre arrows.";
     }
   }
 
@@ -3549,7 +3686,6 @@ module.exports = function registerRecipeForDisasterQuest(api) {
 
   function handleStageChanged({ player, key }) {
     if (key === QUEST) {
-      syncSkrachSpitRoast(player);
       syncRescueQuestVarbits(player);
     }
   }
@@ -3558,18 +3694,152 @@ module.exports = function registerRecipeForDisasterQuest(api) {
     if (player) {
       Feast.end(player, true);
       Feast.cancel(player);
-      clearSkrachSpitRoast(player);
       hideFrozenRoom(player);
     }
   }
 
-  function buildJournal(player) {
-    if (quest.isComplete(player)) return ["I freed the Lumbridge council and defeated the Culinaromancer.", "", "<col=ff0000>QUEST COMPLETE!</col>"];
+  // Native child display names are supplied by the shared journal runtime. The
+  // existing stage readers also recover legacy saves and completed rescue flags.
+  const rescueJournals = require("../data/recipe-for-disaster-journals");
+  const journalStages = new Map([
+    ["Mountain Dwarf", dwarfQuestStage], ["Wartface & Bentnoze", goblinQuestStage],
+    ["Pirate Pete", pirateQuestStage], ["Lumbridge Guide", guideQuestStage],
+    ["Evil Dave", player => Math.max(daveQuestStage(player), (Number(player.getAttribute(DAVE_STATE_ATTRIBUTE)) & 2) ? 3 : 0)], ["Skrach Uglogwee", skrachQuestStage],
+    ["Sir Amik Varze", amikQuestStage], ["King Awowogei", awowogeiQuestStage],
+  ]);
+
+  // Authored summary: https://oldschool.runescape.wiki/w/Special:PermanentLink/15263687
+  function openingJournal(player) {
     if (stage(player) >= STAGE_OPENING_COMPLETE) {
-      return ["I started the Recipe for Disaster banquet and freed the council members.", "", "The council still need to be freed, and the Culinaromancer defeated."];
+      return ["<str>I helped the Cook prepare the banquet for the Lumbridge council.</str>", "", "<col=ff0000>QUEST COMPLETE!</col>"];
     }
-    if (stage(player) >= STAGE_STARTED) return ["The Cook is preparing a banquet for the Lumbridge council.", "", "I need to help him gather the ingredients."];
-    return ["I can start this quest by talking to the <col=800000>Cook</col> in the kitchen of <col=800000>Lumbridge Castle</col>."];
+    if (stage(player) < STAGE_STARTED) {
+      return ["I can start this quest by talking to the Cook in the kitchen of Lumbridge Castle."];
+    }
+    const ingredients = [
+      [ItemIdentifiers.EYE_OF_NEWT, "an eye of newt"],
+      [ItemIdentifiers.GREENMANS_ALE, "a glass of greenman's ale"],
+      [ItemIdentifiers.ROTTEN_TOMATO, "a rotten tomato"],
+      [ItemIdentifiers.DIRTY_BLAST, "a Dirty Blast, made from a freshly mixed fruit blast and ashes"],
+    ];
+    const lines = ["The Cook is preparing a banquet for the Lumbridge council.", "I need to bring him:"];
+    for (const [id, name] of ingredients) lines.push(has(player, id) ? `<str>${name}</str>` : `<col=800000>${name}</col>`);
+    if (ingredients.every(([id]) => has(player, id))) lines.push("", "I have all the ingredients. I should return to the Cook.");
+    return lines;
+  }
+
+  // Aris's portal direction: https://oldschool.runescape.wiki/w/Special:PermanentLink/15354817
+  function finaleJournal(player) {
+    if (quest.isComplete(player)) return ["<str>I freed the Lumbridge council and defeated the Culinaromancer.</str>", "", "<col=ff0000>QUEST COMPLETE!</col>"];
+    if (stage(player) < STAGE_OPENING_COMPLETE) return ["I must help the Cook prepare the banquet before I can face the Culinaromancer."];
+    if (player.getAttribute(FEAST_PENDING_ATTRIBUTE)) return ["I should enter the dining room in Lumbridge Castle to attend the banquet."];
+    if (flags(player) !== ALL_RESCUES) {
+      const remaining = [...journalStages].filter(([name, read]) => {
+        const steps = rescueJournals[name];
+        return read(player) < steps[steps.length - 1][0];
+      }).length;
+      if (remaining === 0) {
+        // Old saves can have completed numeric child stages without rescue flags.
+        // Report those journals honestly without opening a mechanically gated portal.
+        return ["All eight council members' rescue journals are complete.", "", "I still need to finish the council's rescue at the banquet before I can follow the Culinaromancer through the portal."];
+      }
+      return ["Aris has protected the council from the Culinaromancer by freezing time.", "", `I still need to free ${remaining} council member${remaining === 1 ? "" : "s"}. I should inspect the guests in the dining room to learn how to help them.`];
+    }
+    const lines = ["<str>I freed all eight members of the Lumbridge council.</str>", ""];
+    if (!canBeginFinale(player)) {
+      lines.push("Before I can follow the Culinaromancer through the portal, I need:");
+      if ((Number(player.getAttribute(QUEST_POINTS_ATTRIBUTE)) || 0) < 175) lines.push("<col=800000>175 quest points</col>");
+      if (!completedQuest(player, "desert_treasure_i")) lines.push("<col=800000>Desert Treasure I completed</col>");
+      if (!completedQuest(player, "horror_from_the_deep")) lines.push("<col=800000>Horror from the Deep completed</col>");
+      return lines;
+    }
+    if (player.getAttribute(FINAL_BOSS_DEFEATED_ATTRIBUTE)) {
+      lines.push("I defeated the Culinaromancer. I should speak to Aris to finish the quest.");
+    } else {
+      if (!player.getAttribute(FINAL_FIGHT_ATTRIBUTE)) lines.push("I should speak to Aris in the dining room about the Culinaromancer.");
+      lines.push("I must follow the Culinaromancer through the portal and defeat him once and for all.");
+    }
+    return lines;
+  }
+
+  function councilJournal(player) {
+    const guidance = finaleJournal(player);
+    if (player.getAttribute(FEAST_PENDING_ATTRIBUTE) && !quest.isComplete(player)) return guidance;
+    // Informational progress, not the retail interactive member selector (CS2
+    // recipe_for_disaster_subquests). Use the same completion as each child and
+    // the remaining count; zero alone does not tell us whether a guest was inspected.
+    const members = [...journalStages].map(([name, read]) => {
+      const steps = rescueJournals[name];
+      const complete = read(player) >= steps[steps.length - 1][0];
+      const label = name === "Wartface & Bentnoze" ? "Goblin generals (Wartface & Bentnoze)" : name;
+      const line = `${label}: ${complete ? "rescue complete" : "still needs rescuing"}.`;
+      return complete ? `<str>${line}</str>` : line;
+    });
+    return ["Council members:", ...members, "", ...guidance];
+  }
+
+  // Like Vampyre Slayer's journal, prose is split across the native fixed-height
+  // line widgets. Whole-line colour/strike tags are repeated on continuation lines.
+  function wrapJournalLine(text) {
+    const match = /^(<(?:str|col=[^>]+)>)(.*)(<\/(?:str|col)>)$/.exec(text);
+    const plain = match ? match[2] : text;
+    const lines = [];
+    let line = "";
+    for (const word of plain.split(" ")) {
+      if (line && line.length + 1 + word.length > 58) { lines.push(line); line = word; }
+      else line = line ? `${line} ${word}` : word;
+    }
+    lines.push(line);
+    return match ? lines.map(value => `${match[1]}${value}${match[3]}`) : lines;
+  }
+
+  function amikJournalDetails(player) {
+    if (has(player, ItemIdentifiers.BRULEE_SUPREME)) return ["I need to use the creme brulee supreme on Sir Amik Varze in the dining room."];
+    if (has(player, ItemIdentifiers.BRULEE_3)) return ["My brulee is ready to flambe. I need to rub a dragon token and ask the dragon to help."];
+    const lines = [];
+    if (!player.getAttribute(AMIK_WOM_BRIEFED_ATTRIBUTE)) lines.push("I should ask the Wise Old Man about the Evil Chicken.");
+    else if (!player.getAttribute(AMIK_CHICKEN_DEAD_ATTRIBUTE)) lines.push("I should offer raw chicken at the chicken shrine in Zanaris and defeat the Evil Chicken for its egg.");
+    else lines.push("<str>I defeated the Evil Chicken.</str>");
+    if (player.getAttribute(AMIK_DRAGON_DROP_ATTRIBUTE)) lines.push("I obtained a dragon token. I can use it to summon a dragon to flambe the prepared brulee.");
+    else lines.push("I need to kill a black dragon in the Evil Chicken's Lair to obtain a dragon token.");
+    return lines;
+  }
+
+  function journalProgress(player, context) {
+    const name = context?.row?.displayname?.[0];
+    const child = name?.startsWith("Recipe for Disaster - ") ? name.slice("Recipe for Disaster - ".length) : null;
+    if (stage(player) === 0 && child && journalStages.has(child)) {
+      return [`I can start this quest by inspecting ${child === "Wartface & Bentnoze" ? "the goblin generals" : child} in the Lumbridge Castle dining room after helping the Cook prepare the banquet.`];
+    }
+    if (stage(player) === 0 && child === "Culinaromancer") {
+      return ["I can start this quest by helping the Cook in Lumbridge Castle, then freeing all eight council members before facing the Culinaromancer."];
+    }
+    if (child === "Another Cook's Quest") return openingJournal(player);
+    const readStage = journalStages.get(child);
+    if (readStage) {
+      if (stage(player) < STAGE_OPENING_COMPLETE) return ["I must help the Cook prepare the banquet before I can rescue the council members."];
+      if (player.getAttribute(FEAST_PENDING_ATTRIBUTE)) return ["I should enter the dining room in Lumbridge Castle to attend the banquet."];
+      const progress = readStage(player);
+      const steps = rescueJournals[child];
+      const current = steps.filter(([value]) => value <= progress).pop() ?? steps[0];
+      const complete = progress >= steps[steps.length - 1][0];
+      // Supply-gathering stages can advance independently: lower numbers do not
+      // prove that every earlier objective was completed.
+      const lines = [complete ? `<str>${current[1]}</str>` : current[1]];
+      if (!complete && child === "Skrach Uglogwee" && progress === 150 && has(player, ItemIdentifiers.RAW_JUBBLY)) {
+        lines[0] = "I need to cook the raw jubbly on Rantz's spit roast.";
+      }
+      if (!complete && child === "Sir Amik Varze" && progress >= 10) lines.push("", ...amikJournalDetails(player));
+      if (complete) lines.push("", "<col=ff0000>QUEST COMPLETE!</col>");
+      return lines;
+    }
+    if (child === "Culinaromancer") return finaleJournal(player);
+    if (stage(player) >= STAGE_OPENING_COMPLETE) return councilJournal(player);
+    return openingJournal(player);
+  }
+
+  function buildJournal(player, _quest, context) {
+    return journalProgress(player, context).flatMap(wrapJournalLine);
   }
 
   function syncQuestState({ player }) {
@@ -3578,7 +3848,6 @@ module.exports = function registerRecipeForDisasterQuest(api) {
       moveTo(player, DINING_EXIT.x, DINING_EXIT.y, DINING_EXIT.z);
     }
     ensureOgreBoatTalkActions();
-    syncSkrachSpitRoast(player);
     syncRescueQuestVarbits(player);
     player.getPacketSender().sendVarbit(VARBIT_OGRE_BOAT,
       (skrachState(player) & 1) || hasFlag(player, 32) ? 1 : 0);
@@ -3612,6 +3881,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   api.persistAttribute(SKRACH_STAGE_ATTRIBUTE, 0);
   api.persistAttribute(AWOWOGEI_STATE_ATTRIBUTE);
   api.persistAttribute(AWOWOGEI_STAGE_ATTRIBUTE, 0);
+  api.persistAttribute(AWOWOGEI_STUFFING_ATTRIBUTE, 0);
   api.persistAttribute(AMIK_STATE_ATTRIBUTE);
   api.persistAttribute(AMIK_STAGE_ATTRIBUTE, 0);
   api.persistAttribute(AMIK_DRAGON_DROP_ATTRIBUTE, false);
@@ -3620,6 +3890,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   api.persistAttribute(FINAL_FIGHT_ATTRIBUTE);
   api.persistAttribute(FINAL_BOSS_DEFEATED_ATTRIBUTE);
   quest = registerQuest(api, {
+    combatNpcIds: () => [...FINAL_NPCS, NpcIdentifiers.JUBBLY_BIRD, NpcIdentifiers.EVIL_CHICKEN],
     key: QUEST,
     name: "Recipe for Disaster",
     varpId: VARP_RFD,
@@ -3639,6 +3910,8 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   api.onNpcDialogueCondition(answerCondition);
   api.onCustomEvent("npc-dialogue:hook", handleHook);
   api.onCustomEvent("recipe-for-disaster:rescue-status", handleRescueStatusQuery);
+  api.onCustomEvent("recipe-for-disaster:breadcrumbs", handleBreadcrumbsQuery);
+  api.onCustomEvent("recipe-for-disaster:complete-rescue", handleCompleteRescue);
   api.onCustomEvent("npc-drops:quest-item", handleAmikQuestItemDrop);
   api.onCustomEvent("npc-dialogue:choice", handlePirateChoice);
   api.onCustomEvent("npc-dialogue:choice", handleSkrachChoice);
@@ -3677,6 +3950,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   api.onItemOnNpc(handleAwowogeiOffer);
   api.onItemOnObject(handleGoblinIngredients, { noted: false });
   api.onItemOnObject(handleSkrachItemOnObject, { noted: false });
+  api.onCustomEvent("swamp-bubbles:gas-collected", handleSkrachGasCollected);
   api.onItemOnObject(handleEvilChickenShrine, { noted: false });
   api.onItemOnObject(handleAwowogeiObjects, { noted: false });
   api.onItemOnItem(handlePirateFoodItems, { noted: false });
@@ -3706,6 +3980,7 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   api.onNpcInteraction("Emily", { "Talk-to": handleDwarfNpc });
   api.onNpcInteraction("Kaylee", { "Talk-to": handleDwarfNpc });
   api.onNpcInteraction("Tina", { "Talk-to": handleDwarfNpc });
+  api.onCustomEvent("recipe-for-disaster:dwarf-talk", answerDwarfTalk);
   api.onNpcInteraction("Rantz", { "Talk-to": handleRantzTalk });
   api.onNpcInteraction(handleOgreBoatTalk);
   api.onNpcRoute(routeOgreBoat);
@@ -3725,7 +4000,9 @@ module.exports = function registerRecipeForDisasterQuest(api) {
   api.onObjectInteraction(handleAwowogeiObjects);
   api.onObjectInteraction(handleAwowogeiDungeon);
   api.onObjectInteraction(handleAwowogeiSnakePit);
+  api.onCustomEvent("ladders:climb", claimSnakePitRope);
   api.onObjectRoute(routeRedBananaTree);
+  api.onObjectRoute(routeAwowogeiDungeonExit);
   api.onObjectRoute(routeCulinaromancerChest);
   api.onCustomEvent("door:toggle", handleDiningDoors);
   api.onObjectInteraction("Barrier", { "Pass-through": passDiningBarrier });

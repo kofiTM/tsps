@@ -1,4 +1,6 @@
 const path = require("path");
+const { initPvpCombatRuntimeCacheCoreAccess } = require("./behaviours/policies/PvpCombatRuntimeCache.PlayerBots"); // CUSTOM(population)
+const { initPvpLoadoutPolicy } = require("./behaviours/policies/PvpLoadoutPolicy.PlayerBots"); // CUSTOM(population)
 const { initPvpTierLoadouts } = require("./behaviours/pvp/PvpTierLoadouts.PlayerBots");
 const { GameConstants } = require("../../src/main/typescript/elvarg/game/GameConstants");
 const { Wilderness } = require("../../src/main/typescript/elvarg/game/content/wilderness/Wilderness");
@@ -8,12 +10,17 @@ const {
   initPlayerBotStateCoreAccess,
 } = require("./behaviours/state/State.PlayerBots");
 const { registerBotCommands } = require("./runtime/RegisterBotCommands.PlayerBots");
+const { registerBotsInterface } = require("./interface/Bots.PlayerBots");
 const { registerBotEvents } = require("./runtime/RegisterBotEvents.PlayerBots");
 const { registerPvpChatter } = require("./behaviours/pvp/PvpChatter.PlayerBots");
 const { createBotPluginLogging } = require("./runtime/PluginLogging.PlayerBots");
 const { bootPlayerBotsRuntime } = require("./runtime/PluginBoot.PlayerBots");
+const { STARTUP_ROUTINES_KEY, registerStartupRoutines } = require("./runtime/StartupRoutines.PlayerBots");
 const { createBotBenchmark } = require("./runtime/Benchmark.PlayerBots");
 const { startBotSites } = require("./brain/SiteSpawner.PlayerBots");
+const { startGeHub } = require("./ge/GeHub.PlayerBots");
+const { startDiceBot } = require("./gamble/DiceBot.PlayerBots");
+const { startFlowerBot } = require("./gamble/FlowerBot.PlayerBots");
 const { setActiveBotRuntime } = require("./runtime/RuntimeRegistry.PlayerBots");
 const { PVP_BOT_SETTINGS } = require("./behaviours/pvp/WildernessHotspotRegistry.PlayerBots");
 const {
@@ -21,6 +28,11 @@ const {
 } = require("./runtime/RegisterBotStatusInteractions.PlayerBots");
 const { registerAiBots } = require("./ai/RegisterAiBots.PlayerBots");
 const { AI_BOT_ATTRIBUTE } = require("./ai/Config.PlayerBots");
+
+const {
+  RETREAT_TELEPORT_CHANCE_CONFIG,
+  DEFAULT_RETREAT_TELEPORT_CHANCE,
+} = require("./behaviours/nodes/pvp/PvpDefensiveActionNode.PlayerBots");
 
 const BOT_BEHAVIOR_MODE = Object.freeze({
   ROAMING: "roaming",
@@ -52,7 +64,9 @@ const BOT_CONFIG = Object.freeze({
   wildernessActiveRegionBotsByRegion: PVP_BOT_SETTINGS.activeRegionBotsByRegion,
   wildernessActiveRegionInset: PVP_BOT_SETTINGS.activeRegionInset,
   botWalkRadius: 10,
-  objectIndexCachePath: path.join(__dirname, "data", "object-index.json"),
+  // Tracked seed, read only; a rebuild is written to the untracked runtime file under data/saves.
+  objectIndexSeedPath: path.join(__dirname, "data", "object-index.json"),
+  objectIndexCachePath: path.join(__dirname, "..", "..", "data", "saves", "bot-object-index.json"),
   // Run the scheduler every game tick; near-player throttling is handled by
   // LOD/budget logic so PvP bots do not move in visible waves.
   botDecisionTicks: 1,
@@ -186,7 +200,6 @@ const BOT_CONFIG = Object.freeze({
     ]),
   }),
 });
-
 /** Scripted bots accept every duel; AI bots aren't scripted, so they are left out. */
 function isScriptedBot(player) {
   return player?.isPlayerBot?.() === true && player.getAttribute?.(AI_BOT_ATTRIBUTE) !== true;
@@ -207,17 +220,31 @@ function registerDuelBotAcceptance(api) {
   });
 }
 
+
 module.exports = {
   name: "PlayerBots",
   description: "Populates the world with player bots: PvP-loadout fighters and optional AI chat bots, with admin commands to manage them.",
   config: {
+    "PlayerBots:allowedActivities": {
+      type: "json", label: "Bot activities allowed", defaultText: "Every activity",
+      help: "A list of the activities bots may be spawned for; any other spawn is refused, e.g. [\"bounty-hunter\", \"last-man-standing\"]. Activities: world (the world's own population: Wilderness roamers and the bot sites), ai, bounty-hunter, last-man-standing, castle-wars, soul-wars, pest-control, developer (bot commands, the benchmark, --stressTest).",
+    },
+    [STARTUP_ROUTINES_KEY]: {
+      type: "json", label: "Start bot routines on boot", defaultText: "No additional startup deployments",
+      help: "List registered routine IDs and counts, e.g. [{\"id\":\"varrock_patrol\",\"count\":2}]. Uses the same routine, start setup and optional environment caps as manual deployment.",
+    },
     "PlayerBots:ai": {
       type: "json", label: "AI bots", defaultText: "AI bots off (3 bots when enabled)",
-      help: "Settings for bots that chat through an AI model, merged over the shipped defaults, e.g. { \"enabled\": true, \"count\": 3, \"places\": [\"lumbridge\"] }. Also takes names, disclose, providers and gifts; API keys come from the server environment, never here.",
+      help: "Settings for bots that chat through an AI model, merged over the shipped defaults, e.g. { \"enabled\": true, \"count\": 3, \"places\": [\"lumbridge\"] }. Count is capped at the world's player capacity. Also takes names, disclose, providers and gifts; API keys come from the server environment, never here.",
+    },
+    [RETREAT_TELEPORT_CHANCE_CONFIG]: {
+      type: "number", label: "PvP bot retreat teleport chance (%)", default: DEFAULT_RETREAT_TELEPORT_CHANCE,
+      integer: true, min: 0, max: 100,
+      help: "Percentage chance, rolled once when a PvP bot runs out of food, to try teleporting after the retreat grace period. Otherwise it flees on foot.",
     },
     "PlayerBots:sites": {
       type: "json", label: "Bot site overrides", defaultText: "No overrides: the shipped bot-sites.json applies",
-      help: "Maps a bot site id to the properties to change for it, e.g. { \"some_site\": { \"enabled\": false } }. Sites not named keep their shipped properties; a world.local.json value replaces the world.json one as a whole.",
+      help: "Maps a bot site id to the properties to change for it, e.g. { \"some_site\": { \"enabled\": false } }. Total queued site bots are capped at the world's player capacity. Sites not named keep their shipped properties; a world.local.json value replaces the world.json one as a whole.",
     },
     "PlayerBots:activeRegionBotsByRegion": {
       type: "json", label: "Wilderness bots per map square", defaultText: "Shipped value in bot-sites.json",
@@ -229,6 +256,8 @@ module.exports = {
     initPvpTierLoadouts(api);
     registerDuelBotAcceptance(api);
     initPlayerBotStateCoreAccess(api);
+    initPvpCombatRuntimeCacheCoreAccess(api); // CUSTOM(population)
+    initPvpLoadoutPolicy(api); // CUSTOM(population)
     const { botApi, recentBotLogsByUsername } = createBotPluginLogging({
       api,
       logPath: BOT_CONFIG.logging.logPath,
@@ -248,7 +277,8 @@ module.exports = {
       recentBotLogsByUsername,
       config: BOT_CONFIG,
     });
-    setActiveBotRuntime(boot.runtime, BOT_CONFIG.behaviorMode);
+    setActiveBotRuntime(boot.runtime, BOT_CONFIG.behaviorMode, boot.brainRegistry);
+    registerStartupRoutines(api, boot);
 
     createBotBenchmark({
       api,
@@ -261,6 +291,83 @@ module.exports = {
     });
 
     startBotSites({
+      api,
+      botApi,
+      runtime: boot.runtime,
+      registry: boot.brainRegistry,
+      world: boot.brainWorld,
+      resetMovementState,
+    });
+
+    // Grand Exchange life: bank-standers, skillers, the campfire, chat groups and
+    // teleporting visitors (data/definitions/bot-ge.json).
+    startGeHub({
+      api,
+      botApi,
+      runtime: boot.runtime,
+      registry: boot.brainRegistry,
+      world: boot.brainWorld,
+      resetMovementState,
+    });
+
+    // Bank life around the map (Varrock West...), separate from the GE: every
+    // data/definitions/bot-bank-*.json is one bank, started on its own (plugins/bots/skilling).
+    try {
+      require("./skilling/BankLife.PlayerBots").startAllBanks({
+        api,
+        botApi,
+        runtime: boot.runtime,
+        registry: boot.brainRegistry,
+        world: boot.brainWorld,
+        resetMovementState,
+      });
+    } catch (error) {
+      botApi?.log?.("bank_life_failed", { error: String(error?.message ?? error) });
+    }
+
+    // Gathering bots (woodcutters, miners, essence runners) walking between a bank and their
+    // trees or rocks: every data/definitions/bot-gather-*.json (plugins/bots/skilling).
+    try {
+      require("./skilling/Gatherers.PlayerBots").startGatherers({
+        api,
+        botApi,
+        runtime: boot.runtime,
+        registry: boot.brainRegistry,
+        world: boot.brainWorld,
+        resetMovementState,
+      });
+    } catch (error) {
+      botApi?.log?.("gatherers_failed", { error: String(error?.message ?? error) });
+    }
+
+    // Server custom (kofi, 2026-11-22): progressive bots - saved accounts that start at level 3
+    // and choose their own training (data/definitions/bot-progressive.json, ::pbots, ::progbot).
+    try {
+      require("./progressive/Progressive.PlayerBots").startProgressiveBots({
+        api,
+        botApi,
+        runtime: boot.runtime,
+        registry: boot.brainRegistry,
+        world: boot.brainWorld,
+        resetMovementState,
+      });
+    } catch (error) {
+      botApi?.log?.("progressive_bots_failed", { error: String(error?.stack ?? error) });
+      console.warn("[progressive bots] failed to start:", error?.message ?? error);
+    }
+
+    // The 55x2 dicing host: ::dicebot puts it on your tile (data/definitions/bot-dice.json).
+    startDiceBot({
+      api,
+      botApi,
+      runtime: boot.runtime,
+      registry: boot.brainRegistry,
+      world: boot.brainWorld,
+      resetMovementState,
+    });
+
+    // The hot/cold flower host: ::flowerbot puts it on your tile (data/definitions/bot-flowers.json).
+    startFlowerBot({
       api,
       botApi,
       runtime: boot.runtime,
@@ -288,6 +395,8 @@ module.exports = {
       flashHintArrowTaskFactory: boot.flashHintArrowTaskFactory,
       brainRegistry: boot.brainRegistry,
     });
+
+    registerBotsInterface({ api, runtime: boot.runtime, brainRegistry: boot.brainRegistry });
 
     registerAiBots({
       api,

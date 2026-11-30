@@ -276,14 +276,15 @@ test('DOTI player-scoped bookshelf resolves 54734 to the cache Search locs 54726
   assert.equal(open.getInteractions()[0], 'Search');
 });
 
-test('DOTI evidence hand-in is safe in a full bag and the box shows labels + flask', () => {
+test('DOTI evidence hand-in is safe in a full bag and the box shows the flask and note', () => {
   const { h, p } = doti();
   h.quest.setStage(p, 26);
   for (const id of [I.WINE_LABELS, I.THREATENING_NOTE, I.DRINKING_FLASK, I.SHIPPING_CONTRACT]) p.inventory.adds(id, 1);
   for (let slot = 4; slot < 28; slot++) p.inventory.getItems()[slot] = new core.Item(995, 100);
   assert.equal(p.inventory.getFreeSlots(), 0);
   const event = h.action(p, N.STRADIUS, 'JwtSTS');
-  assert.deepEqual(event.box.items, [I.WINE_LABELS, I.DRINKING_FLASK]);
+  // rsprox 226/01695.txt:124649-124651: the box shows the flask and the note.
+  assert.deepEqual(event.box.items, [I.DRINKING_FLASK, I.THREATENING_NOTE]);
   assert.equal(p.varbits.get(11233), 1, 'given items flag');
   for (const id of [I.WINE_LABELS, I.THREATENING_NOTE, I.DRINKING_FLASK, I.SHIPPING_CONTRACT]) {
     assert.equal(p.inventory.getAmount(id), 0, `evidence ${id} delivered`);

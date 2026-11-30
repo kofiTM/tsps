@@ -1,9 +1,10 @@
 import { markWidgetInteractionDirty } from "../../widgets/WidgetInteraction";
 import { EMOTE_SHORTCUT_SCRIPT_ID, isEmoteShortcut } from "./EmoteShortcuts";
+import { INSTANCE_CHECK_SCRIPT_ID, isStaticInstance } from "./StaticInstances";
 import { GAMEFRAME_LAYOUT_SETTING, GAMEFRAME_317_OPTION, GAMEFRAME_317_FIXED_OPTION, SETTINGS_GET_SELECTED_SCRIPT, VARP_GAMEFRAME_317 } from "../../common/ui/gameframeLayout";
 import type { FriendsChatAction } from "../../common/social/FriendsChat";
-import type { ClanChannel, ClanSettings } from "./handlers/HandlerTypes";
-import type { WidgetManager, WidgetNode } from "../../widgets/WidgetManager";
+import type { ClanChannel, ClanSettings, Cs2WorldList } from "./handlers/HandlerTypes";
+import { loadGroupForCs2Lookup, type WidgetManager, type WidgetNode } from "../../widgets/WidgetManager";
 import type { TypeLoader } from "../config/TypeLoader";
 import type { DbRepository } from "../config/db/DbRepository";
 import type { EnumType } from "../config/enumtype/EnumType";
@@ -18,6 +19,7 @@ import type { Inventory } from "../inventory/Inventory";
 import type { WorldMapState } from "../map/WorldMapArea";
 import { Opcodes } from "./Opcodes";
 import { Script } from "./Script";
+import { ScriptEndSignal, endScript } from "./ScriptEnd";
 import {
     ExecutionState,
     type HandlerContext,
@@ -59,6 +61,9 @@ const JS_LISTENER_FOR_EVENT: Partial<Record<WidgetEventType, string>> = {
 
 /** Magic string for target name substitution */
 export const EVENT_OPBASE = "event_opbase";
+
+/** The long locals of every script frame that has none (zero-length, so never written). */
+const EMPTY_LONGS = new BigInt64Array(0);
 
 /**
  * ScriptEvent holds all context for a widget event
@@ -199,6 +204,7 @@ export interface Cs2Context {
      */
     clientRevision?: number;
     objTypeLoader?: ObjTypeLoader;
+    invTypeLoader?: import("../config/invtype/InvTypeLoader").InvTypeLoader;
     paramTypeLoader?: ParamTypeLoader;
     enumTypeLoader?: TypeLoader<EnumType>;
     structTypeLoader?: TypeLoader<StructType>;
@@ -256,6 +262,8 @@ export interface Cs2Context {
      * Called by `LOGOUT` opcode (5630) when player clicks logout button.
      */
     requestLogout?: () => void;
+    /** The world list behind WORLDLIST_* and MAP_WORLD (the World Switcher); none: no worlds. */
+    worldList?: Cs2WorldList;
     /**
      * Send IF_CLOSE packet to the server.
      * () sends IF_CLOSE when deferred close executes.
@@ -427,6 +435,15 @@ export interface Cs2Context {
     ) => void;
 }
 
+/**
+ * The component a script-created child reports as event_com: its static component, also when
+ * the child sits inside a script-created layer (the child is then found with cc_find by index).
+ */
+function dynamicComponentId(w: any): number {
+    const id = w?.id;
+    return typeof id === "number" && id > 0 ? id : (w?.parentUid ?? -1);
+}
+
 export class Cs2Vm {
     readonly scriptCallbackListeners = new Set<(script: Script, eventName: string) => void>();
     readonly scriptPreListeners = new Set<(id: number, event: ScriptEvent | null) => void>();
@@ -522,7 +539,7 @@ export class Cs2Vm {
         // Dynamic children (CC_CREATE) report the PARENT's UID for event_com; scripts
         // use event_comsubid (child index) to find the dynamic child via cc_find.
         if (w?.fileId === -1 && (w as any).parentUid != null) {
-            this.eventContext.componentId = ((w as any).parentUid as number) | 0;
+            this.eventContext.componentId = dynamicComponentId(w) | 0;
         } else {
             this.eventContext.componentId = (w?.uid ?? -1) | 0;
         }
@@ -548,6 +565,9 @@ export class Cs2Vm {
     // Type 2 = interface-scoped (only widgets in inputDialogWidgetId interface)
     // Type 3 = widget-scoped (only inputDialogWidgetId widget can receive input)
     inputDialogType: number = 0;
+    /** Cache-defined widget shortcut scope; persists between script executions. */
+    widgetKeyInputMode: 0 | 1 | 2 | 3 = 0;
+    widgetKeyInputTarget = -1;
     inputDialogWidgetId: number = -1;
     // Current input string being typed by user
     inputDialogString: string = "";
@@ -893,6 +913,7 @@ export class Cs2Vm {
             varManager: vm.context.varManager,
             loadScript: vm.context.loadScript,
             objTypeLoader: vm.context.objTypeLoader,
+            invTypeLoader: vm.context.invTypeLoader,
             paramTypeLoader: vm.context.paramTypeLoader,
             enumTypeLoader: vm.context.enumTypeLoader,
             structTypeLoader: vm.context.structTypeLoader,
@@ -1106,6 +1127,7 @@ export class Cs2Vm {
                 return vm.context.localPlayerName;
             },
             resolveChatPlayerName: vm.context.resolveChatPlayerName,
+            sendPlayerOption: vm.context.sendPlayerOption,
 
             // Chat filter state
             get publicChatMode() {
@@ -1238,6 +1260,10 @@ export class Cs2Vm {
 
             // Logout request
             requestLogout: vm.context.requestLogout,
+
+            get worldList() {
+                return vm.context.worldList;
+            },
         } as HandlerContext;
     }
 
@@ -1358,7 +1384,17 @@ export class Cs2Vm {
         }
     }
 
+    /**
+     * cc_callonresize / if_callonresize: queues the component's onResize listener. A component
+     * without one ends the calling script there and then (quietly, callers included), so a loop
+     * over children stops at the first child that has no listener.
+     */
     queueResize(widget: WidgetNode): void {
+        const listener = widget.eventHandlers?.onResize;
+        const raw = (widget as any).onResize;
+        if (!(listener && listener.scriptId > 0) && !(Array.isArray(raw) && raw.length > 0)) {
+            endScript();
+        }
         // queueing resize from script depth 10+ throws.
         if (this.eventDepth >= 10) {
             throw new Error("RuntimeException");
@@ -1400,6 +1436,27 @@ export class Cs2Vm {
                 this.context.widgetManager.meslayerContinueWidget,
             );
             this.context.widgetManager.meslayerContinueWidget = null;
+        }
+    }
+
+    /**
+     * A script that stops on an error still has its deferred work done: the ops it triggered are
+     * clicked, a close it asked for happens and the resizes it queued run. Only what follows the
+     * failing instruction is lost. The run itself stays aborted.
+     */
+    private flushDeferredActionsAfterError(): void {
+        if (
+            this.pendingResizeQueue.length === 0 &&
+            this.pendingTriggerOpQueue.length === 0 &&
+            !this.pendingIfClose
+        ) {
+            return;
+        }
+        this.executionState = ExecutionState.RUNNING;
+        try {
+            this.flushDeferredActionsIfTopLevel();
+        } finally {
+            this.executionState = ExecutionState.ABORTED;
         }
     }
 
@@ -1468,7 +1525,7 @@ export class Cs2Vm {
         // - resolve parent by widget UID
         // - if childIndex != -1, resolve child from parent.children[childIndex]
         const groupId = (widgetUid >>> 16) & 0xffff;
-        this.context.widgetManager.getGroup(groupId);
+        loadGroupForCs2Lookup(this.context.widgetManager, groupId);
         const parent = this.context.widgetManager.getWidgetByUid(widgetUid);
         const widget =
             childIndex !== -1
@@ -1499,7 +1556,8 @@ export class Cs2Vm {
             const intCount = frameScript.localIntCount;
             const stringCount = frameScript.localObjCount;
             const longCount = frameScript.localLongCount;
-            const frameLongs = longCount > 0 ? new BigInt64Array(longCount) : new BigInt64Array(0);
+            // Most scripts have no long locals: share one empty array instead of one per call.
+            const frameLongs = longCount > 0 ? new BigInt64Array(longCount) : EMPTY_LONGS;
 
             if (
                 this.localIntPool.length > 0 &&
@@ -1765,6 +1823,12 @@ export class Cs2Vm {
                                 ? GAMEFRAME_317_FIXED_OPTION : GAMEFRAME_317_OPTION;
                             break;
                         }
+                        // Content this server runs on the static map counts as an instance (the Theatre of
+                        // Blood's party HUD only shows its health orbs inside one): 1935's one int in, 1 out.
+                        if (scriptId === INSTANCE_CHECK_SCRIPT_ID && isStaticInstance(this.intStack[this.intStackSize - 1])) {
+                            this.intStack[this.intStackSize - 1] = 1;
+                            break;
+                        }
                         const subScript = this.context.loadScript(scriptId);
 
                         if (!subScript) {
@@ -1885,6 +1949,13 @@ export class Cs2Vm {
                     }
                 }
             } catch (err) {
+                if (err instanceof ScriptEndSignal) {
+                    // The instruction ended the script: its callers stop with it, quietly, and
+                    // the run finishes as a normal one does.
+                    while (restoreCallerFrame()) {}
+                    this.executionState = ExecutionState.FINISHED;
+                    break;
+                }
                 const error = this.createError(
                     err instanceof Error ? err.message : String(err),
                     currentScript,
@@ -1909,13 +1980,17 @@ export class Cs2Vm {
         if (this.executionState === ExecutionState.FINISHED) {
             finalizeSuccessfulTopLevel();
         }
-        if (this.executionState === ExecutionState.ABORTED) {
+        const aborted = this.executionState === ExecutionState.ABORTED;
+        if (aborted) {
             for (const listener of this.scriptPostListeners) listener(currentScript.id);
             for (let i = this.callStackDepth - 1; i >= 0; i--) {
                 for (const listener of this.scriptPostListeners) listener(this.callStack[i].script.id);
             }
         }
         cleanupFrames();
+        if (aborted) {
+            this.flushDeferredActionsAfterError();
+        }
     }
 
     /** Public execute method for backward compatibility */
@@ -2123,7 +2198,7 @@ export class Cs2Vm {
 
         //  - UID lookup attempts group load first.
         const groupId = (uid >>> 16) & 0xffff;
-        this.context.widgetManager.getGroup(groupId);
+        loadGroupForCs2Lookup(this.context.widgetManager, groupId);
         const widget = this.context.widgetManager.getWidgetByUid(uid);
         if (!widget) {
             throw new Error("RuntimeException");
@@ -2213,7 +2288,7 @@ export class Cs2Vm {
                         const w = event.widget;
                         // Dynamic children have fileId === -1 and parentUid set
                         if (w?.fileId === -1 && (w as any).parentUid != null) {
-                            substitutedInts[i] = (w as any).parentUid;
+                            substitutedInts[i] = dynamicComponentId(w);
                         } else {
                             substitutedInts[i] = w?.uid ?? -1;
                         }
@@ -2229,7 +2304,7 @@ export class Cs2Vm {
                         // Dynamic drag targets use the same (parent id, child index)
                         // identity as the source widget, not the renderer's runtime UID.
                         substitutedInts[i] = event.dragTarget?.fileId === -1
-                            ? (event.dragTarget.parentUid ?? -1)
+                            ? dynamicComponentId(event.dragTarget)
                             : (event.dragTarget?.uid ?? -1);
                         break;
                     case ScriptArgMagic.DRAG_TARGET_CHILD_INDEX:

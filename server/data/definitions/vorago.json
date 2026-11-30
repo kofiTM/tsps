@@ -1,0 +1,26 @@
+{
+ "id": "vorago",
+ "targetCache": {
+  "name": "osrs-242_2026-11-03",
+  "game": "oldschool",
+  "revision": 242
+ },
+ "sourceCache": {
+  "name": "osrs-241_2026-10-20",
+  "game": "oldschool",
+  "revision": 241,
+  "environment": "live",
+  "timestamp": "2026-10-20T09:00:05.929Z",
+  "size": 0
+ },
+ "definitions": [
+  {
+   "kind": "npc",
+   "symbol": "vorago",
+   "sourceId": 16787,
+   "id": 17015,
+   "dataBase64": "DARhAG5iAG4OG2gNG2lKARhLAPpMAV5NA+hOAV5PAFAfQXR0YWNrABIBXRIBpmNfAnACR2VuZXJhbCBHcmFhcmRvcgA9AgAAbAwAAGwR+QsAAAAaAAAAAgAAAA4AAAAGAAAACgAAACsAAAAEAAAAZAAAAAwAAAAoAAAABQAAAFoAAAAGAAAAWgAAAAcAAABaAAAACAAAAMkAAAAuAAACFAAABVEAAAACAlZvcmFnbwAMBQ3rKA7rKQ/rKBDrKBHrKesp6ynrKT0BABDI4AA=",
+   "crc": 724819697
+  }
+ ]
+}

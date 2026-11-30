@@ -72,8 +72,10 @@
  *   Safalaan power/escape dialogue still uses NPC chatheads rather than a
  *   fully instanced cutscene. Vanstrom uses his real stats (9569), enrage
  *   (9571), lightning, pets, darkness and blood-orb mechanics.
- * - Damien's fires and the medallion's destination UI belong to A Taste of
- *   Hope; this plugin only answers the medallion once this quest is complete.
+ * - Damien's magical fires (cast, Stamp-out, damage reduction) are
+ *   Fires.SinsOfTheFather.js. The medallion's destination UI belongs to A
+ *   Taste of Hope; this plugin only answers the medallion once this quest is
+ *   complete.
  */
 module.exports = function registerSinsOfTheFatherQuest(api) {
   const {
@@ -93,6 +95,9 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   const { registerQuest, startTranscript, startDialogue, refreshQuestList } = require("../QuestRuntime");
   const { createQuestScenes } = require("../QuestScenes");
   const Scenes = createQuestScenes(api);
+  // The mausoleum cutscene plays in a copy of the graveyard; a server stop inside it comes back at
+  // its exit. Its own factory, made after the quest's login hook (see the end of this file).
+  let TombScenes = null;
 
   const PAGE = "Sins of the Father";
   const START_HOOK = "quest:sins-of-the-father:start";
@@ -294,9 +299,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
 
   const IVANDIS_FLAIL_ITEM_ID = ItemIdentifiers.IVANDIS_FLAIL; // 22398
   const DRAKANS_MEDALLION_ITEM_ID = ItemIdentifiers.DRAKANS_MEDALLION; // 22400
-  const RUBY_ITEM_ID = ItemIdentifiers.RUBY; // 1603
   const KNIFE_ITEM_ID = ItemIdentifiers.KNIFE; // 946
-  const CHISEL_ITEM_ID = ItemIdentifiers.CHISEL; // 1755
   const COSMIC_RUNE_ITEM_ID = ItemIdentifiers.COSMIC_RUNE; // 564
   const FIRE_RUNE_ITEM_ID = ItemIdentifiers.FIRE_RUNE; // 554
   const ENCHANT_RUBY_TABLET_ITEM_ID = ItemIdentifiers.ENCHANT_RUBY_OR_TOPAZ; // 8018
@@ -532,10 +535,39 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     [15, [3699, 3187, 500], [3686, 3187, 200]],
     [44, null],
   ];
-  const CAMERA_MAUSOLEUM = [
-    [0, [3704, 3195, 790], [3704, 3192, 90]],
-    [58, null],
-  ];
+  /**
+   * The cutscene after the mausoleum lock (rsprox capture 1637, ticks 3690-3752; tick 0 here is
+   * the solving click's response): fade out, cutscene state at +2, a copy of the graveyard
+   * (13 x 13 chunks from 3656,3144) at +3 with the door open, Safalaan and Vanescula's
+   * cutscene NPCs and the camera at +4, fade in and the walk into the tomb at +5, "Well?" at
+   * +16. Two ticks after the last line's fade out the player is back on the real map at 3704,3188.
+   */
+  const MAUSOLEUM_SCENE = {
+    name: "mausoleum",
+    instance: { sourceChunk: [457, 393], size: 13 },
+    bounds: [[3656, 3759, 3144, 3247, 0]],
+    at: [3704, 3188, 0],
+    exit: [3704, 3188, 0],
+    faceNorth: [3704, 3189],
+    door: { id: 38072, x: 3704, y: 3190, type: 0, face: 3 }, // ig_mausoleum_door_unlocked
+    safalaan: { id: 9539, at: [3703, 3188, 0], to: [3703, 3191] }, // myq5_safalaan_cutscene
+    vanescula: { id: 9575, at: [3705, 3188, 0], to: [3705, 3191] }, // myq5_vanescula_human_cutscene
+    doorway: [3704, 3190], // the one tile into the tomb
+    inside: [3704, 3191], // they step north through the doorway before turning (capture 1637)
+    actorsFace: [3704, 3194],
+    playerTo: [3704, 3192],
+    camera: [[3704, 3195, 790], [3704, 3192, 90]],
+    sound: 2419,
+    song: 665, // Lament for the Hallowed
+    // The player steps 3704,3189..3192 at +4..+7 (walkSteps), from the tick the NPCs appear;
+    // Safalaan steps at +7..+10 and Vanescula at +9..+12, one after the other through the doorway.
+    // exit: fade out (3750) to the real map (3752); returnFadeIn: the real map to its fade in and
+    // the empty chatbox's close (3755). chatGone: ticks the talk may be shut before the scene ends.
+    ticks: { cutscene: 2, copy: 3, actors: 4, fadeIn: 5, walkSteps: 4, safalaanWalk: 7, vanesculaWalk: 9, talk: 16, exit: 2,
+      returnFadeIn: 3, chatGone: 2 },
+  };
+  const VARBIT_FOV_CLAMP = 4606;
+  const MESSAGEBOX_GROUP = 229; // the scene's held empty chatbox
   const CAMERA_LAB = [
     [9, [3610, 9730, 900], [3610, 9738, 100]],
     [35, null],
@@ -651,6 +683,13 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   const TOMB_PUZZLE_COLUMNS = [19, 20, 21, 22, 23];
   const TOMB_PUZZLE_ROWS = [26, 27, 28, 29, 30];
   const TOMB_PUZZLE_SIZE = 5;
+  // Cache clientscripts 3437/3438/3439: a click cycles a tile blank -> marked
+  // (star, varp 2715) -> flagged (varp 2716) -> blank, and only marked tiles
+  // count toward the sums. The client predicts each click locally; live sends
+  // both varps back on the click tick (rsprox captures 102, 1637, local 1000270,
+  // 1000414, 1001302). myq5_puzzle_completed (10365) is bit 30 of varp 2715.
+  const VARP_TOMB_PUZZLE_MARKED = 2715; // myq5_puzzle_tile_marked
+  const VARP_TOMB_PUZZLE_FLAGGED = 2716; // myq5_puzzle_tile_flagged
   const SAFALAAN_WALK_TILE = { x: 3696, y: 3204, z: 0 };
   const HIDEOUT_VERTIDA_TILE = { x: 3599, y: 9611, z: 0 };
   const HIDEOUT_IVAN_TILE = { x: 3598, y: 9613, z: 0 };
@@ -673,6 +712,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
 
   let quest;
   const spawnedByPlayer = new Map();
+  const damienFires = require("./Fires.SinsOfTheFather")(api);
   const tombPuzzleByPlayer = new WeakMap();
   const valveMenus = new WeakMap();
   const vanstromFights = new WeakMap();
@@ -843,12 +883,6 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   function handleNpcLine(event) {
     const { player, npcId } = event;
     if (!player) return;
-    if (
-      quest.getStage(player) === STAGE_PUZZLE_DONE &&
-      /inform the others/i.test(String(event.text ?? ""))
-    ) {
-      advance(player, STAGE_CONVINCING);
-    }
     if (npcId !== TRADER_SVEN_ID) return;
     if (quest.getStage(player) < STAGE_DISGUISE_BRIEF) return;
     if (hasBit(player, BIT_SVEN)) return;
@@ -1291,9 +1325,12 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
       despawnKey(player, "bloodveld");
     }
     if (stage >= STAGE_DISGUISE_READY && stage < STAGE_DAMIEN_DONE && hasBit(player, BIT_DAMIEN)) {
-      spawnKey(player, "damien_fight", DAMIEN_FIGHT_ID, DAMIEN_MANOR_TILE);
+      const damien = spawnKey(player, "damien_fight", DAMIEN_FIGHT_ID, DAMIEN_MANOR_TILE)
+        ?? spawnedByPlayer.get(player)?.get("damien_fight");
+      if (damien) damienFires.start(player, damien);
     } else {
       despawnKey(player, "damien_fight");
+      damienFires.stop(player);
     }
     if (stage >= STAGE_ESCORT && stage < STAGE_ESCORT_DONE) {
       spawnKey(player, "ivan_trek", IVAN_ESCORT_ID, TREK_START);
@@ -1405,7 +1442,9 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     } else {
       clearPersonalObject(player, BARREL_TILE);
     }
-    if (stage >= STAGE_ESCORT_DONE) {
+    // Once the quest is complete the cache's own boats (the ig_boat and myq5_slepe_boat multilocs,
+    // shown from this varbit) are the Morytania boats' docks (world/ferries/Morytania.Ferries.js).
+    if (stage >= STAGE_ESCORT_DONE && stage < STAGE_COMPLETE) {
       syncPersonalObject(player, BURGH_DOCKS, BOAT_OBJECT_ID);
       syncPersonalObject(player, ICYENE_DOCK, BOAT_OBJECT_ID);
     } else {
@@ -2969,6 +3008,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     }
     if (event.npcId === DAMIEN_FIGHT_ID && stage >= STAGE_DISGUISE_READY && stage < STAGE_DAMIEN_DONE) {
       despawnKey(player, "damien_fight");
+      damienFires.stop(player);
       play(player, DAMIEN_FIGHT_ID, "a-vyre-ry-noble-disguise-going-back-to-slepe-death-of-damien");
       return;
     }
@@ -3044,19 +3084,6 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     return true;
   }
 
-  function openBoatMenu(player) {
-    api.sendMultiChatboxPrompt(
-      player,
-      "Where would you like to sail?",
-      "Burgh de Rott.",
-      () => teleport(player, BURGH_LANDING),
-      "Slepe.",
-      () => teleport(player, SLEPE_DOCK),
-      "Icyene Graveyard.",
-      () => teleport(player, ICYENE_LANDING)
-    );
-  }
-
   function handleBoat(event) {
     const { player, objectId } = event;
     const location = event.location ?? event.object?.getLocation?.();
@@ -3065,12 +3092,10 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     const z = location?.getZ?.() ?? location?.z;
     if (objectId === SLEPE_ROWBOAT_OBJECT_ID && (x !== SLEPE_DOCK.x - 4 || y !== SLEPE_DOCK.y || z !== SLEPE_DOCK.z)) return false;
     if (objectId !== BOAT_OBJECT_ID && objectId !== SLEPE_ROWBOAT_OBJECT_ID) return false;
+    // After the quest the Morytania boats (world/ferries) and Andras's row boat take the docks.
+    if (quest.isComplete(player)) return false;
     event.handled = true;
     const stage = quest.getStage(player);
-    if (quest.isComplete(player)) {
-      openBoatMenu(player);
-      return true;
-    }
     // The player stands on the shore beside the water-anchored boat object.
     if (near(player, BURGH_LANDING, 8) && stage >= STAGE_ESCORT_DONE) {
       teleport(player, ICYENE_LANDING);
@@ -3387,7 +3412,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
       }
       colSums.push(sum);
     }
-    puzzle = { cells: 0, rowSums, colSums };
+    puzzle = { marked: 0, flagged: 0, rowSums, colSums };
     tombPuzzleByPlayer.set(player, puzzle);
     return puzzle;
   }
@@ -3396,24 +3421,47 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     const puzzle = tombPuzzleFor(player);
     const sender = player.getPacketSender();
     sender.sendSubInterface(TOMB_PUZZLE_OVERLAY, TOMB_PUZZLE_GROUP, 0);
+    // Capture 1637: if_setevents 665:32 slots 0-24 OP1. Without it the real
+    // client (RuneLite) toggles tiles locally but never sends the clicks.
+    sender.sendInterfaceFlagsRange(TOMB_PUZZLE_BUTTONS, 0, TOMB_PUZZLE_SIZE * TOMB_PUZZLE_SIZE - 1, 1 << 1);
     TOMB_PUZZLE_COLUMNS.forEach((component, index) =>
       sender.sendString(String(puzzle.colSums[index]), (TOMB_PUZZLE_GROUP << 16) | component));
     TOMB_PUZZLE_ROWS.forEach((component, index) =>
       sender.sendString(String(puzzle.rowSums[index]), (TOMB_PUZZLE_GROUP << 16) | component));
+    sendTombPuzzleTiles(player, puzzle);
+  }
+
+  function sendTombPuzzleTiles(player, puzzle) {
+    const sender = player.getPacketSender();
+    sender.sendConfig(VARP_TOMB_PUZZLE_MARKED, puzzle.marked);
+    sender.sendConfig(VARP_TOMB_PUZZLE_FLAGGED, puzzle.flagged);
+  }
+
+  /** Clientscript 3437: blank -> marked -> flagged -> blank. */
+  function cycleTombPuzzleTile(puzzle, slot) {
+    const bit = 1 << slot;
+    if (puzzle.marked & bit) {
+      puzzle.marked &= ~bit;
+      puzzle.flagged |= bit;
+    } else if (puzzle.flagged & bit) {
+      puzzle.flagged &= ~bit;
+    } else {
+      puzzle.marked |= bit;
+    }
   }
 
   function tombPuzzleSolved(puzzle) {
     for (let row = 0; row < TOMB_PUZZLE_SIZE; row++) {
       let sum = 0;
       for (let col = 0; col < TOMB_PUZZLE_SIZE; col++) {
-        if (puzzle.cells & (1 << (row * TOMB_PUZZLE_SIZE + col))) sum += col + 1;
+        if (puzzle.marked & (1 << (row * TOMB_PUZZLE_SIZE + col))) sum += col + 1;
       }
       if (sum !== puzzle.rowSums[row]) return false;
     }
     for (let col = 0; col < TOMB_PUZZLE_SIZE; col++) {
       let sum = 0;
       for (let row = 0; row < TOMB_PUZZLE_SIZE; row++) {
-        if (puzzle.cells & (1 << (row * TOMB_PUZZLE_SIZE + col))) sum += row + 1;
+        if (puzzle.marked & (1 << (row * TOMB_PUZZLE_SIZE + col))) sum += row + 1;
       }
       if (sum !== puzzle.colSums[col]) return false;
     }
@@ -3427,23 +3475,135 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     const slot = Number.isInteger(event.slot) ? event.slot : event.childId;
     if (!Number.isInteger(slot) || slot < 0 || slot >= TOMB_PUZZLE_SIZE * TOMB_PUZZLE_SIZE) return;
     event.handled = true;
-    puzzle.cells ^= 1 << slot;
+    cycleTombPuzzleTile(puzzle, slot);
+    sendTombPuzzleTiles(player, puzzle);
     if (!tombPuzzleSolved(puzzle)) return;
     tombPuzzleByPlayer.delete(player);
+    player.getPacketSender().sendVarbit(VARBIT_PUZZLE_COMPLETED, 1);
     player.getPacketSender().closeSubInterface(TOMB_PUZZLE_OVERLAY);
-    playCamera(player, CAMERA_MAUSOLEUM);
-    say(player, VANESCULA_ID, "The puzzle shifts under your fingers, and the door swings open.");
     advance(player, STAGE_PUZZLE_DONE);
     syncQuestObjects(player);
-    later(player, 1, () => play(player, SAFALAAN_ID, "a-nice-and-simple-plan-the-secret-of-safalaan-hallow-part-2"));
+    playMausoleumScene(player);
+  }
+
+  function playMausoleumScene(player) {
+    const S = MAUSOLEUM_SCENE;
+    const sender = player.getPacketSender();
+    TombScenes.cancel(player);
+    sender.sendSound(S.sound, 255, 0);
+    TombScenes.fade(player, true);
+    TombScenes.hold(player);
+    player.getMovementQueue().reset().setBlockMovement(true);
+    TombScenes.later(player, S.ticks.cutscene, () => {
+      TombScenes.controls(player, true, true);
+      sender.sendVarbit(VARBIT_FOV_CLAMP, 1);
+      TombScenes.hideTabs(player);
+      sender.sendSong(S.song);
+    });
+    TombScenes.later(player, S.ticks.copy, () => {
+      const scene = TombScenes.open(player, S.name, S.bounds, { canTeleport: () => false, beforeEnd: leaveMausoleumScene },
+        { instance: S.instance, at: S.at, exit: S.exit });
+      TombScenes.face(player, S.faceNorth);
+      // The copy's closed door (39519) blocks the way in; live swaps it for the open one (loc_add_change).
+      const closed = scene.area?.getTemplateObject?.(TombScenes.tileFor(scene, [S.door.x, S.door.y, 0]), S.door.type);
+      if (closed) ObjectManager.deregister(closed, true);
+      TombScenes.loc(scene, S.door);
+      TombScenes.later(scene, S.ticks.actors - S.ticks.copy, () => {
+        const safalaan = TombScenes.actor(scene, S.safalaan.id, S.safalaan.at, S.actorsFace);
+        const vanescula = TombScenes.actor(scene, S.vanescula.id, S.vanescula.at, S.actorsFace);
+        TombScenes.camera(player, ...S.camera);
+        // The scene holds the player still; the walk in is its own, so it lets go for those steps.
+        // A walk, not a run, whatever the player's toggle (one tile a tick in the capture).
+        player.getMovementQueue().reset().setBlockMovement(false)
+          .requestWalk(TombScenes.tileFor(scene, [S.playerTo[0], S.playerTo[1], 0]), false);
+        TombScenes.later(scene, S.ticks.walkSteps, () => player.getMovementQueue().reset().setBlockMovement(true));
+        TombScenes.later(scene, S.ticks.fadeIn - S.ticks.actors, () => TombScenes.fade(player, false));
+        for (const [npc, spec, at] of [[safalaan, S.safalaan, S.ticks.safalaanWalk], [vanescula, S.vanescula, S.ticks.vanesculaWalk]]) {
+          if (!npc) continue;
+          TombScenes.later(scene, at - S.ticks.actors, () => {
+            TombScenes.walk(npc, S.doorway);
+            TombScenes.walk(npc, S.inside);
+            TombScenes.walk(npc, spec.to);
+          });
+        }
+      });
+      TombScenes.later(scene, S.ticks.talk - S.ticks.copy, () => {
+        play(player, SAFALAAN_ID, "a-nice-and-simple-plan-the-secret-of-safalaan-hallow-part-2");
+        watchMausoleumTalk(player, scene);
+      });
+    });
+  }
+
+  /**
+   * Ours: the talk shut early (Esc on the chat modal, an interface close) would leave the player held
+   * in the copy, so the scene ends as its last line would. Stage 52 stays and the door plays it again.
+   */
+  function watchMausoleumTalk(player, scene, gone = 0) {
+    if (TombScenes.get(player) !== scene || scene.finishing) return;
+    const shut = TombScenes.chatOpen(player) ? 0 : gone + 1;
+    if (shut >= MAUSOLEUM_SCENE.ticks.chatGone) {
+      finishMausoleumScene(player);
+      return;
+    }
+    TombScenes.later(scene, 1, () => watchMausoleumTalk(player, scene, shut));
+  }
+
+  /** The scene's end, however it ends: the camera, controls and tabs come back. */
+  function leaveMausoleumScene(player) {
+    player.getPacketSender().sendVarbit(VARBIT_FOV_CLAMP, 0);
+    TombScenes.restoreTabs(player);
+  }
+
+  /** After the last line: fade out, back on the real map two ticks later, fade in three after that (capture 1637). */
+  function finishMausoleumScene(player) {
+    const scene = TombScenes.get(player);
+    if (scene?.name !== MAUSOLEUM_SCENE.name || scene.finishing) return;
+    scene.finishing = true;
+    TombScenes.fade(player, true);
+    TombScenes.hold(player);
+    const dialogues = player.getDialogueManager();
+    const held = dialogues.getCurrent?.();
+    TombScenes.later(scene, MAUSOLEUM_SCENE.ticks.exit, () => {
+      TombScenes.end(player, false);
+      teleport(player, { x: MAUSOLEUM_SCENE.exit[0], y: MAUSOLEUM_SCENE.exit[1], z: 0 });
+      TombScenes.face(player, MAUSOLEUM_SCENE.faceNorth);
+      TombScenes.later(player, MAUSOLEUM_SCENE.ticks.returnFadeIn, () => {
+        TombScenes.fade(player, false);
+        // The held empty chatbox closes with the fade in (tick 3755), unless the player has
+        // already opened something else there (a talk, a menu) since the controls came back.
+        const sender = player.getPacketSender();
+        if (sender.getChatboxGroupId?.() !== MESSAGEBOX_GROUP) return;
+        if (dialogues.isActive?.() && dialogues.getCurrent?.() !== held) return;
+        dialogues.reset?.();
+        sender.closeInterface(MESSAGEBOX_GROUP);
+      });
+    });
+  }
+
+  /** Lines inside the tomb use the cutscene NPCs' heads, as live does (capture 1637). */
+  function mausoleumSceneLine(event) {
+    const { player } = event;
+    if (TombScenes.get(player)?.name !== MAUSOLEUM_SCENE.name) return;
+    const speaker = String(event.step?.speaker ?? "");
+    if (speaker === "Safalaan Hallow") event.speakerId = MAUSOLEUM_SCENE.safalaan.id;
+    else if (speaker === "Vanescula Drakan") event.speakerId = MAUSOLEUM_SCENE.vanescula.id;
+    if (!/both of you leave/i.test(String(event.text ?? ""))) return;
+    // Live sets 54 as "Of course." is continued, the tick this line opens (capture 1637, tick 3749).
+    event.before = () => {
+      if (quest.getStage(player) === STAGE_PUZZLE_DONE) advance(player, STAGE_CONVINCING);
+    };
+    event.after = () => finishMausoleumScene(player);
   }
 
   function openMausoleum(event) {
     const { player } = event;
     if (!near(player, MAUSOLEUM_DOOR_TILE, 6)) return false;
-    if (quest.getStage(player) < STAGE_PUZZLE_DONE) return false;
+    const stage = quest.getStage(player);
+    if (stage < STAGE_PUZZLE_DONE) return false;
     event.handled = true;
-    teleport(player, MAUSOLEUM_INSIDE);
+    // Ours: a cutscene cut short (a logout) is played again from the open door; no capture shows it.
+    if (stage === STAGE_PUZZLE_DONE) playMausoleumScene(player);
+    else teleport(player, MAUSOLEUM_INSIDE);
     return true;
   }
 
@@ -3583,6 +3743,13 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     }
   }
 
+  /** The ruby on a silver sickle (b) (Crafting's gem sickles) is made between Vertida's logs and the flail. */
+  function allowRubySickle(request) {
+    if (request.product !== RUBY_SICKLE_ITEM_ID) return;
+    const stage = quest.getStage(request.player);
+    if (stage >= STAGE_LOGS_GIVEN && stage < STAGE_FLAIL) request.allowed = true;
+  }
+
   function handleItemOnItem(event) {
     const { player, usedItemId, usedWithItemId } = event;
     if (!player) return;
@@ -3599,19 +3766,6 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
       give(player, LONG_VINE_ITEM_ID, 1);
       player.sendMessage("You twist the vines together to make a long vine.");
       syncQuestObjects(player);
-      return;
-    }
-    if (pair.has(RUBY_ITEM_ID) && pair.has(SILVER_SICKLE_BLESSED_ITEM_ID)) {
-      if (stage < STAGE_LOGS_GIVEN || stage >= STAGE_FLAIL) return;
-      event.handled = true;
-      if (!held(player, CHISEL_ITEM_ID)) {
-        player.sendMessage("You need a chisel to set the ruby into the sickle.");
-        return;
-      }
-      player.getInventory().deleteNumber(RUBY_ITEM_ID, 1);
-      player.getInventory().deleteNumber(SILVER_SICKLE_BLESSED_ITEM_ID, 1);
-      give(player, RUBY_SICKLE_ITEM_ID, 1);
-      player.sendMessage("You embed the ruby into the silver sickle.");
       return;
     }
     if (pair.has(COSMIC_RUNE_ITEM_ID) && pair.has(RUBY_SICKLE_ITEM_ID)) {
@@ -3686,12 +3840,12 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
         if (used >= TOME_MAX_CHAPTERS) player.getInventory().deleteAtSlot(slot, 1);
         sendTomeVarbits(player);
         // rsprox 226/01637.txt:137520-137521 and 138011-138012 (ticks 7398, 7424): the award line in chat,
-        // the box's mesbox line (its <br> a space), then the box; the last chapter adds the crumble to all three.
+        // the box's mesbox line (its <br> a space, sent by the xpreward plugin), then the box; the last
+        // chapter adds the crumble to all three.
         const award = `You have been awarded 15,000 ${name} experience!`;
         const crumbles = used >= TOME_MAX_CHAPTERS ? "<br>The book crumbles into a dust cloud of knowledge." : "";
         const box = `You read a fascinating chapter and earn some experience!<br>${award}${crumbles}`;
         player.sendMessage(award + crumbles);
-        player.getPacketSender().sendTypedMessage(api.core.ChatType.MESBOX, box.replace(/<br>/g, " "));
         return box;
       },
     });
@@ -3707,6 +3861,11 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   }
 
   /** Darkmeyer joins the medallion's destinations once the quest is done (Wiki: Drakan's medallion). */
+  // A separate read-only catalogue includes the canonical landing without quest/player checks.
+  function describeDarkmeyerMedallionDestination({ destinations }) {
+    destinations.push({ label: "Darkmeyer", tile: { ...DARKMEYER_MEDALLION_TILE } });
+  }
+
   function addDarkmeyerMedallionDestination(event) {
     if (!event?.player || !Array.isArray(event.destinations) || !quest.isComplete(event.player)) return;
     event.destinations.push({ label: "Darkmeyer", tile: DARKMEYER_MEDALLION_TILE });
@@ -3762,6 +3921,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
     valveMenus.delete(player);
     resetCamera(player);
     cleanupVanstromFight(player);
+    damienFires.stop(player);
     clearPersonalObjects(player);
     removeCarlFollow(player);
     for (const npc of carlFailureActors.get(player) ?? []) api.removeNpc(npc);
@@ -3782,6 +3942,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   api.persistAttribute(CARL_PROGRESS_ATTRIBUTE, 0);
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [KROY_FIGHT_ID, DAMIEN_FIGHT_ID, VANSTROM_FIGHT_ID, VANSTROM_ENRAGE_ID, BLOODVELD_ID, ACIDIC_BLOODVELD_ID, ...NAIL_BEAST_IDS, ...JUVI_IDS, ZOMBIE_NPC_ID],
     key: "sins_of_the_father",
     name: "Sins of the Father",
     varpId: 2712, // myq5
@@ -3808,6 +3969,7 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   api.onCustomEvent("npc-dialogue:choice", handleDialogueChoice);
   api.onCustomEvent("npc-dialogue:line", fillTranscriptText);
   api.onCustomEvent("npc-dialogue:line", handleNpcLine);
+  api.onCustomEvent("npc-dialogue:line", mausoleumSceneLine);
   api.onCustomEvent("quest:stage-changed", handleStageChanged);
   api.onCustomEvent("ladders:climb", handleClimbRequest);
   api.onCustomEvent("door:toggle", handleDoorToggle);
@@ -3836,6 +3998,8 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   api.onObjectInteraction("Shelves", { Search: searchArboretumShelves });
   api.onObjectInteraction("Valve", { Turn: turnValve });
   api.onObjectInteraction("Lab table", { Destroy: destroyLabTable });
+  api.onObjectInteraction("Magical Fire", { "Stamp-out": damienFires.stampOut });
+  api.onCombatHitDamage(damienFires.reduceDamage);
   api.onObjectInteraction("Mausoleum door", { Unlock: unlockMausoleum, Open: openMausoleum });
   api.onObjectInteraction([MAUSOLEUM_DOOR_BASE_OBJECT_ID, MAUSOLEUM_DOOR_UNLOCK_OBJECT_ID,
     MAUSOLEUM_DOOR_OPEN_OBJECT_ID, MAUSOLEUM_DOOR_UNLOCKED_OBJECT_ID],
@@ -3846,15 +4010,18 @@ module.exports = function registerSinsOfTheFatherQuest(api) {
   api.onObjectInteraction(handleObjectInteraction);
   api.onItemOnObject(handleItemOnObject, { noted: false });
   api.onItemOnItem(handleItemOnItem);
+  api.onCustomEvent("crafting:gem-sickle-allowed", allowRubySickle);
   api.onItemAction("Tome of Experience", { Read: readTome });
   api.onItemAction("Old note", { Read: readOldNote });
   api.onCustomEvent("drakan-medallion:destinations", addDarkmeyerMedallionDestination);
+  api.onCustomEvent("drakan-medallion:catalogue", describeDarkmeyerMedallionDestination);
   api.onNpcDeath(handleNpcDeath);
   api.onNpcBeforeDeath(handleVanstromBeforeDeath);
   api.registerArea(new CarlFollowArea());
   api.registerArea(new VanstromArena());
   api.onPlayerLogin(handleLogin);
   api.onPlayerLogout(handleLogout);
+  TombScenes = createQuestScenes(api, { recoveryAttribute: "quest.sins_of_the_father.scene-exit" });
   api.onPlayerDisconnect(handleLogout);
   api.onRegionLoaded(handleRegionLoaded);
 };

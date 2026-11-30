@@ -37,6 +37,17 @@ class EatFoodActionNode {
   }
 
   tick(context) {
+    // CUSTOM(population): a plugin may take a bot's eating turn (player-bots:eat-tick) and follow it up
+    // (player-bots:eat-ticked); runTick is tsps's own.
+    const turn = { node: this, context, handled: false, result: undefined };
+    this.api?.emitCustomEvent?.("player-bots:eat-tick", turn);
+    const result = turn.handled ? turn.result : EatFoodActionNode.prototype.runTick.call(this, context);
+    const request = { node: this, context, handled: turn.handled, result };
+    this.api?.emitCustomEvent?.("player-bots:eat-ticked", request);
+    return request.result;
+  }
+
+  runTick(context) {
     const resolved = resolveBotNodeContext(context, this.botStatesByName, {
       requireNotBusy: false,
       requireNotInCombat: false,
@@ -59,9 +70,18 @@ class EatFoodActionNode {
       return "failure";
     }
 
-    const pvpProfile = this.resolvePvpProfile(state);
+    // CUSTOM(population): a plugin may set the profile and HP ratio a bot eats by.
+    const eatAt = {
+      node: this,
+      player,
+      state,
+      profile: this.resolvePvpProfile(state),
+      ratio: state?.mode === "pvp" ? this.getCachedPvpEatAtHpRatio(state) : this.lowHpRatio,
+    };
+    this.api?.emitCustomEvent?.("player-bots:eat-at", eatAt);
+    const pvpProfile = eatAt.profile;
     const isF2pPvp = state?.mode === "pvp" && state.pvp?.loadoutId?.startsWith("f2p_");
-    const lowHpRatio = state?.mode === "pvp" ? this.getCachedPvpEatAtHpRatio(state) : this.lowHpRatio;
+    const lowHpRatio = eatAt.ratio;
     const lowHpThreshold = computeEatThreshold(maxHp, lowHpRatio, isF2pPvp);
     // A one-tick bite was eaten last tick while still low, so the second half of a combo is due
     // now; the food timer has expired by this tick, which the pizza half's 1-tick delay allows.

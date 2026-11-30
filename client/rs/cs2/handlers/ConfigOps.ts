@@ -9,6 +9,7 @@ import {
     getLeagueTaskStructParam,
     getRelicOrMasteryStructParam,
     getReplacedChallengeStructIds,
+    getObjParamOverride,
     getStructOverride,
 } from "../../../common/gamemode/GamemodeContentStore";
 import { isNpcSearch, isNpcSearchResult, setNpcSearchResults } from "../spawnSearch";
@@ -17,6 +18,7 @@ import { Opcodes } from "../Opcodes";
 import { SPECIAL_ATTACK_ENUM, customSpecialAttackCost } from "../../../custom/items/CustomSpecialAttacks";
 import { PostProcessedObjTypeLoader } from "../../config/objtype/ObjTypeLoader";
 import type { HandlerContext, HandlerMap, ItemNameIndexEntry } from "./HandlerTypes";
+import { CustomItemRegistry } from "../../../custom/items/CustomItemRegistry";
 import { GAMEFRAME_LAYOUT_ENUM, GAMEFRAME_317_OPTION, GAMEFRAME_317_LABEL, GAMEFRAME_317_FIXED_OPTION, GAMEFRAME_317_FIXED_LABEL } from "../../../common/ui/gameframeLayout";
 
 /** Item ids 0-65535 cover every standard item. */
@@ -50,11 +52,49 @@ function itemNameIndex(ctx: HandlerContext): ItemNameIndexEntry[] {
             obj.placeholderTemplate === -1 &&
             obj.noteTemplate === -1
         ) {
-            entries.push({ id, name: obj.name.toLowerCase(), tradable: obj.isTradable === true });
+            entries.push({ id, name: obj.name.toLowerCase(), displayName: obj.name, tradable: obj.isTradable === true });
         }
     }
     ctx.itemNameIndex = { loader, membersWorld, entries };
     return entries;
+}
+
+/** Cache enum: weapon -> special attack energy x10. The spec bar and orb (proc 3648) read it. */
+const SPECIAL_ENERGY_ENUM = 906;
+let specialEnergyEnum: { revision: number; base: unknown; merged: any } | null = null;
+
+/**
+ * Enum 906 with the server's custom items added (their `specialAttackEnergy`): the cache's has no
+ * custom ids, so a custom weapon with a special got no spec bar. Cached until the item list changes.
+ */
+function withCustomSpecialEnergy(type: any) {
+    const revision = CustomItemRegistry.revision;
+    if (specialEnergyEnum && specialEnergyEnum.revision === revision && specialEnergyEnum.base === type) {
+        return specialEnergyEnum.merged;
+    }
+    const keys: number[] = [...(type?.keys ?? [])];
+    const intValues: number[] = [...(type?.intValues ?? [])];
+    for (const { definition } of CustomItemRegistry.getAll()) {
+        const energy = Number(definition.specialAttackEnergy);
+        if (!Number.isFinite(energy) || energy <= 0) continue;
+        const value = Math.round(energy * 10);
+        const index = keys.indexOf(definition.id);
+        if (index >= 0) intValues[index] = value;
+        else {
+            keys.push(definition.id);
+            intValues.push(value);
+        }
+    }
+    const merged = {
+        keys,
+        intValues,
+        stringValues: undefined,
+        defaultInt: type?.defaultInt ?? -1,
+        defaultString: type?.defaultString ?? "null",
+        outputCount: keys.length,
+    };
+    specialEnergyEnum = { revision, base: type, merged };
+    return merged;
 }
 
 function loadEnum(ctx: HandlerContext, enumId: number) {
@@ -62,6 +102,7 @@ function loadEnum(ctx: HandlerContext, enumId: number) {
     const override = getEnumOverride(enumId);
     if (override) return override as any;
     const type = ctx.enumTypeLoader?.load(enumId);
+    if (enumId === SPECIAL_ENERGY_ENUM) return withCustomSpecialEnergy(type);
     if (enumId === GAMEFRAME_LAYOUT_ENUM && type?.stringValues) {
         for (const [key, label] of [
             [GAMEFRAME_317_OPTION, GAMEFRAME_317_LABEL],
@@ -189,11 +230,17 @@ export function registerConfigOps(handlers: HandlerMap): void {
             } else if (query.length > 0 && ctx.objTypeLoader) {
                 // A tradable-only search (the Grand Exchange) also drops the untradeable variants
                 // that share a real item's name (Abyssal whip 4178, 20405).
+                const matches: ItemNameIndexEntry[] = [];
                 for (const entry of itemNameIndex(ctx)) {
-                    if ((!tradableOnly || entry.tradable) && entry.name.includes(query)) {
-                        ctx.itemSearchResults.push(entry.id);
-                    }
+                    if ((!tradableOnly || entry.tradable) && entry.name.includes(query)) matches.push(entry);
                 }
+                // OSRS returns the matches sorted by item name (capitals before lower case),
+                // which is the order the Grand Exchange search lists them in.
+                if (matches.length <= ITEM_SEARCH_MAX_RESULTS) {
+                    matches.sort((a, b) =>
+                        a.displayName < b.displayName ? -1 : a.displayName > b.displayName ? 1 : a.id - b.id);
+                }
+                ctx.itemSearchResults = matches.map((entry) => entry.id);
             }
 
             ctx.itemSearchCount = ctx.itemSearchResults.length;
@@ -258,7 +305,10 @@ export function registerConfigOps(handlers: HandlerMap): void {
         ctx.pushInt(ctx.intStack[--ctx.intStackSize]);
     });
     handlers.set(Opcodes.OC_BYID, (ctx) => {
-        ctx.pushInt(ctx.intStack[--ctx.intStackSize]);
+        // An id that is no item is null (-1).
+        const id = ctx.intStack[--ctx.intStackSize];
+        const count = ctx.objTypeLoader?.getCount?.();
+        ctx.pushInt(id < 0 || (typeof count === "number" && id >= count) ? -1 : id);
     });
 
     // enum_getoutputs(type $outputtype, enum)(array): every output value, in key order (rev 241).
@@ -306,6 +356,13 @@ export function registerConfigOps(handlers: HandlerMap): void {
         const paramId = ctx.intStack[--ctx.intStackSize];
         const itemId = ctx.intStack[--ctx.intStackSize];
         const param = ctx.paramTypeLoader?.load(paramId);
+        // A server-sent param (GamemodeContentStore objParamOverrides) stands in for the cache's.
+        const override = getObjParamOverride(itemId, paramId);
+        if (override !== undefined) {
+            if (typeof override === "string") ctx.pushString(override);
+            else ctx.pushInt(override);
+            return;
+        }
         const obj = ctx.objTypeLoader?.load(itemId);
         if (param && obj && obj.params) {
             const val = obj.params.get(paramId);
@@ -495,10 +552,11 @@ export function registerConfigOps(handlers: HandlerMap): void {
         } else {
             if (enumType?.intValues) {
                 const idx = enumType.keys?.indexOf(key) ?? -1;
-                const result = idx >= 0 ? enumType.intValues[idx] : (enumType.defaultInt ?? -1);
+                const result = idx >= 0 ? enumType.intValues[idx] : (enumType.defaultInt ?? 0);
                 ctx.pushInt(result);
             } else {
-                ctx.pushInt(enumType?.defaultInt ?? -1);
+                // A missing or empty enum, or one without a default: OSRS gives 0.
+                ctx.pushInt(enumType?.defaultInt ?? 0);
             }
         }
     });

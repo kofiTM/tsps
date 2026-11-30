@@ -1,3 +1,4 @@
+import { mapEditFiles } from "../../util/MapEditFiles";
 import { ObjectDefinition } from '../definition/ObjectDefinition'
 import type { Mobile } from '../entity/impl/Mobile'
 import { GameObject } from '../entity/impl/object/GameObject'
@@ -10,7 +11,6 @@ import { PrivateArea } from '../model/areas/impl/PrivateArea'
 import { Buffer } from './Buffer'
 import { Region } from './Region'
 import * as fs from "fs";
-import * as path from "path";
 import { PluginManager } from "../../plugins/PluginManager";
 import { MapRegionReplacementManager } from "./MapRegionReplacementManager";
 import { CacheMaps } from "../cache/CacheMaps";
@@ -50,17 +50,16 @@ export class RegionManager {
             const files = CacheMaps.getArchiveIds(regionId)!;
             RegionManager.regions.set(regionId, new Region(regionId, files.terrainFile, files.objectFile));
         }
-        const replacementDir = path.resolve(process.cwd(), "data", "regions");
-        if (fs.existsSync(replacementDir)) {
-            const names = fs.readdirSync(replacementDir);
+        {
+            const files = mapEditFiles.regionFiles();
             // A region may only carry one replacement file. A full .pack carries objects,
             // a .terrain.dat does not, and applying both would leave the last one's view:
             // a .terrain.dat after a .pack would drop the pack's replaced objects. The
             // .pack wins, matching how the editor writes them.
             const packRegions = new Set(
-                names.map((name) => /^(\d+)\.pack$/.exec(name)).filter(Boolean).map((m) => Number(m![1]))
+                files.map(({ name }) => /^(\d+)\.pack$/.exec(name)).filter(Boolean).map((m) => Number(m![1]))
             );
-            for (const name of names.sort()) {
+            for (const { name, file: filePath } of files) {
                 const packMatch = /^(\d+)\.pack$/.exec(name);
                 const terrainMatch = /^(\d+)\.terrain\.dat$/.exec(name);
                 if (!packMatch && !terrainMatch) continue;
@@ -70,10 +69,11 @@ export class RegionManager {
                     );
                     continue;
                 }
-                const filePath = path.join(replacementDir, name);
                 try {
                     if (packMatch) {
-                        MapRegionReplacementManager.replaceMapRegion(Number(packMatch[1]), filePath);
+                        const regionId = Number(packMatch[1]);
+                        MapRegionReplacementManager.replaceMapRegion(regionId, filePath);
+                        RegionManager.registerReplacementRegion(regionId);
                     } else {
                         MapRegionReplacementManager.replaceMapRegionTerrain(
                             Number(terrainMatch![1]), new Uint8Array(fs.readFileSync(filePath)), filePath);
@@ -91,6 +91,20 @@ export class RegionManager {
 
     public static getRegionid(regionId: number): Region | undefined {
         return this.regions.get(regionId);
+    }
+
+    public static registerReplacementRegion(regionId: number): void {
+        if (this.regions.has(regionId) || !MapRegionReplacementManager.getReplacementMapData(regionId)) return;
+        const archive = CacheMaps.getArchiveIds(regionId);
+        this.regions.set(regionId, new Region(regionId, archive?.terrainFile ?? -1, archive?.objectFile ?? -1));
+    }
+
+    /** Discard the collision index for an unused square whose replacement was removed. */
+    public static unregisterEmptyReplacementRegion(regionId: number): void {
+        if (MapRegionReplacementManager.getReplacementMapData(regionId) || CacheMaps.getArchiveIds(regionId)) return;
+        this.clearRegionMapObjects(regionId);
+        this.loadingRegions.delete(regionId);
+        this.regions.delete(regionId);
     }
 
     public static regionIdForTile(x: number, y: number): number {
@@ -718,7 +732,11 @@ export class RegionManager {
         for (let ii = 0; ii < max; ii++) {
             let currentX = endX - diffX;
             let currentY = endY - diffY;
-            for (let i = 0; i < xLength; i++) {
+            if ((xLength > 1 || yLength > 1) && diffX !== 0 && diffY !== 0) {
+                if (!RegionManager.canStepDiagonally(currentX, currentY, Math.sign(diffX), Math.sign(diffY), height, xLength, yLength, privateArea)) {
+                    return false;
+                }
+            } else for (let i = 0; i < xLength; i++) {
                 for (let i2 = 0; i2 < yLength; i2++)
                     if (diffX < 0 && diffY < 0) {
                         if ((RegionManager.getClipping((currentX + i) - 1, (currentY + i2) - 1, height, privateArea) & 0x12c010e) !== 0
@@ -768,6 +786,33 @@ export class RegionManager {
                 diffY--;
         }
 
+        return true;
+    }
+
+    /**
+     * One diagonal step of an actor larger than 1x1 from its south-west tile (x, y): only the tiles it steps into
+     * are checked (the new corner, the new column and the new row), as OSRS's route finder does (rsmod,
+     * RsmodRouteFinding's size-N diagonals). Checking beside every tile of the old footprint as well refused
+     * 3,187 of 14,156 diagonal steps size-2+ NPCs made in 400 rsprox.net recordings, and left large NPCs stuck
+     * where the route finder had them cut a corner.
+     */
+    private static canStepDiagonally(x: number, y: number, dx: number, dy: number, height: number,
+        xLength: number, yLength: number, privateArea: PrivateArea): boolean {
+        const blocked = (tileX: number, tileY: number, mask: number) =>
+            (RegionManager.getClipping(tileX, tileY, height, privateArea) & mask) !== 0;
+        // The step's own wall bits on the shared base (objects, blocked floor): corner, column and row masks.
+        const corner = dx < 0 ? (dy > 0 ? 0x12c0138 : 0x12c010e) : (dy > 0 ? 0x12c01e0 : 0x12c0183);
+        const column = dx < 0 ? 0x12c013e : 0x12c01e3;
+        const row = dy > 0 ? 0x12c01f8 : 0x12c018f;
+        const columnX = dx < 0 ? x - 1 : x + xLength;
+        const rowY = dy > 0 ? y + yLength : y - 1;
+        if (blocked(columnX, rowY, corner)) return false;
+        for (let i = 1; i < yLength; i++) {
+            if (blocked(columnX, dy > 0 ? y + i : y + i - 1, column)) return false;
+        }
+        for (let i = 1; i < xLength; i++) {
+            if (blocked(dx < 0 ? x + i - 1 : x + i, rowY, row)) return false;
+        }
         return true;
     }
 

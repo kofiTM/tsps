@@ -1,0 +1,426 @@
+{
+ "id": "vorago-arena",
+ "targetCache": {
+  "name": "osrs-242_2026-11-03",
+  "game": "oldschool",
+  "revision": 242
+ },
+ "sourceCache": {
+  "name": "osrs-242_2026-11-03",
+  "game": "oldschool",
+  "revision": 242,
+  "environment": "live",
+  "timestamp": "2026-10-20T09:00:05.929Z",
+  "size": 0
+ },
+ "definitions": [
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_10_8_8",
+   "sourceId": 64300,
+   "id": 64300,
+   "dataBase64": "BgEAEMnhFhESHTQA",
+   "crc": 3830648053
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_10_16_8",
+   "sourceId": 64301,
+   "id": 64301,
+   "dataBase64": "BgEAEMniFhESHTQA",
+   "crc": 3585807976
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_10_24_8",
+   "sourceId": 64302,
+   "id": 64302,
+   "dataBase64": "BgEAEMnjFhESHTQA",
+   "crc": 1942756828
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_10_32_8",
+   "sourceId": 64303,
+   "id": 64303,
+   "dataBase64": "BgEAEMnkFhESHTQA",
+   "crc": 3060474706
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_10_40_8",
+   "sourceId": 64304,
+   "id": 64304,
+   "dataBase64": "BgEAEMnlFhESHTQA",
+   "crc": 270280934
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_10_48_8",
+   "sourceId": 64305,
+   "id": 64305,
+   "dataBase64": "BgEAEMnmFhESHTQA",
+   "crc": 569651835
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_18_8_8",
+   "sourceId": 64306,
+   "id": 64306,
+   "dataBase64": "BgEAEMnnFhESHTQA",
+   "crc": 2273524175
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_18_16_8",
+   "sourceId": 64307,
+   "id": 64307,
+   "dataBase64": "BgEAEMnoFhESHTQA",
+   "crc": 1909147942
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_18_24_8",
+   "sourceId": 64308,
+   "id": 64308,
+   "dataBase64": "BgEAEMnpFhESHTQA",
+   "crc": 3619439250
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_18_32_8",
+   "sourceId": 64309,
+   "id": 64309,
+   "dataBase64": "BgEAEMnqFhESHTQA",
+   "crc": 3864287247
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_18_40_8",
+   "sourceId": 64310,
+   "id": 64310,
+   "dataBase64": "BgEAEMnrFhESHTQA",
+   "crc": 1076057019
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_18_48_8",
+   "sourceId": 64311,
+   "id": 64311,
+   "dataBase64": "BgEAEMnsFhESHTQA",
+   "crc": 2240048437
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_26_8_8",
+   "sourceId": 64312,
+   "id": 64312,
+   "dataBase64": "BgEAEMntFhESHTQA",
+   "crc": 603154049
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_26_16_8",
+   "sourceId": 64313,
+   "id": 64313,
+   "dataBase64": "BgEAEMnuFhESHTQA",
+   "crc": 303791132
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_26_24_8",
+   "sourceId": 64314,
+   "id": 64314,
+   "dataBase64": "BgEAEMnvFhESHTQA",
+   "crc": 3027007400
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_26_32_8",
+   "sourceId": 64315,
+   "id": 64315,
+   "dataBase64": "BgEAEMnwFhESHTQA",
+   "crc": 637180815
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_26_40_8",
+   "sourceId": 64316,
+   "id": 64316,
+   "dataBase64": "BgEAEMnxFhESHTQA",
+   "crc": 2207092795
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_26_48_8",
+   "sourceId": 64317,
+   "id": 64317,
+   "dataBase64": "BgEAEMnyFhESHTQA",
+   "crc": 2992999078
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_34_8_8",
+   "sourceId": 64318,
+   "id": 64318,
+   "dataBase64": "BgEAEMnzFhESHTQA",
+   "crc": 336757010
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_34_16_8",
+   "sourceId": 64319,
+   "id": 64319,
+   "dataBase64": "BgEAEMn0FhESHTQA",
+   "crc": 3518349212
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_34_24_8",
+   "sourceId": 64320,
+   "id": 64320,
+   "dataBase64": "BgEAEMn1FhESHTQA",
+   "crc": 2009248808
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_34_32_8",
+   "sourceId": 64321,
+   "id": 64321,
+   "dataBase64": "BgEAEMn2FhESHTQA",
+   "crc": 1177202357
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_34_40_8",
+   "sourceId": 64322,
+   "id": 64322,
+   "dataBase64": "BgEAEMn3FhESHTQA",
+   "crc": 3764233473
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_34_48_8",
+   "sourceId": 64323,
+   "id": 64323,
+   "dataBase64": "BgEAEMn4FhESHTQA",
+   "crc": 370529768
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_42_8_8",
+   "sourceId": 64324,
+   "id": 64324,
+   "dataBase64": "BgEAEMn5FhESHTQA",
+   "crc": 2959269468
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_42_16_8",
+   "sourceId": 64325,
+   "id": 64325,
+   "dataBase64": "BgEAEMn6FhESHTQA",
+   "crc": 2173355201
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_42_24_8",
+   "sourceId": 64326,
+   "id": 64326,
+   "dataBase64": "BgEAEMn7FhESHTQA",
+   "crc": 670945141
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_42_32_8",
+   "sourceId": 64327,
+   "id": 64327,
+   "dataBase64": "BgEAEMn8FhESHTQA",
+   "crc": 3797611003
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_42_40_8",
+   "sourceId": 64328,
+   "id": 64328,
+   "dataBase64": "BgEAEMn9FhESHTQA",
+   "crc": 1143863887
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_42_48_8",
+   "sourceId": 64329,
+   "id": 64329,
+   "dataBase64": "BgEAEMn+FhESHTQA",
+   "crc": 1975902418
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_50_16_8",
+   "sourceId": 64330,
+   "id": 64330,
+   "dataBase64": "BgEAEMn/FhESHTQA",
+   "crc": 3551718246
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_50_24_8",
+   "sourceId": 64331,
+   "id": 64331,
+   "dataBase64": "BgEAEMoAFhESHTQA",
+   "crc": 3473647285
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_floor_50_32_8",
+   "sourceId": 64332,
+   "id": 64332,
+   "dataBase64": "BgEAEMoBFhESHTQA",
+   "crc": 1769778433
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84828_10_r0_h0",
+   "sourceId": 64333,
+   "id": 64333,
+   "dataBase64": "BgEAEMoCChESHTcnPAA=",
+   "crc": 3195538242
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84844_10_r2_h0",
+   "sourceId": 64334,
+   "id": 64334,
+   "dataBase64": "BgEAEMoDCg4QDxAREh03JzwA",
+   "crc": 263437228
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84845_10_r3_h0",
+   "sourceId": 64335,
+   "id": 64335,
+   "dataBase64": "BgEAEMoECg4QDxAREh03JzwA",
+   "crc": 1925234164
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84845_10_r1_h0",
+   "sourceId": 64336,
+   "id": 64336,
+   "dataBase64": "BgEAEMoFCg4QDxAREh03JzwA",
+   "crc": 2941674609
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84848_10_r3_h0",
+   "sourceId": 64337,
+   "id": 64337,
+   "dataBase64": "BgEAEMoGCg4QDxAREh03JzwA",
+   "crc": 312215743
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84849_10_r1_h0",
+   "sourceId": 64338,
+   "id": 64338,
+   "dataBase64": "BgEAEMoHCg4IDxAREh03JzwA",
+   "crc": 4218621990
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84849_10_r3_h0",
+   "sourceId": 64339,
+   "id": 64339,
+   "dataBase64": "BgEAEMoICg4IDxAREh03JzwA",
+   "crc": 3691234579
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84851_10_r1_h0",
+   "sourceId": 64340,
+   "id": 64340,
+   "dataBase64": "BgEAEMoJCg4QDwgREh03JzwA",
+   "crc": 2595419924
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84855_10_r1_h0",
+   "sourceId": 64341,
+   "id": 64341,
+   "dataBase64": "BgEAEMoKCg4IDwgREh03JzwA",
+   "crc": 318855878
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84878_10_r0_h0",
+   "sourceId": 64342,
+   "id": 64342,
+   "dataBase64": "BgEAEMoLCg4VDxUREh03JzwA",
+   "crc": 4219055585
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84879_10_r0_h0",
+   "sourceId": 64343,
+   "id": 64343,
+   "dataBase64": "BgEAEMoMCg4VDxUREh03JzwA",
+   "crc": 2248846265
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84881_10_r0_h0",
+   "sourceId": 64344,
+   "id": 64344,
+   "dataBase64": "BgEAEMoNCg4VDxUREh03JzwA",
+   "crc": 1536979516
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84896_10_r0_h0",
+   "sourceId": 64345,
+   "id": 64345,
+   "dataBase64": "BgEAEMoOCg4QDxAREh03JzwA",
+   "crc": 1218436050
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84899_10_r0_h0",
+   "sourceId": 64346,
+   "id": 64346,
+   "dataBase64": "BgEAEMoPCg4QDxAREh03JzwA",
+   "crc": 2500395607
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84900_10_r2_h0",
+   "sourceId": 64347,
+   "id": 64347,
+   "dataBase64": "BgEAEMoQCg4QDwgREh03JzwA",
+   "crc": 2837469990
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84901_10_r2_h0",
+   "sourceId": 64348,
+   "id": 64348,
+   "dataBase64": "BgEAEMoRCg4QDwgREh03JzwA",
+   "crc": 1958118051
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84902_10_r2_h0",
+   "sourceId": 64349,
+   "id": 64349,
+   "dataBase64": "BgEAEMoSCg4QDwgREh03JzwA",
+   "crc": 3380407917
+  },
+  {
+   "kind": "loc",
+   "symbol": "vorago_arena_84903_10_r0_h0",
+   "sourceId": 64350,
+   "id": 64350,
+   "dataBase64": "BgEAEMoTCg4VDxUREh03JzwA",
+   "crc": 360568918
+  }
+ ]
+}

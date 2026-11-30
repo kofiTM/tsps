@@ -160,10 +160,11 @@ import { PendingInterfaceUpdates } from "../widgets/custom/PendingInterfaceUpdat
     const { World } = require(serverModules + '/game/World');
     const { RegionManager } = require(serverModules + '/game/collision/RegionManager');
     const core = PluginManager.getCoreApi();
-    let groupingOpened: ((event: any) => void) | undefined;
-    require(serverRoot + '/plugins/interface/MinigameTeleports.plugin').register({
-        core, persistAttribute() {}, onPlayerLogin() {}, onInterfaceActionClick() {},
-        onCustomEvent(name: string, handler: any) { if (name === 'interface:opened') groupingOpened = handler; },
+    // The social tab's tab bar (707) mounts Grouping and enables its buttons.
+    let sideChannelsClick: ((event: any) => void) | undefined;
+    require(serverRoot + '/plugins/interface/SideChannels.plugin').register({
+        core, persistAttribute() {}, onPlayerLogin() {}, onCustomEvent() {},
+        onInterfaceActionClick(handler: any) { sideChannelsClick = handler; },
     });
     wm.getGroup(76);
     cacheVm.context.varManager.setVarcInt(64, 5); // Cache enum848: Castle Wars.
@@ -172,15 +173,23 @@ import { PendingInterfaceUpdates } from "../widgets/custom/PendingInterfaceUpdat
     const groupingTeleport = wm.getWidgetByUid((76 << 16) | 32).children[5];
     assert.match(groupingTeleport.actions[0], /Castle Wars/);
     assert.equal(shouldTransmitAction(wm.getWidgetFlags(groupingTeleport), 0), false, 'the cache alone has no transmit flag');
-    assert.ok(groupingOpened, 'the minigame plugin enables the button on each native mount');
-    groupingOpened({ groupId: 76, player: { getPacketSender: () => ({
-        sendInterfaceFlagsRange(uid: number, from: number, to: number, flags: number) {
-            const { payload } = decodeServerPacket(encodeWidgetSetFlagsRange(uid, from, to, flags)) as any;
-            for (let slot = payload.fromSlot; slot <= payload.toSlot; slot++) wm.setWidgetFlagsByKey(payload.uid, slot, payload.flags);
-        },
-    }) } });
+    assert.ok(sideChannelsClick, 'SideChannels handles the tab bar');
+    let selectedTab: number | undefined;
+    sideChannelsClick({ groupId: 707, childId: 5, player: {
+        setAttribute(_key: string, tab: number) { selectedTab = tab; },
+        getAttribute: () => selectedTab,
+        getPacketSender: () => ({
+            sendVarbit() {},
+            sendSubInterface() {},
+            sendInterfaceFlagsRange(uid: number, from: number, to: number, flags: number) {
+                const { payload } = decodeServerPacket(encodeWidgetSetFlagsRange(uid, from, to, flags)) as any;
+                for (let slot = payload.fromSlot; slot <= payload.toSlot; slot++) wm.setWidgetFlagsByKey(payload.uid, slot, payload.flags);
+            },
+        }),
+    } });
     assert.equal(shouldTransmitAction(wm.getWidgetFlags(groupingTeleport), 0), true);
-    assert.equal(shouldTransmitAction(wm.getWidgetFlags(wm.getWidgetByUid((76 << 16) | 32).children[0]), 0), false, 'no selection stays disabled');
+    // Live mounts Grouping with op1 on slots 0-30; with no activity chosen the button is child 0.
+    assert.equal(shouldTransmitAction(wm.getWidgetFlags(wm.getWidgetByUid((76 << 16) | 32).children[0]), 0), true, 'child 0 transmits too');
     assert.deepEqual(buildWidgetActionPayload(wm, { widget: groupingTeleport, opIndex: 1 }), {
         widgetId: (76 << 16) | 32, groupId: 76, childId: 32, slot: 5, opId: 1,
     });
@@ -265,12 +274,15 @@ import { PendingInterfaceUpdates } from "../widgets/custom/PendingInterfaceUpdat
     player.moveTo(new core.Location(2423, 3076, 1));
     setUp!({ player, slot: 0 });
     checkCastleHud(ZAMORAK, 1);
-    // The configured cap only applies while practice bots are in the game.
+    // The configured cap only applies to a "Join practice" match with practice bots in the game.
     const hasPracticeBots = game.hasPracticeBots;
+    const practice = game.practice;
+    game.practice = true;
     game.hasPracticeBots = () => true;
     game.settings.barricades = 20;
     checkCastleHud(SARADOMIN, 1);
     checkCastleHud(ZAMORAK, 1);
+    assert.equal(game.getBarricadeLimit(), 20, 'the practice match uses its configured cap');
     const extra = Array.from({ length: 19 }, () => new core.NPC(game.data.BARRICADE_NPC[ZAMORAK], player.getLocation().clone()));
     extra.forEach(npc => game.trackBarricade(npc, ZAMORAK));
     castleStates[ZAMORAK][0] = 33;
@@ -286,6 +298,7 @@ import { PendingInterfaceUpdates } from "../widgets/custom/PendingInterfaceUpdat
     checkCastleHud(ZAMORAK, 1);
     game.settings.barricades = 10;
     game.hasPracticeBots = hasPracticeBots;
+    game.practice = practice;
     checkCastleHud(ZAMORAK, 1);
     assert.equal(wm.isServerOwnedWidget((59 << 16) | 15), false, 'normal mode releases cache text ownership');
     game.removeBarricade(first);
@@ -914,14 +927,19 @@ async function nativeSpecialOrbSendsOneServerAuthoritativeInput() {
 
         const source = ts.createSourceFile('OsrsClient.ts', fs.readFileSync(path.resolve(__dirname, '../game/OsrsClient.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
         let varpCallback = '';
+        let controlSettingVars = '';
         const findVarpCallback = (node: ts.Node) => {
             if (ts.isBinaryExpression(node) && node.left.getText(source) === 'this.varManager.onVarpChange') {
                 varpCallback = node.right.getText(source);
+            }
+            if (ts.isMethodDeclaration(node) && node.name.getText(source) === 'applyControlSettingVars') {
+                controlSettingVars = 'function ' + node.getText(source).replace(/^private\s+/, '');
             }
             ts.forEachChild(node, findVarpCallback);
         };
         findVarpCallback(source);
         assert.ok(varpCallback, 'the production varp callback is present');
+        assert.ok(controlSettingVars, 'the production control-setting var handler is present');
 
         const { state } = require('../network/serverConnection/state');
         const { sendVarpTransmit } = require('../network/serverConnection/outgoing/movement');
@@ -933,7 +951,21 @@ async function nativeSpecialOrbSendsOneServerAuthoritativeInput() {
         const socket: any = { readyState: 1, send: (frame: any) => frames.push(Buffer.from(frame)) };
         state.socket = socket;
         setPacketSocket(socket);
-        const client: any = { cs2Vm: vm, varManager: vm.context.varManager, applyAudioVarpChange() {}, setRoofsHidden() {} };
+        const client: any = {
+            cs2Vm: vm, varManager: vm.context.varManager, applyAudioVarpChange() {}, setRoofsHidden() {},
+            settings: { leftClickOpensMenu: false }, mouseCamEnabled: true,
+        };
+        // The callback re-applies the control-setting vars on every varp change; run the real method.
+        const vars = require('../common/vars');
+        const { ClientState } = require('../game/ClientState');
+        const controlSettings: any = { exports: null };
+        new Function(
+            'VARP_MOUSE_BUTTONS', 'VARBIT_MOUSECAM_DISABLED', 'VARBIT_FOLLOWEROPS_DEPRIORITISED', 'ClientState', 'module',
+            ts.transpileModule('module.exports = (' + controlSettingVars + ');', {
+                compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+            }).outputText,
+        )(vars.VARP_MOUSE_BUTTONS, vars.VARBIT_MOUSECAM_DISABLED, vars.VARBIT_FOLLOWEROPS_DEPRIORITISED, ClientState, controlSettings);
+        client.applyControlSettingVars = controlSettings.exports;
         const body = ts.transpileModule('module.exports = (' + varpCallback + ');', {
             compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
         }).outputText;

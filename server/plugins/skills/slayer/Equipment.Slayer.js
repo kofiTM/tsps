@@ -3,7 +3,8 @@
 /**
  * Protective Slayer equipment (data/slayer-gear.json, from the Wiki):
  * - A monster that punishes the unprotected (banshees without earmuffs, dust devils without a
- *   facemask...) lands its hit, at its unprotected max, and drains stats.
+ *   facemask...) lands its hit, at its unprotected max, and drains stats. Wall beasts only
+ *   grab the unprotected (WallBeast.Slayer.js).
  * - Kurask and turoth only take damage from leaf-bladed weapons, broad ammunition and Magic Dart.
  * - A thrall deals them, and a Vyrewatch Sentinel, no damage ("magic:thrall-attack").
  * Content may give a Slayer helmet's protection without one ("slayer:helmet", a league relic).
@@ -14,14 +15,22 @@ let core = null;
 let api = null;
 /** The protection every Slayer helmet gives (data/slayer-gear.json). */
 const HELMET = "Slayer helmet";
+/** The goggles' own protection; a helmet carries it once A Porcine of Interest is complete. */
+const GOGGLES = "Reinforced goggles";
+const GOGGLES_QUEST = "a_porcine_of_interest";
 const byName = new Map();
+// Automation also needs protection against native encounter grabs, not only normal attacks.
+const protectionByName = new Map(GEAR.monsters.flatMap((monster) => monster.names.map((name) => [name, monster])));
 const immuneNames = new Set(GEAR.immune.names);
 const thrallImmuneNames = new Set(GEAR.thrallImmune);
+/** Per id where only some forms of a name are immune (the Vyrewatch's levels). */
+const thrallImmuneIds = new Set(GEAR.thrallImmuneIds ?? []);
 
 function init(pluginApi) {
   api = pluginApi;
   core = pluginApi.core;
-  for (const monster of GEAR.monsters) for (const name of monster.names) byName.set(name, monster);
+  // A grab monster's own unit punishes the grab; its normal attacks are ordinary (Wiki: Wall beast).
+  for (const monster of GEAR.monsters) if (!monster.grab) for (const name of monster.names) byName.set(name, monster);
 }
 
 function npcName(npc) {
@@ -39,10 +48,27 @@ function isSlayerHelmet(name) {
   return name.toLowerCase().includes("slayer helmet");
 }
 
+/**
+ * Whether the player is protected from `monster`. A helmet counts for the goggles' protection once
+ * A Porcine of Interest is done: the Wiki has every existing helmet gain the pair at completion
+ * (A Porcine of Interest: "Existing slayer helmets will have reinforced goggles added to them";
+ * Sourhog: "It requires reinforced goggles to kill, or a Slayer helmet after the quest"), and live
+ * objects carry no per-item state to record it — the cache has no goggles varbit — so quest
+ * completion is the only state there is. Before the quest a helmet gives no such protection.
+ */
 function protectedFrom(player, monster) {
   const names = equippedNames(player);
-  if (monster.protection.some((prefix) => names.some((name) => (prefix === HELMET ? isSlayerHelmet(name) : name.startsWith(prefix))))) return true;
-  return monster.protection.includes(HELMET) && helmetGiven(player);
+  const helmetCounts = !monster.protection.includes(GOGGLES) || gogglesGiven(player);
+  const covered = monster.protection.some((prefix) => names.some((name) =>
+    prefix === HELMET ? helmetCounts && isSlayerHelmet(name) : name.startsWith(prefix)));
+  return covered || (helmetCounts && monster.protection.includes(HELMET) && helmetGiven(player));
+}
+
+/** Whether A Porcine of Interest is complete ("quest:is-complete", QuestRuntime). */
+function gogglesGiven(player) {
+  const request = { player, key: GOGGLES_QUEST, complete: false };
+  api?.emitCustomEvent("quest:is-complete", request);
+  return request.complete === true;
 }
 
 /** Whether content gives the player a Slayer helmet's effects without one ("slayer:helmet", a league relic). */
@@ -67,11 +93,15 @@ function hitRoll(event) {
   if (monster.bypassPrayer) event.bypassProtectionPrayer = true;
 }
 
-/** A landed unprotected hit is the monster's unprotected max (run after prayers). */
+/**
+ * A landed unprotected hit is the monster's unprotected max (run after prayers). It never lowers a
+ * hit already above it: the Leagues VI Echo Thermonuclear smoke devil's shots (48-62, rsprox.net
+ * 1161) would otherwise do less to a bare face than to a masked one.
+ */
 function incomingDamage(victim, hitDamage, context = {}) {
   const monster = unprotectedRule(context.attacker, victim);
   const damage = monster ? unprotectedHit(monster, victim) : 0;
-  if (damage) hitDamage.setDamage(damage);
+  if (damage && damage > (hitDamage.getDamage?.() ?? 0)) hitDamage.setDamage(damage);
 }
 
 /** The damage an unprotected player takes from this monster's hit, 0 when the rule sets none. */
@@ -135,6 +165,10 @@ function hurtsImmune(player, hit) {
 /** The item a monster needs worn to be harmed (GEAR.needsWorn), by its name. */
 const needsWornByName = new Map((GEAR.needsWorn ?? []).flatMap((rule) => rule.names.map((name) => [name, rule])));
 
+/**
+ * Zeroes a player's hit on a monster it can't harm. Run when the hit is queued (`dealtDamage`), before its combat XP
+ * is paid on the damage it deals (Wiki: Combat), and again on landing for hits that skip the queue.
+ */
 function npcHit({ npc, hit }) {
   const needs = needsWornByName.get(npcName(npc));
   if (needs) {
@@ -150,17 +184,48 @@ function npcHit({ npc, hit }) {
   if (!hurtsImmune(attacker.getAsPlayer?.() ?? attacker, hit)) hit.setTotalDamage(0);
 }
 
-/** `magic:thrall-attack`: no damage to a monster thralls can't hurt (Wiki, Thrall; Vyrewatch Sentinel). */
+/** A player's hit as it is queued: a harpie bug swarm or kurask it can't harm takes 0, so it pays no combat XP. */
+function dealtDamage({ target, hit }) {
+  if (target?.isNpc?.()) npcHit({ npc: target, hit });
+}
+
+/** `magic:thrall-attack`: no damage to a monster thralls can't hurt (Wiki, Thrall; Vyrewatch Sentinel; Vyrewatch). */
 function thrallAttack(event) {
-  if (thrallImmuneNames.has(npcName(event?.target))) event.cancelled = true;
+  const target = event?.target;
+  if (thrallImmuneNames.has(npcName(target)) || thrallImmuneIds.has(target?.getId?.())) event.cancelled = true;
+}
+
+/** Non-consuming readiness check for automation: use the same protection and damage rules as combat. */
+function requirements(request) {
+  const { player, npcName: name } = request;
+  if (!player || request.reason) return;
+  const monster = protectionByName.get(name);
+  if (monster && !protectedFrom(player, monster)) {
+    request.reason = `Equip ${monster.protection.join(" or ")} for ${name}`;
+    return;
+  }
+  const needs = needsWornByName.get(name);
+  if (needs && !equippedNames(player).some((item) => needs.worn.includes(item))) {
+    request.reason = `Equip ${needs.worn.join(" or ")} to damage ${name}`;
+    return;
+  }
+  if (!immuneNames.has(name)) return;
+  const combat = player.getCombat?.();
+  const type = combat?.resolveMethodForCurrentCycle?.()?.type?.() ?? core.CombatType.MELEE;
+  const allowed = type === core.CombatType.MAGIC
+    ? GEAR.immune.spells.some((spell) => core.CombatSpells[spell] === combat?.getAutocastSpell?.())
+    : hurtsImmune(player, { getCombatType: () => type });
+  if (!allowed) request.reason = `Use a leaf-bladed weapon, broad ammunition or autocast Magic Dart to damage ${name}`;
 }
 
 function attach(api) {
   api.onCombatHitRoll(hitRoll);
   api.registerIncomingDamageModifier(incomingDamage);
   api.onCombatHitResolved(hitResolved);
+  api.onPlayerDealtDamage(dealtDamage);
   api.onNpcHitModify(npcHit);
   api.onCustomEvent("magic:thrall-attack", thrallAttack);
+  api.onCustomEvent?.("slayer:requirements", requirements);
 }
 
-module.exports = { init, attach, hitRoll, hitResolved, incomingDamage, npcHit, thrallAttack, protectedFrom, GEAR };
+module.exports = { init, attach, hitRoll, hitResolved, incomingDamage, npcHit, dealtDamage, thrallAttack, protectedFrom, requirements, GEAR };

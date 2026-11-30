@@ -19,6 +19,7 @@ interface RawShopStockDefinition {
 
 interface RawShopDefinition {
     generalStore?: unknown;
+    buysNothing?: unknown;
     sellsAt?: unknown;
     buysAt?: unknown;
     changePer?: unknown;
@@ -178,12 +179,12 @@ export class ShopDefinitionLoader extends DefinitionLoader {
             });
         }
 
-        // Plugins can drop stock entries (e.g. members items on a free-to-play world).
-        const allowedStock = stock.filter((entry) => PluginManager.emitCanStockItem(id, entry.id) !== false);
-
         const name = typeof raw.name === "string" && raw.name.trim()
             ? raw.name.trim()
             : "Shop";
+        PluginManager.emitCustomEvent("shop:load-stock", { shopId: id, shopName: name, stock });
+        // Plugins can drop stock entries (e.g. members items on a free-to-play world).
+        const allowedStock = stock.filter((entry) => PluginManager.emitCanStockItem(id, entry.id) !== false);
         const configuredCurrency = typeof raw.currency === "string" && raw.currency.trim()
             ? raw.currency.trim().toUpperCase().replace(/\s+/g, " ")
             : "COINS";
@@ -203,6 +204,7 @@ export class ShopDefinitionLoader extends DefinitionLoader {
             source,
             {
                 generalStore: typeof raw.generalStore === "boolean" ? raw.generalStore : undefined,
+                buysNothing: raw.buysNothing === true ? true : undefined,
                 sellsAt: this.perMille(raw.sellsAt),
                 buysAt: this.perMille(raw.buysAt),
                 changePer: this.perMille(raw.changePer),

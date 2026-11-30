@@ -96,6 +96,9 @@ const CLEAVE_SELF_MAX = 12;
 /** A living Mirrorback redirects a fifth of boss damage to itself, half of that back (Wiki). */
 const MIRRORBACK_REDIRECT_FACTOR = 0.2;
 const MIRRORBACK_RECOIL_FACTOR = 0.5;
+/** Vengeance taking the Mirrorback's recoil, sent as recorded with no closing tag
+ * (rsprox_transcripts/237/01156.txt ticks 1353 and 3589, 237/01179.txt tick 223). */
+const MIRRORBACK_VENGEANCE_MESSAGE = "<col=3366ff>You reflect the Mirrorback's reflected damage!";
 /** On-hit drains (Wiki): a ranged hit drains 9% defence, a magic hit 9% prayer. */
 const DRAIN_RANGED_DEFENCE = 0.09;
 /**
@@ -169,6 +172,20 @@ const SOUND = Object.freeze({
   acidic: Object.freeze([9378, 25]),
 });
 
+/**
+ * Captured hit sounds, as [id, radius]: an area sound on the NPC's tile on every tick it takes a hit
+ * (rsprox 550, 1768, 788, 3280, 3347: Araxxor 9,875 of 9,875 hit ticks, the Mirrorback 772 of 772).
+ * The engine's NpcCombatSounds only sends private synths, so these go out from the plugin.
+ */
+const HIT_SOUND = Object.freeze({
+  boss: Object.freeze([3609, 9]),
+  mirrorback: Object.freeze([4020, 9]),
+});
+/** Captured: "Noxious Awakening" starts with every spawn and again as she becomes the corpse. */
+const FIGHT_MUSIC = 800;
+/** Captured: the corpse's loot (or its decay after a Destroy) comes with this sound. */
+const CORPSE_LOOT_SOUND = 9485;
+
 /** Captured: standing in acid deals a flat 4-5 venom a tick (runs of 16 ticks never ramp). */
 const POOL_DAMAGE_MIN = 4;
 const POOL_DAMAGE_MAX = 5;
@@ -189,9 +206,6 @@ const NID_ITEM_ID = 29836;
 const ELITE_CLUE_ITEM_ID = 12073;
 const DESTROY_PET_RATE = 1500;
 
-const CORPSE_DESTROY_PROMPT =
-  "Destroying the corpse will give no loot, but doubles your chance of receiving Nid (1/1500 instead of 1/3000). Are you sure you want to destroy it?";
-
 /**
  * The captured enrage body: slot 0 (54289) becomes 54288, the venom-coated front legs,
  * while slot 1 (54290) stays (sent, as captured). Sent as an npc model customisation.
@@ -203,6 +217,20 @@ const ENRAGE_MODELS = Object.freeze([
 
 function playSound(player, id, delay = 0) {
   player?.getPacketSender?.()?.sendSoundEffect(id, 1, delay);
+}
+
+/** A hit sound for `npc` to the player of its fight, once a tick. */
+const hitSoundTicks = new WeakMap();
+function playHitSound(core, npc, sound) {
+  const now = core.World.getProcessCycle();
+  if (hitSoundTicks.get(npc) === now) return;
+  hitSoundTicks.set(npc, now);
+  const player = npc.getAttribute?.(ATTR_ENCOUNTER)?.player ?? null;
+  const at = npc.getLocation?.();
+  if (!player?.isRegistered?.() || !at) return;
+  // Captured on the NPC's middle: (3634, 9817) for Araxxor at (3631, 9814), the tile for a Mirrorback.
+  const half = Math.floor(Math.max(1, npc.getSize?.() ?? 1) / 2);
+  player.getPacketSender?.()?.sendAreaSound(sound[0], at.getX() + half, at.getY() + half, at.getZ(), 1, 0, sound[1], 0);
 }
 
 /** A captured [id, delay] sound for the player. */
@@ -237,6 +265,13 @@ const ATTR_DESTROY_NO_PROMPT = "araxxor:destroy-no-prompt";
 /** Player attribute keys: the kill count and best fight time (ticks), persisted. */
 const ATTR_KILLS = "araxxor:kills";
 const ATTR_BEST_TICKS = "araxxor:best-ticks";
+/**
+ * The noxious halberd's pieces (point, blade, pommel). The Wiki's unique table gives any one of
+ * them at 1/200 and "Players will not receive duplicate pieces until each full set is obtained".
+ */
+const HALBERD_PIECES = Object.freeze([29790, 29792, 29794]);
+/** Player attribute: the pieces received since the last full set, a bitmask in HALBERD_PIECES order. */
+const ATTR_HALBERD_PIECES = "araxxor:halberd-pieces";
 
 const Attack = { MELEE: "melee", RANGED: "ranged", MAGIC: "magic", CLEAVE: "cleave" };
 
@@ -373,6 +408,7 @@ module.exports = {
   CLEAVE_SELF_MAX,
   MIRRORBACK_REDIRECT_FACTOR,
   MIRRORBACK_RECOIL_FACTOR,
+  MIRRORBACK_VENGEANCE_MESSAGE,
   DRAIN_RANGED_DEFENCE,
   ARANEA_RANGED_COOLDOWN_TICKS,
   ARANEA_CLEAVE_COOLDOWN_TICKS,
@@ -404,6 +440,10 @@ module.exports = {
   ACIDIC_EXPLOSION_GFX,
   EXPLODE_ANIMATION,
   SOUND,
+  HIT_SOUND,
+  FIGHT_MUSIC,
+  CORPSE_LOOT_SOUND,
+  playHitSound,
   POOL_DAMAGE_MIN,
   POOL_DAMAGE_MAX,
   VENOM_SPLAT,
@@ -416,7 +456,6 @@ module.exports = {
   NID_ITEM_ID,
   ELITE_CLUE_ITEM_ID,
   DESTROY_PET_RATE,
-  CORPSE_DESTROY_PROMPT,
   ATTR_ATTACKS,
   ATTR_STANDARDS,
   ATTR_NEXT_HATCH,
@@ -428,6 +467,8 @@ module.exports = {
   ATTR_DESTROY_NO_PROMPT,
   ATTR_KILLS,
   ATTR_BEST_TICKS,
+  HALBERD_PIECES,
+  ATTR_HALBERD_PIECES,
   ENRAGE_MODELS,
   playSound,
   playCaptured,

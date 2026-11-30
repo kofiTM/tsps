@@ -13,6 +13,12 @@ const { KINDS, CUSTOM_ITEM_RANGE, kindOf, fieldsOf, referenceFields, referencedK
 // id. Set once at startup by the plugin; the inspector never reads the filesystem itself.
 let assetNames = new Map();
 function setAssetNames(names) { assetNames = names; }
+
+// Sequences the server sends its client on top of the cache (data/definitions/custom-seqs.json: ported bosses'
+// animations). They are not in the cache, but a row may name one as an NPC's stand or walk animation, and without
+// this the audit called it missing and dropped the row. Set once at startup by the plugin, before rows are audited.
+let customSeqIds = new Set();
+function setCustomSeqIds(ids) { customSeqIds = new Set(ids); }
 const assetNameOf = (kind, id) => assetNames.get(`${kind}:${id}`) ?? null;
 
 /** Name maps the cache exposes, by kind. Missing entries mean "this server has no reverse map yet". */
@@ -97,6 +103,7 @@ function countOf(core, kind) {
  */
 function resolveId(core, kind, id) {
   if (!Number.isInteger(id) || id < 0) return "missing";
+  if (kind === "seq" && customSeqIds.has(id)) return "known";
   // The archive answers existence; the name list only adds an id we could not prove absent.
   const known = core.CacheDefinitions.hasDefinition?.(kind, id);
   if (known === true) return "known";
@@ -307,4 +314,4 @@ function fields(kind, { referencesOnly = true } = {}) {
   }));
 }
 
-module.exports = { describe, search, usedBy, kinds, nameOf, resolveId, definitionOf, fields, setAssetNames, assetNameOf };
+module.exports = { describe, search, usedBy, kinds, nameOf, resolveId, definitionOf, fields, setAssetNames, assetNameOf, setCustomSeqIds };

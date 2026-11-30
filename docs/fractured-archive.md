@@ -532,6 +532,31 @@ From the captures of three kills, the Wiki's Ocellus and strategy pages, and the
 - **Archivist's folio.** Read teleports to the lobby (4127,5508), spending a charge; Charge or ascension shards on it add 5 charges per shard; Check. The charges are on the item (item meta), and at 0 it is the inert folio. The noted/placeholder copies (34680, 34724, 34670) cannot be held unnoted, so are not handled. *Estimates:* no charge cap, 20 Wilderness limit, the normal teleport animation.
 - **Rondache.** Flat armour 2 per landing hit (Wiki; no cache param carries it), the damage removed becomes `rondache:charges` (cap 20, varbit `rondache_charges` 16438). Shield Slam is the combat tab's special bar button (the cs2 shows the charges as the bar): `CombatSpecial.assign` falls back to the worn shield's special when the weapon has none, and equipping or removing a shield refreshes it. It needs 10 charges, uses them all, rolls Crush accuracy with +6 per charge and hits x + x%. The hit goes through `PendingHit` (protection prayers, XP). The shield also counts as Saradomin's in the God Wars Dungeon (`protectionItems` in `godwars.json`, [god-wars-dungeon.md](god-wars-dungeon.md)). The shield's special follows the `equipment:changed` event. *Known limit:* a weapon with its own special takes priority over the shield's. *Estimates:* the one-tick delay, the refusal messages, no weapon-swap behaviour.
 
+## Wiki pass, 26 November 2026
+
+Checked against the Wiki as it stood on 26 November (it has changed several times since release). Originals are in `server/backups/tfa-wiki-numbers-2026-11-26/`. Where this section and an older one disagree, this one is what the code does.
+
+**Changed to the Wiki's figures:**
+- **Hitpoints.** One or two players fight the two-player figures again: the 10% added on 11 November was taken back on the 18th. Guardian shield 550 (battery 180), Bork 1,500, the Smorks 600, Ezekiel 3,000, Ocellus 2,500 and 5,250. Bork, the Smorks and Ezekiel have the Wiki's figures up to eight players. Xarth has the Wiki's current table: 2,450 / 3,550 / 4,580 / 5,610 / 6,640 / 7,670 / 8,700.
+- **Bork.** The heavy cannonball is up to 60, a stomp shockwave up to 30, and Protect from Melee lets 8 of the gong's 30 through.
+- **Ezekiel.** The star is 25-35 and a sword up to 55 (70 charged).
+- **Dreadnoth.** Its touch is up to 30 whatever the prayer; a volley shot is up to 30, blocked by Protect from Missiles.
+- **Xarth.** The binding fire bomb is 20. Corpses a set: two for two to four players, three for five or six, four for seven or eight.
+- **Ocellus.** "Death... awaits..." is 17-19 and an unbroken Void Vine 55.
+- **The chest.** One unique roll for the whole team by its size: 1 in 17 for one or two players, 12.5, 10.5, 9.5, 8.5, 8, and 7.5 for eight. Unique weights out of 15: Rondache 5, Zorya's tome 4, Horn of Bran 3, Ascension crossbows 2, Obligator 1. The standard table's weights are the Wiki's out of 330, with 91-95 shards, 3,009-3,662 earth runes and 80-92 raw sharks. The inert folio is 1 in 15, one elemental fragment 1 in 14, an elite clue 1 in 10.
+
+**Still different from live:**
+- Moia and the Dagon'hai are not built, so the west doors after Ezekiel stay shut.
+- Practice mode (live since 18 November) is not built.
+- The unique's receiver is picked evenly among the team, not by damage contribution (100 a boss, 300 for Ocellus, 10% off a death).
+- The folio and fragments still drop for players who own them; the cabbage, the Loot Wheelbarrow and the death fee (up to 500,000 coins, 75% off for the first five clears) are not done.
+- The Guardian's beam is the captured 43; the Wiki calls it fatal for two or more players, with Protect from Magic and a wall each taking a third off.
+- Bork's three- and four-player hitpoints are the captured 2,180 and 2,810; the Wiki's table showed 2,390 and 3,090 on this date.
+- The Blade (Ocellus' second phase) has no combat stats in `monsters-complete.json`, so weapons hit it without its Defence of 250.
+- The 50% cap on offensive stat drains (Dreadnoth, Xarth, Ocellus) and the 60% cap on Defence drains were not checked.
+
+**The Obligator in the Archive.** `plugins/items/Obligator.plugin.js` follows the Wiki's rules, and every boss with stats gets the full charged Thrust: stab and slash defence above crush on all of them, so four rolls, and 40% more for their size. Its extra targets (on or two tiles behind the main one) reach jellies stacked on Dreadnoth, corpses by Xarth, and Bork with the Smorks' tower. Not played in game on this pass.
+
 ## Not done yet
 
 What is left, and what a capture needs to show (as a fighter this time):

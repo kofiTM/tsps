@@ -27,7 +27,8 @@ const REGULUS_VARROCK_ID = 12884;
 const REGULUS_FORTIS_ID = 12885;
 const PRIMIO_VARROCK_ID = 12888;
 const PRIMIO_FORTIS_ID = 12889;
-const VARROCK_LANDING = { id: 0, x: 3281, y: 3413, z: 0 };
+// rsprox 226/01695.txt:41709, 234/03275.txt:91289 and :91595: the Varrock landing is (3280, 3412, 0).
+const VARROCK_LANDING = { id: 0, x: 3280, y: 3412, z: 0 };
 // Primio's landing, distinct from Renu's Fortis entry in the transport-system table.
 const FORTIS_LANDING = { id: 1, x: 1700, y: 3141, z: 0 };
 
@@ -80,6 +81,12 @@ function travel(event) {
   }
   const firstTripState = Common.varbit(player, FIRST_TRIP_STATE);
   const firstTime = destination.firstTrip && Common.varbit(player, VARLAMORE_VISITED) === 0;
+  // Server custom (kofi, 2026-11-24): a player bot (and an Auto-skill walk) can't play the first trip's transcript:
+  // it flies at once, and lands with the welcome done.
+  if (player.isPlayerBot?.() === true || event.autoskill === true) {
+    Renu.fly(player, destination.site, { recordDestination: false, onLand: firstTime ? () => Common.setVarbits(player, { [VARLAMORE_VISITED]: 1, [FIRST_TRIP_STATE]: 4 }) : undefined });
+    return true;
+  }
   if (firstTime && firstTripState < 3) {
     startFirstTripMenu(player, firstTripState < 2);
     return true;
@@ -133,7 +140,21 @@ function finishWelcomeOnQuestStart({ player }) {
   if (Common.varbit(player, FIRST_TRIP_STATE) === 3) Common.setVarbits(player, { [FIRST_TRIP_STATE]: 4 });
 }
 
+/**
+ * Server custom (kofi, 2026-11-24): "quetzals:primio" { player, to?: "fortis" | "varrock" } -> request.flying: Primio's
+ * trip without clicking him (a bot's quest route, an Auto-skill walk), after Children of the Sun. Nearest end otherwise.
+ */
+function primioTrip(request) {
+  const { player } = request;
+  if (!player || !Common.questComplete(player, CHILDREN_OF_THE_SUN) || Renu.flying(player)) return;
+  const toVarrock = request.to ? request.to === "varrock" : player.getLocation().getX() < 2000;
+  const npcId = toVarrock ? PRIMIO_FORTIS_ID : PRIMIO_VARROCK_ID;
+  travel({ player, npcId, autoskill: true });
+  request.flying = true;
+}
+
 function attach(api) {
+  api.onCustomEvent("quetzals:primio", primioTrip);
   api.onNpcInteraction("Primio", { Travel: travel });
   api.onNpcInteraction("Regulus Cento", { Travel: travel, "Talk-to": talkToRegulus });
   api.onCustomEvent("npc-dialogue:action", acceptFirstTrip);
@@ -142,4 +163,4 @@ function attach(api) {
   api.onCustomEvent("quetzal:first-trip-welcomed", finishWelcomeOnQuestStart);
 }
 
-module.exports = { attach, travel, talkToRegulus, agreeToTrip, acceptFirstTrip, finishWelcome, finishWelcomeOnQuestStart, firstTripArrivalTail };
+module.exports = { attach, primioTrip, travel, talkToRegulus, agreeToTrip, acceptFirstTrip, finishWelcome, finishWelcomeOnQuestStart, firstTripArrivalTail };

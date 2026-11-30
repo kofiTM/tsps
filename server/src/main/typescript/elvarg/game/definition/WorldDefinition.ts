@@ -1,3 +1,4 @@
+import { mapEditFiles } from "../../util/MapEditFiles";
 import * as fs from "fs";
 import * as path from "path";
 import { Boundary } from "../model/Boundary";
@@ -32,6 +33,8 @@ export interface WorldDefinitionData {
     description: string;
     zones: WorldZone[];
     experienceMultiplier: number;
+    /** How many tiles away players see NPCs when no content widens it: 15 as in OSRS, at most 127. */
+    npcViewDistance: number;
     /** Optional: when set, players are switched to this layout on login. */
     gameframe?: WorldGameframe;
     /** Derived from the FreeToPlay plugin switch. */
@@ -59,9 +62,16 @@ export function readWorldConfig(scopedSettings?: ScopedPluginSettings): JsonObje
     const shipped = object(JSON.parse(fs.readFileSync(path.resolve("data/definitions/world.json"), "utf8")), "world.json");
     // Optional per-deployment overrides (gitignored), so a live world can differ from the
     // shipped world.json (e.g. its XP rate or tutorial) and still update from main by fast-forward.
-    const localFile = path.resolve("data/definitions/world.local.json");
-    if (!fs.existsSync(localFile)) return preserveLegacyCrossFloorDefault(normalizeWorldPluginConfig(shipped, scopedSettings));
-    const local = object(JSON.parse(fs.readFileSync(localFile, "utf8")), "world.local.json");
+    const layers = mapEditFiles.readLayers(path.resolve("data")).effective;
+    const localFile = mapEditFiles.effectiveFile(path.resolve("data/definitions/world.local.json"), layers);
+    const local = localFile && fs.existsSync(localFile)
+        ? object(JSON.parse(fs.readFileSync(localFile, "utf8")), "world.local.json") : {};
+    for (const key of ["spawn", "zones"] as const) {
+        const name = `map-${key}.json`;
+        const file = mapEditFiles.effectiveFile(path.resolve("data/definitions", name), layers);
+        if (file && fs.existsSync(file)) local[key] = JSON.parse(fs.readFileSync(file, "utf8"));
+    }
+    if (!Object.keys(local).length) return preserveLegacyCrossFloorDefault(normalizeWorldPluginConfig(shipped, scopedSettings));
     return mergeWorldConfig(shipped, local, scopedSettings);
 }
 
@@ -95,6 +105,19 @@ function integer(source: JsonObject, key: string, label: string): number {
     const value = source[key];
     if (typeof value !== "number" || !Number.isInteger(value)) {
         throw new WorldDefinitionValidationError(`${label}.${key} must be an integer`);
+    }
+    return value;
+}
+
+/** NPC positions are sent as signed 8-bit offsets from the player. */
+export const DEFAULT_NPC_VIEW_DISTANCE = 15;
+export const MAX_NPC_VIEW_DISTANCE = 127;
+
+function npcViewDistance(world: JsonObject): number {
+    if (world.npcViewDistance === undefined) return DEFAULT_NPC_VIEW_DISTANCE;
+    const value = world.npcViewDistance;
+    if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > MAX_NPC_VIEW_DISTANCE) {
+        throw new WorldDefinitionValidationError(`world.json npcViewDistance must be a whole number from 1 to ${MAX_NPC_VIEW_DISTANCE}`);
     }
     return value;
 }
@@ -181,11 +204,13 @@ export function parseWorldDefinition(value: unknown): WorldDefinitionData {
     const experienceMultiplier = world.experienceMultiplier === undefined
         ? 1
         : positiveNumber(world, "experienceMultiplier", "world.json");
+    const npcView = npcViewDistance(world);
     if (world.gameframe !== undefined && !WORLD_GAMEFRAMES.includes(world.gameframe as WorldGameframe)) {
         throw new WorldDefinitionValidationError(`world.json gameframe must be one of ${WORLD_GAMEFRAMES.join(", ")}`);
     }
     const name = world.name === undefined ? "Old School RuneScape" : world.name;
-    if (typeof name !== "string" || !name.trim() || name.trim().length > 64 || /[\x00-\x1f\x7f<>]/.test(name)) {
+    // Surrounding whitespace (tabs and newlines included) is trimmed away, so only the name it leaves is checked.
+    if (typeof name !== "string" || !name.trim() || name.trim().length > 64 || /[\x00-\x1f\x7f<>]/.test(name.trim())) {
         throw new WorldDefinitionValidationError("world.json name must be plain text between 1 and 64 characters");
     }
     const membersWorld = !isFreeToPlayWorld(world);
@@ -207,6 +232,7 @@ export function parseWorldDefinition(value: unknown): WorldDefinitionData {
         description: description.trim(),
         zones,
         experienceMultiplier,
+        npcViewDistance: npcView,
         membersWorld,
         ...(world.gameframe !== undefined && { gameframe: world.gameframe as WorldGameframe }),
         // Malformed config is ignored here as in PluginManager.loadPluginConfig, not fatal.
@@ -292,6 +318,7 @@ function copyWorldDefinition(): WorldDefinitionData {
         description: definition.description,
         zones: definition.zones.map((zone) => ({ ...zone, tags: [...zone.tags] })),
         experienceMultiplier: definition.experienceMultiplier,
+        npcViewDistance: definition.npcViewDistance,
         membersWorld: definition.membersWorld,
         ...(definition.gameframe !== undefined && { gameframe: definition.gameframe }),
         ...(definition.pluginConfig !== undefined && { pluginConfig: structuredClone(definition.pluginConfig) }),
@@ -302,6 +329,11 @@ function copyWorldDefinition(): WorldDefinitionData {
 
 export function getWorldDefinition(): WorldDefinitionData {
     return copyWorldDefinition();
+}
+
+/** How far players see NPCs when no content widens it (world.json `npcViewDistance`, 15 by default). */
+export function getNpcViewDistance(): number {
+    return definition.npcViewDistance;
 }
 
 export function isMembersWorld(): boolean {

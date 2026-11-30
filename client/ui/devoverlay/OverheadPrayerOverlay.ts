@@ -1,3 +1,4 @@
+import { headIconFrame } from "../../custom/sprites/SpriteTints";
 import { vec3 } from "gl-matrix";
 import { isHintArrowBlinkOn } from "../../game/HintArrow";
 import {
@@ -191,12 +192,12 @@ export class OverheadPrayerOverlay implements Overlay {
                 this.spriteIndex,
                 this.archiveIds[kind],
             );
-            if (!sprites || index >= sprites.length) {
+            if (!sprites) {
                 this.failedSpriteIndices[kind].add(index);
                 return undefined;
             }
 
-            const indexed = sprites[index];
+            const indexed = headIconFrame(kind, index, sprites);
             if (!indexed) {
                 this.failedSpriteIndices[kind].add(index);
                 return undefined;

@@ -4,6 +4,10 @@ import { CacheDefinitions } from "../cache/CacheDefinitions";
 import { Player } from "../entity/impl/player/Player";
 import { Skill } from "../model/Skill";
 import type { PrayerData } from "./PrayerHandler";
+import { lazyRequire } from "../../util/LazyRequire";
+
+// Loaded lazily: Player -> QuickPrayers -> PrayerHandler -> Player is a load-time cycle.
+const getPrayerHandlerModule = lazyRequire(() => require("./PrayerHandler") as typeof import("./PrayerHandler"));
 
 export class QuickPrayers {
     private static prayerValues: PrayerData[] | null = null;
@@ -11,11 +15,10 @@ export class QuickPrayers {
         return this.prayerValues ??= Array.from(this.PRAYER_DATA.values());
     }
     private static get PRAYER_HANDLER(): typeof import("./PrayerHandler").PrayerHandler {
-        // Loaded lazily: Player -> QuickPrayers -> PrayerHandler -> Player is a load-time cycle.
-        return require("./PrayerHandler").PrayerHandler;
+        return getPrayerHandlerModule().PrayerHandler;
     }
     private static get PRAYER_DATA(): typeof import("./PrayerHandler").PrayerData {
-        return require("./PrayerHandler").PrayerData;
+        return getPrayerHandlerModule().PrayerData;
     }
     public static get THICK_SKIN() {
         return QuickPrayers.PRAYER_HANDLER.THICK_SKIN;
@@ -271,6 +274,12 @@ export class QuickPrayers {
         }
     }
 
+    /** Once unlocked, Zeal takes Piety's place in quick prayers too (Wiki: Zeal). */
+    private resolvedId(prayerId: number): number {
+        return prayerId === QuickPrayers.PIETY && this.player.getAttribute("prayer:zeal-unlocked") === true
+            ? QuickPrayers.PRAYER_HANDLER.ZEAL : prayerId;
+    }
+
     public checkActive(): void {
         if (!this.enabled) return;
         // The prayers the set turns on: Piety's slot is Zeal wherever the book shows Zeal there,
@@ -349,7 +358,7 @@ export class QuickPrayers {
         if (groupId === QuickPrayers.PRAYER_WIDGET_GROUP_ID && childId === QuickPrayers.QUICK_PRAYER_WIDGET_CHILD_ID) {
             if (buttonNum === 2) {
                 this.setPrayers(QuickPrayers.PRAYER_VALUES.map((prayer, prayerId) =>
-                    QuickPrayers.isActivated(this.player, prayerId) && prayerId < QuickPrayers.QUICK_PRAYER_SLOT_BY_ID.length ? prayer : null,
+                    QuickPrayers.isActivated(this.player, this.resolvedId(prayerId)) && prayerId < QuickPrayers.QUICK_PRAYER_SLOT_BY_ID.length ? prayer : null,
                 ));
                 this.sync();
             } else this.toggleQuickPrayers();

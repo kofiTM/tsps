@@ -14,7 +14,7 @@
 const Shared = require("./Shared.TheatreOfBlood");
 const Raid = require("./RaidState.TheatreOfBlood");
 const Retrieval = require("./Retrieval.TheatreOfBlood");
-const EscapeCrystal = require("./EscapeCrystal.TheatreOfBlood");
+const Entry = require("./Entry.TheatreOfBlood");
 
 const { OBJECT, NPC } = Shared;
 /** The treasure-room door's width (cache: 3x4), and how far south of it it's used from. */
@@ -36,15 +36,9 @@ function activeRoom(player) {
 // ---------------------------------------------------------------- objects
 
 function passBarrier(event) {
-  const { player, object } = event;
-  const room = activeRoom(player);
-  if (room) {
-    room.passBarrier(player, object);
-    return true;
-  }
-  if (!raidIn(player)) return false;
-  // The party has moved on: a room left behind is won, so its barriers just let people through.
-  Raid.cross(player, { x: object.getLocation().getX(), y: object.getLocation().getY(), face: object.getFace() });
+  const room = activeRoom(event.player);
+  if (!room) return false;
+  room.passBarrier(event.player, event.object);
   return true;
 }
 
@@ -114,6 +108,18 @@ function dieInTheatre(event) {
   raid.onPlayerDied(event.player);
 }
 
+/** Wiki: an escape crystal is used up getting out of the theatre. */
+function useEscapeCrystal(event) {
+  const { player } = event;
+  if (event.itemId !== Shared.ITEM.ESCAPE_CRYSTAL) return false;
+  const raid = raidIn(player);
+  if (!raid) return false;
+  if (raid.member(player).jailed) return true;
+  player.getInventory().delete(Shared.ITEM.ESCAPE_CRYSTAL, 1);
+  raid.leave(player, "");
+  return true;
+}
+
 // ---------------------------------------------------------------- combat
 
 /** Damage to a room's NPCs counts towards the MVP and the supply points. */
@@ -130,6 +136,20 @@ function roomModifiesHit(event) {
   event.npc?.__tobRoom?.modifyHit?.(event.npc, event.hit);
 }
 
+/**
+ * A room's resistance (Bloat's half while it walks) on each rolled hitsplat, before it is capped at
+ * the NPC's hitpoints, as OSRS does: halved after the cap, a hit on 1 hitpoint is 0 and it can't die.
+ * The hit is marked `rolledResistance` so the room's modifyHit doesn't apply it again.
+ */
+function roomResistsRolledHit({ target, hit, damage }) {
+  const room = target?.__tobRoom;
+  if (!room || room.destroyed || !hit || !damage) return;
+  const factor = room.resistance?.(target, hit) ?? 1;
+  if (factor === 1) return;
+  damage.setDamage(Math.floor(damage.getDamage() * factor));
+  hit.rolledResistance = true;
+}
+
 /** Some NPCs' hitpoints running out is the room's to handle: Verzik's phases, falling supports. */
 function roomHoldsOn(event) {
   if (event.npc?.__tobRoom?.holdsOn?.(event.npc)) event.preventDeath = true;
@@ -138,45 +158,23 @@ function roomHoldsOn(event) {
 // ---------------------------------------------------------------- logging in
 
 /**
- * The Theatre's own items stay behind with anyone not going back in: the Dawnbringer ("never leaves Verzik's room")
- * and the bandages (Wiki: neither tradeable nor bankable). The Blood Moon Rises gives the same two.
- */
-function leaveTheatreItems(player) {
-  Shared.removeDawnbringer(player);
-  Shared.removeBandages(player);
-}
-
-/**
  * Back after a logout: into the party's room if the raid is still on. If it isn't, a logout
  * mid-fight was a death, and the items go to the retrieval chest; anyone still standing in
- * the theatre (a save made mid-raid, a Blood Moon Rises encounter) is put outside. Whoever
- * doesn't go back in leaves the Theatre's own items behind.
+ * the theatre is put outside.
  */
 function returnAfterLogout({ player }) {
   const left = player.getAttribute(Raid.ATTR_LOGOUT);
   if (left) {
     const raid = Raid.byId(left.raid);
-    // Wiki (Escape crystal, 26 March 2025): one carried is used up, and the player returns outside.
-    if (EscapeCrystal.usedOnLogin(player)) {
-      raid?.forget(player);
-      leaveTheatreItems(player);
-      player.setAttribute(Raid.ATTR_LOGOUT, null);
-      player.moveTo(Shared.loc(Shared.OUTSIDE));
-      return;
-    }
     if (raid?.rejoin(player)) return;
     player.setAttribute(Raid.ATTR_LOGOUT, null);
-    // Not back in the raid, so its items stay behind (before anything is stored for retrieval).
-    leaveTheatreItems(player);
     if (left.fight) {
-      Retrieval.storeAfterWipe(player, { free: left.mode === "entry" });
+      Retrieval.storeAfterWipe(player);
       player.sendMessage("Your party could not be found. A magical chest has retrieved some of your items; you can collect them from it outside of the Theatre of Blood.");
     }
   }
-  if (Shared.inTheatre(player.getLocation())) {
-    leaveTheatreItems(player);
-    player.moveTo(Shared.loc(Shared.OUTSIDE));
-  }
+  // A completed Entry Mode raid restored by its own login hook (registered first) keeps them in its reward room.
+  if (Shared.inTheatre(player.getLocation()) && !Entry.hasRaid(player)) player.moveTo(Shared.loc(Shared.OUTSIDE));
 }
 
 /**
@@ -199,10 +197,12 @@ module.exports = function registerTheatreRaid(api) {
   Shared.onObject(api, [OBJECT.ORATOR, OBJECT.ORATOR_SEATED], talkToOrator);
   api.onShouldDropItemsOnDeath(keepItemsOnDeath);
   api.onPlayerDeath(dieInTheatre);
+  api.onItemAction("Escape crystal", { Teleport: useEscapeCrystal });
   api.onPlayerLogin(returnAfterLogout);
   api.onPlayerDealtDamage(trackDamage);
   api.onNpcHitModify(roomModifiesHit);
+  api.onCombatHitDamage(roomResistsRolledHit);
   api.onNpcBeforeDeath(roomHoldsOn);
 };
 
-Object.assign(module.exports, { passBarrier, usePassage, talkToOrator, dieInTheatre, returnAfterLogout });
+Object.assign(module.exports, { passBarrier, usePassage, talkToOrator, dieInTheatre, useEscapeCrystal, returnAfterLogout });

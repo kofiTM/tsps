@@ -16,6 +16,7 @@ const {
   lowerSkillByMax,
   restoreSkillToBaseWithFormula,
 } = require("./ConsumableEffects");
+const { allowsBlightedItems, isBlightedItem } = require("./BlightedItems");
 
 const EAT_OPTION = "Eat";
 const EAT_ANIMATION = 829; // human_eat
@@ -110,6 +111,33 @@ function leftover(food, bite) {
     return idsFor(food.name)[bite + 1];
   }
   return food.leaves ? idsFor(food.leaves)[0] : undefined;
+}
+
+/** The slot the leftover goes to: the eaten slot, or for a `leavesInFreeSlot` vessel the first free one. */
+function vesselSlot(inventory, food, bite, slot) {
+  if (!food.leavesInFreeSlot || !isLastBite(food, bite)) return slot;
+  const items = inventory.getItems();
+  for (let index = 0; index < slot; index++) {
+    const item = items[index];
+    if (!item || item.getId() < 0 || item.getAmount() <= 0) return index;
+  }
+  return slot;
+}
+
+function isLastBite(food, bite) {
+  const count = Array.isArray(food.bites) ? food.bites.length : food.bites ?? 1;
+  return bite + 1 >= count;
+}
+
+/**
+ * "food:container" { itemId, container }: the dish or other leftover a food ends in (its `leaves`),
+ * for content that spoils a whole food (Mort Myre's ghasts rot a pie to its dish and rotten food).
+ */
+function answerContainer(request) {
+  const found = foodBite(request?.itemId);
+  if (!found?.food.leaves) return;
+  const container = idsFor(found.food.leaves)[0];
+  if (Number.isInteger(container)) request.container = container;
 }
 
 function eatDelay(food, bite) {
@@ -267,6 +295,11 @@ function mayEat(player, itemId, food) {
     player.sendMessage("You cannot eat here.");
     return false;
   }
+  const refusal = food.refusedIn?.[player.getArea?.()?.getName?.()];
+  if (refusal) {
+    player.sendMessage(refusal);
+    return false;
+  }
   if (food.area) {
     // The area's owner may give its own refusal (a seasonal food that has gone off).
     const request = { player, area: food.area, inside: false, message: "You cannot eat these supplies here." };
@@ -282,12 +315,9 @@ function mayEat(player, itemId, food) {
     return false;
   }
   if (timers.has(food.combo ? core.TimerKey.KARAMBWAN : core.TimerKey.FOOD)) return false;
-  if (food.wildernessOnly) {
-    const location = player.getLocation();
-    if (core.Wilderness.levelAt(location.getX(), location.getY()) <= 0) {
-      player.sendMessage(`The ${itemName(itemId).toLowerCase()} can be eaten only in the Wilderness.`);
-      return false;
-    }
+  if (isBlightedItem(core, itemId) && !allowsBlightedItems(core, player)) {
+    player.sendMessage(`The ${itemName(itemId).toLowerCase()} can be eaten only in the Wilderness.`);
+    return false;
   }
   return true;
 }
@@ -338,6 +368,8 @@ function applyFood(player, food, random = Math.random, foodEvent = {}) {
   if (food.then) scheduleSecondHeal(player, food.then, foodEvent.itemId);
   const healMessage = food.healMessage === undefined ? HEAL_MESSAGE : food.healMessage;
   if (healed > 0 && healMessage) after.push(healMessage);
+  // A food whose heal line carries its taste says the taste alone when it heals nothing (cooked mystery meat).
+  else if (healed <= 0 && food.fullHealthMessage) after.push(food.fullHealthMessage);
   if (food.afterMessage) after.push(food.afterMessage);
   return after;
 }
@@ -374,21 +406,32 @@ function eat(event) {
   inventory.deleteAtSlot(slot, 1, false);
   const next = leftover(food, bite);
   // What is left (the next bite, the pie dish) keeps the eaten item's meta: a preset pie leaves a preset half.
-  if (next !== undefined) inventory.setItem(slot, new core.Item(next, 1, meta));
+  // A `leavesInFreeSlot` drink's vessel goes to the first free slot once the drink is gone, which is
+  // earlier than the drink's own slot when one is free (docs/food.md, Drinks eaten as food).
+  if (next !== undefined) inventory.setItem(vesselSlot(inventory, food, bite, slot), new core.Item(next, 1, meta));
   inventory.refreshItems();
 
   const hitpointsBefore = player.getSkillManager().getCurrentLevel(core.Skill.HITPOINTS);
   const foodEvent = { player, itemId, hitpointsBefore, meta };
   const after = applyFood(player, food, Math.random, foodEvent);
-  // A food with `say` sends its eat line as a spam message and is spoken overhead on the same tick: the
-  // cup of tea's "You drink the tea." (type=spam) and "Aaah, nothing like a nice cuppa tea!" ([say]),
-  // rsprox_transcripts/237/01104.txt tick 1286 and 237/04101.txt:114871 (Wiki: the player exclaims it).
-  if (food.say) {
-    player.getPacketSender().sendTypedMessage(core.ChatType.SPAM, message);
-    player.forceChat(food.say);
-  } else player.sendMessage(message);
-  for (const line of after) player.sendMessage(line);
-  countBite(player);
+  // The eat line and the lines after it (the heal line, kebab outcomes, drains) are spam messages, so the
+  // game filter hides them; refusals above stay game messages. rsprox.net index: the captured eat lines
+  // and "It heals some health." (38,575 sends) are type=spam, except the Araxyte venom sac's eat line
+  // (865 sends, all gamemessage), and the Bottle of wine's two lines (game, rec 20261111T225402-5ab63b4
+  // tick 26); both rows mark `"messageType": "game"`, and their lines after the eat line are game too.
+  // A food with `say` is also spoken overhead on the same tick: the cup of tea's "Aaah, nothing like a nice
+  // cuppa tea!" ([say]), rsprox_transcripts/237/01104.txt tick 1286 and 237/04101.txt:114871 (Wiki: the
+  // player exclaims it).
+  const sender = player.getPacketSender();
+  const send = food.messageType === "game"
+    ? line => player.sendMessage(line)
+    : line => sender.sendTypedMessage(core.ChatType.SPAM, line);
+  send(message);
+  if (food.say) player.forceChat(food.say);
+  for (const line of after) send(line);
+  // The Halloween 2020 candies leave tracking_food_eaten alone (rsprox 229/00245: three eats, ticks 510,
+  // 603 and 607, with no varp change).
+  if (food.countsEaten !== false) countBite(player);
   const heal = player.getSkillManager().getCurrentLevel(core.Skill.HITPOINTS) - hitpointsBefore;
   // `heal` is what it healed (nothing at full health); `restores` what the food restores.
   const maxHp = player.getSkillManager().getMaxLevel(core.Skill.HITPOINTS);
@@ -409,7 +452,7 @@ module.exports = {
   eatDelay,
   foodItemIds,
   _test: {
-    getAnglerfishHeal, canOverheal, overhealAllowance, healAmount, rollOutcome, foodBite, leftover, eatDelay, applyFood,
+    getAnglerfishHeal, canOverheal, overhealAllowance, healAmount, rollOutcome, foodBite, leftover, vesselSlot, eatDelay, applyFood,
     FOOD_EATEN_ATTRIBUTE,
   },
   register(api) {
@@ -417,5 +460,6 @@ module.exports = {
     api.persistAttribute(FOOD_EATEN_ATTRIBUTE);
     api.onPlayerLogin(sendFoodEaten);
     api.onItemAction(eat);
+    api.onCustomEvent("food:container", answerContainer);
   },
 };

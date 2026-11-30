@@ -513,3 +513,63 @@ test("Murphy at sea answers with his take-me-back talk, and its wreck action sin
     Sea.sea.voyage = null;
   }
 });
+
+// Wiki (Fishing Trawler, contribution table): a fixed rail gives 5 Construction XP, only with a player-owned house.
+test('fixing a rail gives 5 Construction XP to a house owner, and none without a house', () => {
+  const Actions = require('../plugins/minigames/fishingtrawler/Actions.FishingTrawler');
+  Actions.resolveSpots();
+  const railId = core.CacheDefinitions.getLocId('shiprail_port');
+  for (const owns of [true, false]) {
+    Shared.bind({ core, emitCustomEvent: (name, request) => { if (name === 'construction:owns-house') request.owns = owns; } });
+    const player = fakePlayer();
+    const xp = [];
+    player.getInventory = () => ({ contains: () => true, getAmount: () => 1 });
+    player.getSkillManager = () => ({ getMaxLevel: () => 99, getCurrentLevel: () => 99, addExperiences: (skill, amount) => xp.push([skill, amount]) });
+    player.performAnimation = () => {};
+    player.getPacketSender = () => new Proxy({}, { get: () => () => {} });
+    const voyage = new Voyage([player], () => 0.99);
+    voyage.sync = () => {};
+    voyage.rails.port = 2;
+    Sea.sea.voyage = voyage;
+    try {
+      assert.equal(Actions.fixRail({ player, objectId: railId }), true);
+      assert.deepEqual(xp.filter(([skill]) => skill === core.Skill.CONSTRUCTION).map(([, amount]) => amount), owns ? [5] : [], `owns a house: ${owns}`);
+    } finally {
+      Sea.sea.voyage = null;
+    }
+  }
+  Shared.bind({ core, emitCustomEvent: () => {} });
+});
+
+test("the angler piece uses the Wiki's line", () => {
+  // Wiki (Fishing Trawler, trivia).
+  assert.equal(Shared.message('angler'), 'The luck of the sea is in today. You spot a piece of fishing gear caught up in the netting!');
+});
+
+test('the angler roll asks minigame:chance: 1 (or no answer) keeps the 1/12 roll, 2 makes a piece twice as likely', () => {
+  // A roll of 1.5/12 misses the Wiki's 1/12 and wins at twice it; every other roll draws the same number.
+  const roll = () => 1.5 / Shared.DATA.anglerChance;
+  assert.deepEqual(Rewards.rollCatch(1, 99, roll), Rewards.rollCatch(1, 99, roll, () => 0, 1));
+  assert.deepEqual(Rewards.rollCatch(1, 99, roll).angler, []);
+  assert.equal(Rewards.rollCatch(1, 99, roll, () => 0, 2).angler.length, 1);
+  const api = Shared.api();
+  const asked = [];
+  let multiplier = 1;
+  Shared.bind({ ...api, emitCustomEvent: (name, event) => {
+    if (name !== 'minigame:chance') return;
+    asked.push({ ...event });
+    event.multiplier = multiplier;
+  } });
+  try {
+    for (const [times, pieces] of [[1, 0], [2, 1]]) {
+      multiplier = times;
+      asked.length = 0;
+      const player = fakePlayer();
+      const reward = Rewards.award(player, { contribution: new Map([[player, 100]]), shareFor: () => 1 }, roll);
+      assert.deepEqual(asked, [{ player, minigame: 'fishing-trawler', kind: 'angler-outfit', multiplier: 1 }]);
+      assert.equal(reward.angler.length, pieces, `x${times}`);
+    }
+  } finally {
+    Shared.bind(api);
+  }
+});

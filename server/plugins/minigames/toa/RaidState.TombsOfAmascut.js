@@ -1,6 +1,15 @@
 "use strict";
 
 /**
+ * Server custom (kofi, 2026-11-06): a developer under ::invis (AdminCommands: the admin:invisible attribute, drawn as
+ * NPC 11858) is out of every room's attacks and stays invisible through the raid's room changes.
+ */
+const INVISIBLE_NPC = 11858;
+function invisible(player) {
+  return player.getAttribute?.("admin:invisible") === true;
+}
+
+/**
  * A raid in progress: the party, its private copy of the tombs, the room the party is in,
  * team deaths, the HUD and points. Rooms are classes registered by the room units; the raid
  * builds one when the party enters it and tears it down when the party moves on.
@@ -242,7 +251,7 @@ class Room {
   challengePlayers(filter = () => true) {
     return this.raid.players.filter((player) =>
       this.raid.roomFor(player) === this && player.getHitpoints() > 0 && !this.raid.member(player).ghost
-      && this.inChallenge(player) && filter(player));
+      && this.inChallenge(player) && !invisible(player) && filter(player));
   }
 
   /** Every party member currently in this room. */
@@ -305,6 +314,9 @@ class Room {
     npc.__toaRoom = this;
     npc.__toaPoints = options.points ?? 1;
     if (options.inert) npc.setFlag("combat:no-retaliate");
+    // Server custom (kofi, 2026-11-07): nothing in the tombs heals on its own (the server's NPCs regain 10% a tick
+    // after 20 s unhit - Akkha went 915 -> 2075 in a memory blast and his shadows kept coming back; the seal too).
+    npc.setFlag("combat:no-regen");
     raid.area.add(npc);
     this.npcs.add(npc);
     if (options.scale !== false) raid.scale(npc, options.pathLevel ?? this.pathLevel());
@@ -657,7 +669,6 @@ class Raid {
     /** Who left: the raid summary still shows them (Wiki, 28 September 2022). */
     this.departed = [];
     lobby.raid = this;
-    lobby.unlist();
     for (const player of lobby.players) this.add(player);
     this.original = new Set(this.players.map((player) => player.getUsername()));
     for (const player of this.players) recordStat(player, "attempts", this.settings.mode);
@@ -1054,6 +1065,7 @@ class Raid {
     raids.delete(this);
     for (const username of this.absent.keys()) absentees.delete(username);
     this.absent.clear();
+    this.lobby.unlist();
     this.lobby.raid = null;
   }
 
@@ -1125,7 +1137,9 @@ class Raid {
     const member = this.members.get(player);
     const wasGhost = member?.ghost === true;
     if (member) member.ghost = false;
-    if (player.getNpcTransformationId() !== -1) player.setNpcTransformationId(-1);
+    // An ::invis developer stays invisible from room to room (kofi 23:51: it dropped on every room change).
+    const look = invisible(player) ? INVISIBLE_NPC : -1;
+    if (player.getNpcTransformationId() !== look) player.setNpcTransformationId(look);
     player.setUntargetable(false);
     if (!wasGhost) return;
     const sender = player.getPacketSender();
@@ -1500,7 +1514,15 @@ function begin(leader) {
     Shared.statement(leader, `Your leader, ${lobby.leaderName}, must enter first.`);
     return null;
   }
+  // "group-pvm:can-start" / "group-pvm:started": content may refuse or follow who raids together.
+  const check = { players: [...lobby.players], activity: "the Tombs of Amascut", allowed: true, reason: null };
+  Shared.api().emitCustomEvent("group-pvm:can-start", check);
+  if (check.allowed === false) {
+    if (check.reason) leader.sendMessage(check.reason);
+    return null;
+  }
   const raid = new Raid(lobby, leader);
+  Shared.api().emitCustomEvent("group-pvm:started", { players: [...lobby.players], activity: "the Tombs of Amascut" });
   for (const member of raid.players) {
     if (member === leader) continue;
     member.sendMessage(`${Shared.displayName(leader)} has entered the Tombs of Amascut. Step inside to join ${Shared.pronoun(leader)}...`);

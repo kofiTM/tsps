@@ -86,6 +86,26 @@ test("bone staff: preset chaos runes are refused; only plain ones charge, and Un
   assert.equal(amount(f.inv, I.CHAOS_RUNE, false), 50);
 });
 
+test("bone staff creation with only preset chaos runes says preset items cannot be used, not that runes are missing", (t) => {
+  const f = actor(t);
+  levels(f, core.Skill.CRAFTING);
+  f.inv.setItem(0, new core.Item(I.BATTLESTAFF, 1));
+  f.inv.setItem(1, new core.Item(I.SCURRIUS_SPINE, 1));
+  f.inv.setItem(2, new core.Item(I.CHISEL, 1));
+  f.inv.setItem(3, preset(new core.Item(I.CHAOS_RUNE, 1000)));
+  itemOnItem(f, I.SCURRIUS_SPINE, I.BATTLESTAFF);
+  assert.equal(f.messages.at(-1), PRESET_TEXT);
+  assert.equal(f.inv.getAmount(I.BATTLESTAFF), 1, "nothing made");
+  assert.equal(amount(f.inv, I.CHAOS_RUNE, true), 1000);
+  // Preset and plain together still short of 1,000 plain: the preset line; too few in all: the runes line.
+  f.inv.setItem(4, new core.Item(I.CHAOS_RUNE, 400));
+  itemOnItem(f, I.SCURRIUS_SPINE, I.BATTLESTAFF);
+  assert.equal(f.messages.at(-1), PRESET_TEXT);
+  f.inv.setItem(3, new core.Item(-1, 0));
+  itemOnItem(f, I.SCURRIUS_SPINE, I.BATTLESTAFF);
+  assert.equal(f.messages.at(-1), "You need 1,000 chaos runes and a Scurrius' spine to create the Bone staff.");
+});
+
 test("rat bone mace: a preset rune mace makes a preset bone mace", (t) => {
   const f = actor(t);
   levels(f, core.Skill.SMITHING, core.Skill.CRAFTING, core.Skill.FLETCHING);
@@ -232,6 +252,8 @@ test("Shadow of the Storm: dyeing a preset desert shirt keeps it preset", (t) =>
   f.inv.setItem(0, preset(new core.Item(I.DESERT_SHIRT, 1)));
   f.inv.setItem(1, new core.Item(I.BLACK_DYE, 1));
   itemOnItem(f, I.BLACK_DYE, I.DESERT_SHIRT);
+  // The desert shirt asks first (Shadow of the Storm capture t536: "Cancel|Dye it").
+  PM.emitInterfaceActionClick({ player: f.p, buttonId: 193 << 16, action: 1, handled: false });
   assert.equal(amount(f.inv, I.BLACK_DESERT_SHIRT, false), 0);
   assert.equal(amount(f.inv, I.BLACK_DESERT_SHIRT, true), 1);
 });
@@ -272,6 +294,55 @@ test("Shadow of the Storm: a preset black dye is refused; a plain dye on a cape 
   assert.equal(f.inv.getAmount(I.BLACK_DYE), 0);
 });
 
+// The copy the player used converts, not the first copy by id (review of #3012).
+function itemOnSlots(f, usedSlot, usedWithSlot) {
+  const items = f.inv.getItems();
+  PM.emitItemOnItem({ player: f.p, usedItem: items[usedSlot], usedItemId: items[usedSlot].getId(), usedItemSlot: usedSlot,
+    usedWithItem: items[usedWithSlot], usedWithItemId: items[usedWithSlot].getId(), usedWithItemSlot: usedWithSlot, handled: false });
+}
+
+test("Taste of Hope: the fountain fills the vial used, not the first vial", (t) => {
+  const f = actor(t);
+  questStage(f, "taste_of_hope", 45);
+  f.inv.setItem(3, new core.Item(I.VIAL, 1));
+  f.inv.setItem(27, preset(new core.Item(I.VIAL, 1)));
+  const fountain = { getId: () => 32557, getLocation: () => f.p.getLocation().clone() };
+  PM.emitItemOnObject({ player: f.p, itemId: I.VIAL, item: f.inv.getItems()[27], itemSlot: 27, objectId: 32557, object: fountain, handled: false });
+  assert.equal(f.inv.getItems()[27].getId(), I.VIAL_OF_WATER, "the used vial in slot 27 is filled");
+  assert.equal(f.inv.getItems()[3].getId(), I.VIAL, "the plain vial in slot 3 is untouched");
+});
+
+test("Shadow of the Storm: a plain dye used beside an earlier preset dye dyes, and the used dye leaves the vial", (t) => {
+  const f = actor(t);
+  f.inv.setItem(0, preset(new core.Item(I.BLACK_DYE, 1)));
+  f.inv.setItem(1, new core.Item(I.BLACK_DYE, 1));
+  f.inv.setItem(2, new core.Item(I.RED_CAPE, 1));
+  f.inv.setItem(3, new core.Item(I.RED_CAPE, 1));
+  itemOnSlots(f, 1, 3);
+  assert.notEqual(f.messages.at(-1), PRESET_TEXT);
+  // Shadow of the Storm capture t543: the black cape lands in the ink's slot, the vial in the cape's.
+  assert.equal(f.inv.getItems()[3].getId(), I.VIAL, "the used dye became the vial, in the cape's slot");
+  assert.equal(f.inv.getItems()[0].getId(), I.BLACK_DYE, "the preset dye is untouched");
+  assert.equal(f.inv.getItems()[1].getId(), I.BLACK_CAPE, "the cape used is dyed, in the dye's slot");
+  assert.equal(f.inv.getItems()[2].getId(), I.RED_CAPE, "the other cape is untouched");
+  itemOnSlots(f, 2, 0);
+  assert.equal(f.messages.at(-1), PRESET_TEXT, "using the preset dye itself is refused");
+  assert.equal(f.inv.getItems()[2].getId(), I.RED_CAPE);
+});
+
+test("rat bone shortbow: the spine goes onto the yew shortbow used, not the first one", (t) => {
+  const f = actor(t);
+  levels(f, core.Skill.FLETCHING);
+  f.inv.setItem(0, preset(new core.Item(I.YEW_SHORTBOW, 1)));
+  f.inv.setItem(1, new core.Item(I.SCURRIUS_SPINE, 1));
+  f.inv.setItem(2, new core.Item(I.KNIFE, 1));
+  f.inv.setItem(5, new core.Item(I.YEW_SHORTBOW, 1));
+  itemOnSlots(f, 1, 5);
+  assert.equal(f.inv.getItems()[5].getId(), I.BONE_SHORTBOW, "the bow used becomes the bone shortbow");
+  assert.equal(f.inv.getItems()[5].isPresetItem(), false);
+  assert.equal(f.inv.getItems()[0].getId(), I.YEW_SHORTBOW, "the preset bow in slot 0 is untouched");
+});
+
 // Smiths gloves: the shop item and ice gloves have reversible, confirmed use (Wiki transcripts).
 test("Smiths gloves combine and dismantle through registered inventory actions", (t) => {
   const f = actor(t);
@@ -308,11 +379,29 @@ test("Smiths gloves combine and dismantle through registered inventory actions",
   assert.deepEqual(prompt(), { title: "Dismantle your Smithing gloves (i)?", options: ["Yes.", "No."] });
   answer(f.p, 2);
   assert.equal(f.inv.getAmount(I.SMITHS_GLOVES_I_), 1);
+  const shown = [];
+  t.mock.method(f.p.getDialogueManager(), "startDialogues", (chain) => { shown.push(...chain.getDialogues().values()); });
   dismantle(slot);
   answer(f.p, 1);
   assert.equal(f.inv.getAmount(I.SMITHS_GLOVES_I_), 0);
   assert.equal(f.inv.getAmount(I.SMITHS_GLOVES), 1);
   assert.equal(f.inv.getAmount(I.ICE_GLOVES), 1);
+  // Wiki, Transcript:Smiths gloves (i): Yes ends with this line.
+  assert.equal(shown.length, 1);
+  assert.ok(shown[0] instanceof core.ItemStatementDialogue);
+  assert.equal(shown[0].getText(), "The gloves get separated into smith gloves and ice gloves.");
+});
+
+test("worn Smiths gloves (i) get no Dismantle prompt", (t) => {
+  const f = actor(t);
+  const gloves = new core.Item(I.SMITHS_GLOVES_I_, 1);
+  f.p.getEquipment().setItem(core.Equipment.HANDS_SLOT, gloves);
+  const index = core.CacheDefinitions.getItem(I.SMITHS_GLOVES_I_).inventoryActions.indexOf("Dismantle");
+  const { ItemActionPacketListener } = require("../dist/net/packet/impl/ItemActionPacketListener");
+  ItemActionPacketListener.handleAction(f.p, core.Equipment.INVENTORY_INTERFACE_ID, I.SMITHS_GLOVES_I_, core.Equipment.HANDS_SLOT,
+    index + 1, "Dismantle");
+  assert.equal(core.MultiChatboxPrompt.getPending(f.p), null);
+  assert.equal(f.p.getEquipment().getItems()[core.Equipment.HANDS_SLOT], gloves);
 });
 
 test("Smiths gloves confirmations preserve stale, restricted and full inventories", (t) => {
@@ -735,4 +824,94 @@ test('still ignores a repellent moved while the player walks to it', (t) => {
   assert.equal(f.inv.getAmount(I.IMP_REPELLENT), 1);
   assert.equal(f.inv.getAmount(I.BONES), 1);
   assert.notEqual(f.p.getAttribute('oil-lights:distilled-oil'), '2937,3210,0:repellent');
+});
+
+test("Animal Magnetism: the cached undead tree Chop advances the magnet hand-in stage", (t) => {
+  const f = actor(t);
+  questStage(f, "animal_magnetism", 150);
+  f.inv.adds(I.MITHRIL_AXE, 1);
+  const definition = core.NpcDefinition.forId(core.NpcIdentifiers.COL_00FFFF_UNDEAD_TREE_COL);
+  assert.equal(definition.getName(), "<col=00ffff>Undead tree</col>");
+  assert.equal(definition.getActions()[0], "Chop");
+  const npc = new NPC(4418, new core.Location(3103, 3355, 0));
+  const event = { player: f.p, npc, npcId: 4418, clickType: 1, definition, handled: false };
+  PM.emitNpcInteraction(event);
+  assert.equal(event.handled, true, "the real cached NPC name must match the quest handler");
+  const quest = QuestRuntime.getRegisteredQuests().find((entry) => entry.key === "animal_magnetism");
+  assert.equal(quest.getStage(f.p), 160);
+  assert.equal(f.inv.getAmount(I.UNDEAD_TWIGS), 0, "the first chop fails and directs the player back to Ava");
+});
+
+// Wiki Undead twigs: they come from chopping the undead trees with a blessed axe "during or after" the quest.
+test("Animal Magnetism: Chop on the undead tree still works after the quest", (t) => {
+  const f = actor(t);
+  questStage(f, "animal_magnetism", 240);
+  f.inv.adds(I.BLESSED_AXE, 1);
+  t.mock.method(Math, "random", () => 0);
+  const definition = core.NpcDefinition.forId(core.NpcIdentifiers.COL_00FFFF_UNDEAD_TREE_COL);
+  const npc = new NPC(4418, new core.Location(3103, 3355, 0));
+  const event = { player: f.p, npc, npcId: 4418, clickType: 1, definition, handled: false };
+  PM.emitNpcInteraction(event);
+  assert.equal(event.handled, true);
+  assert.equal(f.inv.getAmount(I.UNDEAD_TWIGS), 1, "a blessed axe still cuts twigs after completion");
+  const quest = QuestRuntime.getRegisteredQuests().find((entry) => entry.key === "animal_magnetism");
+  assert.equal(quest.getStage(f.p), 240, "the stage is untouched");
+});
+
+// Wiki Undead twigs: "Each twig procured gives 5 Woodcutting experience."; none when no twig is cut.
+test("Animal Magnetism: each undead twig cut gives 5 Woodcutting XP, a held twig none", (t) => {
+  const f = actor(t);
+  questStage(f, "animal_magnetism", 240);
+  f.inv.adds(I.BLESSED_AXE, 1);
+  t.mock.method(Math, "random", () => 0);
+  const xp = [];
+  const skills = f.p.getSkillManager();
+  const add = skills.addExperiences.bind(skills);
+  t.mock.method(skills, "addExperiences", (skill, amount, ...rest) => { xp.push([skill, amount]); return add(skill, amount, ...rest); });
+  const definition = core.NpcDefinition.forId(core.NpcIdentifiers.COL_00FFFF_UNDEAD_TREE_COL);
+  const chop = () => PM.emitNpcInteraction({ player: f.p, npc: new NPC(4418, new core.Location(3103, 3355, 0)), npcId: 4418, clickType: 1, definition, handled: false });
+  chop();
+  assert.equal(f.inv.getAmount(I.UNDEAD_TWIGS), 1);
+  assert.equal(xp.length, 1);
+  assert.equal(xp[0][0], core.Skill.WOODCUTTING);
+  assert.equal(xp[0][1], 5);
+  chop();
+  assert.equal(f.inv.getAmount(I.UNDEAD_TWIGS), 1, "a held twig is not cut again");
+  assert.equal(xp.length, 1, "no XP without a twig");
+});
+
+// The Wiki's "Successfully chopping an undead tree" line says a twig was cut; with a twig held or no room, none is.
+test("Animal Magnetism: 'You cut some undead twigs.' plays only when a twig is given", (t) => {
+  const CUT = "You cut some undead twigs.";
+  const shown = (f) => {
+    const box = f.p.getDialogueManager().getCurrent();
+    return [...f.messages, typeof box?.getText === "function" ? box.getText() : undefined].includes(CUT);
+  };
+  const definition = core.NpcDefinition.forId(core.NpcIdentifiers.COL_00FFFF_UNDEAD_TREE_COL);
+  const chop = (f) => PM.emitNpcInteraction({ player: f.p, npc: new NPC(4418, new core.Location(3103, 3355, 0)), npcId: 4418, clickType: 1, definition, handled: false });
+  t.mock.method(Math, "random", () => 0);
+
+  const cut = actor(t);
+  questStage(cut, "animal_magnetism", 240);
+  cut.inv.adds(I.BLESSED_AXE, 1);
+  chop(cut);
+  assert.equal(cut.inv.getAmount(I.UNDEAD_TWIGS), 1);
+  assert.equal(shown(cut), true, "a cut twig is announced");
+
+  const held = actor(t);
+  questStage(held, "animal_magnetism", 240);
+  held.inv.adds(I.BLESSED_AXE, 1);
+  held.inv.adds(I.UNDEAD_TWIGS, 1);
+  chop(held);
+  assert.equal(held.inv.getAmount(I.UNDEAD_TWIGS), 1);
+  assert.equal(shown(held), false, "no twig is cut while one is held");
+
+  const full = actor(t);
+  questStage(full, "animal_magnetism", 240);
+  full.inv.adds(I.BLESSED_AXE, 1);
+  for (let slot = 1; slot < 28; slot++) full.inv.setItem(slot, new core.Item(I.LOGS, 1));
+  assert.equal(full.inv.getFreeSlots(), 0);
+  chop(full);
+  assert.equal(full.inv.getAmount(I.UNDEAD_TWIGS), 0);
+  assert.equal(shown(full), false, "a full inventory cuts nothing");
 });

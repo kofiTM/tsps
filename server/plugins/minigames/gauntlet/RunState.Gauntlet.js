@@ -12,6 +12,7 @@
  */
 
 const Shared = require("./Shared.Gauntlet");
+const Equipment = require("./Equipment.Gauntlet");
 const GauntletMap = require("./Map.Gauntlet");
 const Resources = require("./Resources.Gauntlet");
 const Monsters = require("./Monsters.Gauntlet");
@@ -54,14 +55,6 @@ function runInside(player) {
 const NODES = { regular: [36101, 36102], corrupted: [35998, 35999] };
 const LIT_NODE_OFFSET = 2;
 
-function savePlayer(player) {
-  try {
-    Shared.core().GameConstants.PLAYER_PERSISTENCE?.save(player, "gauntlet");
-  } catch (error) {
-    console.warn("[gauntlet] could not save", player.getUsername?.(), error);
-  }
-}
-
 function statsOf(player) {
   const saved = player.getAttribute(ATTR_STATS);
   return {
@@ -99,14 +92,15 @@ function sendCompletionVarp(player) {
 }
 
 class GauntletRun {
-  constructor(player, { corrupted = false, random = Math.random } = {}) {
+  constructor(player, { corrupted = false, random = Math.random, echo = null } = {}) {
     this.player = player;
+    this.echo = echo;
     this.corrupted = corrupted;
     this.mode = corrupted ? "corrupted" : "regular";
     this.random = random;
     this.map = GauntletMap.createMap({ corrupted, random });
     this.map.run = this;
-    this.stage = "prep";
+    this.stage = "entering";
     this.prepTicks = Shared.PREP_TICKS[this.mode];
     this.prepLeft = this.prepTicks;
     this.startCycle = 0;
@@ -126,16 +120,18 @@ class GauntletRun {
 
   /** Takes the player in: fade, starting kit, the timer, and the maze varbits. */
   start() {
+    if (this.echo) return require("./Echo.Gauntlet").startRun(this);
     const player = this.player;
-    // Saved as they step in (in the lobby, empty-handed), so nothing is lost if the server stops.
-    savePlayer(player);
     player.setAttribute(ATTR_RUN, this.mode);
-    Shared.fadeMove(player, () => {
-      if (this.stage === "ended") return;
+    Equipment.begin(this, () => Shared.fadeMove(player, () => {
+      if (this.stage === "ended" || player.isRegistered?.() === false) return;
+      try {
+      Equipment.replace(this);
       Shared.clearItems(player);
       this.giveStartingItems();
       player.resetAttributes();
       this.map.enter(player);
+      this.stage = "prep";
       this.lightNodesAround(this.map.room(this.map.start.x, this.map.start.y));
       // The Hunllef waits in its room from the start (the room is lit and can be seen into).
       this.hunllef = new HunllefFight(this);
@@ -147,7 +143,12 @@ class GauntletRun {
       sender.sendSubInterface(Shared.OVERLAY_HUD_UID, Shared.INTERFACE.TIMER, 1);
       sender.sendClientScript(Shared.SCRIPT.TIMER_START, this.prepLeft);
       this.timer = Shared.repeat(this, 1, () => this.tick());
-    });
+      Equipment.entered(this);
+      } catch (error) {
+        this.end("entry-failed", { fade: false });
+        console.warn("[gauntlet] entry failed", player.getUsername(), error);
+      }
+    }));
   }
 
   giveStartingItems() {
@@ -283,15 +284,18 @@ class GauntletRun {
    * Everything carried is taken; the player is put back in the lobby. `fromArea` when the maze
    * itself is being left (a logout), which then needs no leaving.
    */
-  end(reason, { fade = reason === "exit" || reason === "escape" || reason === "completed", fromArea = false } = {}) {
-    if (this.stage === "ended") return;
+  end(reason, { fade = reason === "exit" || reason === "escape" || reason === "completed", fromArea = false, restore = true } = {}) {
+    if (this.stage === "ended") {
+      if (reason === "logout") this.finishLeave?.();
+      return;
+    }
+    if (this.echo) return require("./Echo.Gauntlet").endRun(this, reason, { fromArea, restore });
     this.stage = "ended";
     this.timer?.stop?.();
     this.hunllef?.stop();
     Resources.stopGathering(this.player);
-    runs.delete(this.player.getUsername());
     const player = this.player;
-    player.setAttribute(ATTR_RUN, null);
+    if (restore) Equipment.hold(player);
     const now = Shared.core().World.getProcessCycle();
     if (reason === "death") {
       recordStat(player, "deaths", this.mode);
@@ -302,8 +306,10 @@ class GauntletRun {
     Shared.api()?.emitCustomEvent?.("gauntlet:end", { run: this, player, reason, reward });
 
     const leave = () => {
-      Shared.clearItems(player);
-      player.resetAttributes();
+      if (!this.finishLeave) return;
+      this.finishLeave = null;
+      forgetRun(this);
+      player.setAttribute(ATTR_RUN, null);
       const sender = player.getPacketSender();
       sender.closeSubInterface(Shared.OVERLAY_HUD_UID);
       sender.sendVarbit(Shared.VARBIT.BOSS_PHASE, 0);
@@ -312,45 +318,60 @@ class GauntletRun {
       // Leave before moving, so the scene goes straight back to the normal map.
       if (!fromArea && player.getArea?.() === this.map) this.map.leave(player, reason === "logout");
       player.moveTo(Shared.loc(Shared.LOBBY));
-      // Saved back in the lobby; a logout saves on its own right after.
-      if (reason !== "logout") savePlayer(player);
+      this.map.destroy();
+      Rewards.setReward(player, this.mode, reward);
+      if (restore) Equipment.recover(player);
       if (reason === "death") player.sendMessage("Oh dear, you are dead!");
       else if (reason !== "logout" && reason !== "completed") player.sendMessage("You leave the Gauntlet.");
       for (const message of messages) player.sendMessage(message);
-      Rewards.setReward(player, this.mode, reward);
       if (reward) player.sendMessage("Your reward awaits you in the nearby chest.");
     };
+    this.finishLeave = leave;
     if (fade) Shared.fadeMove(player, leave);
     else leave();
   }
 }
 
-const RED = (text) => `<col=ef1020>${text}</col>`;
+/** Live's red for the completion times (rsprox.net 1158: <col=ff0000>). */
+const RED = (text) => `<col=ff0000>${text}</col>`;
 
-GauntletRun.prototype.completionMessages = function completionMessages(now) {
+/**
+ * The completion's times, as live writes them (rsprox.net 1158): "Corrupted challenge duration"
+ * in the Corrupted Gauntlet, "Challenge duration" in the normal one, with the personal best.
+ * An Echo run (Leagues, Echo.Gauntlet) shares the Corrupted personal best (live's first Echo run
+ * beat a normal 4:24 with 1:38.40) but is not a Corrupted completion: no count line, and live's
+ * total_completed_gauntlet_hm is unchanged. Its Echo kill count comes from EchoBosses.
+ */
+GauntletRun.prototype.completionMessages = function completionMessages(now, { echo = false } = {}) {
   const player = this.player;
   const total = Math.max(1, now - this.startCycle);
   const prep = Math.max(0, (this.bossCycle || now) - this.startCycle);
   const kill = Math.max(0, now - (this.bossCycle || now));
-  recordStat(player, "completions", this.mode);
+  if (!echo) recordStat(player, "completions", this.mode);
   const best = recordBest(player, this.mode, total);
-  Scoreboard.recordGlobal(this.mode, "completion", total);
+  if (!echo) Scoreboard.recordGlobal(this.mode, "completion", total);
   const stats = statsOf(player);
   const name = this.corrupted ? "Corrupted Gauntlet" : "Gauntlet";
   if (best) Shared.api()?.emitCustomEvent?.("boss:personal-best", { player, boss: name, ticks: total });
-  return [
-    `Challenge duration: ${RED(Scoreboard.formatTicks(total))}.${best ? " (new personal best)" : ` Personal best: ${Scoreboard.formatTicks(stats.bestTicks[this.mode])}`}`,
-    `Preparation time: ${RED(Scoreboard.formatTicks(prep))}. Hunllef kill time: ${RED(Scoreboard.formatTicks(kill))}.`,
-    `Your ${name} completion count is: ${RED(stats.completions[this.mode])}.`,
+  // A time of 0 ticks (an Echo run starts at the boss) is 0:00.00, not the scoreboard's "-".
+  const time = (ticks) => (ticks > 0 ? Scoreboard.formatTicks(ticks) : "0:00.00");
+  const lines = [
+    `${this.corrupted ? "Corrupted challenge" : "Challenge"} duration: ${RED(time(total))}${best ? " (new personal best)." : `. Personal best: ${time(stats.bestTicks[this.mode])}.`}`,
+    `Preparation time: ${RED(time(prep))}. Hunllef kill time: ${RED(time(kill))}.`,
   ];
+  if (!echo) lines.push(`Your ${name} completion count is: ${RED(stats.completions[this.mode])}.`);
+  return lines;
 };
 
 function startRun(player, options) {
+  if (runOf(player) || Equipment.has(player)) return null;
   const run = new GauntletRun(player, options);
-  run.start();
+  try { run.start(); }
+  catch (error) { run.end("entry-failed", { fade: false, restore: Equipment.has(player) }); throw error; }
   return run;
 }
+function forgetRun(run) { if (runs.get(run.player.getUsername()) === run) runs.delete(run.player.getUsername()); }
 
 module.exports = {
-  ATTR_RUN, ATTR_STATS, GauntletRun, runOf, runInside, startRun, statsOf, hasCompleted, sendCompletionVarp, items,
+  ATTR_RUN, ATTR_STATS, GauntletRun, runOf, runInside, startRun, statsOf, hasCompleted, sendCompletionVarp, items, forgetRun, recordStat,
 };

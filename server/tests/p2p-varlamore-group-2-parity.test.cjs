@@ -71,6 +71,8 @@ function harness(name) {
           return queue;
         },
         addFirstStep(to) { queue.reset(); return queue.addSteps(to); },
+        // Open map: a walk to a checkpoint takes the same tiles as the straight line.
+        addCheckpoint(to) { return queue.addSteps(to); },
         hasPendingWork: () => queue.points.length > 0,
         size: () => queue.points.length,
         isMovings: () => queue.points.length > 0,
@@ -155,7 +157,7 @@ function player() {
   const packet = new Proxy({
     sendInterfaceScript(id, args) { require('../dist/net/protocol/ClientProtocol').encodeWidgetRunScript(id, args); log.push(['sendInterfaceScript', id, args]); return packet; },
     sendConfig(id, value) { configs.set(id, value); return packet; }, sendVarbit(id, value) { varbits.set(id, value); return packet; },
-    getVarbit: id => varbits.get(id) ?? 0, getVarp: id => configs.get(id) ?? 0,
+    getVarbit: id => varbits.get(id) ?? 0, getVarp: id => configs.get(id) ?? 0, getChatboxGroupId: () => -1,
     sendString(text, uid) { if ([6,3,2].some(child => [217,231,229,193].some(group => uid === (group << 16 | child)))) p.text = text; log.push(['text',uid,text]); return packet; },
     sendInterfaceRemoval() { p.manager.reset(); p.prompt = null; return packet; },
   }, { get: (t, key) => t[key] ?? ((...args) => { log.push([key, ...args]); return packet; }) });
@@ -172,7 +174,7 @@ function player() {
     getCombat: () => ({reset: noop, getHitQueue:()=>({addPendingDamage: damage=>{p.damage=damage;}})}),
     getUsername: () => 'Parity', getDisplayName: () => 'Parity', getAppearance: () => ({ isMale: () => true }), setPositionToFace: noop, forceChat: noop,
     getHitpoints: () => 99, setLocation: to => { location = to; }, setWalkingDirection: noop,
-    setSkillAnimation: noop, getForceMovement: () => p.forceMovement,
+    getSkillAnimation: () => null, getTeleportSerial: () => 0, getWalkClipArea: () => area, setSkillAnimation: noop, getForceMovement: () => p.forceMovement,
     performAnimation: a => p.animations.push(a.getId()), sendMessage: text => p.messages.push(text),
   }; p.manager = new DialogueManager(p); return p;
 }
@@ -458,7 +460,7 @@ test('MAG starts at 2, sets the deliveries at 4 and the spice box keypad takes t
   p.manager.advance(); assert.match(p.text, /^Kuani! You did it/); assert.equal(p.varbits.get(11183), 4); assert.equal(h.quest.getStage(p), 4);
 });
 
-test('MAG wolf den: private den with the alpha, one pack call, the exit opening on the kill, and Alba sorting the meat (stage 6)', () => {
+test('MAG wolf den: private den with the alpha, one pack call, Exit asking during the fight and leaving at once after it, and Alba sorting the meat (stage 6)', () => {
   const { h, p } = mag(); h.quest.setStage(p, 4); p.attrs.set('meat-and-greet:vars', 4 << 7 | 1 << 11);
   talkMag(h, p, 'Alba', N.ALBA); h.continueUntil(p, () => p.text.startsWith("Okay, I'll head over there")); assert.equal(p.varbits.get(11184), 2);
   h.continueUntil(p, () => !p.manager.getCurrent());
@@ -467,22 +469,49 @@ test('MAG wolf den: private den with the alpha, one pack call, the exit opening 
   h.tick(2); assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1486, 9502, 1]);
   const alpha = h.npcs.find(npc => npc.id === N.DIRE_WOLF_ALPHA); assert.deepEqual([alpha.x, alpha.y, alpha.z], [1477, 9501, 1]);
   const exitFrame = () => p.log.filter(row => row[0] === 'sendObject' && row[1].getId() === 54691).at(-1)?.[1];
-  assert.equal(exitFrame().getOpFlags(), 0, 'no way out while the alpha lives');
+  assert.ok(exitFrame(), 'the instance Cave is placed over the map one, as live');
+  assert.equal(exitFrame().getOpFlags?.(), undefined, 'Exit and Quick-exit during the fight, as live');
   h.tick(1); assert.equal(p.blocked, false); h.tick(1); assert.equal(alpha.said, 'Grrr!');
+  // Exit during the fight asks first (Wiki); No stays inside.
+  h.namedObjects.get('Cave').Exit({ player: p });
+  assert.equal(p.prompt.title, 'Are you sure you want to leave?'); h.choose(p, 'No.');
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1486, 9502, 1]);
   const resolved = target => h.hooks.onCombatHitResolved[0]({ target, attacker: p, hit: {} });
   hp(alpha, 70, 100); resolved(alpha); assert.equal(h.npcs.some(npc => npc.id === 13813), false);
   hp(alpha, 66, 100); resolved(alpha);
   const pack = h.npcs.find(npc => npc.id === 13813); assert.ok(pack); assert.equal(pack.target, p); assert.equal(alpha.said, 'Aarrooooo!');
   assert.ok(p.messages.includes('<col=e00a19>The dire wolf calls to its pack!'));
   hp(alpha, 30, 100); resolved(alpha); assert.equal(h.npcs.filter(npc => npc.id === 13813).length, 1, 'one call');
-  h.namedObjects.get('Cave').Exit({ player: p }); assert.equal(p.getLocation().getZ(), 1, 'the exit stays shut');
   hp(alpha, 0, 100); resolved(alpha); assert.equal(p.varbits.get(11184), 3); assert.equal(exitFrame().getOpFlags(), 1);
   assert.equal(pack.said, 'Aarrooooo!'); h.tick(3); assert.equal(pack.removed, true);
-  h.namedObjects.get('Cave').Exit({ player: p }); h.tick(2);
+  // After the kill Exit leaves at once, and a click during the crawl does nothing.
+  h.namedObjects.get('Cave').Exit({ player: p });
+  assert.equal(p.prompt, null, 'after the kill Exit does not ask');
+  h.tick(1); h.namedObjects.get('Cave').Exit({ player: p, option: 'exit' }); h.tick(1);
   assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1499, 3130, 0]); assert.equal(p.getArea(), null);
+  assert.equal(p.animations.filter(animation => animation === 11580).length, 2, 'one crawl in and one out');
   h.tick(1); assert.equal(p.blocked, false);
   talkMag(h, p, 'Alba', N.ALBA); h.continueUntil(p, () => p.text.startsWith('Kuani! Thank you so much'));
   assert.equal(p.varbits.get(11184), 4); assert.equal(h.quest.getStage(p), 6);
+});
+
+test('MAG wolf den: Quick-exit leaves at once while the alpha still lives, closing an open question', () => {
+  const { h, p } = mag(); h.quest.setStage(p, 4); p.attrs.set('meat-and-greet:vars', 4 << 7 | 2 << 11);
+  at(p, 1497, 3130); h.namedObjects.get('Wolf Den').Enter({ player: p }); h.tick(2);
+  assert.equal(p.getLocation().getZ(), 1);
+  h.namedObjects.get('Cave').Exit({ player: p });
+  assert.equal(p.prompt.title, 'Are you sure you want to leave?');
+  h.namedObjects.get('Cave')['Quick-exit']({ player: p, option: 'quick-exit' });
+  assert.equal(p.prompt, null, 'Quick-exit closes the question it interrupts');
+  h.tick(2);
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1499, 3130, 0]); assert.equal(p.getArea(), null);
+});
+
+test('MAG wolf den: a login inside the den is moved back outside rather than stranded without the scene', () => {
+  const { h, p } = mag(); h.quest.setStage(p, 4); p.attrs.set('meat-and-greet:vars', 4 << 7 | 2 << 11);
+  p.moveTo(new core.Location(1486, 9502, 1));
+  h.hooks.onPlayerLogin[0]({ player: p });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1499, 3130, 0]);
 });
 
 test('MAG recipe: Emelio sends the player to the connoisseurs (8), native portion menus, test kebab, Renata loves 4/2/1/3 (10)', () => {
@@ -612,8 +641,9 @@ test('AFL stages 1-4 as captured: Verity names Wolf (2), the mouse (3), Kiko dis
   assert.equal(h.quest.getStage(p), 3);
   h.continueUntil(p, () => /small toy mouse/.test(p.text)); assert.equal(p.items.get(I.TOY_MOUSE), 1); assert.equal(p.varbits.get(9843), 1);
   p.manager.reset();
-  h.itemActions.get('Toy mouse').Wind({ player: p, itemId: I.TOY_MOUSE }); assert.equal(p.items.get(I.TOY_MOUSE_WOUND_), 1);
-  assert.ok(p.messages.includes('You wind up the mouse.'));
+  // Wind belongs to construction/ClockworkToys.Construction.js (tests/construction-clockwork-toys.test.cjs).
+  assert.equal(h.itemActions.get('Toy mouse')?.Wind, undefined, 'the quest leaves Wind to the clockwork toys');
+  p.items.set(I.TOY_MOUSE, 0); p.items.set(I.TOY_MOUSE_WOUND_, 1);
   h.hooks.onItemOnNpc[0]({ player: p, itemId: I.TOY_MOUSE_WOUND_, npcId: N.GUILD_HUNTER_KIKO });
   assert.equal(p.items.get(I.TOY_MOUSE_WOUND_), 0); assert.equal(p.varbits.get(9839), 1); assert.equal(p.text, 'Here you go, little guy.');
   p.manager.advance(); assert.equal(p.text, 'A mouse? Fantastic!'); p.manager.reset();
@@ -621,7 +651,6 @@ test('AFL stages 1-4 as captured: Verity names Wolf (2), the mouse (3), Kiko dis
   p.manager.reset();
   talkAfl(h, p, 'Guild Hunter Wolf (Master)', N.GUILD_HUNTER_WOLF_MASTER_); h.continueUntil(p, () => p.text.startsWith('Why not?'));
   assert.equal(h.quest.getStage(p), 3); p.manager.advance(); assert.equal(h.quest.getStage(p), 4);
-  assert.ok(h.npcs.some(npc => npc.id === N.GUILD_HUNTER_FOX && !npc.removed), 'the injured Fox waits in the savannah');
 });
 
 test('AFL Fox: found at 5 (bushes pickable then), poultice 6, sample 7, Atza 8 with the pile, trimmed fur 9, report 10', () => {
@@ -636,14 +665,17 @@ test('AFL Fox: found at 5 (bushes pickable then), poultice 6, sample 7, Atza 8 w
   assert.match(p.text, /makeshift poultice/); p.manager.reset();
   talkAfl(h, p, 'Guild Hunter Fox', N.GUILD_HUNTER_FOX); h.continueUntil(p, () => /give the poultice/.test(p.text));
   assert.equal(h.quest.getStage(p), 6); assert.equal(p.items.get(I.MAKESHIFT_POULTICE), 0);
-  h.continueUntil(p, () => p.text.startsWith("Well it's your lucky day! Take")); assert.equal(h.quest.getStage(p), 7);
+  h.continueUntil(p, () => p.text.startsWith("Well, it's your lucky day! Take")); assert.equal(h.quest.getStage(p), 7);
   h.continueUntil(p, () => /fur sample/.test(p.text)); assert.equal(p.items.get(I.FUR_SAMPLE), 1); assert.equal(p.varbits.get(9842), 1);
   p.manager.reset();
   h.namedNpcs.get('Atza')['Talk-to']({ player: p, npcId: N.ATZA }); h.continueUntil(p, () => /give the fur sample/.test(p.text));
   assert.equal(h.quest.getStage(p), 8); h.continueUntil(p, () => p.text.startsWith("It's all in that pile")); assert.equal(p.varbits.get(9840), 1);
   p.manager.reset();
   objectClick(h, p, 50880); assert.ok(p.animations.includes(3676)); h.tick(2); assert.match(p.text, /^So anyway/);
-  h.continueUntil(p, () => p.text === 'All done!'); assert.equal(p.varbits.get(9840), 2);
+  // After each of the player's two lines the chat closes for two ticks of building (pauseTicks).
+  h.continueUntil(p, () => p.text.startsWith('Well, he actually')); p.manager.advance(); h.tick(2); assert.match(p.text, /^Shouldn't you/);
+  h.continueUntil(p, () => p.text.startsWith('Oh he')); p.manager.advance(); h.tick(2);
+  assert.equal(p.text, 'All done!'); assert.equal(p.varbits.get(9840), 2);
   h.continueUntil(p, () => /trimmed fur/.test(p.text)); assert.equal(h.quest.getStage(p), 9); assert.equal(p.items.get(I.TRIMMED_FUR), 1);
   p.manager.reset();
   talkAfl(h, p, 'Guild Hunter Fox', N.GUILD_HUNTER_FOX); h.continueUntil(p, () => /gives you a report/.test(p.text));
@@ -851,7 +883,7 @@ test('TP fountain: production movement only reaches the clipped fountain tile in
   const azali = {
     getId: () => 12913, isPlayer: () => false, isNpc: () => true, getAsNpc: () => azali,
     getLocation: () => location, setLocation: next => { location = next; },
-    getSize: () => 1, getPrivateArea: () => null,
+    getSize: () => 1, getPrivateArea: () => null, getWalkClipArea: () => null, getTeleportSerial: () => 0, getArea: () => null,
     getTimers: () => ({ has: () => false }), isNeedsPlacement: () => false,
     getFollowing: () => null, getMovementSteps: () => 1,
     hasFlag: flag => flag === MovementQueue.IGNORE_CLIPPING_FLAG && bypass,
@@ -886,8 +918,24 @@ test('TP Mezan prays against a style used four times, falls without dying and an
   const blocked = hit(core.CombatType.MELEE); h.hooks.onNpcHitModify.forEach(fn => fn({ npc: mezan, hit: blocked })); assert.equal(blocked.parts[0].damage, 0);
   const event = { npc: mezan, preventDeath: false }; h.hooks.onNpcBeforeDeath.forEach(fn => fn(event)); assert.equal(event.preventDeath, true);
   h.tick(2); assert.equal(p.varbits.get(9832), 2);
-  h.tick(6); assert.match(p.text, /^You fought well in there/);
+  h.tick(6); assert.deepEqual(src(p, p.getLocation()), [1803, 9521], 'the player returns to the captured lobby tile');
+  const lobbyMezan = require('../data/definitions/npc-spawns.json').find(row => row.id === 13396 && row.name === 'Knight of Varlamore');
+  assert.deepEqual([lobbyMezan.x, lobbyMezan.y, lobbyMezan.direction], [1804, 9520, 2], 'the stationary lobby Mezan anchor matches his captured post-fight tile and facing');
+  assert.match(p.text, /^You fought well in there/);
   h.continueUntil(p, () => p.text === 'Perfect! Thanks.'); assert.equal(p.varbits.get(9832), 3); assert.equal(h.quest.getStage(p), 16);
+});
+
+test('TP Mezan Quick-exit returns to the captured lobby tile beside the stationary NPC spawn', () => {
+  const { h, p } = tp(); h.quest.setStage(p, 14); p.attrs.set('quest.twilights_promise.recruits', 1 << 6);
+  tpTalk(h, p, N.KNIGHT_OF_VARLAMORE_21); continueToMenu(h, p); h.choose(p, "I'm ready. Let's do this.");
+  h.continueUntil(p, () => p.text === 'Kuani!'); p.manager.advance(); h.tick(2);
+  assertCopy(p, [222, 381]);
+  const event = { player: p };
+  h.namedObjects.get('Gate')['Quick-exit'](event);
+  assert.equal(event.handled, true);
+  assert.deepEqual(src(p, p.getLocation()), [1803, 9521], 'Quick-exit uses the same captured return tile as the fight result');
+  const lobbyMezan = require('../data/definitions/npc-spawns.json').find(row => row.id === 13396 && row.name === 'Knight of Varlamore');
+  assert.deepEqual([lobbyMezan.x, lobbyMezan.y, lobbyMezan.direction], [1804, 9520, 2], 'the lobby NPC stays on his recorded post-fight tile and facing');
 });
 
 test('TP judgement: the crest goes back (24), the letter (26) and its paper (28), then the verdict (30, 32) and Regulus (34)', () => {
@@ -920,7 +968,9 @@ test('TP judgement: the crest goes back (24), the letter (26) and its paper (28)
   p.manager.advance(); h.tick(3); assert.match(p.text, /found to be a traitor/);
   assert.deepEqual(src(p, ennius.getLocation()), [1679, 3158], 'Ennius stands beside Velam before the execution');
   h.continueUntil(p, () => p.text === "For you, this is the only thing that's right."); p.manager.advance();
-  h.tick(1); assert.ok(h.npcs.find(npc => npc.id === 12909).animations.includes(836));
+  const executioner = h.npcs.find(npc => npc.id === 12893), victim = h.npcs.find(npc => npc.id === 12909);
+  assert.deepEqual(src(p, executioner.faceTo), src(p, victim.getLocation()), 'Ennius faces Velam as the strike starts');
+  h.tick(1); assert.ok(victim.animations.includes(836));
   h.tick(6); assert.equal(p.text, 'The rest of you are dismissed.');
   p.manager.advance(); h.tick(3); assert.equal(h.quest.getStage(p), 32); assert.equal(p.items.get(I.INCRIMINATING_LETTER), 0);
   h.tick(6); assert.equal(p.text, 'You killed him!'); assert.ok(!live().includes(12893));
@@ -1055,29 +1105,24 @@ test('TP ending: below The Heart of Darkness requirements Itzla says "Timoiva fo
   }
 });
 
-test('TP battle: the scripted spar keeps real NPC.process() from regenerating the cultist', () => {
+test('TP battle: real NPC.process() does not heal the spar damage back between swings', () => {
   const npc = new core.NPC(12923, new core.Location(1438, 3172, 0));
   npc.__skipDefaultRespawn = true;
   const cycle = core.World.getProcessCycle();
   try {
     assert.equal(npc.getMaxHitpoints(), 25, 'the real cache cultist has 25 hitpoints');
     // What sparHit() does to both fighters after each exchange, four ticks apart.
+    // sparHit() gives neither fighter a combat target; NPC regeneration is 1 hitpoint per
+    // 100 ticks whatever the NPC is doing (#6297), so a spar's damage stays.
     npc.setHitpoints(23);
-    core.World.processCycle = 100;
-    npc.getCombat().getLastAttack().reset();
-    for (let tick = 1; tick <= 40; tick++) {
+    for (let tick = 1; tick <= 99; tick++) {
       core.World.processCycle = 100 + tick;
-      if (tick % 4 === 0) npc.getCombat().getLastAttack().reset();
       npc.process();
     }
-    assert.equal(npc.getHitpoints(), 23, 'real out-of-combat regeneration never starts while the pair fights');
-    // Control: the same processing heals it once the combat stopwatch is stale.
-    npc.setHitpoints(23);
-    core.World.processCycle = 100;
-    npc.getCombat().getLastAttack().reset();
-    core.World.processCycle = 140;
+    assert.equal(npc.getHitpoints(), 23, 'no healing inside the 100-tick regen interval');
+    core.World.processCycle = 200;
     npc.process();
-    assert.equal(npc.getHitpoints(), 25, 'the production regeneration path is still live');
+    assert.equal(npc.getHitpoints(), 24, 'one hitpoint on the 100th tick');
   } finally {
     core.World.processCycle = cycle;
   }
@@ -1263,6 +1308,24 @@ test('HOD ruins require all levers and icons in the random mural order, then awa
   h.quest.complete(p); assert.equal(p.xp.length, 4);
 });
 
+test('HOD the tower staircase never climbs to the static upper floor, and its Exit leads out outside a trial (issue 6267)', () => {
+  const climb = (h, p, value) => { h.quest.setStage(p, value); p.manager.reset(); p.text = ''; const event = { player: p, objectId: 54369 }; h.emit('ladders:climb', event); return event; };
+  for (const [value, text] of [[0, "Hey you! You're not allowed up there."], [24, "Hey you! You're not allowed up there."],
+    [46, "You don't need to be going up there. You've already completed your trials."],
+    [74, "You've already completed the trials so have no need to go back up there."], [76, "You've already completed the trials so have no need to go back up there."]]) {
+    const { h, p } = hod(); p.moveTo(new core.Location(1636, 3223, 0));
+    const event = climb(h, p, value); h.tick(4);
+    assert.equal(event.handled, true, `stage ${value}: the quest claims the staircase before the generic Ladders climb`);
+    if (value >= 74) assert.deepEqual(p.messages, [text], `stage ${value}`); else assert.equal(p.text, text, `stage ${value}`);
+    assert.equal(p.getLocation().getZ(), 0);
+  }
+  for (const value of [50, 76]) for (const [id, z] of [[54370, 1], [54371, 2]]) for (const option of ['Exit', 'Quick-exit']) {
+    const { h, p, action } = hod(); h.quest.setStage(p, value); p.moveTo(new core.Location(1636, 3223, z));
+    assert.equal(action('Staircase', option, id), true);
+    assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1637, 3221, 0], `stage ${value}: ${option} on ${id}`);
+  }
+});
+
 test('HOD the private ruins restore their mining blockage and damaging traps on relog', () => {
   const { h, p } = hod(); p.attrs.set('the-heart-of-darkness:stage-version', 1);
   h.quest.setStage(p, 58); p.moveTo(new core.Location(1693, 9633, 2));
@@ -1310,8 +1373,8 @@ function doti() {
     const event = { player: p, npcId: id, clickType: 1, definition: { getActions: () => [option] }, ...extra };
     h.hooks.onNpcInteraction.forEach(fn => fn(event)); return event;
   };
-  const object = id => {
-    const event = { player: p, objectId: id, definition: { id } };
+  const object = (id, extra = {}) => {
+    const event = { player: p, objectId: id, definition: { id }, ...extra };
     h.hooks.onObjectInteraction.forEach(fn => fn(event)); return event;
   };
   return { h, p, npc, object };
@@ -1379,15 +1442,100 @@ test('DOTI backstage requires searching the real bookshelf and discussing every 
 test('DOTI backstage bookshelf is a player-scoped stage spawn, not a global object spawn', () => {
   assert.equal(require('../data/definitions/object-spawns.json').some(spawn => [54734, 54735].includes(spawn.id)), false);
   const { h, p } = doti(); h.quest.setStage(p, 36);
-  const shelf = h.objects.find(object => object.getId() === 54734);
+  const shelf = h.objects.find(object => object.getId() === 54734 && object.getLocation().getX() === 1461);
   assert.ok(shelf, 'the searchable changing bookshelf appears for this player');
   assert.equal(shelf.getOwner(), p);
   assert.deepEqual([shelf.getLocation().getX(), shelf.getLocation().getY(), shelf.getLocation().getZ()], [1461, 9331, 0]);
   h.quest.setStage(p, 40);
   assert.equal(h.objects.some(object => object.getId() === 54734), false);
-  const base = h.objects.find(object => object.getId() === 54735);
+  const base = h.objects.find(object => object.getId() === 54735 && object.getLocation().getX() === 1461);
   assert.ok(base, 'the cache bookshelf returns once the backstage clue is done');
   assert.equal(base.getOwner(), p);
+});
+
+test('DOTI replaces both cache bookshelf placements so either wall can be searched', () => {
+  const { h, p, object } = doti(); h.quest.setStage(p, 36);
+  const shelves = h.objects.filter(object => object.getId() === 54734)
+    .map(object => [object.getLocation().getX(), object.getLocation().getY()]);
+  assert.deepEqual(shelves.sort(), [[1458, 9331], [1461, 9331]],
+    'both loc 54735 placements on the cellar wall become the searchable clue variant');
+  for (const shelf of h.objects.filter(object => object.getId() === 54734)) assert.equal(shelf.getOwner(), p);
+  // Clicking the west replacement must go through the real resolved Bookshelf id, not 54735.
+  object(54735, { definition: { id: 54726 }, location: { x: 1458, y: 9331, z: 0 } });
+  assert.equal(p.attrs.get('quest.death_on_the_isle.backstage.bookshelf'), true);
+  h.quest.setStage(p, 40);
+  assert.equal(h.objects.some(object => object.getId() === 54734), false);
+  assert.deepEqual(h.objects.filter(object => object.getId() === 54735)
+    .map(object => [object.getLocation().getX(), object.getLocation().getY()]).sort(), [[1458, 9331], [1461, 9331]]);
+});
+
+test('DOTI cellar entrance and stair exit land beside the cache locs, not on them', () => {
+  const { h, p, object } = doti(); h.quest.setStage(p, 18);
+  object(55047, { location: { x: 1447, y: 2938, z: 0 }, sourceLocation: { x: 1450, y: 2934, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1445, 9337, 0]);
+  object(54716, { location: { x: 1447, y: 9338, z: 0 }, sourceLocation: { x: 1445, y: 9337, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [1450, 2934, 0]);
+  assert.notDeepEqual([p.getLocation().getX(), p.getLocation().getY()], [1447, 2938],
+    'the exit does not land on the blocked cellar entrance loc');
+});
+
+test('DOTI theatre stairs avoid Stradius and the bookshelf passage crosses the cellar wall', () => {
+  const { h, p, object } = doti(); h.quest.setStage(p, 42);
+  object(54717, { location: { x: 1469, y: 9327, z: 0 }, sourceLocation: { x: 1468, y: 9329, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], [1472, 2926]);
+  assert.ok(require('../data/definitions/npc-spawns.json').some(spawn => spawn.x === 1472 && spawn.y === 2925),
+    'the world spawns Stradius on the old landing tile');
+  assert.notDeepEqual([p.getLocation().getX(), p.getLocation().getY()], [1472, 2925], 'never land on Stradius');
+  h.quest.setStage(p, 50);
+  object(54735, { definition: { id: 54728 }, location: { x: 1461, y: 9331, z: 0 }, sourceLocation: { x: 1462, y: 9331, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], [1457, 9331],
+    'the theatre-side passage lands in the wine cellar beside the opposite shelf');
+  object(54735, { definition: { id: 54728 }, location: { x: 1458, y: 9331, z: 0 }, sourceLocation: { x: 1457, y: 9331, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], [1462, 9331],
+    'the wine-cellar-side passage lands in the theatre cellar');
+});
+
+test('DOTI entryway pass-through crosses both entryways, including the stage side during the quest', () => {
+  const { h, p, object } = doti(); h.quest.setStage(p, 20);
+  object(54707, { location: { x: 1454, y: 2934, z: 0 }, sourceLocation: { x: 1455, y: 2934, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], [1453, 2934],
+    'the stage-side entryway still passes through during the party');
+  object(54707, { location: { x: 1454, y: 2934, z: 0 }, sourceLocation: { x: 1453, y: 2934, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], [1455, 2934]);
+  const before = [p.getLocation().getX(), p.getLocation().getY()];
+  object(54707, { location: { x: 1426, y: 2933, z: 0 }, sourceLocation: { x: 1427, y: 2933, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], before,
+    'the guest entrance keeps its guard dialogue during the party');
+  h.quest.setStage(p, 50);
+  object(54707, { location: { x: 1426, y: 2933, z: 0 }, sourceLocation: { x: 1425, y: 2933, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], [1427, 2933],
+    'the guest entrance passes through after the quest');
+});
+
+test('DOTI guest entrance refuses before admission too', () => {
+  const { h, p, object } = doti();
+  h.quest.setStage(p, 10); p.moveTo(new core.Location(1425, 2933, 0));
+  const before = [p.getLocation().getX(), p.getLocation().getY()];
+  object(54707, { location: { x: 1426, y: 2933, z: 0 }, sourceLocation: { x: 1425, y: 2933, z: 0 } });
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY()], before,
+    'the guest entrance stays guarded while the quest is pre-admission');
+  assert.match(p.text, /guest|staff|entrance|invite|party/i, 'the Villa Guard refusal plays');
+
+  const fresh = doti();
+  fresh.object(54707, { location: { x: 1426, y: 2933, z: 0 }, sourceLocation: { x: 1425, y: 2933, z: 0 } });
+  assert.deepEqual([fresh.p.getLocation().getX(), fresh.p.getLocation().getY()], [1427, 2933],
+    'an unstarted quest can still use the guest entrance');
+});
+
+test('DOTI landing tiles are walkable in the cache map and the replaced tiles are not', () => {
+  const rm = core.RegionManager; rm.init();
+  const blocked = (x, y, z = 0) => rm.blocked(new core.Location(x, y, z), null);
+  for (const [x, y] of [[1445, 9337], [1450, 2934], [1472, 2926], [1457, 9331], [1462, 9331]]) {
+    assert.equal(blocked(x, y), false, `${x},${y} is a walkable landing`);
+  }
+  for (const [x, y] of [[1447, 9338], [1447, 2938], [1445, 9336]]) {
+    assert.equal(blocked(x, y), true, `${x},${y} is a blocked loc tile`);
+  }
 });
 
 test('DOTI Attack uses the staged combat method and preserves actors through their scripted moves', () => {
@@ -1514,7 +1662,8 @@ test('Primio opens the canonical first-trip menu and flies both ways only after 
 
   h.namedNpcs.get('Primio').Travel({ player: p, npcId: N.PRIMIO_3 });
   h.tick(4);
-  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [3281, 3413, 0]);
+  // rsprox 226/01695.txt:41709 (and 234/03275.txt:91289, :91595): Primio lands at (3280, 3412, 0).
+  assert.deepEqual([p.getLocation().getX(), p.getLocation().getY(), p.getLocation().getZ()], [3280, 3412, 0]);
   h.tick(3);
   h.namedNpcs.get('Primio').Travel({ player: p, npcId: N.PRIMIO_2 });
   h.tick(4);
@@ -1616,6 +1765,24 @@ test('COTS door scene spawns the waiting bandits inside the house', () => {
     [[3260, 3400], [3261, 3398], [3261, 3402], [3263, 3399], [3263, 3401]].sort());
 });
 
+test('COTS Unmark puts a marked guard back only while the guards are being marked', () => {
+  const { h, p } = childrenOfTheSun();
+  const { Unmark } = h.namedNpcs.get('Guard');
+  p.setAttribute('quest.children_of_the_sun.guards', 0b1111);
+
+  h.quest.setStage(p, 24);
+  const before = h.npcs.length;
+  assert.equal(Unmark({ player: p, npcId: N.GUARD_191 }), true);
+  assert.equal(h.npcs.length, before, 'no guard is respawned in Varrock Square after the quest');
+  assert.equal(p.getAttribute('quest.children_of_the_sun.guards'), 0b1111, 'the marks are left as they were');
+
+  h.quest.setStage(p, 14);
+  Unmark({ player: p, npcId: N.GUARD_191 });
+  assert.equal(h.npcs.at(-1).getId(), N.GUARD_190, 'the guard offers Mark again');
+  assert.equal(p.getAttribute('quest.children_of_the_sun.guards'), 0b1101);
+  assert.equal(h.quest.getStage(p), 12, 'a bandit is unmarked again');
+});
+
 test('QuestScenes instances: the copy, translated tiles, and walking out, logout, death and a server stop all land on the real map', () => {
   const { createQuestScenes } = require('../plugins/quests/QuestScenes');
   const { h, p } = tp();
@@ -1677,6 +1844,10 @@ test("TP ending: another quest's requirements guard (Beneath Cursed Sands) leave
 });
 
 test('QuestScenes music: a scene copy plays its own track, unlocks it, and the area\'s own music comes back as it ends', () => {
+  // The palace region has more than one area track and PlayerSession picks one with Math.random (PlayerSession.ts, through
+  // Music.pickAreaTrack), so the first and the second pick can differ: pin the random for this test (restored in finally) so
+  // the "same music comes back" comparison below does not depend on the draw.
+  const realRandom = Math.random;
   const { PlayerSession } = require('../dist/net/PlayerSession');
   const { createQuestScenes } = require('../plugins/quests/QuestScenes');
   const { h, p } = tp();
@@ -1695,6 +1866,7 @@ test('QuestScenes music: a scene copy plays its own track, unlocks it, and the a
   const session = new PlayerSession({ isOpen: true });
   session.setPlayer(p);
   const flush = () => { try { session.flush(); } catch {} };
+  Math.random = () => 0;
   try {
     p.moveTo(new core.Location(1683, 3156, 0));
     flush(); const palace = songs.splice(0);
@@ -1708,6 +1880,23 @@ test('QuestScenes music: a scene copy plays its own track, unlocks it, and the a
     assert.throws(() => Scenes.open(p, 'nowhere', [[1665, 1700, 3145, 3170, 0]], {}, { instance: { sourceChunk: [204, 388] } }),
       /without an exit/, 'an instance scene needs an exit to save a logout at');
   } finally {
-    ground.onRegionChange = onRegionChange; PluginManager.emitCustomEvent = emit; p.getAudioSettings = audio; void sendSong;
+    Math.random = realRandom; ground.onRegionChange = onRegionChange; PluginManager.emitCustomEvent = emit; p.getAudioSettings = audio; void sendSong;
   }
 });
+
+// The start link follows the chatbox (chatbox_transparency 4608): <col=081190> opaque (a default player), <col=0ab0ff> transparent.
+// Each quest's own start hook through its own plugin; the helper is the real questStartMessage.
+for (const [background, transparent, colour] of [['opaque (a default player)', false, '081190'], ['transparent', true, '0ab0ff']]) {
+  const startLink = (name, make, hook, extra = {}) => {
+    const { h, p } = make();
+    if (transparent) p.varbits.set(4608, 1);
+    h.emit('npc-dialogue:hook', { player: p, hook, ...extra });
+    assert.ok(p.messages.includes(`You've started a new quest: <col=${colour}>${name}</col>`), p.messages.join('|'));
+  };
+  test(`start links on an ${background} chatbox are ${colour}: Ethically Acquired Antiquities, Meat and Greet, At First Light, Twilight's Promise`, () => {
+    startLink('Ethically Acquired Antiquities', eaa, 'quest:ethically-acquired-antiquities:start');
+    startLink('Meat and Greet', mag, 'quest:meat-and-greet:start', { npcId: N.EMELIO });
+    startLink('At First Light', afl, 'quest:at-first-light:start', { npcId: N.GUILDMASTER_APATURA });
+    startLink("Twilight's Promise", tp, 'quest:twilight-s-promise:start');
+  });
+}

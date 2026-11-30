@@ -1,0 +1,19 @@
+{
+  "_comment": "Server custom (kofi): the Grouping tab's activity list (GroupingBosses.plugin.js). Since 2026-11-26 the list is the group bosses only, in alphabetical order: cacheActivities are the cache's own entries that stay (by name; they keep the cache's chat-channels), activities the bosses added on 2026-11-22, each with its own chat-channel, run like the others (Channels.Grouping). An activity's id is no longer used: the list is numbered from 1 as it is sent. Teleport answers 'That activity doesn't have a teleport.' for the added bosses.",
+  "cacheActivities": ["Dagannoth Kings", "God Wars", "Royal Titans", "Theatre of Blood", "Tombs of Amascut"],
+  "activities": [
+    {"id": 31, "name": "Chambers of Xeric", "owner": "osrs cox cc", "channel": "Osrs Cox Cc"},
+    {"id": 32, "name": "Nex", "owner": "osrs nex cc", "channel": "Osrs Nex Cc"},
+    {"id": 33, "name": "The Nightmare", "owner": "osrs nm cc", "channel": "Osrs Nm Cc"},
+    {"id": 34, "name": "Corporeal Beast", "owner": "osrs corp cc", "channel": "Osrs Corp Cc"},
+    {"id": 35, "name": "The Hueycoatl", "owner": "osrs huey cc", "channel": "Osrs Huey Cc"},
+    {"id": 36, "name": "Yama", "owner": "osrs yama cc", "channel": "Osrs Yama Cc"},
+    {"id": 37, "name": "Kalphite Queen", "owner": "osrs kq cc", "channel": "Osrs Kq Cc"},
+    {"id": 38, "name": "King Black Dragon", "owner": "osrs kbd cc", "channel": "Osrs Kbd Cc"},
+    {"id": 39, "name": "Callisto", "owner": "osrs callisto", "channel": "Osrs Callisto"},
+    {"id": 40, "name": "Vet'ion", "owner": "osrs vetion", "channel": "Osrs Vetion"},
+    {"id": 41, "name": "Venenatis", "owner": "osrs venenatis", "channel": "Osrs Venenatis"},
+    {"id": 42, "name": "Zalcano", "owner": "osrs zalcano", "channel": "Osrs Zalcano"},
+    {"id": 43, "name": "Nex: Angel of Death", "owner": "osrs aod cc", "channel": "Osrs Aod Cc"}
+  ]
+}

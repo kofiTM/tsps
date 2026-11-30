@@ -19,6 +19,8 @@ const WALK_TICKS = 40;
 const CLICK_RADIUS = 10;
 // Landing within this of a transport's destination counts (boats and stairs place loosely).
 const ARRIVE_REACH = 2;
+// Ticks to walk to a closed loc and open it before the transport's own click.
+const OPEN_TICKS = 15;
 // What NPC boats offer before a quest renames the option (Travel -> "Port Sarim").
 const TRAVEL_OPTIONS = ["travel", "pay-fare", "take-boat", "board", "sail"];
 const DEFAULT_BUDGET_TICKS = 100;
@@ -61,7 +63,21 @@ module.exports = function registerTravelTools(ctx, { areas }) {
     core, tool, z, player, find, send, tile, settle, sleepTicks, takeMessages, takeClient, area,
     nearby, npcClick, items, activity, waitingOn, movementBlocked,
   } = ctx;
-  const { World, Skill, RegionManager, MapObjects, ObjectDefinition, PluginManager, Location, Wilderness } = core;
+  const { World, Skill, RegionManager, MapObjects, ObjectDefinition, PluginManager, Location, Wilderness, CacheDefinitions, RsmodRouteFinding } = core;
+
+  const opens = (transport) => /^open /i.test(transport.menu);
+  const family = (baseId, transport) => opens(transport) && transport.id != null
+    && CacheDefinitions.getObject?.(baseId)?.transforms?.includes(transport.id);
+  const descent = (transport, thing) => {
+    if (!family(thing.id, transport)) return undefined;
+    const [, originY, z] = transport.from;
+    const y = transport.object?.y ?? originY;
+    const down = transport.to[2] < z || transport.to[1] - y >= 6400;
+    const up = transport.to[2] > z || y - transport.to[1] >= 6400;
+    if (!down && !up) return undefined;
+    const options = (thing.options ?? []).filter((option) => new RegExp(`^(go|climb)-${down ? "down" : "up"}$`, "i").test(option));
+    return options.length === 1 ? options[0] : undefined;
+  };
 
   // Missing map squares are off the map, not open floor.
   const regions = new Map();
@@ -114,6 +130,36 @@ module.exports = function registerTravelTools(ctx, { areas }) {
 
   const plan = (p, goal, { exact, failed, ignoreRequirements }) => {
     const index = transports();
+    // Some annotations start on the blocked floor loc itself. Offer only a native reachable
+    // approach to an Open-first multiloc, leaving all other routing edges untouched.
+    const approachCache = new Map();
+    let reach;
+    const at = (x, y, z) => {
+      const hash = key(x, y, z);
+      if (approachCache.has(hash)) return approachCache.get(hash);
+      const found = [...(index.get(hash) ?? [])];
+      for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) {
+        const ox = x + dx, oy = y + dy;
+        const rows = index.get(key(ox, oy, z));
+        if (!rows || !(getFlag(ox, oy, z) & BLOCKED)) continue;
+        for (const row of rows) {
+          if (!opens(row)) continue;
+          for (const object of MapObjects.mapObjects.get(MapObjects.getHash(ox, oy, z)) ?? []) {
+            const pos = object.getLocation();
+            if (object.getType() !== 22 || pos.getX() !== ox || pos.getY() !== oy || pos.getZ() !== z || !family(object.getId(), row)) continue;
+            const def = ObjectDefinition.forPlayer(object.getId(), p);
+            // MovementQueue.buildObjectRouteSpec uses the resolved child's footprint for
+            // type22, rectangle reach shape10, face and resolved access mask.
+            if (!def || !(reach ??= new RsmodRouteFinding()).reachedAbsolute({ level: z, srcX: x, srcY: y, srcSize: Math.max(1, p.getSize()),
+              destX: ox, destY: oy, destWidth: def.getSizeX(), destLength: def.getSizeY(),
+              locAngle: object.getFace(), locShape: 10, blockAccessFlags: def.getBlockingMask(), privateArea: null })) continue;
+            found.push({ ...row, from: [x, y, z], object: { x: ox, y: oy, z } });
+          }
+        }
+      }
+      approachCache.set(hash, found);
+      return found;
+    };
     const itemGroups = require(DATA_FILE).itemGroups;
     const reasons = new Map();
     const usable = (transport) => {
@@ -124,7 +170,7 @@ module.exports = function registerTravelTools(ctx, { areas }) {
     };
     const route = planTravel({
       from: tile(p.getLocation()), to: goal, getFlag,
-      transportsAt: (x, y, z) => index.get(key(x, y, z)) ?? [],
+      transportsAt: at,
       doorAt: doorAt(p), usable, goalReach: exact ? 0 : undefined,
     });
     return route && { legs: toLegs(route.steps), cost: route.cost };
@@ -147,8 +193,8 @@ module.exports = function registerTravelTools(ctx, { areas }) {
     const named = (thing) => thing.name && menu.endsWith(` ${String(thing.name).toLowerCase()}`);
     const byDistance = (a, b) => chebyshev(a, from) - chebyshev(b, from);
     const objectMatches = transport.object
-      ? objects.filter((o) => o.x === transport.object.x && o.y === transport.object.y && o.id === transport.id)
-      : objects.filter((o) => transport.id != null && (o.id === transport.id || o.displayId === transport.id));
+      ? objects.filter((o) => o.x === transport.object.x && o.y === transport.object.y && (o.id === transport.id || family(o.id, transport)))
+      : objects.filter((o) => transport.id != null && (o.id === transport.id || o.displayId === transport.id || family(o.id, transport)));
     // By id first; by name when this cache's id differs from the live data's.
     const candidates = [
       ...objectMatches.sort(byDistance).map((thing) => ({ kind: "object", thing })),
@@ -158,8 +204,15 @@ module.exports = function registerTravelTools(ctx, { areas }) {
     ];
     if (!candidates.length) return { error: `no "${transport.menu}" (id ${transport.id}) within ${CLICK_RADIUS} tiles` };
     for (const candidate of candidates) {
-      const option = optionFor(candidate.thing, candidate.kind === "npc");
+      const option = optionFor(candidate.thing, candidate.kind === "npc")
+        ?? (candidate.kind === "object" ? descent(transport, candidate.thing) : undefined);
       if (option) return { ...candidate, option, renamed: `${option} ${candidate.thing.name}`.toLowerCase() !== menu };
+    }
+    // The live data's loc is the open one (a trapdoor's Climb-down): open the closed one first.
+    const closed = !opens(transport) && candidates.find(({ kind, thing }) => kind === "object"
+      && (thing.options ?? []).some((o) => o.toLowerCase() === "open"));
+    if (closed) {
+      return { ...closed, option: closed.thing.options.find((o) => o.toLowerCase() === "open"), opensFirst: true };
     }
     const { thing } = candidates[0];
     return { error: `${thing.name} (id ${thing.id}) has no option for "${transport.menu}"; options: ${(thing.options ?? []).join(", ") || "none"}` };
@@ -262,25 +315,79 @@ module.exports = function registerTravelTools(ctx, { areas }) {
     return { result: "arrived" };
   };
 
-  const transportLeg = async (username, leg, deadline, messages) => {
+  // Opens the closed loc a transport needs open (walking to it first), then finds the
+  // transport's own option on it. An Open that moves the player itself counts as the ride.
+  const openFirst = async (username, transport, arrive, click, deadline, messages) => {
     const p = find(username);
+    send(p, clickPacket(p, click));
+    const opened = { kind: click.kind, name: click.thing.name, id: click.thing.id, option: click.option, x: click.thing.x, y: click.thing.y };
+    for (let ticks = 1; ticks <= OPEN_TICKS; ticks++) {
+      if (World.getProcessCycle() >= deadline) return { result: "budget", ticks, clicked: opened };
+      await sleepTicks(1);
+      const now = find(username);
+      messages.push(...takeMessages(now));
+      const here = tile(now.getLocation());
+      if (here.z === arrive.z && chebyshev(here, arrive) <= ARRIVE_REACH) return { result: "arrived", ticks, clicked: opened };
+      if (waitingOn(now) === "dialogue") return { result: "dialogue", ticks, clicked: opened };
+      const next = resolveClick(now, transport);
+      if (!next.error && !next.opensFirst) return { result: "opened", click: next, opened };
+    }
+    return { result: "blocked", clicked: opened, reason: `${click.thing.name} did not open for "${transport.menu}"` };
+  };
+
+  const transportLeg = async (username, leg, deadline, messages) => {
     const { transport, arrive } = leg;
-    const click = resolveClick(p, transport);
+    let click = resolveClick(find(username), transport);
     if (click.error) return { result: "blocked", reason: click.error };
+    let opened = null;
+    if (click.opensFirst) {
+      const open = await openFirst(username, transport, arrive, click, deadline, messages);
+      if (open.result !== "opened") return open;
+      ({ click, opened } = open);
+    }
+    const p = find(username);
+    const before = tile(p.getLocation());
+    const scene = p.getPrivateArea?.();
+    const session = p.getSession?.();
+    const messageStart = messages.length;
+    const original = click.kind === "object" && family(click.thing.id, transport)
+      ? MapObjects.getPrivateArea(p, click.thing.id, new Location(click.thing.x, click.thing.y, before.z)) : null;
     send(p, clickPacket(p, click));
     const notes = [
       ...(click.byName && transport.id != null ? [`found by name; the live data's id is ${transport.id}`] : []),
       ...(click.renamed ? [`the live game's menu entry is "${transport.menu}"`] : []),
     ];
     const clicked = { kind: click.kind, name: click.thing.name, id: click.thing.id, option: click.option, x: click.thing.x, y: click.thing.y,
-      ...(notes.length ? { note: notes.join("; ") } : {}) };
+      ...(notes.length ? { note: notes.join("; ") } : {}), ...(opened ? { opened } : {}) };
     let outcome = await ride(username, transport, arrive, deadline, messages);
     if (outcome.result === "budget") return { ...outcome, clicked };
+    // Opening changes the displayed child, not the player's floor. Continue once, only
+    // on the same native loc and unchanged actor/scene; refusal/no change stays blocked.
+    const now = find(username);
+    const pos = tile(now.getLocation());
+    if (outcome.result === "stopped" && original && click.option.toLowerCase() === "open"
+      && now === p && p.isRegistered() && p.getSession() === session && p.getPrivateArea?.() === scene
+      && messages.length === messageStart
+      && pos.x === before.x && pos.y === before.y && pos.z === before.z
+      && MapObjects.getPrivateArea(p, click.thing.id, new Location(click.thing.x, click.thing.y, before.z)) === original
+      && World.getProcessCycle() < deadline) {
+      const current = nearby(p, CLICK_RADIUS).objects.find((o) => o.id === click.thing.id && o.x === click.thing.x && o.y === click.thing.y);
+      const option = current && current.displayId !== click.thing.displayId && descent(transport, current);
+      if (option) {
+        const followup = { kind: "object", thing: current, option };
+        send(p, clickPacket(p, followup));
+        clicked.followup = { id: current.id, option, x: current.x, y: current.y };
+        outcome = await ride(username, transport, arrive, deadline, messages);
+        if (outcome.result === "budget") return { ...outcome, clicked };
+      }
+    }
     const here = tile(find(username).getLocation());
     const from = asTile(transport.from);
-    // A door opens and leaves the player in front of it: step through.
-    if (outcome.result === "stopped" && arrive.z === from.z && chebyshev(arrive, from) <= 1
-      && here.x === from.x && here.y === from.y && here.z === from.z) {
+    // A door opens and leaves the player in front of it: step through. A door blocking its whole tile (a diagonal
+    // door) is opened from whichever tile beside it the click reached, not always the planned one.
+    const beside = here.x === from.x && here.y === from.y && here.z === from.z
+      || transport.type === "map-door" && here.z === arrive.z && chebyshev(here, arrive) <= 1;
+    if (outcome.result === "stopped" && arrive.z === from.z && chebyshev(arrive, from) <= 1 && beside) {
       const left = deadline - World.getProcessCycle();
       if (left < 1) return { result: "budget", ticks: outcome.ticks, clicked };
       send(find(username), { type: "move", worldX: arrive.x, worldY: arrive.y, modifierFlags: 0 });

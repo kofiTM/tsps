@@ -6,6 +6,7 @@
  *   - every hit the player dealt: tick, combat type, melee attack type, special attack, weapon
  *   - every hit the player took, from any NPC: tick, the NPC, its combat type, the damage
  *   - the killing blow and the player's prayers when it landed
+ * and, per NPC, which player last lowered its Defence.
  * Only NPCs with rules are tracked, and hits taken only while the player is in such a fight: every
  * other hit in the world would otherwise cost something, and the history grew for as long as a
  * player kept fighting anything. When the NPC dies, the rules registered for its name decide which
@@ -36,6 +37,8 @@ const fights = new WeakMap();
 const taken = new WeakMap();
 /** player -> the last tick they hit, or were hit by, an NPC with rules. */
 const lastFought = new WeakMap();
+/** npc -> { level, by }: its Defence when last seen, and the player who last lowered it. */
+const defence = new WeakMap();
 /** NPC name (lower case) -> [{ task, test }]. */
 const rules = new Map();
 
@@ -71,7 +74,22 @@ const tick = () => core.World.getProcessCycle();
 const isPlayer = (mobile) => mobile?.isPlayer?.() === true;
 const isNpc = (mobile) => mobile?.isNpc?.() === true;
 const npcName = (npc) => String(npc?.getCurrentDefinition?.()?.getName?.() ?? npc?.getDefinition?.()?.getName?.() ?? "");
-const combatTypeName = (hit) => String(hit?.getCombatType?.() ?? "").toUpperCase();
+/** "MELEE", "RANGED" or "MAGIC": a hit's CombatType is a numeric enum, so read its name. */
+function combatTypeName(hit) {
+  const type = hit?.getCombatType?.();
+  if (typeof type === "number") return String(core?.CombatType?.[type] ?? "").toUpperCase();
+  return String(type ?? "").toUpperCase();
+}
+
+/**
+ * Whether this hit kills the NPC. A resolved hit's damage is queued, not yet taken (HitQueue
+ * applies it after the hit resolves), so it kills when the queued damage reaches the hitpoints.
+ */
+function lethal(npc) {
+  const hitpoints = Number(npc.getHitpoints?.() ?? 1);
+  const queued = Number(npc.getCombat?.()?.getHitQueue?.()?.getQueuedDamage?.() ?? 0);
+  return hitpoints <= queued;
+}
 
 function weaponId(player) {
   const weapon = player.getEquipment?.()?.getItems?.()?.[core.Equipment.WEAPON_SLOT];
@@ -81,6 +99,7 @@ function weaponId(player) {
 
 /** Whether a rule reads this NPC's fights. */
 function watched(npc) {
+  if (npc?.getAttribute?.("echo-boss:encounter")) return false;
   ensureRules();
   return rules.has(npcName(npc).toLowerCase());
 }
@@ -97,16 +116,55 @@ function recordFor(player, npc) {
   lastFought.set(player, now);
   const record = byPlayer.get(player);
   if (!record || now - record.lastTick > IDLE_TICKS) {
-    byPlayer.set(player, { startTick: now, lastTick: now, dealt: [], killingBlow: null });
+    byPlayer.set(player, { startTick: now, lastTick: now, dealt: [], killingBlow: null, poisonStart: poisonSplats(player) });
   } else {
     record.lastTick = now;
   }
   return byPlayer.get(player);
 }
 
+/** Green (poison or venom) splats that have landed with damage on this player; it only grows. */
+const poisonSplats = (player) => Number(player?.getCombat?.()?.getHitQueue?.()?.getPoisonSplatCount?.() ?? 0);
+
+function defenceLevel(npc) {
+  const level = Number(npc?.getDefenceLevel?.());
+  return Number.isFinite(level) ? level : null;
+}
+
+/**
+ * Defence drains happen while a hit resolves: a special attack's or a spell's after a player's hit
+ * (the dragon warhammer, the bone dagger, Curse), a worn item's on the NPC's hit (the black mask).
+ * So a drop since the NPC was last seen is credited to the player in the hit that just resolved.
+ * It is first seen when a hit on it is queued (onDealt), before that hit's own drain lands: the
+ * bone dagger opening the fight counts, a drain from before the fight doesn't. Seen first on its
+ * own hit, it compares against its base level.
+ */
+function noteDefence(npc, player) {
+  const level = defenceLevel(npc);
+  if (level === null) return;
+  const seen = defence.get(npc);
+  const base = Number(npc.getMaxLevel?.(core.Skill?.DEFENCE));
+  const before = seen?.level ?? (Number.isFinite(base) ? base : level);
+  const by = level < before ? player : seen?.by ?? null;
+  defence.set(npc, { level, by });
+}
+
+/**
+ * Before a hit resolves: the level a drain is measured from. Restoration only raises Defence, so
+ * a level above the last one seen is caught up, and a later drain isn't hidden by it.
+ */
+function raiseDefence(npc) {
+  const seen = defence.get(npc);
+  const level = defenceLevel(npc);
+  if (level === null) return;
+  if (!seen) defence.set(npc, { level, by: null });
+  else if (level > seen.level) seen.level = level;
+}
+
 /** onPlayerDealtDamage: a hit the player has queued on its target. */
 function onDealt({ player, target, hit }) {
   if (!isNpc(target) || !player || !watched(target)) return;
+  raiseDefence(target);
   const fight = recordFor(player, target);
   const fightType = player.getFightType?.();
   fight.dealt.push({
@@ -130,6 +188,8 @@ function prayersOf(player) {
 
 /** onCombatHitResolved: damage taken from NPCs, and the blow that kills an NPC. */
 function onHitResolved({ attacker, target, hit }) {
+  if (isPlayer(target) && isNpc(attacker) && watched(attacker)) noteDefence(attacker, target);
+  if (isPlayer(attacker) && isNpc(target) && watched(target)) noteDefence(target, attacker);
   if (isPlayer(target) && isNpc(attacker)) {
     const damage = Number(hit?.getTotalDamage?.() ?? 0);
     if (damage <= 0) return;
@@ -151,8 +211,10 @@ function onHitResolved({ attacker, target, hit }) {
     taken.set(target, log);
     return;
   }
-  if (isPlayer(attacker) && isNpc(target) && target.getHitpoints?.() <= 0 && watched(target)) {
+  if (isPlayer(attacker) && isNpc(target) && watched(target) && lethal(target)) {
     const fight = recordFor(attacker, target);
+    // Only the first lethal blow: a later hit landing on the same tick hits a dead NPC.
+    if (fight.killingBlow) return;
     fight.killingBlow = {
       tick: tick(),
       type: combatTypeName(hit),
@@ -164,10 +226,12 @@ function onHitResolved({ attacker, target, hit }) {
 }
 
 /** What a rule reads about one player's fight with the NPC that just died. */
-function summary(player, npc, record, event) {
+function summary(player, npc, record, event, loweredBy = defence.get(npc)?.by ?? null) {
   const now = tick();
   const hitsTaken = (taken.get(player) ?? []).filter((entry) => entry.tick >= record.startTick);
   const damagers = (event.damagers ?? []).filter(Boolean);
+  /** The damage that took its last hitpoints: a hit, or reflected damage such as Vengeance's. */
+  const finalDamage = npc?.getCombat?.()?.getHitQueue?.()?.getLastAppliedHit?.() ?? null;
   const fight = {
     player,
     npc,
@@ -219,9 +283,21 @@ function summary(player, npc, record, event) {
     damageTakenOffPrayer() {
       return hitsTaken.filter((entry) => !entry.onPrayer).reduce((sum, entry) => sum + entry.damage, 0);
     },
+    /** Poison and venom splats that landed on the player during the fight (green hits). */
+    poisonDamageTaken() {
+      return Math.max(0, poisonSplats(player) - (record.poisonStart ?? 0));
+    },
     /** The player's prayer (a PrayerHandler name, "PROTECT_FROM_MELEE") was on for the killing blow. */
     prayedAtKill(prayer) {
       return record.killingBlow?.prayers?.has(prayer) === true;
+    },
+    /** This player was the last to lower the NPC's Defence (a drain still counts once restored). */
+    loweredDefenceLast() {
+      return loweredBy === player;
+    },
+    /** The finishing blow was this player's Vengeance (cast by them, or on them by Vengeance Other). */
+    killedByVengeance() {
+      return finalDamage?.getOrigin?.() === "vengeance" && finalDamage.getSource?.() === player;
     },
     /** The fight lasted under this many seconds (0.6 s a tick). */
     within(seconds) {
@@ -241,9 +317,13 @@ function onKill(name, tests) {
 /** onNpcDeath: every player who fought it, against its rules; then the fight is forgotten. */
 function onNpcDeath(event) {
   const { npc } = event ?? {};
+  if (npc?.getAttribute?.("echo-boss:encounter")) { fights.delete(npc); defence.delete(npc); return; }
   ensureRules();
   const byPlayer = npc ? fights.get(npc) : null;
   fights.delete(npc);
+  // Read once and forgotten with the fight: an NPC that is reused for its respawn starts clean.
+  const loweredBy = npc ? defence.get(npc)?.by ?? null : null;
+  if (npc) defence.delete(npc);
   if (npc?.getMaxHitpoints?.() === 1) return;
   const list = rules.get(npcName(npc).toLowerCase());
   if (!byPlayer || !list?.length) return;
@@ -251,7 +331,7 @@ function onNpcDeath(event) {
   for (const [player, record] of byPlayer) {
     // Left alone past IDLE_TICKS the fight was over (recordFor would have started it over).
     if (player.isRegistered?.() === false || now - record.lastTick > IDLE_TICKS) continue;
-    const fight = summary(player, npc, record, event);
+    const fight = summary(player, npc, record, event, loweredBy);
     for (const { task, test } of list) {
       if (Progress.isComplete(player, task.id)) continue;
       let done = false;
@@ -273,4 +353,4 @@ module.exports = function attachFights(api) {
   api.onCombatHitResolved(onHitResolved);
 };
 
-Object.assign(module.exports, { onKill, onDealt, onHitResolved, onNpcDeath, summary, rules, _test: { taken } });
+Object.assign(module.exports, { onKill, onDealt, onHitResolved, onNpcDeath, summary, rules, _test: { taken, defence } });

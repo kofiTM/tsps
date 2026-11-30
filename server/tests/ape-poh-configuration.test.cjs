@@ -4,6 +4,7 @@ const path = require('node:path');
 const { before, after, test } = require('node:test');
 process.env.DISABLE_PLAYER_BOTS = '1';
 require('../dist/Server').Server.installProductionPathResolver();
+require("./helpers/quest-requirements-on.cjs");
 const { CachePipeline } = require('../dist/game/cache/CachePipeline');
 const { PluginManager: PM } = require('../dist/plugins/PluginManager');
 const { Player } = require('../dist/game/entity/impl/player/Player');
@@ -80,6 +81,8 @@ function actor(t, kind, { rescued = false, full = false } = {}) {
   p.setUsername(`pohape${++actorIndex}`); p.setLongUsername(core.Misc.stringToLongBigInt(p.getUsername()));
   assert.notEqual(p.getLongUsername(), 0n);
   p.setAttribute('bot-skip-persistence', true);
+  // Has spoken to Tyss, so the Arceuus destinations can be directed (Tyss.plugin.js).
+  p.setAttribute('tyss:arceuus-spellbook-unlocked', true);
   const save = Instance.createDefaultHouseSave(); save.location = 6;
   save.rooms[1][4][6] = kind === 'chamber'
     ? { roomKey: 'PORTAL_CHAMBER', rotation: 0, furniture: { PORTAL_1: 'TEAK_PORTAL_FRAME', TELEPORT_FOCUS: 'TELEPORT_FOCUS' } }
@@ -102,13 +105,15 @@ function actor(t, kind, { rescued = false, full = false } = {}) {
   assert.equal(quest.isComplete(p), full);
   const check = { player: p, rescue: 'king-awowogei', complete: false };
   PM.emitCustomEvent('recipe-for-disaster:rescue-status', check);
-  assert.equal(check.complete, rescued);
+  // A completed Recipe for Disaster counts as every rescue done, flags or not (legacy saves).
+  assert.equal(check.complete, rescued || full);
   const portalAt = new core.Location(2542, 3097, 0);
   p.moveTo(new core.Location(2542, 3096, 0)); p.setNeedsPlacement(false);
   const portal = new GameObject(yanillePortal, portalAt, 10, 2, null);
   const definition = ObjectDefinition.forPlayer(yanillePortal, p) ?? ObjectDefinition.forId(yanillePortal);
-  assert.equal(PM.emitObjectInteraction({ player: p, object: portal, objectId: yanillePortal, definition, clickType: 1,
+  assert.equal(PM.emitObjectInteraction({ player: p, object: portal, objectId: yanillePortal, definition, clickType: 2,
     location: { x: 2542, y: 3097, z: 0 }, sourceLocation: { x: 2542, y: 3096, z: 0 }, handled: false }), true);
+  for (let tick = 0; tick < 3; tick++) core.TaskManager.process(); // Home loads two ticks later
   const house = House.houseFor(p);
   ownedHouse = house;
   assert.ok(house instanceof Instance.PlayerHouseInstance); assert.equal(house.owner, p);
@@ -233,6 +238,32 @@ test('chamber: 99 noted bananas cannot pay the 100-banana cost', async t => {
   for (const [id, amount] of cost) assert.equal(f.p.getInventory().getAmount(id), amount - (id === 1964 ? 1 : 0));
 });
 
+// Wiki (Portal chamber): bank notes are accepted for the bananas, so a mix pays (#3045 review).
+for (const [label, unnoted, noted, allowed] of [['22 unnoted and 80 noted bananas pay', 22, 80, true],
+  ['20 unnoted and 79 noted bananas do not', 20, 79, false]]) {
+  test(`chamber: ${label} the 100-banana cost`, async t => {
+    const f = actor(t, 'chamber', { rescued: true }), existing = seedExisting(f, 'chamber');
+    const cost = setupCost(f, 'chamber', 'ape atoll teleport');
+    f.p.getInventory().delete(1964, 100 - noted);
+    f.p.getInventory().add(new core.Item(1963, unnoted), false);
+    assert.equal(f.p.getInventory().getAmount(1963), unnoted);
+    assert.equal(f.p.getInventory().getAmount(1964), noted);
+    await chamberReady(f, 'ape atoll teleport'); await prompt(f, /consume these runes/i, /^yes$/i);
+    if (allowed) {
+      assert.deepEqual(f.frame.destinations, ['ape atoll teleport']);
+      // The notes go first: all 80 noted and 20 of the unnoted, leaving 2.
+      assert.equal(f.p.getInventory().getAmount(1964), 0);
+      assert.equal(f.p.getInventory().getAmount(1963), unnoted + noted - 100);
+      for (const [id] of cost) if (id !== 1964) assert.equal(f.p.getInventory().getAmount(id), 0);
+    } else {
+      assert.deepEqual(f.frame.destinations, existing);
+      assert.equal(f.p.getInventory().getAmount(1963), unnoted);
+      assert.equal(f.p.getInventory().getAmount(1964), noted);
+      for (const [id, amount] of cost) if (id !== 1964) assert.equal(f.p.getInventory().getAmount(id), amount);
+    }
+  });
+}
+
 function seedExisting(f, kind) {
   if (kind === 'chamber') {
     f.frame.destinations = ['varrock teleport'];
@@ -330,8 +361,12 @@ test('nexus: stale removed furniture cannot commit a previously opened configura
   await nexusReady(f, 8);
   const at = f.object.getLocation(), loc = { x: at.getX(), y: at.getY(), z: at.getZ() };
   assert.equal(f.house.removeFurniture(loc, f.object.getId(), f.object.getType()), f.furnishing);
+  const sender = f.p.getPacketSender();
+  const removals = t.mock.method(sender, 'sendInterfaceRemoval');
   await nexusConfirm(f);
   assert.equal(messages.filter(message => message === 'This nexus is no longer available for configuration.').length, 1);
+  // The panel of a nexus that is gone closes with the message, as a saved configuration's does.
+  assert.equal(removals.mock.callCount(), 1, 'the stale configuration panel closes');
   for (const [id, amount] of cost) assert.equal(f.p.getInventory().getAmount(id), amount);
   assert.deepEqual(f.p.getAttribute('construction:nexus'), existing);
   await nexusConfirm(f);
@@ -377,6 +412,21 @@ for (const [name, key, line] of [
     });
   }
 }
+
+// rsprox_transcripts/227/910262.txt tick 12262: picking Barrows before Tyss is refused at once, with no rune list or prompt.
+test('chamber: an Arceuus destination before Tyss is refused as soon as it is picked', async t => {
+  const f = actor(t, 'chamber'), name = 'barrows teleport';
+  f.p.setAttribute('tyss:arceuus-spellbook-unlocked', false);
+  const messages = [], send = f.p.sendMessage.bind(f.p);
+  t.mock.method(f.p, 'sendMessage', (...args) => { messages.push(args[0]); return send(...args); });
+  const existing = seedExisting(f, 'chamber'), cost = setupCost(f, 'chamber', name);
+  await chamberReady(f, name);
+  assert.deepEqual(messages, ["You can't create this portal to get to get to Barrows",
+    'You need to speak to Tyss at the Dark Altar to use Arceuus magic.']);
+  assert.equal(core.MultiChatboxPrompt.getPending(f.p), null, 'no "Consume these runes" prompt');
+  for (const [id, amount] of cost) assert.equal(f.p.getInventory().getAmount(id), amount);
+  assert.deepEqual(f.frame.destinations, existing);
+});
 
 test('chamber: Ardougne needs Edmond\'s scroll read, not just Plague City started', async t => {
   const f = actor(t, 'chamber'), q = questOf('plague_city'), name = 'ardougne teleport';
@@ -450,7 +500,12 @@ test('nexus: Remove warns, then discards the paid destinations', async t => {
 test('nexus: removing its room discards the paid destinations', async t => {
   const f = actor(t, 'nexus', { rescued: true }); seedExisting(f, 'nexus');
   f.house.buildingMode = true;
+  const warnings = [], send = core.StatementDialogue.send;
+  t.mock.method(core.StatementDialogue, 'send', (player, text, ...rest) => { warnings.push(text); return send(player, text, ...rest); });
   House.removeRoomPrompt(f.p, f.house, { plane: 1, x: 4, y: 6 });
+  assert.deepEqual(warnings, [Nexus.ROOM_REMOVAL_WARNING], 'removing the room warns first');
+  await f.conn.dispatch([{ type: 'dialogue_continue', widgetId: (229 << 16) | 4, childIndex: -1 }]);
+  f.conn.processTurnPackets();
   await prompt(f, /remove the/i, /^yes$/i);
   assert.equal(f.house.getRoom({ plane: 1, x: 4, y: 6 }), null);
   assert.deepEqual(f.p.getAttribute('construction:nexus'), { slots: [], left: 0 });

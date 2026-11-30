@@ -1,0 +1,14 @@
+[
+  {
+    "id": 60001,
+    "baseId": 1481,
+    "modelId": 1000310,
+    "name": "Vorago red bomb"
+  },
+  {
+    "id": 60002,
+    "baseId": 1479,
+    "modelId": 1000311,
+    "name": "Vorago blue bomb"
+  }
+]

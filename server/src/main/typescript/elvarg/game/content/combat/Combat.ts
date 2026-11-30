@@ -1,4 +1,5 @@
 import { BoatManager } from "../sailing/BoatManager";
+import { ChatType } from "../../../net/protocol/ClientProtocol";
 import { CombatPosition } from "./CombatPosition";
 import { PluginManager } from "../../../plugins/PluginManager";
 import { HitDamageCache } from "../../content/combat/hit/HitDamageCache";
@@ -8,10 +9,13 @@ import type { Player } from "../../entity/impl/player/Player";
 import { CoordinateState } from "../../entity/impl/npc/NPCMovementCoordinator";
 import { SecondsTimer } from "../../model/SecondsTimer";
 import { PoisonClock } from "./PoisonClock";
+import { NpcCombatSounds } from "../../definition/NpcCombatSounds";
 import { StatementDialogue } from "../../model/dialogues/entries/impl/StatementDialogue";
 import { TickStopwatch } from "../../../util/TickStopwatch";
 import { ServerPerf } from "../../../util/ServerPerf";
 import { World } from "../../World";
+import { Wilderness } from "../wilderness/Wilderness";
+import { hasGlobalWorldTag } from "../../definition/WorldDefinition";
 import { CombatConstants } from "./CombatConstants";
 import { CombatFactory, CanAttackResponse } from "./CombatFactory";
 import { CombatRange } from "./CombatRange";
@@ -54,13 +58,26 @@ const COMBAT_TARGET_PLAYER_VARP = 1075;
 const MAX_ANIMATION_STALL_TICKS = 5;
 const MAX_CONTENT_ANIMATION_STALL_TICKS = 100;
 
+// Past this many recorded fights, those of characters gone from the world are dropped.
+const RECORDED_IN_PRUNE_AT = 64;
+
 /** Owns one character's target, attack deadline, approach route, and delayed hits. */
 export class Combat {
     private readonly hitQueue = new HitQueue(this.character);
     private damageMap: Map<Player, HitDamageCache> | null = null;
     /** The player whose damage `addDamage` recorded last. */
     private lastDamager: Player | null = null;
+    /** The other fights that recorded this player (its damage, or it as their last target), so that leaving
+     * the world takes it out of them instead of it being kept in memory by every NPC it fought. */
+    private recordedIn: Set<Combat> | null = null;
+    /** The players whose `recordedIn` holds this fight (the mirror of `recordedIn`), so that leaving the world
+     * also takes this character out of theirs: a player it fought doesn't keep it in memory either. */
+    private records: Set<Combat> | null = null;
+    /** Set when this character leaves the world (forgetFights); damage it still deals is no longer recorded. */
+    private leftWorld = false;
     private readonly lastAttack = new TickStopwatch();
+    /** Damage can delay healing without renewing another fighter\'s single-way tag. */
+    private readonly lastDamage = new TickStopwatch();
     // Most NPCs never use these; each SecondsTimer also holds a Stopwatch, so allocate on first use.
     private poisonImmunityTimer: SecondsTimer | null = null;
     private poisonClock: PoisonClock | null = null;
@@ -71,8 +88,11 @@ export class Combat {
     private target: Mobile | null = null;
     private autoRetaliating = false;
     private attacker: Mobile | null = null;
+    private dyingOpponent: Mobile | null = null;
     /** Cycle of the last hit an attacker landed on this character, -1 when combat was cleared. */
     private lastAttackedCycle = -1;
+    /** Cycle of the last hit a player landed on this character (any damage, splashes included), -1 when never. */
+    private lastAttackedByPlayerCycle = -1;
     private specialAttackQueued = false;
     private method: CombatMethod | null = null;
     private castSpell: CombatSpell | null = null;
@@ -141,6 +161,33 @@ export class Combat {
     private unreachableDistance = -1;
     /** 20 cycles (10 s) of no progress: an actor is not held in combat with a target it can never hit. */
     private static readonly UNREACHABLE_GIVE_UP_CYCLES = 20;
+    /**
+     * OSRS PJ timer: 8 ticks (4.8 s) of single-way protection while a monster is attacking
+     * the player, refreshed by each attack and ended early when the monster dies
+     * (https://oldschool.runescape.wiki/w/PJ_timer).
+     */
+    private static readonly PJ_TIMER_MS = 8 * 600;
+    /** Other player-versus-player holds keep the old 10-tick window. */
+    private static readonly PVP_TIMER_MS = 10 * 600;
+    /** Wiki (PJ timer): 20 ticks in Wilderness single-way and singles-plus combat. */
+    private static readonly WILDERNESS_PVP_TIMER_MS = 20 * 600;
+    /** Wiki (PJ timer): 16 ticks in single-way combat on a PvP world. */
+    private static readonly PVP_WORLD_TIMER_MS = 16 * 600;
+
+    /**
+     * The player-versus-player PJ window for the character being attacked. The timer only
+     * exists in single-way/singles-plus combat: Wilderness fights use 20 ticks and PvP worlds
+     * 16, while every other PvP context keeps the old 10-tick hold.
+     */
+    public static pvpPjTimerMs(character: Mobile, pvpWorld: boolean = hasGlobalWorldTag("pvp")): number {
+        const location = character.getLocation();
+        if (!location) return this.PVP_TIMER_MS;
+        // Multi-combat has no PJ lock; leave its existing retarget hold alone.
+        if (Wilderness.isMulti(location.getX(), location.getY(), location.getZ())) return this.PVP_TIMER_MS;
+        if (Wilderness.isGeographicPvp(location)) return this.WILDERNESS_PVP_TIMER_MS;
+        if (pvpWorld) return this.PVP_WORLD_TIMER_MS;
+        return this.PVP_TIMER_MS;
+    }
 
     public preserveMovementForTicks(ticks = 1): void {
         this.manualMovementUntilCycle = World.getProcessCycle() + Math.max(0, ticks) - 1;
@@ -224,8 +271,32 @@ export class Combat {
         };
     }
 
+    /**
+     * A full stall content holds open until it lets go, for actions whose length isn't known up
+     * front (an agility obstacle: Wiki, Animation stall, "most agility actions, such as the log
+     * balance in the Wilderness agility course"). Unlike a timed stall's, the clicks made during it
+     * are dropped, not held for its end (rsprox 241/1001438 ticks 19815-19828: the next tightrope,
+     * clicked four times during the first, waits for a fresh click after the landing). With
+     * `holdsHits` the hits coming in wait until `releaseFullStall`.
+     */
+    private heldStall: { holdsHits: boolean } | null = null;
+
+    public holdFullStall(holdsHits: boolean): void {
+        this.heldStall = { holdsHits };
+    }
+
+    public releaseFullStall(): void {
+        this.heldStall = null;
+    }
+
+    /** Whether a content-held full stall is on, so a click made now is dropped (see `holdFullStall`). */
+    public isHeldStall(): boolean {
+        return this.heldStall != null;
+    }
+
     /** Ticks before this character may act again; only a full stall holds them at all. */
     public getAnimationStallTicks(): number {
+        if (this.heldStall != null) return Number.MAX_SAFE_INTEGER;
         const stall = this.animationStall;
         if (stall == null || stall.kind !== "full" || stall.untilCycle <= World.getProcessCycle()) return 0;
         return stall.untilCycle - World.getProcessCycle();
@@ -242,6 +313,7 @@ export class Combat {
      * stops holding anything from that tick.
      */
     public getIncomingHitCycle(): number {
+        if (this.heldStall?.holdsHits) return Number.MAX_SAFE_INTEGER;
         const stall = this.animationStall;
         if (stall == null || !stall.holdsHits || stall.untilCycle <= World.getProcessCycle()) return -1;
         return stall.untilCycle;
@@ -279,7 +351,12 @@ export class Combat {
         this.autoRetaliating = autoRetaliation;
         this.method = null;
         this.cycleState = null;
-        if (this.character.isPlayer()) TaskManager.cancelTasks(this.character.getIndex());
+        if (this.character.isPlayer()) {
+            // An attack replaces the player's interaction, clicked or auto-retaliate alike, so a
+            // chop, a fire or a make-X ends even with the target adjacent and no step to take.
+            TaskManager.cancelTasks(this.character.getIndex());
+            this.character.getAsPlayer().interactionCleared("attack");
+        }
         this.character.getMovementQueue().reset();
         // A retaliation chase isn't the player's click: it follows the run setting.
         if (autoRetaliation) this.character.getMovementQueue().endClickRunOverride();
@@ -303,16 +380,23 @@ export class Combat {
         if (this.lastPreMovementCycle === cycle) return;
         this.lastPreMovementCycle = cycle;
 
+        if (this.attacker) {
+            // Wiki (PJ timer): 8 ticks of protection while a monster is attacking; a kill ends
+            // it early (NPC.appendDeath). PvP uses 20 ticks in the Wilderness and 16 on PvP
+            // worlds (single-way only). Only the attacker expires here: the logout timer runs
+            // on to its own 16 ticks. Before the scripted-walk return, so a long plugin walk
+            // still lets it expire.
+            const timerMs = this.attacker.isNpc() || this.character.isNpc()
+                ? Combat.PJ_TIMER_MS
+                : Combat.pvpPjTimerMs(this.character);
+            if (this.lastAttack.elapsedTime(timerMs)) this.clearAttacker();
+        }
+
         // A plugin scripted this NPC's walk; it owns the movement queue and the
         // attack pauses until the walk finishes (scriptedMovement cleared).
         if (this.character.isNpc() && this.character.getAsNpc().isScriptedMovement()) {
             this.cycleState = null;
             return;
-        }
-
-        if (this.attacker && this.lastAttack.elapsedTime(6000)) {
-            // Only the attacker expires here: the logout timer runs on to its own 16 ticks.
-            this.clearAttacker();
         }
 
         const target = this.target;
@@ -404,8 +488,7 @@ export class Combat {
             return;
         }
 
-        // An overlapped NPC that can still reach its target (a large NPC fighting
-        // underfoot) attacks in place; one that cannot steps aside below.
+        // An NPC over its target can't reach it (CombatRange.canReach): it steps off below.
         if (this.character.isNpc() && CombatRange.overlapsEntities(this.character, target)
             && !reachable) {
             this.processNpcUnderTarget(state);
@@ -415,9 +498,11 @@ export class Combat {
         if (reachable) {
             this.trace("inRange", target);
             // An NPC flagged combat:close-in (ToA's Akkha) keeps walking in while it attacks
-            // from range, until it stands beside its target.
-            const closesIn = this.character.isNpc() && this.character.hasFlag?.("combat:close-in") === true
-                && !CombatRange.beside(this.character, target);
+            // from range, until it stands beside its target; one with a numeric
+            // "combat:close-in-distance" attribute (the Alchemical Hydra's 4) until it is that
+            // many tiles from it, footprint to footprint.
+            const closeIn = this.character.isNpc() ? Combat.closeInDistance(this.character) : null;
+            const closesIn = closeIn !== null && !CombatRange.within(this.character, target, closeIn);
             if (!closesIn) {
                 this.character.getMovementQueue().reset();
                 return;
@@ -509,7 +594,7 @@ export class Combat {
             // that arrived this cycle is answered on the next (live: the third line comes the
             // tick after arrival, rsprox 83 t18213, 1098 t4926).
             const stepped = this.character.getMovementQueue().didMoveThisCycle();
-            if (!this.walksInOnFoughtNpc(permission, target, method, stepped)) {
+            if (!this.walksInOnFoughtNpc(permission, target, method, stepped, true)) {
                 this.handleAttackDenied(permission, target, generation);
                 return;
             }
@@ -530,11 +615,9 @@ export class Combat {
             if (targetMoved || state.mobilityBlocked || movement.didMoveThisCycle()) {
                 return;
             }
-            if (this.character.isNpc() && state.routeRequested &&
-                !movement.wasBlockedByDynamicOccupancy()) {
-                if (!this.isSafespotted(target)) this.cancelIfCurrent(target, generation);
-                return;
-            }
+            // An NPC whose step the map refuses keeps its target and tries again next cycle, as
+            // live's do behind a safespot: only the aggression range (shouldRetreat) lets go.
+            if (this.character.isNpc()) return;
             if (movement.size() > 0) return;
             if (this.character.isPlayer() && (state.routeRequested || movement.wasRouteEvaluated())) {
                 if (this.character.getAsPlayer().isPlayerBot?.() !== true) {
@@ -647,6 +730,14 @@ export class Combat {
         return Math.max(0, this.nextAttackCycle - World.getProcessCycle());
     }
 
+    /**
+     * Ticks since this character could next have attacked (its last attack plus its speed, or a flinch);
+     * negative while that still lies ahead. One that never attacked has been ready all along.
+     */
+    public ticksSinceAttackReady(): number {
+        return World.getProcessCycle() - this.nextAttackCycle;
+    }
+
     public willAttackBeReadyIn(ticks: number): boolean {
         return this.getAttackDelay() <= Math.max(0, ticks | 0);
     }
@@ -692,10 +783,61 @@ export class Combat {
     public addDamage(entity: Mobile, amount: number): void {
         if (amount <= 0 || entity.isNpc()) return;
         const player = entity as Player;
+        const damagerCombat = Combat.of(player);
+        // A player that left the world earns nothing more (a burn or a delayed hit landing after logout),
+        // and recording it again would keep it in memory.
+        if (damagerCombat?.leftWorld && !player.isRegistered()) return;
         this.lastDamager = player;
+        damagerCombat?.noteRecordedIn(this);
         const cached = this.damageMap?.get(player);
         if (cached) cached.incrementDamage(amount);
         else (this.damageMap ??= new Map()).set(player, new HitDamageCache(amount));
+    }
+
+    /** A character's own fight state; null for stand-ins without one. */
+    private static of(character: Mobile): Combat | null {
+        const combat = character.getCombat?.();
+        return combat instanceof Combat ? combat : null;
+    }
+
+    /** `other` now refers to this character (its damage map, last damager or last attack target). */
+    public noteRecordedIn(other: Combat): void {
+        if (other === this) return;
+        // A character that left the world is not recorded again (an attack still landing on it after logout).
+        if (this.leftWorld && !this.character.isRegistered()) {
+            this.forgetIn(other);
+            return;
+        }
+        const recordedIn = (this.recordedIn ??= new Set());
+        // A long session fights many NPCs: the ones gone from the world are dropped, and forget this character
+        // first, so another player still holding a dead NPC's fight doesn't keep this one through it.
+        if (recordedIn.size >= RECORDED_IN_PRUNE_AT && !recordedIn.has(other)) {
+            for (const gone of recordedIn) if (!gone.character.isRegistered()) this.forgetIn(gone);
+        }
+        recordedIn.add(other);
+        (other.records ??= new Set()).add(this);
+    }
+
+    /** `other` no longer refers to this character, and the two sets that link them drop each other.
+     * Every path that drops a fight from `recordedIn` goes through here. */
+    private forgetIn(other: Combat): void {
+        const character = this.character;
+        if (other.damageMap?.delete(character as Player) && other.damageMap.size === 0) other.damageMap = null;
+        if (other.lastDamager === character) other.lastDamager = null;
+        if (other.lastAttackTarget === character) other.lastAttackTarget = null;
+        other.hitQueue.forgetSource(character);
+        this.recordedIn?.delete(other);
+        other.records?.delete(this);
+    }
+
+    /** This character leaves the world: every fight that recorded it forgets it. */
+    public forgetFights(): void {
+        for (const other of this.recordedIn ?? []) this.forgetIn(other);
+        // The players this character recorded (hit, or last attacked) let go of it too.
+        for (const fighter of this.records ?? []) fighter.forgetIn(this);
+        this.records = null;
+        this.recordedIn = null;
+        this.leftWorld = true;
     }
 
     /** The player who damaged this character most recently, while that damage still counts. */
@@ -764,18 +906,54 @@ export class Combat {
     public getAttacker(): Mobile | null { return this.attacker; }
     public setUnderAttack(attacker: Mobile | null): void {
         this.lastAttackedCycle = attacker ? World.getProcessCycle() : -1;
+        if (attacker?.isPlayer()) this.lastAttackedByPlayerCycle = World.getProcessCycle();
         this.applyAttacker(attacker);
+    }
+    /**
+     * A hit from `attacker` came due but a full stall is holding it (HitQueue). It still counts as
+     * being in combat for the logout timer, or an obstacle would let the target log out before
+     * the hit lands; the attacker, retaliation and the rest wait for the hit itself.
+     */
+    public markHeldHit(attacker: Mobile): void {
+        this.lastAttackedCycle = World.getProcessCycle();
+        if (attacker.isPlayer()) this.lastAttackedByPlayerCycle = World.getProcessCycle();
+    }
+    /** Ticks since a player last hit this character, or Infinity when none has. */
+    public ticksSinceAttackedByPlayer(): number {
+        return this.lastAttackedByPlayerCycle < 0 ? Infinity : World.getProcessCycle() - this.lastAttackedByPlayerCycle;
     }
     /** Ticks since an attacker last hit this character, or Infinity when it was never hit or combat was cleared. */
     public ticksSinceAttacked(): number {
         return this.lastAttackedCycle < 0 ? Infinity : World.getProcessCycle() - this.lastAttackedCycle;
     }
     private clearAttacker(): void {
-        this.applyAttacker(null);
+        // PJ expiry releases the attacker; it is not another hit or an explicit
+        // combat reset, so NPC regeneration keeps its original timestamp.
+        this.applyAttacker(null, false);
     }
-    private applyAttacker(attacker: Mobile | null): void {
+
+    /**
+     * An opponent (target or attacker) that has started dying: live still counts the fight until
+     * it is removed (rsprox 227/01885 t20818-20821, 240/1001355 t1962-1969). NPC.appendDeath notes it.
+     */
+    public noteDyingOpponent(opponent: Mobile): void {
+        if (this.target === opponent || this.attacker === opponent) this.dyingOpponent = opponent;
+    }
+    public getDyingOpponent(): Mobile | null { return this.dyingOpponent; }
+    /**
+     * A monster's death ends the PJ timer it held on this character, so the next aggressive
+     * monster can engage on the kill tick. The 16-tick logout timer is separate and keeps
+     * running from `lastAttackedCycle`.
+     */
+    public clearAttackerIf(attacker: Mobile): void {
+        if (this.attacker === attacker) this.applyAttacker(null);
+    }
+    private applyAttacker(attacker: Mobile | null, resetTimer = true): void {
         this.attacker = attacker;
-        this.lastAttack.reset();
+        if (resetTimer) {
+            this.lastAttack.reset();
+            this.lastDamage.reset();
+        }
         if (this.character.isNpc()) {
             World.markNpcCombatActive(this.character.getAsNpc(), attacker != null || this.target != null);
         }
@@ -806,6 +984,7 @@ export class Combat {
     public getTeleblockTimer(): SecondsTimer { return this.teleblockTimer ??= new SecondsTimer(); }
     public getPrayerBlockTimer(): SecondsTimer { return this.prayerBlockTimer ??= new SecondsTimer(); }
     public getLastAttack(): TickStopwatch { return this.lastAttack; }
+    public getLastDamage(): TickStopwatch { return this.lastDamage; }
 
     private shouldRetreat(method: CombatMethod): boolean {
         if (!this.character.isNpc()) return false;
@@ -827,17 +1006,22 @@ export class Combat {
         }
 
         const target = this.target;
-        if (target == null || this.isSafespotted(target)) return false;
+        if (target == null) return false;
+        // "combat:keep-target": content whose monsters never give up on their target (the Fight
+        // Cave's waves).
+        if (npc.hasFlag("combat:keep-target")) return false;
         // Instanced content owns its arena and its reset rules (Zulrah's phase moves, the raid
         // rooms): the open-world aggression range must not cut a scripted fight short.
         if (npc.getPrivateArea() != null) return false;
 
-        // Outside its aggression range an NPC cannot attack the target at all, so it loses
-        // interest and walks home: the Wiki draws the aggression range from the static spawn
-        // (max range + attack range, measured from the spawn footprint), and osrs-docs has an
-        // NPC dragged outside its max range lose its target. A target still fighting it (a
-        // safespot or a normal engagement) keeps it, so this bounds hunting, not the fight the
-        // player started. The footprint already extends `size - 1` north and east.
+        // The leash is where the target stands, nothing else. The Wiki's aggression range (max
+        // range + attack range, from the static spawn) "defines the outer limit of where the
+        // player can stand and still be attacked by the NPC", the NPC itself may stand outside
+        // it while the player is inside, and "Retreat mode is initiated by attacking an NPC from
+        // outside the aggression range" (Aggressiveness, Retreat). Whether the target is still
+        // fighting it, or can be reached at all (a safespot), does not matter: a safespotted NPC
+        // keeps its target for as long as the target stands in range (#6297). The footprint
+        // already extends `size - 1` north and east.
         const aggressionRange = definition.getAggressionRange(method.attackDistance(npc));
         const crossFloorRangedFight = method.type() !== CombatType.MELEE &&
             CrossFloor.canCross(npc.getLocation(), target.getLocation());
@@ -847,12 +1031,21 @@ export class Combat {
             target.getLocation(),
             crossFloorRangedFight,
         );
-        if (spawnDistance > definition.getCombatFollowDistance()
-            || targetDistance > aggressionRange) {
+        if (targetDistance > aggressionRange) {
             coordinator.setCoordinateState(CoordinateState.RETREATING);
             return true;
         }
         return false;
+    }
+
+    /** Attribute naming how close (footprint to footprint) an NPC walks in while attacking from range. */
+    public static readonly CLOSE_IN_DISTANCE_ATTRIBUTE = "combat:close-in-distance";
+
+    /** How near an NPC keeps walking in while it attacks from range, or null when it stands its ground. */
+    private static closeInDistance(npc: Mobile): number | null {
+        const distance = Number(npc.getAttribute?.(Combat.CLOSE_IN_DISTANCE_ATTRIBUTE));
+        if (Number.isInteger(distance) && distance >= 1) return distance;
+        return npc.hasFlag?.("combat:close-in") === true ? 1 : null;
     }
 
     private processNpcUnderTarget(state: CombatCycleState): void {
@@ -866,15 +1059,55 @@ export class Combat {
             (state.target.getFollowing?.() != null ||
                 TaskManager.hasActiveTask(state.target.getIndex?.(), "MovementTask") ||
                 TaskManager.wasTaskActiveThisCycle(state.target.getIndex?.(), "MovementTask"));
-        if (targetBusy) return;
+        if (targetBusy || state.method.canStepOffOverlappingTarget(this.character) === false) return;
 
-        const [offsetX, offsetY] = [[-1, 0], [1, 0], [0, -1], [0, 1]][Misc.getRandom(3)];
-        movement.setPursuitCheckpoint(this.character.getLocation().transform(offsetX, offsetY));
+        const size = Math.max(1, this.character.getSize() | 0);
+        if (size <= 1) {
+            const [offsetX, offsetY] = [[-1, 0], [1, 0], [0, -1], [0, 1]][Misc.getRandom(3)];
+            movement.setPursuitCheckpoint(this.character.getLocation().transform(offsetX, offsetY));
+            return;
+        }
+        // A large NPC can't clear its target in one step: it walks off the shortest way, a tile a
+        // tick, recomputed each tick, until the target stands beside it (rsprox: a gargoyle,
+        // 237/01143.txt:85622; a moss giant, 227/00569.txt:3987; the Kalphite Queen, 227/00095.txt).
+        // Its own footprint still covers the target mid-step, so the target alone doesn't block it.
+        // One that can't move (blocked, scripted, built into scenery) stays put and can't attack.
+        if (!movement.getMobility().canMove() || movement.isMovementBlocked()) return;
+        if (this.character.getAsNpc().isScriptedMovement() === true) return;
+        if (this.character.hasFlag?.(CombatRange.BUILT_INTO_SCENERY_FLAG)) return;
+        const step = this.stepOffTarget(state.target, size);
+        if (!step) return;
+        movement.ignoreOccupantThisCycle(state.target);
+        movement.setPursuitCheckpoint(step);
     }
 
     /**
-     * Ends combat with a target the actor has stopped trying to get to. Both give-up paths in
-     * postMovementProcess are skipped by an actor that cannot move (a stun, a placement, a
+     * The first tile of the shortest cardinal way out from over `target`: each direction costs the
+     * tiles it takes to leave the target outside the footprint; directions the NPC can't step are
+     * dropped. Null when it's boxed in.
+     */
+    private stepOffTarget(target: Mobile, size: number): Location | null {
+        const at = this.character.getLocation();
+        const them = target.getLocation();
+        const movement = this.character.getMovementQueue();
+        const options: Array<[number, number, number]> = [
+            [-1, 0, at.getX() + size - them.getX()],
+            [1, 0, them.getX() - at.getX() + 1],
+            [0, -1, at.getY() + size - them.getY()],
+            [0, 1, them.getY() - at.getY() + 1],
+        ];
+        movement.ignoreOccupantThisCycle(target);
+        const open = options
+            .filter(([dx, dy]) => movement.canWalkTo(at.transform(dx, dy)))
+            .sort((a, b) => a[2] - b[2]);
+        movement.ignoreOccupantThisCycle(null);
+        return open.length ? at.transform(open[0][0], open[0][1]) : null;
+    }
+
+    /**
+     * Ends a player's combat with a target they have stopped trying to get to (NPCs are bounded by
+     * their aggression range instead, see shouldRetreat). The player's give-up path in
+     * postMovementProcess is skipped by an actor that cannot move (a stun, a placement, a
      * teleport in transit - `setBlockMovement`) and by a route whose step the mover rejects,
      * which keeps its checkpoint (`MovementQueue.process`), so the queue never empties; without
      * this deadline either side stays in combat with an unreachable target indefinitely.
@@ -889,7 +1122,9 @@ export class Combat {
      * @return true when the interaction was dropped, so this cycle does nothing else.
      */
     private giveUpUnreachableTarget(target: Mobile, generation: number): boolean {
-        if (this.isSafespotted(target)) {
+        // NPCs have no deadline: one out of reach keeps trying for as long as its target stands in
+        // its aggression range (shouldRetreat), however long it is stuck (#6297).
+        if (this.character.isNpc()) {
             this.resetUnreachableTracking();
             return false;
         }
@@ -911,19 +1146,6 @@ export class Combat {
         this.resetUnreachableTracking();
         this.cancelIfCurrent(target, generation);
         return true;
-    }
-
-    /**
-     * An NPC whose target is fighting it from where it cannot be reached (a safespot) keeps it,
-     * facing it and trying its step every cycle, as live does; it does not reset and walk home
-     * between the target's hits. Fighting it means attacking it, or having hit it within the
-     * attacker window. A target that stops fighting is let go by the usual releases, unless content
-     * says it never lets go ("combat:keep-target", the Fight Cave's monsters).
-     */
-    private isSafespotted(target: Mobile): boolean {
-        return this.character.isNpc() &&
-            (this.character.hasFlag("combat:keep-target")
-                || target.getCombat().getTarget() === this.character || this.attacker === target);
     }
 
     /** Every new engagement, and every actor with no engagement, starts with full patience. */
@@ -964,6 +1186,9 @@ export class Combat {
         if (target.getCombat().getAttacker() == null) {
             CombatFactory.getMethod(target).onCombatBegan(target, this.character);
         }
+        // The first real swing at an own superior in single-way combat (the cycle already accepted the permission and
+        // the attack delay has elapsed): the monster attacking this player stops. Idempotent; nothing for any other target.
+        if (this.character.isPlayer()) CombatFactory.releaseStandardAttackers(this.character, target);
         if (!bypass && !timing.keepDelay) {
             const speed = PluginManager.emitAttackSpeed(this.character, target, method.type(),
                 specialTraits?.attackSpeedTicks ?? method.attackSpeed(this.character));
@@ -986,6 +1211,7 @@ export class Combat {
             }
         }
         this.lastAttackTarget = target;
+        if (target.isPlayer?.()) Combat.of(target)?.noteRecordedIn(this);
 
         // The swing's own animation is what may stall the character; specials override start() and
         // perform it themselves - many through super.start() first - so the arm stays open across
@@ -993,6 +1219,7 @@ export class Combat {
         this.expectAttackAnimation();
         PluginManager.emitCustomEvent("combat:attack-started", { attacker: this.character, target, method });
         method.start(this.character, target);
+        if (this.character.isNpc() && target.isPlayer()) NpcCombatSounds.attack(this.character.getAsNpc(), target.getAsPlayer());
         this.measureAnimationCycle = -1;
         const hits = method.hits(this.character, target);
         if (hits == null) {
@@ -1006,6 +1233,7 @@ export class Combat {
             target.performAnimation(new Animation(target.getBlockAnim()));
         }
         for (const hit of hits) CombatFactory.addPendingHit(hit);
+        if (hits.length === 0) this.holdTargetWithoutHit(target);
 
         // Area/footprint specials strike additional targets with the same method.
         const targeting = CombatSpecial.activeTargetingFor(this.character);
@@ -1041,6 +1269,23 @@ export class Combat {
         return true;
     }
 
+    /**
+     * A monster's attack that strikes nothing itself (a Sulphur Nagua raising its weapon for the
+     * prayer drain) is still an attack: Wiki (PJ timer) has the 8-tick single-way hold refreshed
+     * by each one, so the player stays this monster's and another can't take them over while the
+     * hit-less attack plays out (issue 6811). It only renews a hold this monster has or a free
+     * target, or one an always-multi NPC holds (which never ties a player up, as the single-way
+     * check says); a bystander never engages, as with its hits.
+     */
+    private holdTargetWithoutHit(target: Mobile): void {
+        if (!this.character.isNpc() || !target.isPlayer()) return;
+        if (this.character.hasFlag?.(CombatFactory.BYSTANDER_FLAG) === true) return;
+        const holder = target.getCombat().getAttacker();
+        const holds = holder != null && holder !== this.character && !(holder.isNpc() && holder.getAsNpc().isMultiCombat());
+        if (holds) return;
+        target.getCombat().setUnderAttack(this.character);
+    }
+
     private renewInteraction(target: Mobile, generation: number): void {
         if (this.target !== target || this.generation !== generation) return;
         this.generation++;
@@ -1063,12 +1308,13 @@ export class Combat {
      * a delayed hit from the previous fight is still in flight. Pursuit continues and
      * the attack resumes once it lands - cancelling here throws the click away, which
      * is what made attacking a new npc feel unresponsive after a kill.
+     *
+     * A taken target (TARGET_IN_COMBAT) is not one, for an NPC either: it walks in and gives the
+     * target up on arrival (walksInOnFoughtNpc) rather than waiting the other fight out.
      */
     private isTransientDenial(response: CanAttackResponse): boolean {
         return response === CanAttackResponse.ALREADY_UNDER_ATTACK ||
-            response === CanAttackResponse.COMBAT_METHOD_NOT_ALLOWED ||
-            // An npc waits its turn; a player is turned away on the spot.
-            (response === CanAttackResponse.TARGET_IN_COMBAT && !this.character.isPlayer());
+            response === CanAttackResponse.COMBAT_METHOD_NOT_ALLOWED;
     }
 
     /**
@@ -1076,20 +1322,30 @@ export class Combat {
      * LostCity player_combat.rs2): the player still walks in. The refusal is said by both
      * checks of the click tick (before and after its step), and again the tick after arrival, where the
      * attack ends. Ranged and magic are refused on the spot, as before (rsprox 2745 t4982).
-     * True while the player keeps walking in.
+     * An NPC whose player target another is fighting walks in the same way, untold, and gives the target
+     * up the tick after it arrives, whatever its style: in reach at once it gives up at once (rsprox
+     * capture rev 243, Edgeville Dungeon chaos druids, #6922: the druid the player switched from at tick
+     * 192 kept walking after them, was beside them at 198 and gave up at 199). One that stops short without
+     * reaching them gives up then.
+     * True while the attacker keeps walking in.
      */
     private walksInOnFoughtNpc(
         permission: CanAttackResponse,
         target: Mobile,
         method: CombatMethod,
-        steppedThisCycle = false
+        steppedThisCycle = false,
+        afterMovement = false
     ): boolean {
-        if (permission !== CanAttackResponse.TARGET_IN_COMBAT || !this.character.isPlayer() || !target.isNpc()
-            || method.type() !== CombatType.MELEE) {
+        const npcOnPlayer = this.character.isNpc() && target.isPlayer();
+        const playerOnNpc = this.character.isPlayer() && target.isNpc() && method.type() === CombatType.MELEE;
+        if (permission !== CanAttackResponse.TARGET_IN_COMBAT || !(npcOnPlayer || playerOnNpc)) {
             return false;
         }
         // In reach without having stepped there this cycle: the refusal ends it here.
         if (!steppedThisCycle && CombatRange.canReach(this.character, method, target)) return false;
+        // An NPC that took no step this cycle and still can't reach (held back by its range from its spawn, or
+        // blocked) is not walking in: it gives the target up too.
+        if (npcOnPlayer) return !(afterMovement && !steppedThisCycle);
         const cycle = World.getProcessCycle();
         if (this.foughtNpcNoticeGeneration !== this.generation || this.foughtNpcNoticeCycle === cycle) {
             this.foughtNpcNoticeGeneration = this.generation;
@@ -1108,9 +1364,14 @@ export class Combat {
         target: Mobile,
         generation: number
     ): void {
+        const pluginMessage = CombatFactory.takePluginDenialMessage(this.character);
         if (this.target !== target || this.generation !== generation) return;
         const player = this.character.isPlayer() ? this.character.getAsPlayer() : null;
         switch (response) {
+            case CanAttackResponse.CANT_ATTACK_IN_AREA:
+                // A plugin's own refusal line (PluginCanAttackEvent.message), only on this attack.
+                if (pluginMessage) player?.sendMessage(pluginMessage);
+                break;
             case CanAttackResponse.COMBAT_METHOD_NOT_ALLOWED:
                 // The weapon/spell is momentarily unusable (no ammo loaded, blowpipe
                 // empty, spell unselected). Keep the target so re-equipping resumes;
@@ -1120,11 +1381,13 @@ export class Combat {
                 // Once per interaction: this is re-checked twice a cycle while pursuing.
                 if (this.deniedNoticeGeneration !== generation) {
                     this.deniedNoticeGeneration = generation;
-                    player?.sendMessage("I'm already under attack.");
+                    // Spam in 1,108 of 1,115 recordings (e.g. 224/01445.txt:12961).
+                    player?.getPacketSender().sendTypedMessage(ChatType.SPAM, "I'm already under attack.");
                 }
                 return;
             case CanAttackResponse.TARGET_IN_COMBAT:
-                if (!player) return;
+                // An NPC is told nothing, but gives the taken target up too (isTransientDenial).
+                if (!player) break;
                 player.sendMessage(target.isPlayer()
                     ? `Someone else is already fighting ${target.getAsPlayer().getDisplayName()}.`
                     : "Someone else is fighting that.");

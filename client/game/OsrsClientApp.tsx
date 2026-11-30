@@ -1,3 +1,4 @@
+import { subscribeProtocolNotice, type ProtocolNotice } from "../network/serverConnection/protocolCompatibility";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import { registerSerializer } from "threads";
@@ -20,10 +21,10 @@ import {
 import {
     checkMobile,
     isIos,
-    isLowEndDevice,
     isStandaloneDisplayMode,
     isTouchDevice,
 } from "../common/utils/DeviceUtil";
+import { getPerformancePolicy } from "./performance/PerformancePolicy";
 import {
     describeStorageShortfall,
     ensurePersistentStorage,
@@ -100,6 +101,8 @@ if (typeof module !== "undefined" && module.hot) {
 
 function OsrsClientApp() {
     const [errorMessage, setErrorMessage] = useState<string>();
+    const [protocolNotice, setProtocolNotice] = useState<ProtocolNotice>();
+    useEffect(() => subscribeProtocolNotice(setProtocolNotice), []);
     const [osrsClient, setOsrsClient] = useState<OsrsClient>();
     const [storageWarnings, setStorageWarnings] = useState<string[]>([]);
     const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent>();
@@ -204,10 +207,9 @@ function OsrsClientApp() {
     // complete scene window in a single worker wave without taking every core.
     const workerPoolNonce = readWorkerPoolNonce();
     const workerCount = useMemo(() => {
-        const cores = navigator.hardwareConcurrency || 2;
-        // Each worker builds scenes in its own memory: a low-end device (phone, tablet) gets one.
-        if (isLowEndDevice) return 1;
-        return checkMobile() || isIos ? 2 : Math.max(2, Math.min(4, cores - 1));
+        // The Performance preset decides the worker budget; handheld memory caps are already
+        // folded into it. A 2-core PC therefore gets one worker on Low.
+        return getPerformancePolicy().workerCount;
     }, []);
 
     const workerPool = useMemo(() => {
@@ -322,6 +324,8 @@ function OsrsClientApp() {
                 // No cache yet - will be initialized after download
             );
             clientToDispose = client;
+            if (new URLSearchParams(window.location.search).get("cache") === "1") client.loginState.titleMusicDisabled = true;
+            const loginAppearanceReady = client.prepareLoginScreen();
 
             // Set OsrsClient immediately so GameContainer can render the login overlay
             setOsrsClient(client);
@@ -372,9 +376,14 @@ function OsrsClientApp() {
 
             if (disposed) return;
 
+            // Keep default title art and flames offscreen until appearance resolves or times out.
+            await loginAppearanceReady;
+            if (disposed) return;
+
             // ========== Initialize cache and finalize OsrsClient ==========
             client.initCache(cache);
             client.init();
+            client.clientPlugins.clientReady(abortController.signal);
 
             // ========== Login Screen Flow ==========
             setAutoSendHandshake(false);
@@ -455,7 +464,7 @@ function OsrsClientApp() {
         content = <div className="center-container max-height content-text">{errorMessage}</div>;
     } else if (osrsClient) {
         // Show GameContainer - LoginRenderer handles all loading states (DOWNLOADING and LOADING)
-        content = <GameContainer osrsClient={osrsClient} />;
+        content = <GameContainer osrsClient={osrsClient} protocolNotice={protocolNotice} />;
     } else {
         // Brief loading state before OsrsClient is created (checking storage, opening caches, etc.)
         content = (

@@ -3,13 +3,19 @@
  *
  * Edgeville
  *  - Ladder at 3097,9867 (dungeon) > Climb-up: surface at 3096,3468.
- *  - Trapdoor at 3097,3468 > Open: dungeon at 3096,9867.
+ *  - Trapdoor at 3097,3468: Open and Close swap the closed and open trapdoor (LocTeleports'
+ *    captured swaps); the open one's Climb-down: "You climb down through the trapdoor...",
+ *    then the dungeon at 3096,9867 (rsprox.net #320, #426).
  *  - Lever at 3090,3475: the Levers plugin (docs/wilderness-levers.md).
  *
  * Varrock
  *  - Manhole at 3237,3458 > Open/Close: swap the closed (881) and open (882) locs.
  *  - Manhole > Climb-down: sewer landing at 3237,9858; the sewer Ladder > Climb-up
  *    returns to the manhole.
+ *  - The West Bank's locked back Door (fai_varrock_bank_locked_door, 3186,3446) > Knock-at: the
+ *    player's "I don't think I'm ever going to be allowed in there.", "Knock knock...", the
+ *    Banker's "Who's there?" and five knock-knock answers (rsprox.net rec 3213 ticks 4464-5070,
+ *    five knocks, each answer once). The door never opens.
  *
  * Wizards' Tower basement (a y+6400 dungeon, so the generic Ladders plugin can't
  * link it): the ground-floor Ladder at 3104,3162 climbs down to the basement
@@ -19,10 +25,15 @@
  * Lumbridge Swamp Caves
  *  - Dark hole at 3169,3172 > Use Rope: ties a rope and sets the SWAMP_CAVES_ROPED_ENTRANCE
  *    varbit (279) for good (Wiki). The rope is used up.
- *  - Dark hole > Climb-down: the tile below the side the player used, once roped.
+ *  - Dark hole > Climb-down: the tile below the side the player used, once roped. Without a
+ *    tinderbox the swamp cave warning (cws_warning_13, shown by WarningScreens) comes first:
+ *    "...Are you sure you want to go in without a tinderbox?", its answers rewritten as live does
+ *    (rsprox_transcripts/242/911917.txt tick 21674).
+ *  - Symbol (the cave goblin markers on the cave walls) > Look-at: shows that marker in the
+ *    cave_goblin_markers modal (rsprox.net rec 3182, rev 232).
  */
 let pluginApi;
-let Location, Animation, GameObject, CacheDefinitions, ObjectManager, Objects, Items;
+let Location, Animation, GameObject, CacheDefinitions, ObjectManager, Objects, Items, ChatType;
 let climbDownAnimation;
 
 // Edgeville
@@ -30,10 +41,71 @@ const EDGEVILLE_DUNGEON_LADDER = { x: 3097, y: 9867, z: 0 };
 const EDGEVILLE_SURFACE = { x: 3096, y: 3468, z: 0 };
 const EDGEVILLE_TRAPDOOR = { x: 3097, y: 3468, z: 0 };
 const EDGEVILLE_DUNGEON_LANDING = { x: 3096, y: 9867, z: 0 };
+const EDGEVILLE_TRAPDOOR_CLIMB_MESSAGE = "You climb down through the trapdoor...";
 
 // Varrock
 const VARROCK_MANHOLE = { x: 3237, y: 3458, z: 0 };
 const VARROCK_SEWER_LADDER = { x: 3237, y: 9858, z: 0 };
+const VARROCK_BANK_LOCKED_DOOR = "fai_varrock_bank_locked_door";
+const VARROCK_BANK_DOOR_LINE = "I don't think I'm ever going to be allowed in there.";
+const VARROCK_BANK_DOOR = {
+  banker: 8666, // varrock_bank_doorguard
+  knock: "<col=000080>Knock knock...",
+  knockSound: 1735,
+  knockTicks: 2,
+  title: "What would you like to say?",
+};
+// Chathead seqs: chatbored1, chathap1, chatshifty1, chatlaugh1, chatquiz1, chatang1, chatang2, chatcon1.
+const CHAT = { BORED: 562, HAPPY: 567, SHIFTY: 592, LAUGH: 605, QUIZ: 554, ANGRY: 614, ANGRIER: 615, CONFUSED: 575 };
+// The five answers to "Who's there?" (rec 3213: each one picked once).
+const VARROCK_BANK_DOOR_JOKES = [
+  (name) => [["player", `I'm ${name}. Please let me in.`, CHAT.HAPPY], ["banker", "No. Staff only beyond this point. You can't come in here.", CHAT.ANGRIER]],
+  () => [["player", "Boo.", CHAT.SHIFTY], ["banker", "Boo who?", CHAT.QUIZ], ["player", "There's no need to cry!", CHAT.LAUGH], ["banker", "What? I'm not... oh, just go away!", CHAT.CONFUSED]],
+  () => [["player", "Kanga.", CHAT.SHIFTY], ["banker", "Kanga who?", CHAT.QUIZ], ["player", "No, 'kangaroo'.", CHAT.LAUGH], ["banker", "Stop messing about and go away!", CHAT.ANGRY]],
+  () => [["player", "Thank.", CHAT.SHIFTY], ["banker", "Thank who?", CHAT.QUIZ], ["player", "You're welcome!", CHAT.LAUGH], ["banker", "Stop it!", CHAT.ANGRY]],
+  () => [["player", "Doctor.", CHAT.SHIFTY], ["banker", "Doctor wh.. hang on, I'm not falling for that one again! Go away.", CHAT.ANGRIER]],
+];
+
+const INTRO = "There's a large selection of books, the majority of which look fairly<br>old. Some very strange names... You pick one at random :";
+// The Wiki gives different spellings for the ground-floor library and Traiborn's room.
+const LIBRARY_BOOKS = [
+  "101 Ways to Impress Your Mates with Magic",
+  "The Dark Arts of Magical Wands",
+  "Fire, Earth and Water ~ What's it all About?",
+  "How to become the Ultimate Wizard of the Universe",
+  "The Life & Times of a Thingummywut by Traiborn the Wizard",
+  "Life With a Wizard Husband ~ a Housewife's Story",
+  "So You Think You're a Mage? Volume 28",
+  "Wind Strike for Beginners",
+];
+const TRAIBORN_BOOKS = [
+  "101 Ways to Impress your Mates with Magic",
+  "The Dark Arts of Magical Wands",
+  "Fire, Earth and Water - What's it all about?",
+  "How to become the Ultimate Wizard of the Universe",
+  "The Life & Times of a Thingummywut by Traiborn the Wizard",
+  "Living with a Wizard Husband - A housewife's Story",
+  "So you think you're a Mage? Volume 28",
+  "Wind Strike for Beginners",
+];
+
+function searchBooks(event) {
+  const { location, objectId, player } = event;
+  // The same name is used by other bookcases, including the basement clue.
+  if ((objectId !== CacheDefinitions.getLocId("fai_wiztower_bookcase") &&
+       objectId !== CacheDefinitions.getLocId("fai_wiztower_bookcase_wall")) ||
+      !location || location.x < 3100 || location.x > 3119 || location.y < 3150 || location.y > 3169 ||
+      (location.z !== 0 && location.z !== 1)) return false;
+  const { DialogueChainBuilder, StatementDialogue } = pluginApi.core;
+  const books = location.z === 0 ? LIBRARY_BOOKS : TRAIBORN_BOOKS;
+  const title = books[Math.floor(Math.random() * books.length)];
+  player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(
+    new StatementDialogue(0, INTRO),
+    new StatementDialogue(1, `'${title}'`),
+    new StatementDialogue(2, "Interesting..."),
+  ));
+  return true;
+}
 
 // Wizards' Tower basement
 const TOWER_LADDER = { x: 3104, y: 3162, z: 0 };
@@ -56,10 +128,35 @@ const SWAMP_CAVE_LANDINGS = new Map([
 ]);
 const SWAMP_CAVE_NEEDS_ROPE = "There is a sheer drop below the hole. You'll need a rope to get down there.";
 const SWAMP_CAVE_TIED_ROPE = "You tie the rope to the top of the hole and throw it down.";
+const SWAMP_CAVE_ROPE_QUESTION = "Attach a rope to the top of the hole?";
+const SWAMP_CAVE_ROPE_SOUND = 1774;
+/** cws_warning_13 (572), "Lumbridge Swamp Cave Rope". */
+const SWAMP_CAVE_WARNING = 13;
+/** That screen's answers (572:17, 18), as live rewrites them. */
+const SWAMP_CAVE_WARNING_TEXTS = { 17: "I'll be fine without a tinderbox.", 18: "I'll come back with a tinderbox." };
+/**
+ * The cave goblin markers' Look-at. rsprox.net rec 3182 (rev 232): on arrival the player faces
+ * the wall, then live sets cave_goblin_markers:symbol to the marker's model (6923 for the north
+ * marker at tick 2669, 6924 for the south one at ticks 2877 and 3060, 6922 for the east one at
+ * ticks 2192-2608 and rec 3981 tick 90, 6927 for the west one at tick 2764), runs
+ * toplevel_mainmodal_open [0, 0] and opens cave_goblin_markers in the main modal. No message,
+ * animation or sound. It is an approach op: most reads opened where the player stood, two to
+ * seven tiles from the wall; from 3229,9608 (tick 2591) and rec 3981's 3223,9618 (tick 89) the
+ * east marker was out of sight, and the player ran until it was in sight, then it opened.
+ */
+const SWAMP_CAVE_MARKER_MODELS = new Map([
+  ["swamp_cavewall_northmarker", 6923],
+  ["swamp_cavewall_southmarker", 6924],
+  ["swamp_cavewall_eastmarker", 6922],
+  ["swamp_cavewall_westmarker", 6927],
+]);
+const MAINMODAL_OPEN_SCRIPT = 2524;
+/** Ours: the engine's default approach range; the recorded reads were from 2 and 7 tiles. */
+const SWAMP_CAVE_MARKER_RANGE = 10;
 
 function initialize(api) {
   pluginApi = api;
-  ({ Location, Animation, GameObject, CacheDefinitions, ObjectManager, ObjectIdentifiers: Objects, ItemIdentifiers: Items } = api.core);
+  ({ Location, Animation, GameObject, CacheDefinitions, ObjectManager, ObjectIdentifiers: Objects, ItemIdentifiers: Items, ChatType } = api.core);
   climbDownAnimation = new Animation(827);
 }
 
@@ -77,12 +174,15 @@ function edgevilleLadderUp(event) {
   event.handled = true;
 }
 
-// Edgeville: trapdoor down into the dungeon.
-function edgevilleTrapdoorOpen(event) {
-  const { player, location } = event;
-  if (!isAt(location, EDGEVILLE_TRAPDOOR)) return false;
-  pluginApi.emitCustomEvent("ladders:climbDown", { player, destination: toLocation(EDGEVILLE_DUNGEON_LANDING) });
-  event.handled = true;
+// Edgeville: the open trapdoor's Climb-down into the dungeon, claimed before Ladders guesses.
+function claimEdgevilleTrapdoorClimb(request) {
+  if (request.handled || request.objectId !== Objects.TRAPDOOR_6) return;
+  const at = request.object?.getLocation?.();
+  if (!at || !isAt({ x: at.getX(), y: at.getY(), z: at.getZ() }, EDGEVILLE_TRAPDOOR)) return;
+  request.handled = true;
+  if (request.player.getMovementQueue().isMovementBlocked()) return;
+  request.player.getPacketSender().sendTypedMessage(ChatType.SPAM, EDGEVILLE_TRAPDOOR_CLIMB_MESSAGE);
+  pluginApi.emitCustomEvent("ladders:climbDown", { player: request.player, destination: toLocation(EDGEVILLE_DUNGEON_LANDING) });
 }
 
 function hasClimbDown(definition) {
@@ -179,11 +279,22 @@ function useRopeOnDarkHole(event) {
   if (objectId !== Objects.DARK_HOLE || itemId !== Items.ROPE || !isAt(location, SWAMP_CAVE_DARK_HOLE)) return false;
   event.handled = true;
   if (swampCavesRoped(player)) return true;
+  // rsprox 227/00075.txt:174556-174605: a Yes/No menu, then the varbit, human_pickupfloor (827), sound 1774,
+  // and the line in an item box showing the rope.
+  pluginApi.sendMultiChatboxPrompt(player, SWAMP_CAVE_ROPE_QUESTION, "Yes.", () => tieRopeToDarkHole(player), "No.", () => {});
+  return true;
+}
+
+function tieRopeToDarkHole(player) {
+  if (swampCavesRoped(player) || !player.getInventory().contains(Items.ROPE)) return;
   player.getInventory().delete(Items.ROPE, 1);
   player.setAttribute(SWAMP_CAVE_ROPED_ATTRIBUTE, true);
   player.getPacketSender().sendVarbit(SWAMP_CAVE_ROPED_VARBIT, 1);
-  player.sendMessage(SWAMP_CAVE_TIED_ROPE);
-  return true;
+  player.performAnimation(climbDownAnimation);
+  player.getPacketSender().sendSound(SWAMP_CAVE_ROPE_SOUND, 1, 0);
+  const { DialogueChainBuilder, ItemStatementDialogue, EndDialogue } = pluginApi.core;
+  player.getDialogueManager().startDialogues(new DialogueChainBuilder()
+    .add(new ItemStatementDialogue(0, Items.ROPE, SWAMP_CAVE_TIED_ROPE)).add(new EndDialogue(1)));
 }
 
 /** The tile below the side of the hole the player used, as the game's pathing does. */
@@ -200,19 +311,103 @@ function climbDownDarkHole(event) {
     player.sendMessage(SWAMP_CAVE_NEEDS_ROPE);
     return true;
   }
-  const landing = swampCavesLanding(player.getLocation());
-  pluginApi.emitCustomEvent("ladders:climbDown", { player, destination: toLocation(landing) });
+  const climb = () => pluginApi.emitCustomEvent("ladders:climbDown", { player, destination: toLocation(swampCavesLanding(player.getLocation())) });
+  if (hasTinderbox(player)) {
+    climb();
+    return true;
+  }
+  const warning = { player, warning: SWAMP_CAVE_WARNING, texts: SWAMP_CAVE_WARNING_TEXTS, proceed: climb };
+  pluginApi.emitCustomEvent("warning-screen:show", warning);
+  if (!warning.handled) climb();
+  return true;
+}
+
+/** The warning asks about going in "without a tinderbox": a tinderbox or golden tinderbox held. */
+function hasTinderbox(player) {
+  const tinderboxes = [Items.TINDERBOX, Items.GOLDEN_TINDERBOX];
+  return tinderboxes.some((id) => player.getInventory().contains(id));
+}
+
+function swampCaveMarkerModel(objectId) {
+  for (const [gameval, model] of SWAMP_CAVE_MARKER_MODELS) {
+    if (CacheDefinitions.getLocId(gameval) === objectId) return model;
+  }
+  return undefined;
+}
+
+// Lumbridge Swamp Caves: a marker is read from where the player stands when it is in range and in
+// sight; from further away they walk until it is (the shared approach-op route).
+function swampCaveMarkerRoute(event) {
+  if (event.clickType !== 1 || swampCaveMarkerModel(event.objectId) === undefined) return;
+  const where = event.object?.getLocation?.();
+  const at = event.player.getLocation();
+  if (!where || where.getZ() !== at.getZ()) return;
+  const distance = Math.max(Math.abs(where.getX() - at.getX()), Math.abs(where.getY() - at.getY()));
+  const inSight = distance <= SWAMP_CAVE_MARKER_RANGE && pluginApi.core.RegionManager.canProjectileAttackBounds(
+    at, new Location(where.getX(), where.getY(), where.getZ()), 1, 1, 1, 1, event.player.getPrivateArea?.() ?? null);
+  if (inSight) event.destination = { x: at.getX(), y: at.getY(), z: at.getZ() };
+  else event.approachRange = SWAMP_CAVE_MARKER_RANGE;
+}
+
+// Varrock West Bank: the locked back door (rec 3213 ticks 4464-5070, five knocks). The player's
+// line, a "Knock knock..." box with no Continue for two ticks, "Who's there?" from the Banker
+// (8666, spawned behind the door), then five answers that each end with him sending the player
+// away. The door never opens.
+function knockVarrockBankDoor({ player, objectId }) {
+  if (objectId !== CacheDefinitions.getLocId(VARROCK_BANK_LOCKED_DOOR)) return false;
+  const { DialogueChainBuilder, PlayerDialogue, NpcDialogue, OptionDialogue, ActionDialogue, StatementDialogue, Task, TaskManager } = pluginApi.core;
+  const dialogues = player.getDialogueManager();
+  const knock = new ActionDialogue(1, { execute: () => {
+    StatementDialogue.send(player, VARROCK_BANK_DOOR.knock, false);
+    player.getPacketSender().sendSound(VARROCK_BANK_DOOR.knockSound, 1, 0);
+    const task = new Task(VARROCK_BANK_DOOR.knockTicks, player);
+    task.execute = () => {
+      task.stop();
+      if (dialogues.getCurrent() === knock) dialogues.startDialogue(2);
+    };
+    TaskManager.submit(task);
+  } }, true);
+  const answer = (option) => {
+    const lines = VARROCK_BANK_DOOR_JOKES[Number(option) - 1]?.(player.getDisplayName());
+    if (!lines) return;
+    dialogues.startDialogues(new DialogueChainBuilder().add(...lines.map(([who, text, anim], i) => who === "player"
+      ? new PlayerDialogue(i, text, anim)
+      : new NpcDialogue(i, VARROCK_BANK_DOOR.banker, text, "Banker", anim))));
+  };
+  const name = player.getDisplayName();
+  dialogues.startDialogues(new DialogueChainBuilder().add(
+    new PlayerDialogue(0, VARROCK_BANK_DOOR_LINE, CHAT.BORED),
+    knock,
+    new NpcDialogue(2, VARROCK_BANK_DOOR.banker, "Who's there?", "Banker", CHAT.ANGRY),
+    new OptionDialogue(3, { executeOption: answer },
+      `I'm ${name}. Please let me in.`, "Boo.", "Kanga.", "Thank.", "Doctor.").setTitle(VARROCK_BANK_DOOR.title),
+  ));
+  return true;
+}
+
+// Lumbridge Swamp Caves: a cave goblin marker's picture.
+function lookAtSwampCaveMarker(event) {
+  const { player, objectId } = event;
+  const model = swampCaveMarkerModel(objectId);
+  if (model === undefined) return false;
+  event.handled = true;
+  // Read from where they stand, so turned to the marker here (rec 3182's face_angle 360 and 1227).
+  if (event.location) player.setPositionToFace(new Location(event.location.x, event.location.y, event.location.z ?? 0));
+  const sender = player.getPacketSender();
+  sender.sendInterfaceRawModel(CacheDefinitions.getComponentId("cave_goblin_markers:symbol"), model);
+  sender.sendInterfaceScript(MAINMODAL_OPEN_SCRIPT, [0, 0]);
+  sender.sendInterface(CacheDefinitions.getInterfaceId("cave_goblin_markers"));
   return true;
 }
 
 module.exports = {
   name: "Misthalin",
-  description: "Misthalin area interactions: the Edgeville dungeon ladder and trapdoor, Varrock's manhole to the sewers and the Wizards' Tower basement.",
+  description: "Misthalin area interactions: the Edgeville dungeon ladder and trapdoor, Varrock's manhole to the sewers and the West Bank's locked back door, the Wizards' Tower basement, and the Lumbridge Swamp Caves dark hole and wall markers.",
   register(api) {
     initialize(api);
     // Edgeville
     api.onObjectInteraction("Ladder", { "Climb-up": edgevilleLadderUp });
-    api.onObjectInteraction("Trapdoor", { Open: edgevilleTrapdoorOpen });
+    api.onCustomEvent("ladders:climb", claimEdgevilleTrapdoorClimb);
     // Varrock
     api.onObjectInteraction("Manhole", {
       Open: varrockManholeOpen,
@@ -220,6 +415,8 @@ module.exports = {
       "Climb-down": varrockClimbDownManhole,
     });
     api.onObjectInteraction("Ladder", { "Climb-up": varrockClimbUpToManhole });
+    api.onObjectInteraction("Bookcase", { Search: searchBooks });
+    api.onObjectInteraction("Door", { "Knock-at": knockVarrockBankDoor });
     // Wizards tower basement
     api.onObjectInteraction("Ladder", {
       "Climb-down": wizardsTowerClimbDown,
@@ -230,6 +427,8 @@ module.exports = {
     api.onObjectInteraction("Dark hole", { "Climb-down": climbDownDarkHole });
     api.onItemOnObject("Rope", "Dark hole", useRopeOnDarkHole, { noted: false });
     api.onPlayerLogin(syncSwampCavesRope);
+    api.onObjectRoute(swampCaveMarkerRoute);
+    api.onObjectInteraction("Symbol", { "Look-at": lookAtSwampCaveMarker });
   },
-  _test: { swampCavesLanding, SWAMP_CAVE_ROPED_ATTRIBUTE, SWAMP_CAVE_ROPED_VARBIT },
+  _test: { knockVarrockBankDoor, VARROCK_BANK_DOOR_LINE, VARROCK_BANK_DOOR, swampCavesLanding, lookAtSwampCaveMarker, swampCaveMarkerRoute, SWAMP_CAVE_MARKER_RANGE, SWAMP_CAVE_ROPED_ATTRIBUTE, SWAMP_CAVE_ROPED_VARBIT },
 };

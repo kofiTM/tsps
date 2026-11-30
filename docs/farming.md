@@ -22,8 +22,20 @@ Ticks count from the player's arrival at the patch.
 | Fill a plant pot | `farming_trowel_shortdig` (11121) | +2: filled pot | "You can only fill a plantpot from an empty farming patch.", "This patch needs weeding first." |
 | Inspect | | | game "This is a fruit tree patch. The soil has been treated with ultracompost. The patch has Palm tree growing in it and is at state 3/6." Empty: "The patch is empty and weeded." / "The patch needs weeding." Grown: "The patch (Crystal tree) is fully grown." Protected: a second line, "A nearby gardener is looking after this patch for you." |
 | Check health | | | spam "You examine the tree for signs of disease and find that it is in perfect health." ("the Spirit Tree", "the Calquat Tree", "the potato cactus"), then the Hespori seed roll |
-| Dig up | confirm "Are you sure you want to dig up this patch?" / "Yes, I want to clear it for new crops." / "No, I want to leave it as it is." | `human_dig` + 1470 at 0 and +3, cleared at +5 | spam "You start digging the farming patch..." then "You have successfully cleared this patch for new crops."; stumps: "You start digging up the (fruit) tree stump." / "You dig up the (fruit) tree stump."; no spade: "You need a spade to clear a farming patch." |
+| Dig up | confirm "Are you sure you want to dig up this patch?" / "Yes, I want to clear it for new crops." / "No, I want to leave it as it is." | `human_dig` + 1470 at 0 and +3, cleared at +5 | spam "You start digging the farming patch..." then "You have successfully cleared this patch for new crops."; stumps: "You start digging up the (fruit) tree stump." / "You dig up the (fruit) tree stump."; a stump that regrows mid-dig ends the dig at +5 with the animation reset and gamemessage "You are too late - the tree has already regrown.", the tree kept (rsprox.net local 1000118 tick 358; fruit trees ours); no spade: "You need a spade to clear a farming patch." |
+| Wrong-state items (rsprox.net local 1000104, 1000253, 1000278, 1000296, 1000340, 1000454, 819) | | | all game, nothing used: a seed on weeds "This patch needs weeding first."; plant cure on an empty patch "This farming patch is empty.", on a growing crop "This patch doesn't need curing." (a weedy patch and a grown crop take the same, ours); an unpotted tree seed on its patch "You can only plant calquat tree seeds in a plantpot.", "willow tree seeds" (local 1000296), "Magic Tree seeds" (local 1000296, 1000253), "a crystal acorns" (other trees: "<crop> tree seeds", ours); a rake with no weeds "This bush patch doesn't need weeding right now." (the patch's name); compost on the hespori patch "This patch won't benefit from that kind of treatment." (Fertile Soil refuses with it before its runes go, ours) |
 | Chop without an axe | | | tree patches: "You need an axe to chop down this tree.<br>You do not have an axe which you have the woodcutting level to use."; fruit and crystal trees: "...that you have the Woodcutting level to use." |
+| Cut a willow branch (local 1000402 ticks 31153-31165) | secateurs on the checked willow: `pruning_high` (2277), sound 2440 | +3: the branch, the patch value, line | spam "You cut a branch from the willow tree."; none grown: game "There are no branches ready to cut yet." (ours) |
+
+## Willow branches
+
+Wiki (Willow branch, Willow tree (Farming)): a farmed willow has no branches until its health is checked, then grows
+one every 5 minutes (at the world's growth rate) up to 6; chopped to a stump it has none, and they start again from
+none when it grows back. Auguste's sapling (Enlightened Journey) is planted as a willow (Wiki: Auguste's sapling).
+rsprox local 1000402 shows the count in the patch value: 22 after Check-health (tick 883), 197 down to 192 as the
+1st to 6th branch grows (970-1470), a step back up for each cut (31156, 31165). Recorded difference: that recording
+grew a branch about every 100 ticks (one minute), not the Wiki's five; ours follows the Wiki. A full tree starts the
+next regrowth at a cut (ours). A checked willow saved before the count existed keeps all six.
 
 ## Harvests
 
@@ -41,22 +53,120 @@ Each swing repeats every 3 ticks; the produce comes `delay` ticks after its swin
 
 When the inventory fills: spam "You have run out of inventory space.", on the tick the last slot fills.
 
-## Compost bins (recording 1858)
+## Watering cans on a water source (rsprox 1108, 127, 1855, 3267, 3275)
 
-- **Fill:** `human_pickuptable` (832) + 2441 two ticks after the click, the item a tick later, every two ticks.
+A can used on the source fills **that can** on the click's own tick (after the walk): `human_pickuptable`
+(832), sound 2609, spam line, and the can becomes Watering can(8) (5340), from empty or part-filled alike.
+Then the **other empty cans fill by themselves**, lowest slot first, one every 4 ticks with the same swing,
+sound and line, and no input between: one click in 3275 (tick 28243) fills slots 9 to 18 at 28252, 28256 ...
+28288, and 3267 fills slots 7 and 8 at 1076 and 1080 from one click on the barrel. Only plain empty
+`Watering can`s are taken (part-filled cans and the 10-stack in 3275 slot 5 never are; Gricoller's can is not captured and is left out too). Any
+other click, walking away or using another item ends the chain; a later click starts it again from that can.
+
+| Source (loc) | Line |
+| --- | --- |
+| Fountain (879, 7143) | spam "You fill the watering can from the fountain." |
+| Water barrel (8702) | spam "You fill the watering can from the water barrel." |
+| Water pump (52646) | spam "You fill the watering can." |
+| Well (46805) | message box "If I drop my watering can down there I don't think I'm likely to get it back."; the can stays empty |
+
+Other sources (sink, gold sink, pump and drain, pump and tub) are not captured: they use the pump's plain line.
+
+## Compost bins (rsprox captures: recording 1858, local 1000103, 1000105, 1000324, 1000343, 1000444, 1000448, 1000451)
+
+- **Fill:** `human_pickuptable` (832) + 2441, the item a tick later, every two ticks. A player who
+  walked to the bin starts two ticks after arriving; one already standing at it animates on the
+  click's tick (local 1000451 t409, 1000448 t8592, 1000444 t22038, 1000324 t6782).
+- **Weeds** all go in at once, as many as the bin has room for, two ticks after the animation
+  (local 1000103 t712-716: 15; 1000324 t2035-2042: 10, t6786-6788: the last one; Wiki, Weeds).
+- **Clicking again** cancels the loop, as any click does; a click on that same loop (same bin,
+  action and item) picks it back up where it was; a click with another item starts at that loop's
+  next step, and a loop paused by a level-up pop-up starts afresh. Ours: no capture clicks a bin mid-loop.
 - **Close:** `human_push` (810) + 2428 and spam "You close the compost bin.", then a tick later game "The contents have begun to rot." and the bin closes.
 - **Open:** `human_push` + 2429 and spam "You open the compost bin.", the bin opening a tick later.
-- **Take compost:** `human_pickuptable` + 2436, the bucket filled a tick later, every four ticks.
+- **Take compost:** `human_pickuptable` + 2436, the bucket filled a tick later, every four ticks. It starts
+  two ticks after arriving, or a tick after the click when already standing at the bin (local 1000451 t317, t385;
+  1000105 t441). A bucket used again while the take runs scoops a tick after that click too, so
+  re-clicking every two ticks fills a bucket every two ticks (the reporter's live video on issue 6815,
+  https://youtu.be/vC6WvpjA9UM). Ours: a click on the tick between a scoop and its bucket keeps that
+  bucket's tick, so clicking every tick is also one bucket per two ticks.
+
+## Bottomless compost bucket (rsprox captures, local recordings 1001537, 1001562, 1001663, 1001664, 1001928)
+
+- **Pour** on a patch: seq 8197 (`farming_pour_water_bottomlessbucket`) and sound 2427 at once; two ticks
+  later the patch's compost varbit and "You treat the allotment with ultracompost." (lowercase type).
+- **Uses left:** in the same tick and before the treat line, a game message when the pour leaves
+  100, 50, 20 or 10 down to 2 uses ("Your bottomless compost bucket has 7 uses of ultracompost
+  remaining."), 1 ("... has a single use of ultracompost remaining.") or 0 ("Your bottomless compost
+  bucket has run out of compost!", and the item turns back into the empty bucket, 22994).
+- **Check:** an object box with the filled bucket: "Your bottomless compost bucket is currently holding
+  500 uses of ultracompost." Empty: "Your compost bucket is currently empty." (Wiki transcript).
+- **Fill** (op on the bucket) or compost on it: a count prompt "How many Ultracompost would you like to
+  fill with? (1 - N)", N the clicked noted stack (2,000 in recordings 1001663/1001928) up to the room
+  left (two uses a bucket, 10,000 uses). On an empty bucket the answer opens an object box (empty
+  bucket): "Filling the bucket with compost will make the bucket untradeable. ... ALL remaining compost
+  inside it will be LOST." then "Do you wish to proceed?" Yes./No. On Yes: noted compost gets "As you
+  deposit noted buckets of compost into your bottomless compost bucket, you mysteriously receive noted
+  empty buckets back.", sound 2584, and an object box with the filled bucket: "You fill your bottomless
+  compost bucket with 250 buckets of ultracompost. Your bottomless compost bucket now contains a total
+  of 500 uses." One bucket reads "a single bucket of" (Wiki transcript).
+- Wiki transcript only: "You don't have any compost to fill your bottomless compost bucket with.",
+  "Your bottomless compost bucket contains [type]. Sadly you don't have any more to fill it with any
+  further.", "... already contains [type]. You cannot fill it with [type].", and the fullness lines
+  ("is just about full", "is full", "is now full!").
 
 ## Gardeners
 
+Pay (and Pay (north) ...) makes the protection offer below straight away. Talk-to opens the gardener's menu
+(`Gardeners.Farming.js`), and Trade opens the Farming Supplies shop.
+
+- **Talk-to** (rsprox captures: Elstan local 1001683 tick 9331 and 1002189 tick 1506, Dantaera, Lyra): "Select an
+  option" with "Would you look after my crops for me?", "Can you give me any farming advice?", "Can you sell me
+  something?" and "I'll come back another time.". Each answer starts with the player saying it.
+  - "Would you look after my crops for me?":
+    - **More than one patch:** the gardener answers "I might - which one were you thinking of?", then offers the
+      patches named by their Pay directions: "The northern allotment|The southern allotment" (Dantaera, 1000296;
+      Wiki, Marisi: "The northeastern allotment").
+    - **A crop with a price:** "If you like, but I want one basket of tomatoes for that.", then "Okay, it's a
+      deal.|No, that's too much.|Okay, it's a deal and don't ask again.". The deal plays "Okay, it's a deal.", takes
+      the payment as Pay does, and gives "That'll do nicely, sir. ..." (Wiki; Lyra and Fayeth in the rsprox.net
+      index). "Don't ask again" turns the confirmation off once the deal is done. If the payment has left the
+      inventory by then, the answer is "I'm afraid I don't have any of those at the moment." / "Well, I'm not
+      wasting my time for free.".
+    - **Recorded difference:** Aub says "That'll do nicely, <player name>." (1001562). The server follows the Wiki's
+      sir/madam.
+    - **Whose patches:** a Farming Guild gardener whose Pay option names its patch ("Pay (Redwood tree)") looks after
+      that patch type only. Any other patch belongs to the nearest gardener who could look after it, so Alan, Nikkie,
+      Taylor, Alexandra and each Fossil Island squirrel keep to their own.
+    - **Wiki answers** (Transcript:Kragen, Transcript:Fayeth): "No, that's too much." and an empty inventory give
+      "Well, I'm not wasting my time for free.", after "I'm afraid I don't have any (enough) of those at the
+      moment." when the player has none (or not enough). Other states have their own lines:
+      - nothing planted: "You don't have any seeds planted in that patch. ..." (a sapling, for a tree);
+      - already protected: "I don't know what you're talking about - I'm already looking after that patch for
+        you." / "Oh sorry, I forgot.";
+      - fully grown, dead or diseased: their own lines.
+    - A single payment is "one ...": "I want one sack of onions for that." (Elstan, Lyra), and "Pay one basket of
+      tomatoes?" on Pay.
+  - A tree gardener whose tree has grown asks "Would you chop my tree down for me?" (Wiki, Transcript:Fayeth), which
+    leads into Pay's felling offer. A gardener that has both a grown tree and a patch to protect asks both, as
+    Alexandra's Wiki menu does.
+  - The advice is a random tip from the gardener's Wiki transcript, then the menu again.
+  - Selling: the gardener says "That depends on whether I have it to sell. What is it that you're looking for?" and
+    the Continue opens the Farming Supplies shop (Fayeth 1000149 tick 1863, Garth 03030 tick 4108). Since 25
+    September 2024 every farmer who protects crops sells through that shop (Wiki, Elstan's changes).
+  - During Fairytale I the quest plays its own menu, with "Are you a member of the Group of Advanced Gardeners?"
+    first (1001455 tick 779).
+- **Recorded difference:** live's Farming Supplies holds 500 of each item, listed dibber, rake, trowel, watering
+  can, plant pot, compost, plant cure (1000149, 03030). `shops.json` has a 2,000,000,000 stock in another order.
 - **A grown tree:** "Pay 200 Coins to have your tree chopped down?" (Yes./No.).
-- **Protection:** "Pay 25 coconuts?" (Yes./No./Yes and don't ask again.), then spam "You pay the gardener 25 coconuts to protect the patch." and the gardener's "That'll do nicely, sir. Leave it with me - I'll make sure that patch grows for you." Without the payment the gardener says "I want 25 coconuts for that."
+- **Protection:** "Pay 25 coconuts?" (Yes./No./Yes, and don't ask again.), then spam "You pay the gardener 25 coconuts to protect the patch." and the gardener's "That'll do nicely, sir. Leave it with me - I'll make sure that patch grows for you." Without the payment the gardener says "I want 25 coconuts for that."
 - **Other answers:** "That patch is already fully grown! I don't know what you want me to do with it!" and, with no sapling in a tree patch, "You don't have a sapling planted in that patch. Plant one and I might agree to look after it for you."
 
 ## Hespori (recording 3282)
 
 - **Harvest a grown Hespori:** a tick later game "The Hespori doesn't take kindly to your attempt to harvest it.", sound 4059, the player is moved to (1246, 10085) in front of the patch, and the fight starts.
+- **Entangle:** game `<col=ef1020>The Hespori entangles you in some vines!</col>` with spotanim `hespori_vine_impact` (tick 557).
+- **Kill:** about 4 ticks after `hespori_death`, game "Your Hespori kill count is: <col=ff0000>N</col>." (varp `total_hespori_kills`, counted through Combat Achievements), then "Fight duration: <col=ff0000>m:ss</col> (new personal best)" or "Fight duration: <col=ff0000>m:ss</col>. Personal best: m:ss"; a tie is not a new best (tick 481). Nothing else is said. Ten kills, harvest line to kill-count line: 50 ticks "0:29", 47 "0:28" (twice), 63 "0:37" (twice), 54 "0:32", 65 "0:38", 51 "0:30", 56 "0:33", 60 "0:35", so ours prints `floor((ticks * 600 - 1) / 1000)` seconds.
 - **Clear after the fight:** spam "You start digging the farming patch...", `human_dig` + 1470 at 0 and +3, then at +5 the loot and spam "You have successfully cleared this patch for new crops.". No spade: "You need a spade to clear a farming patch."; fewer than two free slots: message box "You need at least two free spaces in your inventory to clear this patch."
 
 ## Seed box (rsprox captures 960, 966, 982, 1022, 1029, 3883, 3906, 4222, 4293, 4295)
@@ -69,7 +179,28 @@ When the inventory fills: spam "You have run out of inventory space.", on the ti
   `Your seed box is now empty.` or `Your seed box is already empty.` (1029).
 - Check opens `hosidius_seedbox` (modal over `seed_box`, six slots, the `busy` varbit set while open). Ops 1-5 are
   `Withdraw 1`, `Withdraw 3`, `Withdraw 4`, `Withdraw X`, `Withdraw All` (each prints the Emptied line), op 10 examines
-  the seed. Close lists `The seed box contains:` then `N x <Seed>.` per kind (3906, 1022). The slot order is ours
-  (ascending item id): the captures do not show how the live box orders the kinds, and drag-to-reorder is not built.
+  the seed. Close lists `The seed box contains:` then `N x <Seed>.` per kind (3906, 1022).
+- Slot order: the box is six fixed slots. Kinds keep the order they were stored in (4222: Fill stored Belladonna,
+  Potato cactus, Poison ivy, Cactus, Magic, Watermelon and the window and Close list them so); a kind withdrawn in full
+  leaves its slot empty (`slot=4, id=-1`, 4293), and the next new kind fills that slot (4293: Snapdragon in slot 4).
+  Empty follows the same order (3883: Toadflax, Avantoe, Cadantine, Kwuarm, Snapdragon, Irit). From rev 238 the slots
+  carry DEPTH1 and DRAGTARGET and `interface_inv_init`'s fifth argument is 1; a drag of slot 1 onto slot 0 swaps the
+  two (4222, one `if_buttond` and the `update_inv_partial` naming both). A drop on an empty slot moves the kind there
+  (ours: not recorded). Boxes saved before the order was kept list their kinds by item id.
+- Used on a patch, the box plants the first stored seed, in slot order, that suits the patch (Wiki: Seed box, 3 June
+  2026; no recording shows a planting). With none, a mesbox: `Your seed box does not contain any seeds that can be
+  planted in this patch.` (4222, herb patch). On a tree patch, which takes saplings, `Nothing interesting happens.`
+  (4222). Ours: the first seed of the patch's type is the one tried, and the planting then answers as that seed used
+  from the inventory would (weeds, level, tool, seed count).
 - The Wiki's Seed_box page (fetched this session) says Check lists the contents in chat; the captures show the window
   instead, so the captures are followed.
+
+## Lumbridge Swamp shed tools
+
+In rsprox capture 3174 (rev 232, ticks 71–160), taking the shed's `farming_shed_tools`
+with neither tool opens “Which would you like to take?” with Rake, Spade and Both. Choosing
+Spade gives a spade and the spam line “You 'borrow' a spade.” Taking again gives a rake with
+its corresponding spam line; with both held the game line is “You've already got a spade and
+a rake.” Ours: Both gives each missing tool with the individual lines and requires room for
+both; the full-inventory message and outcomes, the rake menu choice, and having only a rake
+are not captured.

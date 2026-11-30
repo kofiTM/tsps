@@ -318,7 +318,7 @@ function clickPartyButton(event) {
 
 // ---------------------------------------------------------------- the entrance
 
-function enterChambers(event) {
+function enterChambers(event, { asked = false } = {}) {
   const { player } = event;
   if (!player.getAttribute(Shared.ATTR.WARNED)) {
     const { DialogueChainBuilder, StatementDialogue, ActionDialogue } = Shared.core();
@@ -336,6 +336,11 @@ function enterChambers(event) {
     return true;
   }
   if (!Storage.canEnter(player)) return true;
+  // Server custom (kofi, 2026-11-07): with bots? (as the Theatre and the Tombs ask) - else in as normal.
+  if (!asked) {
+    require("./Bots.ChambersOfXeric").askBots(player, () => enterChambers(event, { asked: true }));
+    return true;
+  }
   const channel = Shared.channelOf(player);
   if (!channel) {
     player.sendMessage("You need to be in a clan chat to do this.");

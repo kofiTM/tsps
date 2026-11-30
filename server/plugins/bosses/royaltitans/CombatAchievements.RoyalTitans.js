@@ -8,7 +8,9 @@
  * Company), rows spawned vs spell-cleared (I need room), elementals felled by titan damage
  * (Let them fight), blast charge windows (It takes too long), prayer points (No time to
  * pray). Titan Killer streaks count kills in one instance: joining resets to 0, anyone
- * leaving fails the stayers too (Wiki).
+ * leaving fails the stayers too (Wiki). A fight is solo (the league task "Defeat the Royal
+ * Titans solo": "without any other player joining") when the player spawned it alone and
+ * nobody joined before the kill; the kill report carries it as `solo`.
  */
 const Shared = require("./Shared.RoyalTitans");
 
@@ -50,6 +52,8 @@ function spawned(player, session) {
     spawnedAt: tick(),
     damageToBranda: 0,
     damageToEldric: 0,
+    attacked: new Set(),
+    oneByOneFailed: false,
     minionsAttacked: false,
     rowsSpawned: 0,
     rowsCleared: 0,
@@ -60,6 +64,7 @@ function spawned(player, session) {
     avoidable: 0,
     prayerStart: prayerPoints(player),
     prayed: false,
+    solo: session?.players?.length === 1,
   };
 }
 
@@ -74,23 +79,33 @@ function tickPlayer(player) {
 function avoidableDamage(player, amount, kind) {
   const fight = player ? fightOf(player) : null;
   if (!fight || !(amount > 0)) return;
-  if (kind === "melee" || kind === "row" || kind === "blast" || kind === "explode") {
+  if (kind === "melee" || kind === "row" || kind === "blast" || kind === "explode" || kind === "jump") {
     fight.avoidable += amount;
   }
 }
 
-/** Player-attributed damage to a titan (One by one; also feeds Corpse contribution). */
+/**
+ * Player-attributed hits on a titan. One by one (Wiki: "Kill one Titan at a time, without
+ * attacking the other"): attacking a titan while the other, which this player has already
+ * attacked, is still fighting fails it; once that one is dead the other is fair game.
+ */
 function hitResolved({ attacker, target, hit }) {
   if (!attacker?.isPlayer() || !target?.isNpc() || !Shared.isLiveTitan(target.getId())) return;
   const fight = fightOf(attacker.getAsPlayer());
+  if (!fight) return;
+  const brandaHit = target.getId() === Shared.BRANDA_ID;
   const damage = hit.getTotalDamage();
-  if (fight && damage > 0) {
-    if (target.getId() === Shared.BRANDA_ID) fight.damageToBranda += damage;
+  if (damage > 0) {
+    if (brandaHit) fight.damageToBranda += damage;
     else fight.damageToEldric += damage;
   }
+  const session = Shared.sessionOfNpc(target);
+  const other = brandaHit ? "eldric" : "branda";
+  if (fight.attacked.has(other) && Shared.fighting(session?.[other])) fight.oneByOneFailed = true;
+  fight.attacked.add(brandaHit ? "branda" : "eldric");
 }
 
-/** A blast pulse hit an elemental: a lethal one is a Let them fight kill for the party. */
+/** A titan's wall or blast hit an elemental: a lethal one is a Let them fight kill for the party. */
 function minionHitByTitan(session, minion, damage) {
   if (damage < minion.getHitpoints()) return;
   for (const member of session.players) {
@@ -146,11 +161,15 @@ function blastResolved(session, id) {
   }
 }
 
-/** A partner joined mid-fight: their streak resets to 0 (Wiki). */
-function joined(player) {
+/** A partner joined mid-fight: their streak resets to 0 (Wiki), and the fight is no one's solo. */
+function joined(player, session) {
   player.setAttribute(Shared.STREAK_ATTRIBUTE, 0);
   player.setAttribute(Shared.STREAK_FAILED_ATTRIBUTE, null);
   spawned(player, null);
+  for (const member of session?.players ?? []) {
+    const fight = member === player ? null : fightOf(member);
+    if (fight) fight.solo = false;
+  }
 }
 
 /** Someone left (or died): leaver fails, stayers lose their streaks (Wiki). */
@@ -185,6 +204,7 @@ function killed(player, session, ownKills, announce) {
     player,
     monster: MONSTER,
     count: ownKills,
+    solo: fightOf(player)?.solo === true && session?.players?.length === 1,
     announce: (kills) => {
       announced = true;
       announce?.(kills);
@@ -201,9 +221,7 @@ function killed(player, session, ownKills, announce) {
   const now = tick();
   const duration = now - fight.spawnedAt;
   if (duration < SPEED_RUNNER_TICKS) complete(player, "Royal Titan Speed-Runner");
-  if (fight.damageToBranda === 0 || fight.damageToEldric === 0) {
-    if (fight.damageToBranda + fight.damageToEldric > 0) complete(player, "One by one");
-  }
+  if (!fight.oneByOneFailed && fight.damageToBranda + fight.damageToEldric > 0) complete(player, "One by one");
   if (!fight.minionsAttacked) complete(player, "Elemental Company");
   if (fight.titanMinionKills >= LET_THEM_FIGHT_KILLS) complete(player, "Let them fight");
   if (fight.rowsSpawned > 0 && fight.rowsCleared >= fight.rowsSpawned && !fight.rowsExpired) {

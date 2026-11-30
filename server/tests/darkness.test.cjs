@@ -21,6 +21,7 @@ test("light sources and the darkness timer follow the OSRS Wiki", () => {
   const firemakingCapes = [I.FIREMAKING_CAPE, I.FIREMAKING_CAPE_T_];
   Darkness.register({
     registerArea: () => {},
+    onItemDropPolicy: () => {},
     log: () => {},
     core: { Area: class {} },
     emitCustomEvent(name, request) {
@@ -76,13 +77,15 @@ test("the caves warn, swarm and damage an unlit player until a light is lit", as
   const Darkness = require("../plugins/world/Darkness.plugin");
 
   const core = PluginManager.getCoreApi();
-  let area = null;
+  const areas = [];
   Darkness.register({
     core,
-    registerArea: (registered) => { area = registered; },
+    registerArea: (registered) => { areas.push(registered); },
+    onItemDropPolicy: () => {},
     log: () => {},
     emitCustomEvent: () => {},
   });
+  const area = areas.find((registered) => registered.getName() === "Lumbridge Swamp Caves");
   assert.ok(area, "dark area registered");
 
   const attributes = new Map();
@@ -136,7 +139,7 @@ test('A sapphire lantern is assembled, fuelled at its still, lit and extinguishe
  const hooks={pairs:[],object:null,actions:new Map()},items=[],attrs=new Map(),bits=new Map(),events=[];let currentCraft=99,maxCraft=99,fire=48;
  const item=id=>({id,getId(){return this.id;},setId(id){this.id=id;return this;}});
  const inv={getItems:()=>items,contains:id=>items.some(i=>i.getId()===id),deleteNumber:(id,n)=>{while(n--){const i=items.findIndex(i=>i.getId()===id);assert(i>=0);items.splice(i,1);}},adds:(id,n)=>{while(n--)items.push(item(id));},refreshItems(){}};
- const player={getPacketSender:()=>({sendVarbit:(id,v)=>bits.set(id,v)}),getInventory:()=>inv,getEquipment:()=>({getItems:()=>[]}),getAttribute:k=>attrs.get(k),setAttribute:(k,v)=>attrs.set(k,v),getSkillManager:()=>({getCurrentLevel:s=>s===core.Skill.CRAFTING?currentCraft:fire,getMaxLevel:()=>maxCraft}),performAnimation(){},sendMessage(){}};
+ const lines=[],sounds=[];const player={getPacketSender:()=>({sendVarbit:(id,v)=>bits.set(id,v),sendTypedMessage:(type,text)=>lines.push([type,text]),sendSound:id=>sounds.push(id)}),getInventory:()=>inv,getEquipment:()=>({getItems:()=>[]}),getAttribute:k=>attrs.get(k),setAttribute:(k,v)=>attrs.set(k,v),getSkillManager:()=>({getCurrentLevel:s=>s===core.Skill.CRAFTING?currentCraft:fire,getMaxLevel:()=>maxCraft}),performAnimation(){},sendMessage(){}};
  require('../plugins/items/OilLights.plugin').register({core:{...core,ObjectDefinition:{forPlayer:id=>{assert.equal(id,5908);return {getName:()=> 'Lamp oil still'};}}},persistAttribute(){},emitCustomEvent:(name,event)=>events.push({name,...event}),onPlayerLogin:h=>hooks.login=h,onItemOnItem:h=>hooks.pairs.push(h),onItemOnObject:h=>hooks.object=h,onItemAction:(name,actions)=>hooks.actions.set(name,actions)});
  const pair=(a,b)=>{const e={player,usedItemId:a,usedWithItemId:b,usedItem:items.find(i=>i.getId()===a),usedWithItem:items.find(i=>i.getId()===b)};for(const h of hooks.pairs){h(e);if(e.handled)break;}return e;};
  const still=x=>({getId:()=>5908,getDefinition:()=>({getName:()=> 'null'}),getLocation:()=>new core.Location(x,3300,0)});
@@ -149,6 +152,7 @@ test('A sapphire lantern is assembled, fuelled at its still, lit and extinguishe
  fuel(I.SWAMP_TAR);assert(!inv.contains(I.SWAMP_TAR));fuel(I.SAPPHIRE_LANTERN,2901);assert(inv.contains(I.SAPPHIRE_LANTERN),'oil stays in its own still');fuel(I.SAPPHIRE_LANTERN);assert(inv.contains(I.SAPPHIRE_LANTERN_2));
  pair(I.TINDERBOX,I.SAPPHIRE_LANTERN_2);assert(inv.contains(I.SAPPHIRE_LANTERN_2),'lighting requires 49 Firemaking');fire=49;pair(I.TINDERBOX,I.SAPPHIRE_LANTERN_2);assert(inv.contains(I.SAPPHIRE_LANTERN_3));assert(inv.contains(I.TINDERBOX));
  assert.deepEqual(events,[{name:'oil-lights:lit',player,itemId:I.SAPPHIRE_LANTERN_3}],'only the successful lighting emits the event');
+ assert.deepEqual(lines,[[core.ChatType.SPAM,'You light the lantern.']]);assert.deepEqual(sounds,[3226]);
  assert(require('../plugins/world/Darkness.plugin').hasLightSource(player));hooks.actions.get('Sapphire lantern').Extinguish({player,item:items.find(i=>i.getId()===I.SAPPHIRE_LANTERN_3)});assert(inv.contains(I.SAPPHIRE_LANTERN_2));assert(!require('../plugins/world/Darkness.plugin').hasLightSource(player));assert.equal(events.length,1,'extinguishing adds no lighting event');
  attrs.set('oil-lights:distilled-oil','2937,3210,0');hooks.login({player});assert.equal(bits.get(281),1);attrs.set('oil-lights:distilled-oil',0);hooks.login({player});assert.equal(bits.get(281),0);
  maxCraft=49;pair(I.LANTERN_LENS,I.SAPPHIRE_LANTERN_2);assert(inv.contains(I.BULLSEYE_LANTERN));assert(inv.contains(I.SAPPHIRE));
@@ -175,4 +179,42 @@ test('Rimmington still turns one butterfly jar into an impling jar for each repe
  use(3);assert.equal(slots[3].getId(),I.IMP_REPELLENT);assert.equal(attrs.get('oil-lights:distilled-oil'),'2937,3210,0');
  attrs.set('oil-lights:distilled-oil',0);use(3);slots[4]=new core.Item(I.SWAMP_TAR,1);
  use(4,2800,5000);assert.equal(slots[4].getId(),I.SWAMP_TAR);assert.equal(attrs.get('oil-lights:distilled-oil'),'2937,3210,0:repellent');
+});
+
+test("the Mole Hole is dark until its Fire of Eternal Light is built", async () => {
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  await CachePipeline.initialize(path.resolve(__dirname, ".."));
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const Darkness = require("../plugins/world/Darkness.plugin");
+  const core = PluginManager.getCoreApi();
+  const areas = [];
+  Darkness.register({ core, registerArea: (registered) => areas.push(registered), onItemDropPolicy: () => {}, log: () => {}, emitCustomEvent: () => {} });
+  const moleHole = areas.find((registered) => registered.getName() === "Mole Hole");
+  assert.ok(moleHole, "Mole Hole registered");
+  const entrance = new core.Location(1752, 5236, 0);
+  assert.equal(Darkness.darkAreaAt(entrance)?.name, "Mole Hole");
+  assert.equal(Darkness.darkAreaAt(new core.Location(1752, 5136, 0))?.name, "Mole Hole", "the exit rope corridor");
+  assert.equal(Darkness.darkAreaAt(new core.Location(2991, 3378, 0)), null, "Falador Park");
+  assert.ok(moleHole.getBoundaries().some((bounds) => bounds.inside(entrance)));
+
+  const fire = core.CacheDefinitions.getVarbitId("my2arm_fire_mole");
+  let built = 0;
+  const messages = [];
+  const player = new Player(null);
+  const sender = new Proxy({ getVarbit: (id) => (id === fire ? built : 0) }, { get: (obj, key) => obj[key] ?? (() => sender) });
+  player.getPacketSender = () => sender;
+  player.sendMessage = (text) => messages.push(text);
+  player.setLocation(entrance);
+  const target = { isPlayer: () => false };
+  assert.equal(moleHole.canAttack(player, target), false, "no attacking in the dark");
+  for (let tick = 0; tick < 15; tick++) moleHole.process(player);
+  assert.deepEqual(messages, ["You hear tiny insects skittering over the ground..."]);
+
+  built = 1;
+  moleHole.process(player);
+  assert.equal(player.getAttribute("darkness:no-light-ticks"), undefined, "the fire lights it for good");
+  assert.equal(moleHole.canAttack(player, target), null);
+  for (let tick = 0; tick < 40; tick++) moleHole.process(player);
+  assert.equal(messages.length, 1);
 });

@@ -20,6 +20,7 @@
  * 99), 32 Mining xp per success (16 on free-to-play worlds), any star size.
  */
 
+const { modalPause } = require("../SkillActions");
 const Common = require("./Common.ShootingStars");
 const Star = require("./Star.ShootingStars");
 const Rewards = require("./Rewards.ShootingStars");
@@ -120,9 +121,12 @@ function startMining(player, star) {
 /** The tick after the click: the swing line and animation, then the first attempt one interval on. */
 function swing(player, session) {
   session.swingTick = undefined;
-  player.getPacketSender().sendTypedMessage(Common.core.ChatType.SPAM, SWING_MESSAGE);
+  // A restart after a busy modal swings without the line or the size/time varbit (rsprox 227/00562 t179).
+  const silent = session.silentSwing === true;
+  session.silentSwing = false;
+  if (!silent) player.getPacketSender().sendTypedMessage(Common.core.ChatType.SPAM, SWING_MESSAGE);
   player.performAnimation(swingAnimation(session.pickaxe));
-  Common.sendTimeSinceLanded(player, session.star);
+  if (!silent) Common.sendTimeSinceLanded(player, session.star);
   session.nextAttemptTick = world.tick + Common.rollInterval(session.pickaxe);
 }
 
@@ -149,7 +153,7 @@ function countDownBonus(player) {
   else if (left % DATA.mining.bonusMessageEvery === 0) player.sendMessage(bonusLeftMessage(left));
 }
 
-function giveDust(player) {
+function giveDust(player, star) {
   const { core } = Common;
   const bonus = Common.bonusDust(player) > 0;
   const award = { player, minigame: "shooting-stars", points: bonus ? 2 : 1 };
@@ -165,12 +169,15 @@ function giveDust(player) {
   player.getSkillManager().addExperiences(core.Skill.MINING, base * xp.multiplier);
   if (bonus) countDownBonus(player);
   Common.api.emitCustomEvent("mining:success", { player, skill: core.Skill.MINING, petBase: DATA.mining.petBase });
+  // `shooting-stars:mined` { player, size }: stardust mined from a star of that size (the league's "Mine a
+  // Shooting Star", and "Mine a Shooting Star which is either size 8 or 9").
+  Common.api.emitCustomEvent("shooting-stars:mined", { player, size: star?.size ?? null });
 }
 
 function attempt(player, session, random) {
   player.performAnimation(swingAnimation(session.pickaxe));
   if (Rewards.rollGemTable(player, random)) return;
-  if (random() * 100 < dustChance(Common.rollMiningLevel(player))) giveDust(player);
+  if (random() * 100 < dustChance(Common.rollMiningLevel(player))) giveDust(player, session.star);
 }
 
 function stillMining(player, session) {
@@ -198,6 +205,16 @@ function tick(random = Math.random) {
       stop(player);
       continue;
     }
+    // A busy modal holds the mining, then it starts over: the swing animation next tick (no line),
+    // the first roll an interval after (rsprox 227/00562 t153-182; SkillActions.modalPause).
+    const pause = modalPause(session, player);
+    if (pause === "paused") continue;
+    if (pause === "restart") {
+      session.swingTick = world.tick + 1;
+      session.silentSwing = true;
+      session.nextAttemptTick = Infinity;
+      continue;
+    }
     if (session.swingTick !== undefined) {
       if (world.tick >= session.swingTick) swing(player, session);
       continue;
@@ -212,10 +229,16 @@ function forget({ player }) {
   stop(player, false);
 }
 
+/** An inventory action or an attack (auto-retaliate too) replaces the mining, as at a rock. */
+function interrupt({ player }) {
+  stop(player);
+}
+
 function attach(api) {
   Object.assign(Star.miners, { isMined, playersOf, stopAll });
   api.onObjectInteraction("Crashed Star", { Mine: mine });
   api.onPlayerDisconnect(forget);
+  api.onCustomEvent("player:interaction-cleared", interrupt);
 }
 
 module.exports = attach;

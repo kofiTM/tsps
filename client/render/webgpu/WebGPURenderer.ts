@@ -1,10 +1,13 @@
+import { drawCapeParticlesGPU } from "../particles/ParticleRendererGPU";
 import { LocAnimated, type LocFrameSoundHandler } from "../loc/LocAnimated";
+import { GearVisualRegistry } from "../../custom/items/GearVisualRegistry";
 import type { MultiLocReloadGroup } from "../loc/MultiLocVarps";
 import Denque from "denque";
 import { mat4, vec3 } from "gl-matrix";
 
 import { isWebGPUSupported } from "../../common/utils/DeviceUtil";
 import { GameRenderer } from "../../game/GameRenderer";
+import { getPerformancePolicy, webgpuSampleCount, type PerformancePolicy } from "../../game/performance/PerformancePolicy";
 import type {
     HitsplatEventPayload,
     LocChangeOptions,
@@ -48,6 +51,7 @@ import {
 import { environmentAt } from "../render/environment";
 import { getCanvasResolutionScale, syncCameraViewportUnitScale } from "../render/quality";
 import { getCameraViewportRect } from "../render/viewportRect";
+import { sceneryBuildOptions } from "../SceneryPolicy";
 import { GPU_TEXTURE_USAGE, SCENE_DEPTH_FORMAT, SCENE_GROUP, WORLD_TEXTURES_GROUP } from "./bindings";
 import { getControlledPlayerEcsIndex, updateFollowCamera } from "./camera";
 import { resolveWebGPULodDistance, resolveWebGPURenderDistance, updateWebGPUMapStreaming } from "./frameConfig";
@@ -55,7 +59,6 @@ import { FxaaPass } from "./fxaa";
 import { ShaderFxPass } from "./shaderFxPass";
 import { PlayerMaskTarget } from "./playerMask";
 import { SceneMsaaTargets } from "./msaaTargets";
-import { WEBGPU_MSAA_SAMPLES } from "./multisample";
 import { EditorOverlays } from "./overlays/EditorOverlays";
 import { OverlayHost } from "./overlays/OverlayHost";
 import { WebGPUOverlays } from "./overlays/WebGPUOverlays";
@@ -126,6 +129,8 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
     private sceneColorHeight: number = 0;
     /** The GPU plugin's anti-aliasing: multisampled world-pass targets, or FXAA on the base path. */
     private msaaTargets?: SceneMsaaTargets;
+    /** Exact MSAA level the Performance preset asks for when the GPU plugin is off. */
+    private performanceMsaaSamples = 0;
     private fxaa?: FxaaPass;
     /** The Shader Effects plugin's pass on the base path (117 HD runs its own in the HDR chain). */
     private shaderFxPass?: ShaderFxPass;
@@ -240,8 +245,15 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
         }
     }
 
+    /** Live part of the Performance preset; worker/cache changes are startup-only. */
+    public applyPerformancePolicy(policy: PerformancePolicy): void {
+        this.performanceMsaaSamples = policy.sceneMsaaSamples;
+        if (policy.fpsLimit !== null) this.fpsLimit = policy.fpsLimit;
+    }
+
     override async init(): Promise<void> {
         await super.init();
+        this.applyPerformancePolicy(getPerformancePolicy());
 
         const adapter = await WebGPURenderer.probeAdapter();
         if (!adapter) {
@@ -288,6 +300,10 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
     override initCache(): void {
         super.initCache();
         void this.initWorldResources();
+    }
+
+    override invalidateAnimationCaches(): void {
+        this.actors?.invalidateAnimations();
     }
 
     override invalidateDefinitionCaches(): void {
@@ -485,6 +501,7 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
             mapY,
             maxLevel: Math.max(0, Math.min(Scene.MAX_LEVELS - 1, Scene.MAX_LEVELS - 1)),
             loadNpcs: false,
+            ...sceneryBuildOptions(this.osrsClient, mapX, mapY),
             smoothTerrain: true,
             ...this.osrsClient.clientPlugins.objectSettings(),
             minimizeDrawCalls: true,
@@ -877,8 +894,9 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
 
         const renderDistance = resolveWebGPURenderDistance(this);
         // HD spreads haze over long views, as on WebGL (render/render/frame/render.ts).
+        const policy = getPerformancePolicy();
         const { fogEnd, fogDepth } = resolveFogRange({ renderDistance, ...fogSettings({ osrsClient: this.osrsClient, autoFogDepth: true,
-            autoFogDepthFactor: AUTO_FOG_DEPTH_FACTOR, fogDepth: 0 }), hd: this.osrsClient.clientPlugins.hdEnabled() });
+            autoFogDepthFactor: policy.autoFogDepthFactor, fogDepth: 0 }), hd: this.osrsClient.clientPlugins.hdEnabled() });
 
         const data = this.world.sceneData;
         data.set(camera.viewProjMatrix as Float32Array, 0);
@@ -895,13 +913,14 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
         data[61] = fogDepth;
         data[62] = timeSec;
         data[63] = this.brightness;
-        // colorBanding: the GPU plugin's, else WebGL's default (the shader divides by it).
-        data[64] = this.osrsClient.clientPlugins.gpuSettings()?.colorBanding ?? 255.0;
+        // colorBanding: the GPU plugin's explicit value, else the Performance preset's default.
+        data[64] = this.osrsClient.clientPlugins.gpuSettings()?.colorBanding ?? getPerformancePolicy().colorBanding;
         data[65] = this.osrsClient.isNewTextureAnim ? 1.0 : 0.0;
         this.world.flushSceneUniforms();
     }
 
     override render(time: number, deltaTime: number, _resized: boolean): void {
+        GearVisualRegistry.setTime(time);
         const world = this.world;
         if (!this.device || !this.depthView) return;
         const width = this.canvas.width;
@@ -994,7 +1013,7 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
         // frame, before any map draw.
         const extension = world.extension;
         const gpu = this.osrsClient.clientPlugins.gpuSettings();
-        const sampleCount = gpu && gpu.msaaSamples > 0 ? WEBGPU_MSAA_SAMPLES : 1;
+        const sampleCount = webgpuSampleCount(gpu?.msaaSamples, this.performanceMsaaSamples);
         world.selectExtension(!!extension?.isActive(), sampleCount);
 
         // Same point the WebGL frame loop flushes queued client packets (render.ts login
@@ -1005,6 +1024,11 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
             ? (drawScene ? extension.prepareActorVisibility?.(this) : undefined)
             : null;
         this.actors?.update(timeSec, actorShadow);
+        if (this.stats.frameCount % 60 === 0) {
+            let bytes = this.actors?.geometryGpuBytes ?? 0;
+            for (const map of this.mapManager.mapSquares.values()) bytes += map.geometryGpuBytes;
+            this.stats.geometryGpuBytes = bytes;
+        }
         this.overlays?.update(time, deltaTime);
         this.ui?.update(time, deltaTime);
 
@@ -1115,8 +1139,10 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
                 view: msaa?.depthView ?? this.depthView,
                 depthClearValue: 1.0,
                 depthLoadOp: "clear",
-                // Multisampled depth is only read again to resolve it for the extension.
-                depthStoreOp: msaa && !hdrTarget ? "discard" : "store",
+                // Depth is only read after this pass by a scene extension (HD's afterScene, or
+                // resolving multisampled depth for it). Without one nothing reads it, and the
+                // next frame clears it, so it is not written back: free on tiled mobile GPUs.
+                depthStoreOp: (msaa && !hdrTarget) || !world.extensionActive ? "discard" : "store",
             },
         });
 
@@ -1150,6 +1176,8 @@ export class WebGPURenderer extends GameRenderer<WebGPUMapSquare> {
             }
             this.overlays?.drawGroundItems(pass);
             this.actors?.drawAlpha(pass);
+            // RS3 cape particles (render/particles): after the alpha actors, depth tested.
+            drawCapeParticlesGPU(this.device, pass, this.world, this.format);
             this.overlays?.drawWorld(pass);
             this.editorOverlays.draw(pass, this.frameScenery);
         }

@@ -2,6 +2,16 @@
 
 const { playerState } = require("../ActionState.PlayerBots");
 const { clearMovementRequest } = require("../../behaviours/navigation/Navigation.PlayerBots");
+// Server custom (kofi, 2026-11-22): a bot saving up for gear (progressive) favours selling.
+const PREFER_SELL_ATTRIBUTE = "bot:prefer-sell";
+const PREFER_SELL_FACTOR = 8;
+// Server custom (kofi, 2026-11-22): "bot:prefer-action" (e.g. "cook": a progressive bot with no
+// food cooks its catch) favours an option holding that action.
+const PREFER_ACTION_ATTRIBUTE = "bot:prefer-action";
+const holds = (specs, type) => (specs ?? []).some((entry) => entry?.type === type ||
+  (entry?.type === "choose" && (entry.options ?? []).some((option) => holds(option.actions, type))));
+const sells = (specs) => (specs ?? []).some((entry) => entry?.type === "sellItems" ||
+  (entry?.type === "choose" && (entry.options ?? []).some((option) => sells(option.actions))));
 
 /**
  * Weighted choice between short action lists, re-rolled every time the action
@@ -14,6 +24,8 @@ function createChooseAction(spec, compileAction) {
   const options = (spec.options ?? [])
     .map((option) => ({
       weight: Math.max(0, Number(option.weight ?? 1)),
+      sells: sells(option.actions),
+      specs: option.actions ?? [],
       actions: (option.actions ?? []).map(compileAction),
     }))
     .filter((option) => option.weight > 0 && option.actions.length > 0);
@@ -29,8 +41,12 @@ function createChooseAction(spec, compileAction) {
     update(ctx) {
       const bot = stateFor(ctx.player);
       if (!bot.option) {
-        let roll = Math.random() * totalWeight;
-        bot.option = options.find((option) => (roll -= option.weight) < 0) ?? options[options.length - 1];
+        const preferSell = ctx.player.getAttribute?.(PREFER_SELL_ATTRIBUTE) === true;
+        const preferAction = ctx.player.getAttribute?.(PREFER_ACTION_ATTRIBUTE) ?? null;
+        const weightOf = (option) => option.weight *
+          (preferAction && holds(option.specs, preferAction) ? PREFER_SELL_FACTOR * 2 : preferSell && option.sells ? PREFER_SELL_FACTOR : 1);
+        let roll = Math.random() * options.reduce((sum, option) => sum + weightOf(option), 0);
+        bot.option = options.find((option) => (roll -= weightOf(option)) < 0) ?? options[options.length - 1];
         bot.index = 0;
       }
       const step = current(bot);

@@ -62,6 +62,7 @@ module.exports = function registerShadesOfMorttonQuest(api) {
     TaskManager,
   } = api.core;
   const { registerQuest, refreshQuestList, openBook, startTranscript } = require("../QuestRuntime");
+  const Herblore = require("../../skills/herblore/Common.Herblore");
 
   const ULSQUIRE_NPC_IDS = new Set([
     NpcIdentifiers.AFFLICTED_ULSQUIRE_,
@@ -286,17 +287,25 @@ module.exports = function registerShadesOfMorttonQuest(api) {
   ]);
 
   /**
-   * Logs -> pyre logs and the sacred-oil doses each takes. Wiki (Pyre logs): regular and oak 2, willow and maple 3, yew
-   * and magic 4; making them gives "a flat rate of 5 experience per dose of oil used" in Firemaking.
+   * Logs -> pyre logs and the sacred-oil doses each takes. Wiki (Pyre logs): regular, oak and arctic pine 2; willow,
+   * teak, maple and mahogany 3; yew, camphor, magic, ironwood, redwood and rosewood 4; making them gives "a flat rate
+   * of 5 experience per dose of oil used" in Firemaking. Every one burns on the funeral pyres (shades-of-mortton.json).
    */
   const PYRE_XP_PER_DOSE = 5;
   const PYRE_LOG_RECIPES = new Map([
     [ItemIdentifiers.LOGS, { product: ItemIdentifiers.PYRE_LOGS, doses: 2 }],
     [ItemIdentifiers.OAK_LOGS, { product: ItemIdentifiers.OAK_PYRE_LOGS, doses: 2 }],
+    [ItemIdentifiers.ARCTIC_PINE_LOGS, { product: ItemIdentifiers.ARCTIC_PYRE_LOGS, doses: 2 }],
     [ItemIdentifiers.WILLOW_LOGS, { product: ItemIdentifiers.WILLOW_PYRE_LOGS, doses: 3 }],
+    [ItemIdentifiers.TEAK_LOGS, { product: ItemIdentifiers.TEAK_PYRE_LOGS, doses: 3 }],
     [ItemIdentifiers.MAPLE_LOGS, { product: ItemIdentifiers.MAPLE_PYRE_LOGS, doses: 3 }],
+    [ItemIdentifiers.MAHOGANY_LOGS, { product: ItemIdentifiers.MAHOGANY_PYRE_LOGS, doses: 3 }],
     [ItemIdentifiers.YEW_LOGS, { product: ItemIdentifiers.YEW_PYRE_LOGS, doses: 4 }],
+    [ItemIdentifiers.CAMPHOR_LOGS, { product: ItemIdentifiers.CAMPHOR_PYRE_LOGS, doses: 4 }],
     [ItemIdentifiers.MAGIC_LOGS, { product: ItemIdentifiers.MAGIC_PYRE_LOGS, doses: 4 }],
+    [ItemIdentifiers.IRONWOOD_LOGS, { product: ItemIdentifiers.IRONWOOD_PYRE_LOGS, doses: 4 }],
+    [ItemIdentifiers.REDWOOD_LOGS, { product: ItemIdentifiers.REDWOOD_PYRE_LOGS, doses: 4 }],
+    [ItemIdentifiers.ROSEWOOD_LOGS, { product: ItemIdentifiers.ROSEWOOD_PYRE_LOGS, doses: 4 }],
   ]);
 
   const KILLS_ATTRIBUTE = "quest.shades_of_mortton.shade_kills";
@@ -312,6 +321,8 @@ module.exports = function registerShadesOfMorttonQuest(api) {
   const BRACELET_CHARGES_ATTRIBUTE = "shades-of-mortton:flamtaer-bracelet-charges";
   // A running build or sanctify loop, so a new click or a step away ends the old one.
   const ACTION_ATTRIBUTE = "shades-of-mortton:action";
+  const ACTION_REPAIR = "repair";
+  const ACTION_SANCTIFY = "sanctify";
   const PERM_ULSQUIRE_ATTRIBUTE = "shades-of-mortton:perm-ulsquire";
   const PERM_RAZMIRE_ATTRIBUTE = "shades-of-mortton:perm-razmire";
   const MULTI_ATTRIBUTE = "shades-of-mortton:multi";
@@ -601,15 +612,6 @@ module.exports = function registerShadesOfMorttonQuest(api) {
       if (left === 0) break;
     }
     return left === 0;
-  }
-
-  function sacredOilDoses(player) {
-    return (
-      player.getInventory().getAmount(SACRED_OIL_ITEM_IDS[0]) * 4 +
-      player.getInventory().getAmount(SACRED_OIL_ITEM_IDS[1]) * 3 +
-      player.getInventory().getAmount(SACRED_OIL_ITEM_IDS[2]) * 2 +
-      player.getInventory().getAmount(SACRED_OIL_ITEM_IDS[3])
-    );
   }
 
   function buildJournal(player, questHandle) {
@@ -988,7 +990,8 @@ module.exports = function registerShadesOfMorttonQuest(api) {
       // ashes on the tarromin vial in slot 9 -> "You make serum 207." (spam), mort_serum3 in slot 9, the ashes' slot
       // emptied, human_herbing_vial, synth 2608 and a Herblore XP drop.
       if (player.getSkillManager().getCurrentLevel(Skill.HERBLORE) < SERUM_207_LEVEL) {
-        player.sendMessage(`You need a Herblore level of ${SERUM_207_LEVEL} to combine those.`);
+        // The Herblore skill's combine refusal: a messagebox with its mesbox chat line.
+        Herblore.mesbox(player, `You need a Herblore level of ${SERUM_207_LEVEL} to combine those.`);
         return;
       }
       const inventory = player.getInventory();
@@ -1020,22 +1023,33 @@ module.exports = function registerShadesOfMorttonQuest(api) {
       return;
     }
 
-    if (!SACRED_OIL_ITEM_IDS.some((itemId) => pair.includes(itemId))) return;
-    const logId = pair.find((itemId) => PYRE_LOG_RECIPES.has(itemId));
-    if (logId === undefined) return;
+    const oilFirst = SACRED_OIL_ITEM_IDS.includes(used);
+    const oilId = oilFirst ? used : withId;
+    const logId = oilFirst ? withId : used;
+    const recipe = PYRE_LOG_RECIPES.get(logId);
+    if (!recipe || !SACRED_OIL_ITEM_IDS.includes(oilId)) return;
+
+    const inventory = player.getInventory();
+    const oil = oilFirst ? event.usedItem : event.usedWithItem;
+    const log = oilFirst ? event.usedWithItem : event.usedItem;
+    const oilSlot = oilFirst ? event.usedItemSlot : event.usedWithItemSlot;
+    const logSlot = oilFirst ? event.usedWithItemSlot : event.usedItemSlot;
+    if (inventory.forSlot(oilSlot) !== oil || inventory.forSlot(logSlot) !== log) return;
+    if (oil.getId() !== oilId || log.getId() !== logId || oil.getAmount() !== 1 || log.getAmount() !== 1) return;
+
     event.handled = true;
     if (quest.getStage(player) < STAGE_CREATED_SACRED_OIL) {
       player.sendMessage("This sacred oil doesn't seem fresh. You should make your own.");
       return;
     }
-    const recipe = PYRE_LOG_RECIPES.get(logId);
-    if (sacredOilDoses(player) < recipe.doses) {
+    const remaining = doseCount(oilId, SACRED_OIL_ITEM_IDS) - recipe.doses;
+    if (remaining < 0) {
       player.sendMessage(`This needs ${recipe.doses} doses of sacred oil.`);
       return;
     }
-    drainDoses(player, SACRED_OIL_ITEM_IDS, recipe.doses);
-    player.getInventory().deleteNumber(logId, 1);
-    player.getInventory().adds(recipe.product, 1);
+    oil.setId(SACRED_OIL_ITEM_IDS[SACRED_OIL_ITEM_IDS.length - remaining] ?? ItemIdentifiers.VIAL);
+    inventory.deleteAtSlot(logSlot, 1, false);
+    inventory.add(new api.core.Item(recipe.product, 1, log.getMeta()), true);
     player.getSkillManager().addExperiences(Skill.FIREMAKING, recipe.doses * PYRE_XP_PER_DOSE);
     player.sendMessage("You use the sacred oil on the logs and get pyre logs.");
     if (quest.getStage(player) < STAGE_CREATED_PYRE_LOGS) {
@@ -1235,15 +1249,15 @@ module.exports = function registerShadesOfMorttonQuest(api) {
 
   /**
    * Runs `step` every `ticks` until it returns false, the player walks away or logs out, or
-   * another loop replaces it.
+   * another loop replaces it. The token records the action, so a wall click can tell an
+   * already-running repair from a fresh one.
    */
-  function repeatAction(player, ticks, step) {
-    const token = {};
+  function repeatAction(player, ticks, step, kind) {
+    const token = { kind, start: player.getLocation().clone() };
     player.setAttribute(ACTION_ATTRIBUTE, token);
-    const start = player.getLocation().clone();
     const run = () => {
       if (!isOnline(player) || player.getAttribute(ACTION_ATTRIBUTE) !== token) return;
-      if (!player.getLocation().equals(start)) {
+      if (!player.getLocation().equals(token.start)) {
         player.setAttribute(ACTION_ATTRIBUTE, null);
         return;
       }
@@ -1281,13 +1295,34 @@ module.exports = function registerShadesOfMorttonQuest(api) {
     player.sendMessage("Your Flamtaer bracelet crumbles to dust.");
   }
 
+  function materialAmount(player, itemId) {
+    const request = { player, itemId, amount: player.getInventory().getAmount(itemId) };
+    api.emitCustomEvent("storage:amount", request);
+    return request.amount;
+  }
+
+  /** Takes the inventory's share first, then a carried Flamtaer bag's (Wiki: used in place). */
+  function takeMaterial(player, itemId, amount, containers = true) {
+    const inventory = player.getInventory();
+    const fromInventory = Math.min(amount, inventory.getAmount(itemId));
+    if (fromInventory > 0) inventory.deleteNumber(itemId, fromInventory);
+    const left = amount - fromInventory;
+    if (left <= 0) return true;
+    if (!containers) return false;
+    const request = { player, itemId, amount: left, taken: 0 };
+    api.emitCustomEvent("storage:take", request);
+    return request.taken >= left;
+  }
+
   function setsInInventory(player) {
-    const timber = player.getInventory().getAmount(ItemIdentifiers.TIMBER_BEAM) +
+    // Only the bag stores building materials; planks count from the inventory (Wiki: the bag
+    // takes timber beams, not planks).
+    const timber = materialAmount(player, ItemIdentifiers.TIMBER_BEAM) +
       player.getInventory().getAmount(ItemIdentifiers.PLANK);
     return Math.min(
-      player.getInventory().getAmount(ItemIdentifiers.LIMESTONE_BRICK),
+      materialAmount(player, ItemIdentifiers.LIMESTONE_BRICK),
       timber,
-      Math.floor(player.getInventory().getAmount(ItemIdentifiers.SWAMP_PASTE) / 5)
+      Math.floor(materialAmount(player, ItemIdentifiers.SWAMP_PASTE) / 5)
     );
   }
 
@@ -1296,12 +1331,15 @@ module.exports = function registerShadesOfMorttonQuest(api) {
     let resources = resourcesOf(player);
     let added = 0;
     while (resources + RESOURCES_PER_SET <= 100 && setsInInventory(player) > 0) {
-      const timberId = held(player, ItemIdentifiers.TIMBER_BEAM)
+      const inventory = player.getInventory();
+      const timberId = inventory.getAmount(ItemIdentifiers.TIMBER_BEAM) > 0
         ? ItemIdentifiers.TIMBER_BEAM
-        : ItemIdentifiers.PLANK;
-      player.getInventory().deleteNumber(ItemIdentifiers.LIMESTONE_BRICK, 1);
-      player.getInventory().deleteNumber(timberId, 1);
-      player.getInventory().deleteNumber(ItemIdentifiers.SWAMP_PASTE, 5);
+        : inventory.getAmount(ItemIdentifiers.PLANK) > 0
+          ? ItemIdentifiers.PLANK
+          : ItemIdentifiers.TIMBER_BEAM;
+      if (!takeMaterial(player, ItemIdentifiers.LIMESTONE_BRICK, 1)
+        || !takeMaterial(player, timberId, 1, timberId !== ItemIdentifiers.PLANK)
+        || !takeMaterial(player, ItemIdentifiers.SWAMP_PASTE, 5)) break;
       resources += RESOURCES_PER_SET;
       added++;
     }
@@ -1328,6 +1366,11 @@ module.exports = function registerShadesOfMorttonQuest(api) {
       player.sendMessage("You're not sure how you would go about fixing this.");
       return;
     }
+    // A wall click while this build is still running must not roll again: live keeps one
+    // attempt per interval. An empty pool is the exception, so a fresh set continues at once.
+    const active = player.getAttribute(ACTION_ATTRIBUTE);
+    if (active?.kind === ACTION_REPAIR && player.getLocation().equals(active.start)
+        && resourcesOf(player) > 0) return;
     if (hammerBoost(player) === null) {
       player.sendMessage("You need a hammer to repair this temple.");
       return;
@@ -1376,7 +1419,7 @@ module.exports = function registerShadesOfMorttonQuest(api) {
       });
       checkAltarUnlock(player);
       return true;
-    });
+    }, ACTION_REPAIR);
   }
 
   function sanctifyGate(player, item) {
@@ -1448,7 +1491,7 @@ module.exports = function registerShadesOfMorttonQuest(api) {
       }
       if (made === 0) player.sendMessage("You have nothing to sanctify.");
       return false;
-    });
+    }, ACTION_SANCTIFY);
   }
 
   function sanctifySerum(player) {

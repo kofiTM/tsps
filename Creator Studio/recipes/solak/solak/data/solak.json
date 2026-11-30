@@ -1,0 +1,661 @@
+{
+  "_about": [
+    "Solak, Guardian of the Grove as RS3 has him (::solak). The fight is the RS3 950 server's (Ataraxia950: Native950SolakRun, Native950SolakEncounter, Native950SolakActors and its bosses/solak data, which quote the RS3 wiki).",
+    "Life points and damage are RS3's divided by 100 (an RS3 life point is a hundredth of a hitpoint here): a solo Solak has 2,000,000 life points = 20,000 hitpoints, his 4,000 melee hits 40. Ticks, tiles and lines are that server's.",
+    "Tiles are the arena's own (RS3 map square 6464: RS3 x - 4096, y - 3200). [31, 25] is the middle.",
+    "Values under \"softened\" are NOT RS3's. RS3 expects defensive abilities and stuns this game does not have (Resonance, Barricade, Freedom, a stun on the boss): as written there those hits kill a player outright. RS3's own number is beside each one.",
+    "\"anims\": only the ones whose use is proven or inferred from the RS3 cache are played. The other 23 of his 32 animations are in the game (::solakanim lists them) and are played for nothing yet: what each is for has to come from a recording of the real fight."
+  ],
+  "leaveTo": [
+    3222,
+    3218,
+    0
+  ],
+  "npcs": {
+    "_about": "Made by Creator Studio's recipes (recipes/solak*.json). Solak's five forms are one model; the limbs, the storm and the eruptions are glowing markers (RS3 draws them with particles alone); Merethiel, Erethdor and his manifestations are elves of the game standing in (RS3's own are on a skeleton the Studio cannot convert yet).",
+    "before": 60024,
+    "solak": 60020,
+    "rooted": 60021,
+    "conscience": 60022,
+    "freed": 60023,
+    "leftArm": 60025,
+    "rightArm": 60026,
+    "leftLeg": 60027,
+    "rightLeg": 60028,
+    "core": 60029,
+    "rootling": 60030,
+    "lasher": 60031,
+    "storm": 60032,
+    "eruption": 60033,
+    "erethdor": 60034,
+    "manifestation": 60035,
+    "merethiel": 60036,
+    "merethielCleanse": 60037,
+    "merethielAfter": 60038
+  },
+  "anims": {
+    "_about": "Game animation ids (custom-seqs.json), each one RS3's own. stand, turn and walk are his animation set; auto, leak and phaseFour are the three the 950 server plays (its presentation.tsv: melee auto 31763, Blight Leak spin 31797, phase-4 transition 31848); rootedStand, freedStand and conscienceStand are the stands of his other RS3 forms (the NPC rows use them). The lasher's are the Vinecrawler's, whose skeleton it shares (the 950 server's combatDefs.json). The rest of his list is under \"unknown\": RS3 id -> game id.",
+    "stand": 60600,
+    "walk": 60602,
+    "turn": 60601,
+    "auto": 60605,
+    "leak": 60621,
+    "phaseFour": 60627,
+    "rootedStand": 60615,
+    "freedStand": 60603,
+    "conscienceStand": 60609,
+    "unknown": {
+      "31762": 60604,
+      "31764": 60606,
+      "31765": 60607,
+      "31766": 60608,
+      "31769": 60610,
+      "31770": 60611,
+      "31771": 60612,
+      "31772": 60613,
+      "31773": 60614,
+      "31775": 60616,
+      "31776": 60617,
+      "31778": 60618,
+      "31782": 60619,
+      "31796": 60620,
+      "31815": 60622,
+      "31817": 60623,
+      "31845": 60624,
+      "31846": 60625,
+      "31847": 60626,
+      "31851": 60628,
+      "31861": 60629,
+      "36277": 60630,
+      "36278": 60631
+    },
+    "lasherStand": 60641,
+    "lasherWalk": 60640,
+    "lasherAttack": 60642,
+    "lasherDeath": 60646
+  },
+  "tiles": {
+    "home": [
+      30,
+      24
+    ],
+    "centre": [
+      31,
+      25
+    ],
+    "arrive": [
+      31,
+      16
+    ],
+    "merethiel": [
+      39,
+      37
+    ],
+    "inside": [
+      8,
+      6,
+      54,
+      43
+    ],
+    "arms": {
+      "left": [
+        26,
+        23
+      ],
+      "right": [
+        35,
+        23
+      ]
+    },
+    "legs": {
+      "left": [
+        28,
+        21
+      ],
+      "right": [
+        33,
+        21
+      ]
+    },
+    "core": [
+      30,
+      19
+    ],
+    "rootlings": [
+      [
+        21,
+        40
+      ],
+      [
+        40,
+        40
+      ],
+      [
+        50,
+        33
+      ],
+      [
+        50,
+        18
+      ],
+      [
+        40,
+        9
+      ],
+      [
+        21,
+        9
+      ],
+      [
+        12,
+        18
+      ],
+      [
+        12,
+        33
+      ]
+    ],
+    "lashersAfterFailure": [
+      [
+        22,
+        15
+      ],
+      [
+        26,
+        15
+      ],
+      [
+        30,
+        15
+      ]
+    ],
+    "eruptions": [
+      [
+        18,
+        15
+      ],
+      [
+        42,
+        15
+      ],
+      [
+        42,
+        35
+      ],
+      [
+        18,
+        35
+      ]
+    ],
+    "sigils": [
+      [
+        20,
+        15
+      ],
+      [
+        31,
+        12
+      ],
+      [
+        43,
+        16
+      ],
+      [
+        46,
+        25
+      ],
+      [
+        42,
+        35
+      ],
+      [
+        31,
+        39
+      ],
+      [
+        19,
+        35
+      ],
+      [
+        15,
+        25
+      ]
+    ],
+    "blessing": [
+      31,
+      37
+    ],
+    "crush": [
+      31,
+      20
+    ],
+    "connection": [
+      31,
+      20
+    ],
+    "freed": [
+      29,
+      23
+    ],
+    "afterWin": [
+      31,
+      16
+    ],
+    "mindEnter": [
+      31,
+      16
+    ],
+    "mindLeave": [
+      31,
+      16
+    ],
+    "mindLeaveAfterErethdor": [
+      38,
+      37
+    ],
+    "mindGuide": [
+      39,
+      37
+    ],
+    "erethdor": [
+      31,
+      25
+    ],
+    "conscience": [
+      30,
+      24
+    ],
+    "manifestations": [
+      [
+        19,
+        15
+      ],
+      [
+        20,
+        15
+      ],
+      [
+        21,
+        15
+      ],
+      [
+        22,
+        15
+      ]
+    ],
+    "storm": [
+      31,
+      25
+    ],
+    "airReturn": [
+      31,
+      19
+    ],
+    "sceneRow": 16,
+    "_about": "arrive, afterWin, mindEnter and mindLeave are RS3's [31, 9] and [31, 15] moved north to row 16: the game client drops scenery that reaches past the map square (the great tree, north) unless the player is at row 16 or beyond when it builds the scene. sceneRow is that row: a player lifted to the anima storm from south of it arrives on it (two of the four eruptions stand on row 15)."
+  },
+  "solak": {
+    "lifePointsBase": 1000000,
+    "_lifePoints": "1,000,000 x (players + 1): 2,000,000 alone",
+    "attackEvery": 5,
+    "melee": 4000,
+    "shatter": 4000,
+    "shatterRadius": 12,
+    "range": 20,
+    "prayerFactor": 0.5,
+    "openingAutos": 2,
+    "rootsAt": 110,
+    "damageKept": {
+      "_about": "below this share of his life a hit does a hundredth of its damage (RS3: each phase has a floor)",
+      "phase1": 0.75,
+      "phase2Eruptions": 0.7,
+      "phase2": 0.4,
+      "phase3": 0.1
+    },
+    "weakHitFactor": 0.01
+  },
+  "phase1": {
+    "limbTicks": 40,
+    "coreTicks": 30,
+    "armLifePoints": 45000,
+    "armPerExtraPlayer": 15000,
+    "legLifePoints": 35000,
+    "legPerExtraPlayer": 15000,
+    "coreLifePointsPerPlayer": 125000,
+    "failedLimbs": 4000,
+    "lashersAfterFailure": 2,
+    "lashersAfterFailureBigGroup": 3,
+    "seed": {
+      "landsIn": 10,
+      "burstsIn": 15,
+      "catchRadius": 1,
+      "missed": [
+        5000,
+        6000
+      ],
+      "missedBlight": 5,
+      "burst": [
+        7000,
+        10000
+      ]
+    },
+    "rootlings": {
+      "lifePoints": 7500,
+      "perExtraPlayer": 12500,
+      "turnsIn": 70,
+      "turnsInPerPlace": 4,
+      "latestAfter": 50
+    },
+    "bombs": {
+      "fuse": 8,
+      "radius": 3,
+      "damage": 4000,
+      "autoDelay": 1
+    },
+    "roots": {
+      "delay": [
+        8,
+        24
+      ],
+      "arrowDelay": 5,
+      "ticks": 4,
+      "radius": 1,
+      "damage": 2500,
+      "blight": 2,
+      "bindTicks": 7
+    }
+  },
+  "lasher": {
+    "lifePoints": 50000,
+    "attackEvery": 4,
+    "maxHit": 2123,
+    "range": 10,
+    "prayerFactor": 0.5
+  },
+  "phase2": {
+    "untargetableTicks": 7,
+    "openingAutos": 5,
+    "blight": 5,
+    "corruption": 1000,
+    "corruptionPerLifeShare": 1800,
+    "eruptionLifePoints": 20000,
+    "eruptionLifePointsPerPlayerInGroup": 15000,
+    "storm": {
+      "lifePointsPerPlayer": 100000,
+      "dischargeEvery": 16,
+      "discharge": 2000,
+      "dischargeBlight": 1,
+      "fades": 1000,
+      "updraftTicks": 11,
+      "updraftRadius": 2,
+      "airTicks": 25,
+      "siphonPerMissingBlight": 100
+    },
+    "animaBombs": {
+      "count": 8,
+      "first": 5,
+      "every": 3,
+      "fuse": 3,
+      "radius": 3,
+      "damagePerBomb": 750,
+      "damageMost": 8000,
+      "corruption": 10
+    },
+    "rain": {
+      "waves": 5,
+      "every": 10,
+      "damage": 8000,
+      "blight": 5,
+      "damageUnderDome": 2000,
+      "blightUnderDome": 2,
+      "corruption": 20,
+      "domeCharges": 3,
+      "domeTicks": 10,
+      "domeRadius": 3
+    },
+    "crush": {
+      "busy": 16,
+      "dragIn": 3,
+      "crushIn": 6,
+      "killRadius": 1,
+      "shockRadius": 3,
+      "shock": 3000,
+      "handTicks": 10,
+      "climbCorruption": 200,
+      "climbHit": 9000,
+      "climbBlight": 20
+    },
+    "tornado": {
+      "busy": 15,
+      "hits": 5,
+      "every": 3,
+      "damage": 9000,
+      "blight": 2,
+      "corruption": 30
+    },
+    "cleanseEvery": 30,
+    "cleanseRadius": 3
+  },
+  "phase3": {
+    "erethdorLifePoints": 100000,
+    "erethdorLifePointsTwo": 200000,
+    "erethdorLifePointsPerPlayerAfterTwo": 75000,
+    "sigilRadius": 3,
+    "sigilTicks": 17,
+    "sigilBlast": 2000,
+    "sigilBlastRadius": 4,
+    "sigilBlight": 2,
+    "connectionTicks": 20,
+    "mindTicks": 30,
+    "mindBlight": 5,
+    "mindPlayers": 2,
+    "siphon": {
+      "stunTicks": 3,
+      "startsAfter": 5,
+      "every": 2,
+      "damage": 500
+    },
+    "erethdor": {
+      "attackEvery": 4,
+      "base": 1828,
+      "range": 10,
+      "prayerFactor": 0.5,
+      "anim": 426,
+      "_about": "anim 426 is the game's bow shot, for the Elf Archer standing in for him (RS3's own attack 37462 is a bone animation the Studio cannot convert yet)"
+    }
+  },
+  "phase4": {
+    "busy": 22,
+    "untargetableTicks": 10,
+    "mindPlayers": 3,
+    "mindSwitchTicks": 8,
+    "conscienceLifePoints": 100000,
+    "heal": 5000,
+    "healCost": 1500,
+    "manifestation": {
+      "lifePoints": 25000,
+      "attackEvery": 3,
+      "damage": 2123,
+      "growth": 0.12,
+      "weakerAfterErethdor": 0.6,
+      "prayerFactor": 0.5,
+      "anim": 426
+    },
+    "burst": {
+      "first": 47,
+      "every": 47,
+      "charge": 8,
+      "damage": 12000
+    },
+    "autosBetween": 5
+  },
+  "softened": {
+    "_about": "Not RS3's numbers. Each one says what RS3 does and why it cannot stand here.",
+    "seedBurst": {
+      "damage": [
+        2000,
+        3000
+      ],
+      "rs3": [
+        7000,
+        10000
+      ],
+      "why": "RS3's burst hits everyone 15 ticks after every seed; players there answer it with Resonance or Barricade"
+    },
+    "bombs": {
+      "damage": 1500,
+      "rs3": 4000,
+      "why": "the bomb goes off on the player who carries it: it cannot be dodged, only kept away from others"
+    },
+    "tornado": {
+      "damage": 1200,
+      "rs3": 9000,
+      "why": "five hits no one can avoid, 45,000 life points in all on a player who has 9,900"
+    },
+    "crush": {
+      "bindTicks": 3,
+      "rs3BindTicks": 7,
+      "why": "RS3 holds you for seven ticks and crushes you at six: only Freedom or Anticipation gets you out. Here the roots let go after three, so you can step away"
+    },
+    "siphon": {
+      "damage": 200,
+      "rs3": 500,
+      "hitsToStun": 3,
+      "why": "RS3 ends it when enough players stun Solak. Nothing here stuns a boss: three hits on him while he siphons count as the stun"
+    },
+    "burst": {
+      "damage": 6000,
+      "rs3": 12000,
+      "hitsToStun": 3,
+      "why": "the same stun; unstopped, RS3's 12,000 kills everyone"
+    },
+    "manifestations": {
+      "every": 30,
+      "rs3Every": 12,
+      "growth": 0.06,
+      "rs3Growth": 0.12,
+      "why": "alone you cannot be in his mind and in the grove at once: RS3's pace ends his conscience in about half a minute"
+    },
+    "blessing": {
+      "domeTicks": 45,
+      "rs3DomeTicks": 10,
+      "why": "RS3 gives an action button to release Nature's Blessing, and the 950 server lets it last ten ticks (one wave of the rain). Here it releases itself, where you stand, as the first wave falls, and lasts the whole rain"
+    }
+  },
+  "lines": {
+    "erethdor": "<col=00dfff>Erethdor: </col><col=99ff99>%s</col>",
+    "merethiel": "<col=9b30ff>Merethiel: </col><col=99ff99>%s</col>",
+    "start": [
+      [
+        "erethdor",
+        "Merethiel! The betrayer! You'd lead these mortals against me?"
+      ],
+      [
+        "merethiel",
+        "You call me the betrayer after what you did to our family! You BROKE us Erethdor."
+      ],
+      [
+        "merethiel",
+        "You will die this day; your reckoning has come."
+      ]
+    ],
+    "seed": "I will replenish the earth with your bones.",
+    "seedFalling": "An earthen seed is falling %s of you.",
+    "rootlings": "The roots of the tree are one with us.",
+    "roots": "The roots below bend to my will.",
+    "rootsArrow": "FRAIL CREATURES, IT'S TIME TO DIE.",
+    "rootsWarning": "<col=ff0000>Roots are preparing to rush you from the edge of the arena! Look out! %s</col>",
+    "bomb": "A deadly blight begins to fester within you",
+    "limbsHeld": "How futile. You are weak, disgusting creatures!",
+    "limbsFailed": "MWAHHAHAHAHA",
+    "phase2": "WATCH AS THE GROVE BLEEDS.",
+    "phase2Whisper": "Free me...I can't hold on any longer...",
+    "phase2Blight": "<col=ff0000>Blight starts to rip through your veins. You now have 5 stacks of blight.</col>",
+    "phase2Merethiel": [
+      "Erethdor is losing hold.",
+      "He's ripping the anima from the ground around us!",
+      "His blight is slowly burning through you, if it gets too much rally to me, I will draw it from you."
+    ],
+    "updraft": "An updraft forms where the anima eruption fell. Stand within it to reach the storm.",
+    "inTheAir": "Siphon the anima storm, then return to the grove.",
+    "animaBombs": "RIP THE EARTH OPEN, SPILL THE BLOOD OF LIFE.",
+    "animaBombUnder": "An anima bomb rises beneath you. Move clear!",
+    "rain": "The power of the grove in its purest form. LET IT RAIN DOWN UPON YOU.",
+    "blessingTaken": "You gain Nature's Blessing. It will shelter you when the blight rains.",
+    "blessingReleased": "Nature's Blessing shelters the ground around you.",
+    "crush": "I'll crush you like the bug you are.",
+    "crushKill": "Pitiful mortal",
+    "climb": "<col=00ff00>You strike a deadly blow to Solak.</col>",
+    "climbHit": "<col=ff0000>Solak lands a crushing blow against you.</col>",
+    "tornado": "ARGHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHH",
+    "cleanseTired": "I have no energy at the moment...He's draining me.",
+    "cleanse": "Champions! Let me cleanse you, step into the light.",
+    "cleanseOver": "%s needs aid! Champions! Let me cleanse you, step into the light.",
+    "phase3": [
+      [
+        "merethiel",
+        "Erethdor is getting weaker and losing control."
+      ],
+      [
+        "merethiel",
+        "I'm going to make a connection to cast him out."
+      ],
+      [
+        "erethdor",
+        "You will not free him, THIS POWER IS MINE."
+      ]
+    ],
+    "sigil": "Erethdor is pushing back on my connection, watch out!",
+    "sigilCry": "Arghhh",
+    "siphon": "GIVE ME THE LIFE YOU SO TIGHTLY CLING TO.",
+    "stunned": "<col=ebe0bc>%s has stunned Solak!</col>",
+    "noConnection": "I haven't got a connection yet, you'll need to subdue Solak before I can send anyone through.",
+    "mindFull": "I can't send you through, the connection to his mind is not yet strong enough to let anyone else in.",
+    "mindHeld": "I don't have the strength to pull you back through just yet, break Erethdor's hold!",
+    "mindTooSoon": "I can't transport you between this world and his mind that quickly...",
+    "erethdorMind": "Erethdor is in Solak's mind.",
+    "phase4": [
+      [
+        "merethiel",
+        "No...Solak is close to dying, if Solak dies all is lost."
+      ],
+      [
+        "erethdor",
+        "Sister...your weak futile attempts to stop me end now."
+      ],
+      [
+        "merethiel",
+        "I'm going to make a connection to Solak's mind to cast him out."
+      ],
+      [
+        "merethiel",
+        "This is our last chance, we attack. Together."
+      ]
+    ],
+    "burst": "THIS ENDS NOW.",
+    "burstStopped": "Blight in its purest form, let it rain amongst you",
+    "wipe": "Merethiel...Sister...Your time has come.",
+    "won": "I'm sorry you failed us Erethdor. You are no brother of mine.",
+    "safeDeath": "No champion, the grove will not allow you to die after freeing Solak!",
+    "notInArena": "You are not fighting in Solak's physical arena.",
+    "untargetable": "Solak cannot be harmed right now.",
+    "challenge": "Challenge Solak?",
+    "merethielTitle": "Merethiel",
+    "freedTalk": "Solak lies where he fell, free of Erethdor's blight at last.",
+    "merethielBefore": "Merethiel waits for you to challenge Solak.",
+    "merethielAfter": "Merethiel bows her head. The grove is quiet.",
+    "fellEarly": "Solak fell before his time. The fight is over: Talk to him to begin again.",
+    "_about": "The fight's lines are RS3's own (the 950 server quotes the wiki's transcript). freedTalk, merethielBefore and merethielAfter are not: RS3's dialogue with the two of them outside the fight is not ported, and these three plain sentences stand where it would be. fellEarly is not RS3's either: it is said if Solak is somehow gone before phase 4, which RS3 does not allow and this script guards against twice."
+  },
+  "stats": {
+    "_about": "Defence levels, RS3's own (the 950 server's profiles.tsv). Attack levels do not matter: every hit is the fight script's.",
+    "solak": 70,
+    "limb": 60,
+    "core": 80,
+    "rootling": 80,
+    "lasher": 60,
+    "eruption": 55,
+    "erethdor": 70,
+    "manifestation": 60
+  }
+}

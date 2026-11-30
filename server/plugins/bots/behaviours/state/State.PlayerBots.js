@@ -117,11 +117,8 @@ function clearPvpBehaviorState(state) {
   state.pvp.targetPlayer = null;
   state.pvp.endsAt = 0;
   state.pvp.nextActionAt = 0;
-  state.pvp.generatedArchetypeId = null;
-  state.pvp.generatedPrimaryWeaponId = null;
-  state.pvp.generatedPrimaryAmmoId = null;
-  state.pvp.generatedSpecWeaponId = null;
-  state.pvp.generatedSpecAmmoId = null;
+  // The equipped loadout and its weapon roles carry over to the next fight.
+  // Applying a new kit updates these fields when the equipment actually changes.
   state.pvp.nextTargetReviewAt = 0;
   state.pvp.nextPrayerReviewAt = 0;
   state.pvp.protectItemTargetUsername = null;

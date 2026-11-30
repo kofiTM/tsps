@@ -47,7 +47,8 @@ This needs a generic core hook: `Area.npcAggression(player, npc)` returns false 
 
 | Step | What happens | Source |
 | --- | --- | --- |
-| Boulder, crack | Troll Stronghold (Dad defeated); the boulder needs 60 Strength or Agility. | Wiki |
+| Boulder | Troll Stronghold (Dad defeated); 60 Strength or Agility. | Wiki |
+| Little crack | Troll Stronghold (Dad defeated) and 60 Agility, no XP. From the op: +1 the screen fades out (`fade_overlay` 174, script 948 `[0, 255, 0, 0, 50]`) and the health overlay is hidden, +3 `godwars_human_crawling` (7041), +6 the teleport from (2899, 3713) to (2904, 3720), +7 the fade overlay closes. No message. The north crack (2904, 3719) mirrors it back to (2899, 3713); not captured. The refusal below 60 Agility is live's "You need an Agility level of 60 to do that." from other checks; not captured here. | rsprox captures 224/01461 t167-174, 234/00801 t374-381, 234/03279 t1944-1951 (league); Wiki |
 | Hole | The first visit ties a rope (varbit `godwars_entrance_rope` 3966, kept for good). After that: "You climb down the rope.", the ladder animation (828), the move to (2882, 5311, 2) a tick later. | capture |
 | Rope back up | Back to the surface by the hole. | |
 
@@ -91,8 +92,8 @@ The world's spawns. The generals and bodyguards respawn after 150 ticks (Wiki). 
 
 | Option | What happens | Source |
 | --- | --- | --- |
-| Pray | Not in combat: "You need to be out of combat to use this altar." Once every 10 minutes: "The gods blessed you recently. They will ignore your prayers for another N minutes." Restores Prayer to the maximum plus one per item of the god worn: "You recharge your Prayer points." | Wiki; no capture, the texts as OSRS has them |
-| Teleport | Out of the chamber to the door's outer tile, in combat too. In a private chamber this ends it. | Wiki |
+| Pray | In combat: "You cannot pray at the altar while in combat." (spam). Once every 10 minutes: "The gods blessed you recently. They will ignore your prayers for another N minutes." (game message; 938 ticks after a prayer it said "another minute", and a pray 1202 ticks after one succeeded, local 1000381 t5902/t6840/t7104). Otherwise `human_pray` (645), sound 2674, Prayer to the maximum plus one per item of the god worn, and "You recharge your Prayer." (spam). Varbit `godwars_altar_delay` (4099, steps of 100 ticks) goes 0 -> 10, sent by BuffTimers from `godwars:altar-prayed-at`. The Ancient Prison's altar sets the same varbit, so the five altars share one cooldown. | rsprox captures locals 1000381, 1000402 (Bandos), 1000361 (Saradomin), 1000343/1000349/1000367 (Nex), rev 227 (league worlds); Wiki |
+| Teleport | Out of the chamber to one tile past the door's outer tile (`door.landing`: Bandos (2861, 5354, 2) at local 1000402 t26539, Saradomin (2910, 5265, 0) at local 1000361 t11609; Armadyl and Zamorak unrecorded, ours takes the same step), in combat too; a private chamber ends. Ticks from the cast: 0 `human_castteleport` (714), `teleport_casting` (111, height 92) and area sound 200 (range 5); +1 busy; +3 `minimap_state` 2, `fade_overlay` (174) opened with script 948 `[0, 0, 0, 0, 0]` (straight to black) and the health overlay hidden; +5 the landing with the animation reset; +6 minimap and busy back, the God Wars overlay (406) in the fade's place, "You are teleported to a place of relative safety." Live lands through a holding tile at +4 (3370, 5147, 2); ours moves once. The Nex altar is the same, to (2897, 5203, 0). | rsprox captures local 1000402 t26530 (Bandos), 1000343 t26715, 1000349 t2047, 1000367 t1482 (Nex), rev 227; Wiki |
 
 ## The fights
 

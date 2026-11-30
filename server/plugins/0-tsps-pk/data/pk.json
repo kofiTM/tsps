@@ -1,0 +1,471 @@
+{
+  "_about": "The PK cast (population/pk.js): recurring PKers who bank at Edgeville and fight over the ditch. count: how many PKers the cast has. spot: the Edgeville bank, where they restock and come back to, and where they respawn after dying; crowd is how many are around when a real player is within nearTiles of it (far enough to cover the low Wilderness). wild: where they head after the bank, two in three of them at levels 1-3 just over the ditch, where Edgeville PKers fight (tsps's bots cross the ditch on the way). homes: other PK homes, each for the build classes it lists (classes): its bank (as spot) and its own wild; F2P builds bank at Varrock east bank and PK at levels 2-5 in the Wilderness northeast of Varrock, east of the Edgeville Bounty Hunter hotspots. Every other build's home is Edgeville (spot, wild). f2pShare: how many new PKers get an F2P build. prayers: which of tsps's PvP bots (ours and its own) use protection prayers: \"hybrid\" (only those tsps runs as hybrids, as players do at Edgeville), \"all\" (tsps's own rule) or \"none\". hybridShare: how many PKers are hybrids (a build tsps runs as one: switching styles, and so praying), rare as at Edgeville; a cast with more has the extra ones moved to a build that sticks to one style. roamSeconds: how long a PKer between fights waits before strolling to another spot nearby, looking for one. logInOut: how often a PKer logs in out there mid-trip rather than at the bank, so most of them are out fighting; they log in at least logInAwayTiles from real players, out of sight. bankSeconds: how long they bank between trips; tripMinutes: how long a trip lasts at most; minFood: between fights they walk back to restock at this much food or less, rolled per trip from the range. escape: how a PKer leaving a fight below level 20 goes (running for it, its personality's flee, a fight going nowhere, out of food): runShare is the share of PKers who run for their bank on foot, auto-retaliate off and back over the ditch, by the Wilderness level they're at (below `below`), the rest teleporting home; each PKer's place in that share comes from its name, so a runner runs every time, and most do at the ditch. With someone on it, a runner sizes the run up first, as a player does: it runs when its hitpoints and food (15 a bite) cover the chaser's burst (the most they could take off at once, which it keeps out of all the way) and a hit of theirs every expect.attackTicks ticks of the run to the ditch at expect.hitShare of their next hit's most, else it teleports. On the way it eats to keep out of the chaser's burst, up to eatUpTo of its hitpoints, and one whose food can't keep it there any more teleports after all, a level or more from the ditch, as does one stuck for 6 seconds (from level 20 everyone's escape is on foot, as tsps's is). match: how often a PKer coming in is within spread combat levels of a real player there. bands: each home's builds cover every band of width combat levels from their lowest to their highest, so any build a player loads has someone to fight: the cast has at least minCast PKers in each (a thin band gets some from the biggest bands within reach levels, their Hitpoints and Prayer changed as real accounts' differ, never below hpFloor Hitpoints), and at least minOut of each band are out while a player is around. topUp: when a player's combat level changes by minChange or more (a preset), count PKers within `within` levels of it log in at the homes they're near, one every seconds, out of sight as ever, and as many far from it who aren't fighting or near a player end their session, walking back to the bank; once every cooldownMinutes at most. builds: tsps's PvP archetypes (data/definitions/pvp-bot-loadouts.json) and how often each is someone's build; a PKer keeps theirs. vary: how often a build's 99s become their own levels (floors keep spellbooks and gear usable). specs.melee: spec weapons a melee build may carry instead of its own, with the levels they need: only ones tsps's PvP brain uses, and no Bounty Hunter weapons, which work on Bounty Hunter worlds only. The mix is what players see at the ditch: obby, low-level DDS and granite maul pures and zerkers everywhere, the dear brackets (AGS, claws, dragon warhammer and ancient godsword builds, about one PKer in sixteen) rare, and a PKer brings their build's own pieces whatever they risk (risk caps only what's on top). profiles: how good PKers are (tsps's PvP profiles), by weight. capeInstead: what replaces a skill cape a varied level can't wear. risk: what a PKer brings each session, rolled as they come in from their gear level (how rich they are): high riskers (about `high` of them, more often the richer) bring their whole kit, and medium and low ones nothing worth more than caps.medium or caps.low (tsps's GE prices): a dearer piece becomes the dearest of its pool under the cap, else a fallback of its slot and style (fallbacks), a spec weapon a cheaper spec weapon. Medium and high riskers keep Protect Item on in the Wilderness. Dying as a medium or high risker means low risk for lossHours; after dying some log out rather than go out again (leaveAfterDeath, by risk, a high risker always, plus byPersona). fashion: clue scroll rewards (tsps's clue-caskets.json, each tier's uniques and mega-rares) worn in the slots that matter least, as players do: taste is how often, by build class ([mean, spread]); bodyAndLegs are the classes that wear them on body and legs too, and noTop how often such a one wears no top; tiers is the gear level each clue tier needs, tierWeights how often each comes up; extra is fashion that isn't a clue reward (the Castle Wars halos, a pure's favourite), as a tier of its own. styles: what makes PKers on the same build look like different people. Each PKer keeps their own head, cape, neck, hands, feet and ring piece (chance: per slot) and their own kind or colour of d'hide, mystic, monk's robes and platebody/platelegs (families: matched by the build's item name), always one their levels can wear (the attack, strength, defence, ranged and magic needs here); it goes on at every restock. Which piece goes by its weight and by how near its gear (fashion.json) is to what the PKer's gear level aims at, so a frugal PKer wears an obsidian cape where a rich one wears an infernal. A PKer with a 99 in a combat skill wears its cape skillCapes of the time (trimmed for two or more 99s).",
+  "enabled": true,
+  "count": 450,
+  "spot": { "id": "edgeville_pk", "x": 3094, "y": 3493, "z": 0, "radius": 3, "crowd": 150, "nearTiles": 90 },
+  "wild": [
+    { "x": 3068, "y": 3528 },
+    { "x": 3076, "y": 3527 },
+    { "x": 3084, "y": 3529 },
+    { "x": 3092, "y": 3527 },
+    { "x": 3100, "y": 3529 },
+    { "x": 3108, "y": 3527 },
+    { "x": 3116, "y": 3529 },
+    { "x": 3124, "y": 3528 },
+    { "x": 3062, "y": 3541 },
+    { "x": 3072, "y": 3536 },
+    { "x": 3082, "y": 3535 },
+    { "x": 3090, "y": 3538 },
+    { "x": 3098, "y": 3534 },
+    { "x": 3106, "y": 3537 },
+    { "x": 3114, "y": 3535 },
+    { "x": 3122, "y": 3539 },
+    { "x": 3078, "y": 3547 },
+    { "x": 3094, "y": 3549 },
+    { "x": 3110, "y": 3551 },
+    { "x": 3126, "y": 3547 },
+    { "x": 3070, "y": 3556 },
+    { "x": 3088, "y": 3560 },
+    { "x": 3104, "y": 3563 },
+    { "x": 3120, "y": 3558 }
+  ],
+  "homes": [
+    {
+      "id": "varrock_east_pk", "classes": ["f2p"], "x": 3253, "y": 3421, "z": 0, "radius": 1, "crowd": 30, "nearTiles": 145, "allowHotspots": true,
+      "wild": [
+        { "x": 3273, "y": 3531 }, { "x": 3285, "y": 3531 }, { "x": 3291, "y": 3531 }, { "x": 3297, "y": 3531 },
+        { "x": 3273, "y": 3536 }, { "x": 3279, "y": 3536 }, { "x": 3285, "y": 3536 }, { "x": 3291, "y": 3536 }, { "x": 3297, "y": 3536 },
+        { "x": 3273, "y": 3541 }, { "x": 3279, "y": 3541 }, { "x": 3285, "y": 3541 }, { "x": 3291, "y": 3541 }, { "x": 3297, "y": 3541 }, { "x": 3303, "y": 3541 },
+        { "x": 3273, "y": 3546 }, { "x": 3279, "y": 3546 }, { "x": 3285, "y": 3546 }, { "x": 3291, "y": 3546 },
+        { "x": 3273, "y": 3551 }, { "x": 3279, "y": 3551 }, { "x": 3285, "y": 3551 }, { "x": 3291, "y": 3551 }, { "x": 3297, "y": 3551 }, { "x": 3303, "y": 3551 },
+        { "x": 3279, "y": 3556 }, { "x": 3285, "y": 3556 }, { "x": 3291, "y": 3556 }, { "x": 3297, "y": 3556 }, { "x": 3303, "y": 3556 }
+      ]
+    }
+  ],
+  "f2pShare": 0.15,
+  "prayers": "hybrid",
+  "naton": {
+    "_about": "Hybrid PKers fight with Naton1's trained NH model (naton1/osrs-pvp-reinforcement-learning, GPL-3.0; population/naton.js, natonModel.js, data/naton) while out fighting. Attention scales with skill. Survival reacts to visible attacks below reactionHealth with an estimated hit. Below criticalHealth they can eat even between attacks. Two recent attacks with the same ranged weapon prepare protection for the next attack within pressureReadTicks. Within afflictionLeadTicks of their next poison or venom splat they leave room for its damage.",
+    "enabled": true,
+    "model": "FineTunedNh",
+    "attention": {"from": 0.85, "to": 1},
+    "survival": {"reactionHealth": 0.55, "criticalHealth": 0.32, "threatFraction": 0.8, "pressureReadTicks": 7, "afflictionLeadTicks": 3}
+  },
+  "tactics": {
+    "_about": "How skilled PKers fight (population/tactics.js), read from each bot's own kit. Each habit is used as often as a ramp of the PKer's skill says: never at from, always at to (off: true turns it off). notice: they see their own XP drops (a hit's damage before its splat) and read the target's HP by them; a hit that kills on its own wastes no special. ko: of every special they carry, one that can KO (a plausible high roll of its max hit, as tsps's finisher test) goes on the tick it can: an instant one (granite maul) at once, others as the attack comes ready, a stack of a special and an instant one, and a run-in for a melee special from range; a melee special also needs at least chanceAbove of a chance to land the KO (its hits' accuracy against the target's defence, each hit 0 to its max), so they hold one they'd likely splash. save: their special energy. What their biggest-hitting special costs is kept for a KO and the rest is spent as their attack comes ready (energy past full only goes to waste); while they're down to the kept energy, a target above healthyAbove of their HP doesn't get it. space: a ranged or magic build steps back to tiles away from a melee opponent after its attacks. wary: off PID (the opponent is processed first, so their swing lands before a bite could) they stay out of the opponent's burst, as PKers say to: their best special while the specials seen of them leave the energy for it (a player counts the opponent's specs, as no one sees their energy), or their weapon's max hit, less a prayer; they eat out of its range, up to eatUpTo of their HP, a careful personality a little higher and a reckless one lower, while they have more than keepFood pieces of food (eating delays their attack, so they don't waste it). With PID they eat on the swings they see instead (react). Either way a melee weapon they've seen the opponent swing in the fight (the maul a rusher switches to) counts while they carry it, and a look that misses gets another at the next hit taken in its reach (Luka 11-09: out of a maul's range reliably; the ramp was 25-85 and times careful). finish: with the opponent in reach of a KO on their next attack they attack instead of eating (food delays the attack 3 ticks): when safe from the opponent's next hit as often as the ramp says, when not as often as their personality's risk says (a rusher gambles, a rat never does); in the benchmark it cost more deaths than it won fights, and it's on for the fights' sake. pid: a melee KO special lands in the target's turn this tick only with PID over them (else on the next, when a bot reads it and tick-eats), so a PKer who minds it holds one until it has PID, unless the target can't eat; off since 11-06: PID only swaps every 100 to 150 ticks, so the hold lost more KO chances than a tick-eater would eat through (the 27 melee builds with a special won 68% of their fights without it, 59% with it). venge: no special into a target's vengeance (75% of it comes back). bait: right after its attack, a PKer shows a real player its spec weapon while they're just above spec range, to draw a bite (their food delay then opens a KO), as often as the ramp times its personality's bait. react: tsps's bots eat on the tick a lethal hit lands, its roll read before the splat, which no player can; here a PKer eats on what a player sees instead: the opponent's swing or special as it starts, before its splat (a melee swing by an opponent processed after them lands next tick, a ranged or magic one when it arrives), when that weapon could take them down, as often as the ramp and their personality's careful say and up to ticks ticks late (skill 0 to 100: too late for a melee swing), a bite and, still in its reach, a brew and a karambwan with it; a PKer who reacts reads no hit's roll. eating: at the same HP every time no more; without react, a veteran's or elite's tick-eat is kept now and then (the tickEat ramp of skill times their personality's careful, at most most), each bite picks where the next goes (their eat point give or take spread, from skill 0 to 100, never above ceiling), and once hit they take up to reactTicks ticks (skill 0 to 100) to reach for food. potions: tsps's bots carry brews, restores and boosts but never drink them in a fight, and a sip doesn't delay the attack as food does (it only holds the next bite 3 ticks): below brewBelow of their HP they sip a brew with their bite, or instead of one once their food is gone (and fight on while they have brews, where tsps would send them home); after a brew their next sip is a super restore once a stat is drainedBy below its level, before another brew and whatever their HP, as every player who brews knows to; drained otherwise, a restore whenever above safeAbove; and above safeAbove their style's boost when it has faded to fadedAt above their level. run: a fight they can't win any more is left while there's a bite or few to run on (food pieces or fewer, no special they could use, no KO in reach of their next attack, not ahead on the HP bars a player sees): tsps's escape at once, a teleport home to restock, where tsps's own waits for the last bite and runs first; only below level 20 and not teleblocked, as deeper tsps's escape runs on foot with auto-retaliate off (free hits), so there they fight on; one roll per opponent, so a novice now and then fights on to the end. dump: low on food (food pieces or fewer) the energy kept for a KO goes in too, as PKers spend it rather than run or die with it: at the first chance a player takes (the target at or below save.healthyAbove of their HP, in their food delay, or not seen eating for a few ticks), and from riskyFood pieces on at the next attack whatever their HP; the biggest-hitting special first, none into vengeance or a protection prayer, so the run rule can then take them home; one roll per opponent. heavy: a melee build's weapons that hit harder than its main one (a plain max at least max times the main's: a godsword, an anchor, an F2P rune 2h; never a granite maul, a dragon dagger or claws) come out for plain hits, on the attack tick from within a swing's reach: a KO hit when no special can KO the target and a plausible high roll of the weapon's plain hit can (as often as ko says, with its PID and vengeance rolls), and, in a fight the heavy ramp took up (one roll per opponent), now and then (chance of the attacks it could) a stretch of hits of them with a weapon of at most ticks ticks a swing that does at least the main weapon's damage a tick against that target (or higher if configured with dps) (its accuracy against their defence, times half its max); not while they're in the opponent's burst or the target prays against melee, and a two-hander not over a tank's shield (more than shieldDefence of defence bonuses, a kiteshield: a defender or a book is a striker's). A ranged build's melee spec weapon of slowTicks ticks or slower (a godsword, a warhammer, an anchor; never a granite maul, a dragon dagger or claws) is a rusher's finisher too once the energy for its special is spent: closed in for, and its plain hit swung for the KO as a knife pure's obsidian maul is.",
+    "notice": {"from": -5, "to": 95},
+    "ko": {"from": -20, "to": 60, "chanceAbove": 0.15},
+    "save": {"from": -10, "to": 45, "healthyAbove": 0.6},
+    "space": {"from": 20, "to": 90, "tiles": [3, 4]},
+    "wary": {"from": 15, "to": 65, "eatUpTo": 0.8, "keepFood": 2},
+    "finish": {"from": 30, "to": 90},
+    "pid": {"from": 40, "to": 95, "off": true},
+    "venge": {"from": 20, "to": 80},
+    "bait": {"from": 35, "to": 85},
+    "react": {"from": 20, "to": 95, "ticks": [2, 0]},
+    "run": {"from": -40, "to": 30, "food": 3},
+    "dump": {"from": -40, "to": 30, "food": 3, "riskyFood": 1},
+    "heavy": {"from": 10, "to": 70, "max": 1.15, "ticks": 6, "dps": 1, "chance": 0.35, "hits": [2, 3], "shieldDefence": 80, "slowTicks": 5},
+    "eating": {"tickEat": {"from": 30, "to": 100, "most": 0.6}, "spread": [0.12, 0.03], "ceiling": 0.6, "reactTicks": [3, 1]},
+    "potions": {"from": 20, "to": 80, "brewBelow": 0.5, "safeAbove": 0.65, "drainedBy": 4, "fadedAt": 3},
+    "riskTaking": {
+      "_about": "Risks PKers take (tactics.js riskAttack, eatMarginOf), by personality and skill. eatMargin: the share of their Hitpoints a bold PKer eats later by. tryBelow, criticalBelow: the HP shares between which they may skip a bite for a KO, chance how often. lean: a personality's risk (personas.types) at calm takes no risks; at bold, eatMargin and chance in full; past bold more; below calm they eat sooner by as much (a tank, a rat) and never gamble. No personality: bold. picky: a skill ramp; a picky PKer skips a bite only for a likely KO (goodRoll of its max does it) while the other's best hit can't take them down first, and never eats late inside the other's burst. pressureBelow, pressureDamage: when specials go on pressure. byBuild: a build's own numbers.",
+      "eatMargin": 0.045, "tryBelow": 0.56, "criticalBelow": 0.18, "chance": 0.32,
+      "lean": {"calm": 0.2, "bold": 0.5}, "picky": {"from": 55, "to": 85}, "goodRoll": 0.5,
+      "pressureBelow": 0.68, "pressureDamage": 0.55,
+      "byBuild": {
+        "obby_mauler": {"eatMargin": 0.075, "tryBelow": 0.64, "chance": 0.56, "pressureBelow": 0.77},
+        "obby_rusher": {"eatMargin": 0.075, "tryBelow": 0.64, "chance": 0.56, "pressureBelow": 0.77},
+        "obsidian_set_mauler": {"eatMargin": 0.075, "tryBelow": 0.64, "chance": 0.5, "pressureBelow": 0.77}
+      }
+    },
+    "engagementPlans": {
+      "obby_mauler": {"poisonWeapon": "BONE_DAGGER_P_PLUS_PLUS_", "poisonAttempts": 2, "poisonWindowTicks": 16, "poisonApproachTiles": 6, "finisher": "TZHAAR_KET_OM", "pressureSpecials": ["MAGIC_SHORTBOW"], "spacing": 0.75},
+      "obby_rusher": {"poisonWeapon": "BONE_DAGGER_P_PLUS_PLUS_", "poisonAttempts": 2, "poisonWindowTicks": 16, "poisonApproachTiles": 6, "finisher": "TZHAAR_KET_OM", "pressureSpecials": ["MAGIC_SHORTBOW"], "spacing": 0.75},
+      "obsidian_set_mauler": {"poisonWeapon": "BONE_DAGGER_P_PLUS_PLUS_", "poisonAttempts": 2, "poisonWindowTicks": 16, "poisonApproachTiles": 6, "finisher": "TZHAAR_KET_OM", "pressureSpecials": ["MAGIC_SHORTBOW"], "spacing": 0.75}
+    }
+  },
+  "personas": {
+    "_about": "Each PKer keeps a fight profile, skill and manners. Types retain the combat settings and map to named approaches. Class skill and aptitude set ability independently of tactics. Manners drive chat and emotes. Lift and slide shape the effective ability and tier settings.",
+    "tiers": {"standard": 25, "veteran": 55, "elite": 80},
+    "lift": {"stretch": 1.5, "shift": 10},
+    "slide": 0.6,
+    "lowCombat": {"below": 70, "skill": -10},
+    "aggroEverySeconds": [20, 40],
+    "anySkillChance": 0.15,
+    "aptitudeOffsets": { "low": -15, "typical": 0, "high": 15 },
+    "approaches": {
+      "duelist": { "label": "Duelist", "description": "Looks for a clear fight and keeps their attention on that opponent." },
+      "rusher": { "label": "Rusher", "description": "Starts fights quickly and looks for an early knockout." },
+      "tank": { "label": "Tank", "description": "Uses food and Prayer to survive sustained pressure." },
+      "opportunist": { "label": "Opportunist", "description": "Looks for openings and is willing to leave a fight that turns against them." },
+      "hunter": { "label": "Hunter", "description": "Looks for opponents deeper in the Wilderness and gives chase." }
+    },
+    "mannerWeights": { "quiet": 25, "friendly": 34, "competitive": 21, "playful": 13, "banter": 7 },
+    "manners": {
+      "quiet": { "label": "Quiet", "tone": "neutral", "chat": 0.08, "opener": 0, "emotes": [], "emoteChance": 0, "prompt": "You usually keep chat short and say gf after a close fight." },
+      "friendly": { "label": "Friendly", "tone": "friendly", "chat": 0.5, "opener": 0.6, "emotes": ["wave", "bow", "clap"], "emoteChance": 0.38, "prompt": "You like a fair fight and say gf afterwards." },
+      "competitive": { "label": "Competitive", "tone": "neutral", "chat": 0.34, "opener": 0.2, "emotes": ["cheer", "clap"], "emoteChance": 0.22, "prompt": "You take fights seriously and talk about what happened in the fight." },
+      "playful": { "label": "Playful", "tone": "friendly", "chat": 0.76, "opener": 0.44, "emotes": ["dance", "cheer", "jig"], "emoteChance": 0.64, "prompt": "You joke around and enjoy a funny fight." },
+      "banter": { "label": "Trash talks", "tone": "toxic", "chat": 0.62, "opener": 0.34, "emotes": ["raspberry", "laugh"], "emoteChance": 0.58, "prompt": "You like a bit of cocky banter after a fight." }
+    },
+    "types": {
+      "rusher": {"approach": "rusher", "legacyManners": "competitive", "aggro": 0.45, "careful": 0.5, "risk": 0.6, "bait": 0.4, "pj": 0.8, "fleeHp": 0, "roam": "ditch", "nudge": {"specUseChance": 0.12, "specPressureHpRatio": 0.08, "chaseDistanceTiles": 4, "eatAtHpRatio": -0.04, "combatMoveChance": -0.05}},
+      "tank": {"approach": "tank", "legacyManners": "friendly", "aggro": 0.15, "careful": 1.2, "risk": 0.05, "bait": 0.3, "pj": 0.35, "fleeHp": 0, "nudge": {"eatAtHpRatio": 0.12, "comboEatChance": 0.1, "restoreAtPrayerRatio": 0.05, "specUseChance": -0.05, "chaseDistanceTiles": -2}},
+      "rat": {"approach": "opportunist", "legacyManners": "competitive", "aggro": 0.06, "careful": 1.3, "risk": 0, "bait": 0.5, "pj": 0.55, "fleeHp": 0.5, "roam": "ditch", "nudge": {"eatAtHpRatio": 0.06, "chaseDistanceTiles": -3, "combatMoveChance": 0.1}},
+      "sweat": {"approach": "duelist", "legacyManners": "quiet", "aggro": 0.35, "careful": 1, "risk": 0.3, "bait": 0.8, "pj": 0.7, "fleeHp": 0, "nudge": {"tickEatChance": 0.1, "comboEatChance": 0.1, "switchChance": 0.05, "specSwitchChance": 0.05}},
+      "clown": {"approach": "opportunist", "legacyManners": "playful", "aggro": 0.2, "careful": 0.5, "risk": 0.4, "bait": 0.6, "pj": 0.35, "fleeHp": 0.15, "nudge": {"switchChance": -0.15, "specUseChance": -0.12, "specSwitchChance": -0.15, "eatAtHpRatio": -0.06, "combatMoveChance": -0.1}},
+      "hunter": {"approach": "hunter", "legacyManners": "competitive", "aggro": 0.65, "careful": 0.7, "risk": 0.5, "bait": 0.8, "pj": 0.95, "fleeHp": 0, "roam": "deep", "nudge": {"chaseDistanceTiles": 6, "specUseChance": 0.06}},
+      "gentleman": {"approach": "duelist", "legacyManners": "friendly", "aggro": 0.2, "careful": 0.9, "risk": 0.2, "bait": 0.1, "pj": 0, "fleeHp": 0, "nudge": {"chaseDistanceTiles": -2}},
+      "toxic": {"approach": "opportunist", "legacyManners": "banter", "aggro": 0.45, "careful": 0.7, "risk": 0.5, "bait": 1, "pj": 0.9, "fleeHp": 0, "nudge": {"specUseChance": 0.05}}
+    },
+    "classes": {
+      "pure": {"skill": [58, 24], "aptitude": {"low": 7, "typical": 81, "high": 12}, "weights": {"rusher": 26, "hunter": 15, "toxic": 16, "rat": 10, "sweat": 12, "clown": 7, "gentleman": 7, "tank": 7}},
+      "zerker": {"skill": [54, 24], "aptitude": {"low": 9, "typical": 79, "high": 12}, "weights": {"rusher": 18, "hunter": 13, "toxic": 14, "rat": 10, "sweat": 12, "clown": 9, "gentleman": 12, "tank": 12}},
+      "main": {"skill": [50, 26], "aptitude": {"low": 10, "typical": 76, "high": 14}, "weights": {"rusher": 10, "hunter": 12, "toxic": 12, "rat": 10, "sweat": 14, "clown": 10, "gentleman": 14, "tank": 18}},
+      "hybrid": {"skill": [75, 15], "aptitude": {"low": 4, "typical": 72, "high": 24}, "weights": {"rusher": 8, "hunter": 16, "toxic": 14, "rat": 12, "sweat": 24, "clown": 4, "gentleman": 10, "tank": 12}},
+      "f2p": {"skill": [36, 24], "aptitude": {"low": 22, "typical": 72, "high": 6}, "weights": {"rusher": 18, "hunter": 10, "toxic": 14, "rat": 12, "sweat": 6, "clown": 22, "gentleman": 10, "tank": 8}}
+    },
+    "emotes": {"cheer": 862, "laugh": 861, "dance": 866, "wave": 863, "bow": 858, "jumpForJoy": 2109, "raspberry": 2110, "clap": 865, "jig": 2106}
+  },
+  "hybridShare": 0.1,
+  "roamSeconds": [20, 60],
+  "logInOut": 0.9,
+  "logInAwayTiles": 16,
+  "bankSeconds": [5, 30],
+  "tripMinutes": [8, 25],
+  "minFood": [4, 5],
+  "escape": { "runShare": [{ "below": 6, "share": 0.7 }, { "below": 11, "share": 0.45 }, { "below": 20, "share": 0.2 }], "expect": { "attackTicks": 4, "hitShare": 0.5 }, "eatUpTo": 0.9 },
+  "match": { "chance": 0.5, "spread": 15 },
+  "bands": { "width": 3, "minCast": 4, "minOut": 2, "reach": 30, "hpFloor": 40, "topUp": { "count": 4, "within": 3, "minChange": 3, "seconds": [15, 30], "cooldownMinutes": 3 } },
+  "builds": [
+    { "archetype": "dds_rusher", "weight": 5 },
+    { "archetype": "msb_dds", "weight": 4 },
+    { "archetype": "low_level_dds_pure", "weight": 6 },
+    { "archetype": "gmaul_rusher", "weight": 4 },
+    { "archetype": "msb_gmaul", "weight": 3 },
+    { "archetype": "low_level_gmaul_pure", "weight": 5 },
+    { "archetype": "dwh_pure", "weight": 0.4 },
+    { "archetype": "range_pure", "weight": 2 },
+    { "archetype": "low_prayer_pure", "weight": 2 },
+    { "archetype": "ags_pure", "weight": 0.8 },
+    { "archetype": "ballista_pure", "weight": 1 },
+    { "archetype": "budget_msb", "weight": 2 },
+    { "archetype": "budget_pure_tribrid", "weight": 3 },
+    { "archetype": "budget_gmaul_tribrid", "weight": 1 },
+    { "archetype": "budget_ancient_msb_dds", "weight": 2 },
+    { "archetype": "nh_pure", "weight": 3 },
+    { "archetype": "low_level_nh_pure", "weight": 1 },
+    { "archetype": "obby_mauler", "weight": 8 },
+    { "archetype": "obby_rusher", "weight": 6 },
+    { "archetype": "thirteen_def_pure", "weight": 2 },
+    { "archetype": "initiate_dscim_dds", "weight": 3 },
+    { "archetype": "initiate_dscim_gmaul", "weight": 2 },
+    { "archetype": "initiate_msb_gmaul", "weight": 2 },
+    { "archetype": "proselyte_pure", "weight": 1 },
+    { "archetype": "rune_pure_dscim_dds", "weight": 3 },
+    { "archetype": "rune_pure_msb_ags", "weight": 0.4 },
+    { "archetype": "rune_pure_nh_anchor", "weight": 1 },
+    { "archetype": "zerker_dscim", "weight": 3 },
+    { "archetype": "zerker_whip", "weight": 3 },
+    { "archetype": "zerker_venge_ags", "weight": 0.5 },
+    { "archetype": "ancient_gs_venge", "weight": 0.2 },
+    { "archetype": "zerker_whip_claws", "weight": 0.4 },
+    { "archetype": "ags_zerker", "weight": 0.5 },
+    { "archetype": "zerker_dcb_ags", "weight": 0.4 },
+    { "archetype": "dark_bow_ags", "weight": 0.3 },
+    { "archetype": "rigour_zerker", "weight": 1 },
+    { "archetype": "rcb_dds", "weight": 2 },
+    { "archetype": "budget_rcb", "weight": 2 },
+    { "archetype": "budget_scim", "weight": 2 },
+    { "archetype": "budget_venge_dscim_rcb", "weight": 1 },
+    { "archetype": "budget_zerker_tribrid", "weight": 1 },
+    { "archetype": "dwh_zerker_nh", "weight": 1 },
+    { "archetype": "budget_nh_dds", "weight": 1 },
+    { "archetype": "granite_fifty_def", "weight": 1 },
+    { "archetype": "budget_anti_pk", "weight": 1 },
+    { "archetype": "void_pure_claws", "weight": 0.3 },
+    { "archetype": "void_pure_ballista", "weight": 0.5 },
+    { "archetype": "void_dcb_claws", "weight": 0.3 },
+    { "archetype": "void_dcb_ags", "weight": 0.3 },
+    { "archetype": "void_melee_claws", "weight": 0.3 },
+    { "archetype": "void_melee_ags", "weight": 0.3 },
+    { "archetype": "void_ballista_ags", "weight": 0.3 },
+    { "archetype": "main_whip", "weight": 3 },
+    { "archetype": "veracs_venge_claws", "weight": 0.8 },
+    { "archetype": "dhalberd_venge_ags", "weight": 0.8 },
+    { "archetype": "karils_venge_ags", "weight": 2 },
+    { "archetype": "blowpipe_venge_ags", "weight": 2 },
+    { "archetype": "full_dharok", "weight": 2 },
+    { "archetype": "mid_tank_whip_ags", "weight": 0.8 },
+    { "archetype": "mid_tank_dcb_ags", "weight": 0.8 },
+    { "archetype": "budget_lunar_ranged_tank", "weight": 2 },
+    { "archetype": "budget_range_tank", "weight": 2 },
+    { "archetype": "med_nh_anchor", "weight": 3 },
+    { "archetype": "med_whip_ags", "weight": 0.8 },
+    { "archetype": "med_dcb_claws", "weight": 2 },
+    { "archetype": "med_tribrid_ags", "weight": 3 },
+    { "archetype": "budget_med_tribrid", "weight": 3 },
+    { "archetype": "budget_nh_ags", "weight": 3 },
+    { "archetype": "spear_tribrid_ags", "weight": 2 },
+    { "archetype": "obsidian_set_mauler", "weight": 2 },
+    { "archetype": "max_melee_main", "weight": 1.5 },
+    { "archetype": "max_range_tank", "weight": 2 },
+    { "archetype": "ancients_hybrid", "weight": 2 },
+    { "archetype": "tribrid_main", "weight": 3 },
+    { "archetype": "elite_nh_ags", "weight": 2 },
+    { "archetype": "elite_nh_claws", "weight": 2 },
+    { "archetype": "volatile_nh", "weight": 2 },
+    { "archetype": "anti_pk_rcb", "weight": 2 },
+    { "archetype": "anti_pk_whip", "weight": 2 },
+    { "archetype": "budget_max_tribrid", "weight": 3 },
+    { "archetype": "sotd_hybrid_claws", "weight": 2 },
+    { "archetype": "toxic_sotd_hybrid", "weight": 2 },
+    { "archetype": "defence_pure", "weight": 1 },
+    { "archetype": "f2p_rscim_r2h", "weight": 0.5 },
+    { "archetype": "f2p_maple_r2h", "weight": 0.5 },
+    { "archetype": "f2p_rbaxe_pure", "weight": 0.5 },
+    { "archetype": "f2p_rune_tank", "weight": 0.5 },
+    { "archetype": "f2p_prayer_strength_pure", "weight": 0.5 },
+    { "archetype": "f2p_prayer_range_pure", "weight": 0.5 }
+  ],
+  "vary": { "chance": 0.55, "floors": { "STRENGTH": 90, "RANGED": 90, "HITPOINTS": 90, "MAGIC": 94 } },
+  "specs": {
+    "chance": 0.55,
+    "melee": [
+      { "item": "DRAGON_DAGGER_P_PLUS_PLUS_", "attack": 60, "weight": 5 },
+      { "item": "DRAGON_CLAWS", "attack": 60, "weight": 5 },
+      { "item": "GRANITE_MAUL", "attack": 50, "strength": 50, "weight": 3 },
+      { "item": "ARMADYL_GODSWORD", "attack": 75, "weight": 5 },
+      { "item": "ANCIENT_GODSWORD", "attack": 75, "weight": 2 },
+      { "item": "DRAGON_WARHAMMER", "strength": 60, "weight": 0.4 },
+      { "item": "BARRELCHEST_ANCHOR", "attack": 60, "strength": 40, "weight": 0.4 }
+    ]
+  },
+  "profiles": { "novice": 25, "standard": 45, "veteran": 22, "elite": 8 },
+  "capeInstead": "OBSIDIAN_CAPE",
+  "risk": {
+    "high": 0.07,
+    "medium": 0.25,
+    "caps": { "low": 250000, "medium": 3000000 },
+    "lossHours": [2, 6],
+    "leaveAfterDeath": { "low": 0.25, "medium": 0.5, "high": 1, "byPersona": { "rat": 0.25, "toxic": 0.2, "gentleman": 0.15, "clown": 0.1, "rusher": -0.15, "hunter": -0.15, "tank": -0.1, "sweat": -0.05 } },
+    "fallbacks": {
+      "weapon": { "melee": ["ABYSSAL_WHIP", "DRAGON_SCIMITAR", "RUNE_SCIMITAR"], "ranged": ["RUNE_CROSSBOW", "MAGIC_SHORTBOW", "MAPLE_SHORTBOW"], "magic": ["MYSTIC_SMOKE_STAFF", "ANCIENT_STAFF", "STAFF_OF_FIRE"] },
+      "head": { "melee": ["HELM_OF_NEITIZNOT", "BERSERKER_HELM", "RUNE_FULL_HELM", "COIF"], "ranged": ["ARCHER_HELM", "COIF"], "magic": ["FARSEER_HELM", "MYSTIC_HAT", "WIZARD_HAT"] },
+      "cape": { "any": ["ZAMORAK_CAPE", "SARADOMIN_CAPE", "GUTHIX_CAPE", "OBSIDIAN_CAPE"] },
+      "amulet": { "magic": ["AMULET_OF_GLORY_4_", "AMULET_OF_MAGIC"], "any": ["AMULET_OF_GLORY_4_", "AMULET_OF_STRENGTH", "AMULET_OF_POWER"] },
+      "body": { "melee": ["RUNE_PLATEBODY", "MONKS_ROBE_TOP"], "ranged": ["BLACK_DHIDE_BODY", "LEATHER_BODY"], "magic": ["MYSTIC_ROBE_TOP", "MONKS_ROBE_TOP"] },
+      "legs": { "melee": ["RUNE_PLATELEGS", "MONKS_ROBE"], "ranged": ["BLACK_DHIDE_CHAPS", "MONKS_ROBE"], "magic": ["MYSTIC_ROBE_BOTTOM", "MONKS_ROBE"] },
+      "shield": { "melee": ["RUNE_DEFENDER", "RUNE_KITESHIELD"], "magic": ["UNHOLY_BOOK", "HOLY_BOOK"] },
+      "hands": { "any": ["RUNE_GLOVES", "ADAMANT_GLOVES", "MITHRIL_GLOVES", "BLACK_DHIDE_VAMBRACES"] },
+      "feet": { "magic": ["MYSTIC_BOOTS", "CLIMBING_BOOTS"], "any": ["CLIMBING_BOOTS", "RUNE_BOOTS", "SNAKESKIN_BOOTS"] },
+      "ring": { "any": ["RING_OF_RECOIL"] }
+    }
+  },
+  "fashion": {
+    "taste": { "pure": [0.3, 0.25], "zerker": [0.2, 0.2], "main": [0.15, 0.15], "hybrid": [0.08, 0.08], "f2p": [0, 0] },
+    "bodyAndLegs": ["pure"],
+    "noTop": 0.2,
+    "tiers": { "easy": 0, "medium": 0, "hard": 35, "elite": 60, "master": 75, "mega": 85, "extra": 0 },
+    "tierWeights": { "easy": 5, "medium": 4, "hard": 2, "elite": 1, "master": 0.6, "mega": 0.25, "extra": 1.5 },
+    "extra": [
+      { "item": "SARADOMIN_HALO", "weight": 1 },
+      { "item": "ZAMORAK_HALO", "weight": 1 },
+      { "item": "GUTHIX_HALO", "weight": 1 }
+    ]
+  },
+  "styles": {
+    "chance": 0.75,
+    "skillCapes": 0.35,
+    "slots": {
+      "head": [
+        { "item": "HELM_OF_NEITIZNOT", "defence": 55, "weight": 6 },
+        { "item": "BERSERKER_HELM", "defence": 45, "weight": 3 },
+        { "item": "WARRIOR_HELM", "defence": 45, "weight": 1 },
+        { "item": "ARCHER_HELM", "defence": 45, "weight": 1 },
+        { "item": "FARSEER_HELM", "defence": 45, "weight": 1 },
+        { "item": "RUNE_FULL_HELM", "defence": 40, "weight": 2 },
+        { "item": "RUNE_MED_HELM", "defence": 40, "weight": 0.5 },
+        { "item": "DRAGON_MED_HELM", "defence": 60, "weight": 1 },
+        { "item": "DRAGON_FULL_HELM", "defence": 60, "weight": 0.3 },
+        { "item": "SERPENTINE_HELM", "defence": 75, "weight": 1 },
+        { "item": "VERACS_HELM", "defence": 70, "weight": 1 },
+        { "item": "TORAGS_HELM", "defence": 70, "weight": 0.5 },
+        { "item": "DHAROKS_HELM", "defence": 70, "weight": 0.5 },
+        { "item": "GUTHANS_HELM", "defence": 70, "weight": 0.5 },
+        { "item": "KARILS_COIF", "defence": 70, "ranged": 70, "weight": 0.5 },
+        { "item": "AHRIMS_HOOD", "defence": 70, "magic": 70, "weight": 0.5 },
+        { "item": "COIF", "ranged": 20, "weight": 2 },
+        { "item": "SNAKESKIN_BANDANA", "defence": 30, "ranged": 30, "weight": 1 },
+        { "item": "ROBIN_HOOD_HAT", "ranged": 40, "weight": 0.5 },
+        { "item": "WIZARD_HAT", "weight": 1 },
+        { "item": "MYSTIC_HAT", "defence": 20, "magic": 40, "weight": 0.5 },
+        { "item": "MYSTIC_HAT_DARK_", "defence": 20, "magic": 40, "weight": 0.5 },
+        { "item": "INFINITY_HAT", "defence": 25, "magic": 50, "weight": 0.5 }
+      ],
+      "cape": [
+        { "item": "FIRE_CAPE", "weight": 5 },
+        { "item": "OBSIDIAN_CAPE", "weight": 2 },
+        { "item": "AVAS_ACCUMULATOR", "ranged": 50, "weight": 2 },
+        { "item": "SARADOMIN_CAPE", "magic": 60, "weight": 1 },
+        { "item": "ZAMORAK_CAPE", "magic": 60, "weight": 1 },
+        { "item": "GUTHIX_CAPE", "magic": 60, "weight": 1 },
+        { "item": "IMBUED_SARADOMIN_CAPE", "magic": 75, "weight": 0.5 },
+        { "item": "IMBUED_ZAMORAK_CAPE", "magic": 75, "weight": 0.5 },
+        { "item": "IMBUED_GUTHIX_CAPE", "magic": 75, "weight": 0.5 },
+        { "item": "CAPE_OF_LEGENDS", "weight": 1 },
+        { "item": "ARDOUGNE_CLOAK_1", "weight": 0.5 },
+        { "item": "ARDOUGNE_CLOAK_4", "weight": 0.3 },
+        { "item": "TEAM_CAPE_ZERO", "weight": 0.5 },
+        { "item": "TEAM_CAPE_X", "weight": 0.5 },
+        { "item": "TEAM_CAPE_I", "weight": 0.5 }
+      ],
+      "neck": [
+        { "item": "AMULET_OF_GLORY_4_", "weight": 5 },
+        { "item": "AMULET_OF_FURY", "weight": 3 },
+        { "item": "AMULET_OF_STRENGTH", "weight": 2 },
+        { "item": "AMULET_OF_POWER", "weight": 1 },
+        { "item": "OCCULT_NECKLACE", "magic": 70, "weight": 1 },
+        { "item": "AMULET_OF_GLORY_T4_", "weight": 0.5 },
+        { "item": "AMULET_OF_TORTURE", "weight": 0.3 },
+        { "item": "NECKLACE_OF_ANGUISH", "weight": 0.3 }
+      ],
+      "hands": [
+        { "item": "BARROWS_GLOVES", "weight": 5 },
+        { "item": "DRAGON_GLOVES", "weight": 1 },
+        { "item": "RUNE_GLOVES", "weight": 1 },
+        { "item": "ADAMANT_GLOVES", "weight": 1 },
+        { "item": "MITHRIL_GLOVES", "weight": 2 },
+        { "item": "COMBAT_BRACELET_4_", "weight": 1 },
+        { "item": "REGEN_BRACELET", "weight": 1 },
+        { "item": "BLACK_DHIDE_VAMBRACES", "ranged": 70, "weight": 1 },
+        { "item": "RED_DHIDE_VAMBRACES", "ranged": 60, "weight": 0.5 },
+        { "item": "SNAKESKIN_VAMBRACES", "ranged": 30, "weight": 0.3 }
+      ],
+      "feet": [
+        { "item": "CLIMBING_BOOTS", "weight": 4 },
+        { "item": "RUNE_BOOTS", "defence": 40, "weight": 2 },
+        { "item": "DRAGON_BOOTS", "defence": 60, "weight": 3 },
+        { "item": "SNAKESKIN_BOOTS", "defence": 30, "ranged": 30, "weight": 1 },
+        { "item": "MYSTIC_BOOTS", "defence": 20, "magic": 40, "weight": 1 },
+        { "item": "INFINITY_BOOTS", "defence": 25, "magic": 50, "weight": 0.5 },
+        { "item": "RANGER_BOOTS", "ranged": 40, "weight": 1 },
+        { "item": "HOLY_SANDALS", "weight": 0.3 }
+      ],
+      "ring": [
+        { "item": "BERSERKER_RING_I_", "weight": 4 },
+        { "item": "WARRIOR_RING_I_", "weight": 1 },
+        { "item": "ARCHERS_RING_I_", "weight": 1 },
+        { "item": "SEERS_RING_I_", "weight": 1 },
+        { "item": "RING_OF_RECOIL", "weight": 2 },
+        { "item": "RING_OF_WEALTH_5_", "weight": 1 }
+      ]
+    },
+    "families": [
+      {
+        "match": ["d'hide body"],
+        "options": [
+          { "item": "GREEN_DHIDE_BODY", "defence": 40, "ranged": 40, "weight": 1 },
+          { "item": "BLUE_DHIDE_BODY", "defence": 40, "ranged": 50, "weight": 1 },
+          { "item": "RED_DHIDE_BODY", "defence": 40, "ranged": 60, "weight": 2 },
+          { "item": "BLACK_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 4 },
+          { "item": "ZAMORAK_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.5 },
+          { "item": "SARADOMIN_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.5 },
+          { "item": "GUTHIX_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.5 },
+          { "item": "ARMADYL_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.3 },
+          { "item": "GILDED_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.2 },
+          { "item": "BLACK_DHIDE_BODY_G_", "defence": 40, "ranged": 70, "weight": 0.6 },
+          { "item": "BLACK_DHIDE_BODY_T_", "defence": 40, "ranged": 70, "weight": 0.6 },
+          { "item": "BLUE_DHIDE_BODY_G_", "defence": 40, "ranged": 50, "weight": 0.4 },
+          { "item": "RED_DHIDE_BODY_G_", "defence": 40, "ranged": 60, "weight": 0.4 },
+          { "item": "BANDOS_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.4 },
+          { "item": "ANCIENT_DHIDE_BODY", "defence": 40, "ranged": 70, "weight": 0.4 }
+        ]
+      },
+      {
+        "match": ["d'hide chaps"],
+        "options": [
+          { "item": "GREEN_DHIDE_CHAPS", "ranged": 40, "weight": 1 },
+          { "item": "BLUE_DHIDE_CHAPS", "ranged": 50, "weight": 1 },
+          { "item": "RED_DHIDE_CHAPS", "ranged": 60, "weight": 2 },
+          { "item": "BLACK_DHIDE_CHAPS", "ranged": 70, "weight": 4 },
+          { "item": "GILDED_DHIDE_CHAPS", "ranged": 70, "weight": 0.2 },
+          { "item": "BLACK_DHIDE_CHAPS_G_", "ranged": 70, "weight": 0.6 },
+          { "item": "BLACK_DHIDE_CHAPS_T_", "ranged": 70, "weight": 0.6 },
+          { "item": "ZAMORAK_CHAPS", "ranged": 70, "weight": 0.3 },
+          { "item": "SARADOMIN_CHAPS", "ranged": 70, "weight": 0.3 }
+        ]
+      },
+      {
+        "match": ["mystic robe top", "mystic top"],
+        "options": [
+          { "item": "MYSTIC_ROBE_TOP", "defence": 20, "magic": 40, "weight": 2 },
+          { "item": "MYSTIC_ROBE_TOP_DARK_", "defence": 20, "magic": 40, "weight": 1 },
+          { "item": "MYSTIC_ROBE_TOP_LIGHT_", "defence": 20, "magic": 40, "weight": 1 },
+          { "item": "MYSTIC_ROBE_TOP_DUSK_", "defence": 20, "magic": 40, "weight": 0.5 }
+        ]
+      },
+      {
+        "match": ["mystic robe bottom", "mystic bottom"],
+        "options": [
+          { "item": "MYSTIC_ROBE_BOTTOM", "defence": 20, "magic": 40, "weight": 2 },
+          { "item": "MYSTIC_ROBE_BOTTOM_DARK_", "defence": 20, "magic": 40, "weight": 1 },
+          { "item": "MYSTIC_ROBE_BOTTOM_LIGHT_", "defence": 20, "magic": 40, "weight": 1 },
+          { "item": "MYSTIC_ROBE_BOTTOM_DUSK_", "defence": 20, "magic": 40, "weight": 0.5 }
+        ]
+      },
+      {
+        "match": ["monk's robe top", "monk top"],
+        "options": [
+          { "item": "MONKS_ROBE_TOP", "weight": 3 },
+          { "item": "ZAMORAK_MONK_TOP", "weight": 2 },
+          { "item": "MONKS_ROBE_TOP_G_", "weight": 0.5 },
+          { "item": "MONKS_ROBE_TOP_T_", "weight": 0.5 }
+        ]
+      },
+      {
+        "match": ["monk's robe", "monk bottom"],
+        "options": [
+          { "item": "MONKS_ROBE", "weight": 3 },
+          { "item": "ZAMORAK_MONK_BOTTOM", "weight": 2 },
+          { "item": "MONKS_ROBE_G_", "weight": 0.5 },
+          { "item": "MONKS_ROBE_T_", "weight": 0.5 }
+        ]
+      },
+      {
+        "match": ["rune platebody", "granite body", "dragon chainbody", "fighter torso", "bandos chestplate"],
+        "options": [
+          { "item": "RUNE_PLATEBODY", "defence": 40, "weight": 2 },
+          { "item": "GRANITE_BODY", "defence": 50, "strength": 50, "weight": 1 },
+          { "item": "FIGHTER_TORSO", "defence": 40, "weight": 3 },
+          { "item": "DRAGON_CHAINBODY", "defence": 60, "weight": 1 },
+          { "item": "BANDOS_CHESTPLATE", "defence": 65, "weight": 1 },
+          { "item": "RUNE_PLATEBODY_G_", "defence": 40, "weight": 0.6 },
+          { "item": "RUNE_PLATEBODY_T_", "defence": 40, "weight": 0.6 },
+          { "item": "SARADOMIN_PLATEBODY", "defence": 40, "weight": 0.3 },
+          { "item": "ZAMORAK_PLATEBODY", "defence": 40, "weight": 0.3 },
+          { "item": "GUTHIX_PLATEBODY", "defence": 40, "weight": 0.3 },
+          { "item": "GILDED_PLATEBODY", "defence": 40, "weight": 0.15 }
+        ]
+      },
+      {
+        "match": ["rune platelegs", "rune plateskirt", "granite legs", "dragon platelegs", "dragon plateskirt", "bandos tassets"],
+        "options": [
+          { "item": "RUNE_PLATELEGS", "defence": 40, "weight": 3 },
+          { "item": "RUNE_PLATESKIRT", "defence": 40, "weight": 1 },
+          { "item": "GRANITE_LEGS", "defence": 50, "weight": 1 },
+          { "item": "DRAGON_PLATELEGS", "defence": 60, "weight": 2 },
+          { "item": "DRAGON_PLATESKIRT", "defence": 60, "weight": 0.5 },
+          { "item": "BANDOS_TASSETS", "defence": 65, "weight": 1 },
+          { "item": "RUNE_PLATELEGS_G_", "defence": 40, "weight": 0.6 },
+          { "item": "RUNE_PLATELEGS_T_", "defence": 40, "weight": 0.6 },
+          { "item": "SARADOMIN_PLATELEGS", "defence": 40, "weight": 0.3 },
+          { "item": "ZAMORAK_PLATELEGS", "defence": 40, "weight": 0.3 },
+          { "item": "GUTHIX_PLATELEGS", "defence": 40, "weight": 0.3 },
+          { "item": "GILDED_PLATELEGS", "defence": 40, "weight": 0.15 }
+        ]
+      }
+    ]
+  }
+}

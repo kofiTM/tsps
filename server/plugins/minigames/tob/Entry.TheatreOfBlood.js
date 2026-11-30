@@ -1,8 +1,7 @@
 /**
- * The Blood Moon Rises' encounters in the theatre's rooms (tob:bmr-start), at the cache's real room
- * coordinates, isolated with PrivateArea. This was also a solo Entry Mode, whose path remains only
- * for a save that finished its raid before Entry Mode joined the party raid (RaidState.*): the
- * notice board and the entrance now belong to the party's mode.
+ * Solo Entry Mode at the cache's real room coordinates, isolated with PrivateArea.
+ * Sources: OSRS Wiki Theatre of Blood/Entry Mode and /Strategies (OSRS Index mirror).
+ * Normal/Hard Mode and multiplayer parties are separate raid content.
  */
 const RAIDS = new WeakMap();
 const NPC_RAIDS = new WeakMap();
@@ -233,14 +232,8 @@ function roomComplete(raid) {
     if(raid.bmrIndex===BMR_ENCOUNTERS.length-1)api.emitCustomEvent("tob:bmr-completed",{player:raid.player});
   }
 }
-/** The bandages are the Theatre's own supplies (Wiki: neither tradeable nor bankable): they stay behind. */
-function removeBandages(player) {
-  const bandages=player.getInventory().getAmount(core.ItemIdentifiers.BANDAGES_4);
-  if(bandages>0)player.getInventory().delete(core.ItemIdentifiers.BANDAGES_4,bandages);
-}
 function leave(raid, teleport=true) {
   RAIDS.delete(raid.player);
-  removeBandages(raid.player);
   clearRoom(raid);
   raid.player.getMovementQueue().setBlockMovement(false);
   raid.player.getArea()?.leave(raid.player,false);
@@ -589,7 +582,7 @@ function createArea() {
       return null;
     }
     canTeleport(){return false;}
-    postLeave(mobile,logout){if(mobile.isPlayer?.()){const raid=RAIDS.get(mobile.getAsPlayer());if(raid){RAIDS.delete(raid.player);clearRoom(raid);raid.player.getMovementQueue().setBlockMovement(false);removeBandages(raid.player);}}super.postLeave(mobile,logout);}
+    postLeave(mobile,logout){if(mobile.isPlayer?.()){const raid=RAIDS.get(mobile.getAsPlayer());if(raid){RAIDS.delete(raid.player);clearRoom(raid);raid.player.getMovementQueue().setBlockMovement(false);}}super.postLeave(mobile,logout);}
   })();
 }
 function enter({player,objectId}) {
@@ -611,6 +604,10 @@ function startBmr({player}) {
   if(!ensureEscapeCrystal(player))return;
   const area=createArea(),raid={player,area,npcs:new Set(),objects:new Set(),effects:[],pools:[],room:2,mode:"bmr",bmrIndex:0};
   RAIDS.set(player,raid);area.enter(player);player.getPacketSender().sendVarbit(6440,2);enterRoom(raid,BMR_ENCOUNTERS[0].room);
+}
+function notice({player,objectId}) {
+  if(objectId!==core.ObjectIdentifiers.NOTICE_BOARD_5)return false;
+  api.sendMultiChatboxPrompt(player,"Theatre of Blood: choose a mode","Solo Entry Mode.",()=>{player.setAttribute(PARTY_ATTRIBUTE,true);player.sendMessage("Your Entry Mode party is ready. Enter the Theatre when prepared.");},"Normal Mode party.",()=>{player.setAttribute(PARTY_ATTRIBUTE,false);api.emitCustomEvent("tob:normal-party",{player});},"Cancel.",()=>{});return true;
 }
 function barrier({player,objectId,location}) {
   const raid=RAIDS.get(player);if(!raid||objectId!==BARRIER)return false;
@@ -715,6 +712,7 @@ function splitNylocas(raid,npc,d) {
   }
 }
 function drops(event) {if(NPC_RAIDS.has(event.npc))event.handled=true;}
+function hasCompletion(request) { if((Number(request.player.getAttribute(COMPLETIONS_ATTRIBUTE)) || 0) > 0) request.complete = true; }
 function keepItems(event) {if(RAIDS.has(event.player))event.shouldDrop=false;}
 function died(event) {
   const raid=RAIDS.get(event.player);if(!raid)return;event.handled=true;
@@ -745,7 +743,7 @@ function restoreCompletedRaid(player) {
 }
 function login({player}) {
   if(restoreCompletedRaid(player))return;
-  // The party raid brings its own back (Raid.returnAfterLogout) and puts everyone else out.
+  const p=player.getLocation();if(p.getX()>=3136&&p.getX()<=3391&&p.getY()>=4224&&p.getY()<=4479){player.moveTo(new core.Location(3676,3217,0));player.sendMessage("Your previous Theatre run is no longer available. Start a new party at the notice board.");}
 }
 module.exports=function registerEntryTheatreOfBlood(pluginApi) {
   api=pluginApi;core=api.core;
@@ -755,8 +753,10 @@ module.exports=function registerEntryTheatreOfBlood(pluginApi) {
     hits(npc,player) { return [new core.PendingHit(npc,player,this)]; }
   }
   NYLO_METHODS=[core.CombatType.MELEE,core.CombatType.RANGED,core.CombatType.MAGIC].map(type=>new NylocasCombatMethod(type));
+  api.persistAttribute(COMPLETIONS_ATTRIBUTE);
   api.persistAttribute(TREASURE_READY_ATTRIBUTE);
   api.onObjectInteraction("Theatre of Blood",{Enter:enter});
+  api.onObjectInteraction("Notice board",{Read:notice,read:notice});
   api.onObjectInteraction("Barrier",{Pass:barrier});
   api.onObjectInteraction("Formidable passage",{Enter:passage,"Quick-Enter":passage});
   api.onObjectInteraction("Door",{Enter:passage,"Quick-enter":passage});
@@ -774,10 +774,13 @@ module.exports=function registerEntryTheatreOfBlood(pluginApi) {
   api.onNpcDeath(npcDeath);
   api.onCustomEvent("npc-drops:generated",drops);
   api.onCustomEvent("tob:bmr-start",startBmr);
+  api.onCustomEvent("tob:has-completion",hasCompletion);
   api.onCustomEvent("combat-special:can-use",allowDawnbringer);
   api.onShouldDropItemsOnDeath(keepItems);
   api.onPlayerDeath(died);
   api.onItemAction(item);
   api.onPlayerLogin(login);
 };
+/** The player has a solo raid here: a completed one restored at login keeps them in its reward room. */
+module.exports.hasRaid=player=>RAIDS.has(player);
 module.exports._test={ROOMS,NYLO_WAVES,BMR_ENCOUNTERS,BMR_WAVE,TREASURE_ENTRANCE_TILE,TREASURE_ROOM_ENTRY_TILE,REWARD_CHEST_TILE,readNyloSpec,firstNyloWaveAt,soloNyloPillarHitpoints,activeNylocas,updateNyloExpiry,typeIndex,quadrant,behindBloatPillar,bloatHands,dealtDamage,modifyVerzikHit,verzikBeforeDeath,npcDeath,spawnVerzikAdds,NPC_RAIDS,startMaze,maiden,roomComplete,nextWave,process,createArea,restoreCompletedRaid,RAIDS,xarpus,splitNylocas,approachNylocas,attackNylocas,allowDawnbringer,item,choosePillar,pillarTarget,startBmr,startRoom,passage,ensureEscapeCrystal};

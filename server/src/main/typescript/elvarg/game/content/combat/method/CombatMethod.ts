@@ -55,6 +55,11 @@ export abstract class CombatMethod {
         return true;
     }
 
+    /** Whether an NPC may step off an overlapping target while using this method. */
+    public canStepOffOverlappingTarget(_character: Mobile): boolean {
+        return true;
+    }
+
     public attackSpeed(character: Mobile): number {
         return character.getBaseAttackSpeed();
     }
@@ -70,6 +75,15 @@ export abstract class CombatMethod {
      * Damage still uses `type()`; only the defence side of the roll changes.
      */
     public accuracyDefenceType(type: CombatType): CombatType {
+        return type;
+    }
+
+    /**
+     * Style whose accuracy the attacker rolls. Override for attacks that roll another style's
+     * accuracy than their damage - e.g. a Demonic Pacts melee-triggered Ranged echo rolls Ranged
+     * accuracy with a melee max hit. Damage still uses `type()`.
+     */
+    public accuracyAttackType(type: CombatType): CombatType {
         return type;
     }
 

@@ -2,6 +2,8 @@ const ObstacleRunner = require("./agility/ObstacleRunner.Agility");
 const { COURSES } = require("./agility/courses/Courses.Agility");
 const Pyramid = require("./agility/courses/AgilityPyramid.Agility");
 const { SHORTCUTS } = require("./agility/shortcuts/Shortcuts.Agility");
+const { LAPS_ATTRIBUTE: ARENA_LAPS_ATTRIBUTE } = require("../minigames/brimhavenagilityarena/Shared.BrimhavenAgilityArena");
+const KaruulmPipe = require("./agility/shortcuts/KaruulmPipe.Agility");
 
 /** Attribute holding { course, index } for the lap in progress. */
 const PROGRESS_ATTRIBUTE = "agility.progress";
@@ -34,8 +36,8 @@ const MARK_SHORT_COOLDOWN_MINUTES = 2;
 const MARK_DESPAWN_TICKS = 1000;
 const MINUTE_MS = 60_000;
 const YANILLE_GRAPPLE_CROSSINGS = [
-  { object: [2556, 3074, 0], start: [2556, 3075, 0], landing: [2556, 3074, 1] },
-  { object: [2556, 3073, 0], start: [2556, 3072, 0], landing: [2556, 3073, 1] },
+  { object: [2556, 3074, 0], start: [2556, 3075, 0], landing: [2556, 3073, 1] }, // rsprox 358, 4001
+  { object: [2556, 3073, 0], start: [2556, 3072, 0], landing: [2556, 3074, 1] }, // rsprox 358
 ];
 
 /**
@@ -48,6 +50,8 @@ const YANILLE_GRAPPLE_CROSSINGS = [
 const HIGHLIGHTED_COURSE_VARBIT = 13140;
 const START_LAP_SCRIPT = 5173;
 const END_LAP_SCRIPT = 5174;
+/** The loot tracker's category for an Agility course (rsprox: every rooftop lap's script 7197). */
+const LOOT_TRACKER_CATEGORY = 5;
 const ADD_XP_SCRIPT = 5175;
 /** The lap clock counts game ticks; the client only reads differences. From 2024 so it fits an int. */
 const LAP_CLOCK_EPOCH_MS = Date.UTC(2024, 0, 1);
@@ -62,6 +66,15 @@ const OBSTACLES_BY_TILE = new Map();
 /** player -> the tile key they last stepped onto inside a tile obstacle's area. */
 const lastTileStepped = new WeakMap();
 const logoutObstacleCompletions = new WeakSet();
+/**
+ * A shortcut that refuses at the click (`refusalTiming: "click"`): live answers a player below its level
+ * from where they are once the loc is in reach, an approach op (rsprox_transcripts/227/910250.txt tick 12768:
+ * the Fremennik Slayer Dungeon strange floor from 6 tiles, the player idle). The click's route sets the
+ * approach range and remembers the entry here, so that op only ever refuses: a player who meanwhile has
+ * the level is not sent across from tiles away.
+ */
+const CLICK_REFUSAL_RANGE = 10;
+const clickRefusals = new WeakMap();
 
 let pluginApi;
 let core;
@@ -133,6 +146,19 @@ function findObstacle(objectId, location, player = null) {
     if (continuing) return continuing;
   }
   return here[0] ?? null;
+}
+
+// CUSTOM(mapwalk): expose completed quests required by every route through a shortcut.
+function shortcutTravelQuests({ transport, quests }) {
+  if (transport.type !== "agility_shortcuts") return;
+  const [x, y, z] = transport.from;
+  const requires = findObstacle(transport.id, { x, y, z })?.requires;
+  if (!requires) return;
+  const alternatives = requires.map((requirement) => [].concat(requirement.quest ?? [])
+    .filter(({ stage, name }) => stage !== "started" && name).map(({ name }) => name));
+  for (const name of alternatives[0]) {
+    if (alternatives.every((option) => option.includes(name))) quests.push(name);
+  }
 }
 
 /**
@@ -312,7 +338,7 @@ function completeLap(player, course) {
   const laps = { ...getLaps(player) };
   laps[course.key] = (laps[course.key] ?? 0) + Math.max(1, reward.count | 0);
   player.setAttribute(LAPS_ATTRIBUTE, laps);
-  rollMarkOfGrace(player, course);
+  const found = rollMarkOfGrace(player, course);
   if (reward.xp > 0) {
     addAgilityXp(player, reward.xp, course);
   }
@@ -332,18 +358,89 @@ function completeLap(player, course) {
     player.getPacketSender().sendVarbit(HIGHLIGHTED_COURSE_VARBIT, 0);
     player.getPacketSender().sendClientScript(END_LAP_SCRIPT, lapClock(), Math.max(1, reward.count | 0) - 1);
   }
+  // The lap goes in the loot tracker after the helper's end, with what spawned for it (rsprox: 7197, then 7198).
+  if (course.lootSource != null) {
+    pluginApi.emitCustomEvent("loot-tracker:add", { player, source: course.lootSource, category: LOOT_TRACKER_CATEGORY, items: found });
+  }
   pluginApi.emitCustomEvent("agility:lap", { player, course: course.key, laps: laps[course.key], count: Math.max(1, reward.count | 0) });
   // The giant squirrel rolls once per completed course.
   pluginApi.emitCustomEvent("agility:success", { player, skill: core.Skill.AGILITY, petBase: course.petBase });
 }
 
-/** Grace's Toggle Counter: turns the lap count message off or back on. Guessed messages. */
-function toggleLapCounter({ player }) {
+/**
+ * Grace's Toggle Counter: turns the lap count message off or back on. Grace says so with her
+ * chathead (chat_left, chathap3 569), as rsprox 233/03247.txt:25731 and :25773 record.
+ */
+const GRACE_HAPPY = 569; // chathap3
+function toggleLapCounter({ player, npc }) {
   const off = !player.getAttribute(LAP_COUNTER_OFF_ATTRIBUTE);
   player.setAttribute(LAP_COUNTER_OFF_ATTRIBUTE, off);
-  player.sendMessage(off
-    ? "Your lap count will no longer be shown when you complete a lap."
-    : "Your lap count will now be shown when you complete a lap.");
+  const text = off
+    ? "I've disabled your lap counter messages, if you want to turn it back on, so you can see your total laps after you finish one, speak to me again."
+    : "I've turned on your lap counter, you'll get a message when you complete a lap on a course. To help you keep track.";
+  const graceId = npc?.getId?.() ?? core.NpcIdentifiers.GRACE;
+  player.getDialogueManager().startDialogues(new core.DialogueChainBuilder().add(
+    new core.NpcDialogue(0, graceId, text, "Grace", GRACE_HAPPY),
+  ));
+}
+
+/**
+ * Grace's View Laps: the player's lap count on every course, in a longscroll (625) titled
+ * "Agility Course Lap Counts", set up by longscroll_setup (418). Rows, order and wording are
+ * rsprox 233/03247.txt:22108-22109 (tick 1985), opened on arrival like Toggle Counter's
+ * dialogue: "N Laps" even for 1, and no space before the dash on Brimhaven's row. A string key is
+ * the course's entry in the `agility.laps` map; Brimhaven Agility Arena's row reads the arena's
+ * own tag count (`brimhaven-agility-arena:laps`, "Your Agility Arena lap count is: N"). A `null`
+ * key is a course this server doesn't count laps on (Dorgesh-Kaan, Penguin, Skullball), so its
+ * row reads 0. Ours: those rows never count up.
+ */
+const LONGSCROLL = 625;
+const LONGSCROLL_SETUP = 418;
+const LAP_COUNTS_TITLE = "Agility Course Lap Counts";
+const ROOFTOP_LAP_ROWS = [
+  ["Draynor Village - ", "draynor"], ["Al Kharid - ", "alkharid"], ["Varrock - ", "varrock"],
+  ["Canifis - ", "canifis"], ["Falador - ", "falador"], ["Seers' Village - ", "seers"],
+  ["Pollnivneach - ", "pollnivneach"], ["Rellekka - ", "rellekka"], ["Ardougne - ", "ardougne"],
+];
+const OTHER_LAP_ROWS = [
+  ["Agility Pyramid - ", "pyramid"], ["Barbarian Outpost Agility - ", "barbarian"],
+  ["Brimhaven Agility Arena- ", (player) => player.getAttribute(ARENA_LAPS_ATTRIBUTE)], ["Dorgesh-Kaan Agility - ", null],
+  ["Gnome Stronghold Agility - ", "gnome"], ["Penguin Agility - ", null], ["Werewolf Agility - ", "werewolf"],
+  ["Skullball - ", null], ["Wilderness Agility - ", "wilderness"], ["Shayzien Basic - ", "shayzien-basic"],
+  ["Shayzien Advanced - ", "shayzien-advanced"], ["Ape Atoll Agility - ", "ape-atoll"],
+  ["Prifddinas Agility - ", "prifddinas"], ["Colossal Wyrm Basic - ", "wyrm-basic"],
+  ["Colossal Wyrm Advanced - ", "wyrm-advanced"],
+];
+
+function lapCountsText(player) {
+  const laps = getLaps(player);
+  const count = (key) => (typeof key === "function" ? Number(key(player)) : key && laps[key]) | 0;
+  const row = ([label, key]) => `${label}${count(key)} Laps<br>`;
+  return `Rooftop Agility Laps<br><br>${ROOFTOP_LAP_ROWS.map(row).join("")}`
+    + `<br>Miscellaneous Course:<br><br>${OTHER_LAP_ROWS.map(row).join("")}`;
+}
+
+function viewLaps({ player }) {
+  const sender = player.getPacketSender();
+  // toplevel_mainmodal_open [-1, -1] comes first in both captures (rec 3247 tick 1985, rec 3248 tick 728).
+  sender.sendInterfaceScript(2524, [-1, -1]);
+  sender.sendInterface(LONGSCROLL);
+  sender.sendClientScript(LONGSCROLL_SETUP, LAP_COUNTS_TITLE, lapCountsText(player));
+}
+
+/**
+ * Talk-to's "Can I see how many laps I've completed?" ends in open_interface "Agility course
+ * counter" (npc-dialogues.json). Live opens the same scroll as View Laps on the tick the player
+ * continues past their line, closing the chatbox with it (rec 3248 tick 699). Resetting the
+ * dialogue makes NpcDialogues stop there, so its own close doesn't shut the scroll.
+ */
+const LAP_COUNTER_TARGET = "Agility course counter";
+function openLapCounterFromDialogue(event) {
+  if (event.handled || event.action !== "open_interface" || event.target !== LAP_COUNTER_TARGET) return;
+  event.handled = true;
+  event.player.getDialogueManager().reset();
+  event.player.getPacketSender().sendInterfaceRemoval();
+  viewLaps(event);
 }
 
 /**
@@ -384,11 +481,12 @@ function diaryBonusChance(player, bonuses) {
   return bonus ? bonus.chance : 0;
 }
 
+/** Rolls the lap's mark of grace (see MARK_COOLDOWN_ATTRIBUTE) and returns what spawned, [] for nothing. */
 function rollMarkOfGrace(player, course) {
   const marks = course.marks;
-  if (!marks || marks.tiles.length === 0) return;
+  if (!marks || marks.tiles.length === 0) return [];
   const minute = clockMinute();
-  if (minute < (player.getAttribute(MARK_COOLDOWN_ATTRIBUTE) ?? 0)) return;
+  if (minute < (player.getAttribute(MARK_COOLDOWN_ATTRIBUTE) ?? 0)) return [];
   let chance = marks.chance ?? MARK_LAP_CHANCE;
   const unboosted = player.getSkillManager().getMaxLevel(core.Skill.AGILITY);
   if (marks.overlevelPenalty !== false && unboosted >= marks.level + MARK_OVERLEVEL_THRESHOLD) {
@@ -398,7 +496,7 @@ function rollMarkOfGrace(player, course) {
   const request = { player, course: course.key, chance };
   pluginApi.emitCustomEvent("agility:mark-chance", request);
   if (Number.isFinite(request.chance)) chance = request.chance;
-  if (Math.random() >= chance && Math.random() >= diaryBonusChance(player, marks.rerolls)) return;
+  if (Math.random() >= chance && Math.random() >= diaryBonusChance(player, marks.rerolls)) return [];
   const short = Math.random() < diaryBonusChance(player, marks.shortCooldown);
   player.setAttribute(MARK_COOLDOWN_ATTRIBUTE, minute + (short ? MARK_SHORT_COOLDOWN_MINUTES : MARK_COOLDOWN_MINUTES));
   const tile = marks.tiles[Math.floor(Math.random() * marks.tiles.length)];
@@ -412,6 +510,7 @@ function rollMarkOfGrace(player, course) {
     ItemOnGroundManager.registerLocation(player, new core.Item(itemId, amount), position,
       player.getPrivateArea(), { goesGlobal: false, despawnDelay: MARK_DESPAWN_TICKS });
   }
+  return spawn.items;
 }
 
 /** The player's course marks on the floor; dropped marks go public and age as usual. */
@@ -443,6 +542,21 @@ function creditMarkTaken({ player, groundItem, source, itemId, amount }) {
   if (!course) return;
   pluginApi.emitCustomEvent("collection-log:obtain", { player, itemId, amount });
   if (source !== "pickup") return;
+  finishLapOnFind(player, course);
+}
+
+/**
+ * A course find picked up that isn't a mark ("agility:course-find-taken" { player, course }: the Colossal Wyrm
+ * courses' termites). Content may make it finish the lap as a mark does (Wiki, Hotfoot: "Picking up some termites
+ * or a mark of grace from a course will automatically complete the lap").
+ */
+function courseFindTaken({ player, course: key }) {
+  const course = COURSES.find((entry) => entry.key === key);
+  if (player && course) finishLapOnFind(player, course);
+}
+
+/** "agility:mark-taken": content may make the find finish the lap, paid as the last obstacle would, with `items`. */
+function finishLapOnFind(player, course) {
   const request = { player, course: course.key, completesLap: false, items: [] };
   pluginApi.emitCustomEvent("agility:mark-taken", request);
   if (!request.completesLap) return;
@@ -474,6 +588,11 @@ function giveCourseItem(player, course, gives) {
   const added = Math.min(amount, player.getInventory().getAddableAmount(item));
   if (added > 0) player.getInventory().adds(itemId, added);
   if (amount > added) ItemOnGroundManager.registerLocation(player, new core.Item(itemId, amount - added), player.getLocation().clone());
+}
+
+/** No run energy comes back while an Agility obstacle is being crossed (Wiki: Energy). */
+function pauseEnergyRecoveryMidObstacle(entity, units) {
+  return ObstacleRunner.isCrossingAgilityObstacle(entity, core.World.getProcessCycle()) ? 0 : units;
 }
 
 function pauseMarksOnLogout({ player }) {
@@ -541,11 +660,16 @@ function skillMessage(skillName, level) {
   return `You need ${article} ${name} level of at least ${level} to attempt this.`;
 }
 
-/** Why `requirement` isn't met, or null. Quests and diaries this server doesn't know are no bar. */
-function unmet(player, requirement) {
+/**
+ * Why `requirement` isn't met, or null. Quests and diaries this server doesn't know are no bar.
+ * An Agility level short of it gets the obstacle's own `levelMessage` when it has one.
+ */
+function unmet(player, requirement, levelMessage) {
   for (const [skillName, level] of Object.entries(requirement.skills ?? {})) {
     const skill = core.Skill[skillName.toUpperCase()];
-    if (player.getSkillManager().getCurrentLevel(skill) < level) return skillMessage(skillName, level);
+    if (player.getSkillManager().getCurrentLevel(skill) < level) {
+      return (skillName === "agility" && levelMessage) || skillMessage(skillName, level);
+    }
   }
   const worn = player.getEquipment().getItems();
   for (const item of requirement.equipped ?? []) {
@@ -562,11 +686,13 @@ function unmet(player, requirement) {
     pluginApi.emitCustomEvent(stage === "started" ? "quest:is-started" : "quest:is-complete", request);
     if ((stage === "started" ? request.started : request.complete) === false) return message;
   }
-  if (requirement.diary?.enforce) {
-    const { key, tier, message } = requirement.diary;
-    const request = { player, diary: key, tier, complete: null };
-    pluginApi.emitCustomEvent("diary:is-complete", request);
-    if (request.complete === false) return message;
+  if (requirement.diary) {
+    // A diary no plugin answers for is no bar, as with quests. `claimed`: the tier's reward must
+    // have been taken too, not only its tasks done.
+    const { key, tier, claimed, message } = requirement.diary;
+    const request = { player, diary: key, tier, complete: null, claimed: null };
+    pluginApi.emitCustomEvent(claimed ? "diary:is-reward-claimed" : "diary:is-complete", request);
+    if ((claimed ? request.claimed : request.complete) === false) return message;
   }
   if (requirement.slayerTask) {
     const request = { player, task: null };
@@ -591,7 +717,7 @@ function usable(player, obstacle, level) {
   }
   let refusal = null;
   for (const alternative of obstacle.requires) {
-    const reason = unmet(player, alternative);
+    const reason = unmet(player, alternative, obstacle.levelMessage);
     if (!reason) {
       const { steps, start, end } = alternative;
       return { obstacle: { ...obstacle, ...(alternative.method ? { method: alternative.method } : {}), ...(steps ? { steps } : {}), ...(start ? { start } : {}), ...(end ? { end } : {}) } };
@@ -599,6 +725,18 @@ function usable(player, obstacle, level) {
     refusal ??= reason;
   }
   return { refusal };
+}
+
+// CUSTOM(autoskill): report the course's native obstacle requirements before the player starts a trip.
+function courseRequirements(request) {
+  const course = COURSES.find(({ key }) => key === request.course);
+  for (const obstacle of course?.obstacles ?? []) {
+    if (!obstacle.requires) continue;
+    const { refusal } = usable(request.player, obstacle, obstacle.level);
+    if (!refusal) continue;
+    request.reason = refusal;
+    break;
+  }
 }
 
 function attemptObstacle(player, context, entry) {
@@ -614,11 +752,17 @@ function attemptObstacle(player, context, entry) {
     player.sendMessage(blocked);
     return;
   }
+  if (obstacle.confirm && !context.confirmed) {
+    confirmObstacle(player, context, entry, obstacle.confirm);
+    return;
+  }
   // `forceFail` gives the failure the player gets whatever they roll (Ape Atoll without a greegree).
   const forced = obstacle.forceFail?.(context) ?? null;
   const fail = forced ?? obstacle.fail;
   // Content may make the roll succeed ("agility:roll", a league relic); a forced failure stays one.
-  const roll = { player, objectId, success: !forced && rollSuccess(player, obstacle, level) };
+  // `canFail` (a scripted shortcut's) says whether this way across can fail at all (Brimhaven's lava stones: only southwards).
+  const safe = !forced && obstacle.canFail?.(context) === false;
+  const roll = { player, objectId, success: !forced && (safe || rollSuccess(player, obstacle, level)) };
   if (!forced) pluginApi.emitCustomEvent("agility:roll", roll);
   const success = roll.success;
   const resolved = resolve(success ? obstacle.steps : fail.steps, context);
@@ -634,9 +778,13 @@ function attemptObstacle(player, context, entry) {
   }
   ObstacleRunner.run(context, steps, {
     render: success ? obstacle.render : fail?.render ?? obstacle.render,
-    busyVarbit: obstacle.course != null,
+    // Course obstacles, and shortcuts whose entry says `busy` (captured with BUSY on).
+    busyVarbit: obstacle.course != null || obstacle.busy === true,
+    agility: true,
     keepAnimation: success && obstacle.keepAnimation,
     onFinish: (completed) => {
+      // A scripted shortcut's undo for a crossing cut short (a death mid-way): what its steps set up.
+      if (!completed) obstacle.onCancel?.(player);
       finishObstacle(player, obstacle, success, completed, fail, lapStart);
       if (completed && success) {
         // A shortcut's own name (agility-shortcuts.json's, "Stepping stone (Shilo Village)"); a course obstacle has none.
@@ -651,7 +799,7 @@ function attemptObstacle(player, context, entry) {
             actionStart?.[0] === start[0] && actionStart?.[1] === start[1] && actionStart?.[2] === start[2] &&
             location.getX() === landing[0] && location.getY() === landing[1] && location.getZ() === landing[2]) &&
           actionPrivateArea == null && (player.getPrivateArea?.() ?? null) == null &&
-          player.getHitpoints() > 0 && !logoutObstacleCompletions.has(player)
+          player.getHitpoints() > 0 && !logoutObstacleCompletions.has(player) && !player.isLoggingOut?.()
         ) {
           pluginApi.emitCustomEvent("agility:yanille-grapple", {
             player,
@@ -669,10 +817,52 @@ function attemptObstacle(player, context, entry) {
   });
 }
 
+/**
+ * A shortcut whose message box comes first (`confirm`): the crossing starts when the player continues
+ * it, from where they then stand, and is checked again then. Closing the box (walking off) drops it.
+ */
+function confirmObstacle(player, context, entry, { mesbox }) {
+  const chain = new core.DialogueChainBuilder();
+  chain.add(new core.StatementDialogue(0, mesbox));
+  chain.add(new core.ActionDialogue(1, { execute: () => {
+    player.getDialogueManager().reset();
+    player.getPacketSender().sendInterfaceRemoval();
+    if (ObstacleRunner.isBusy(player)) return;
+    const fresh = context.object ? objectContext(player, context.object) : tileContext(player, entry);
+    attemptObstacle(player, { ...fresh, confirmed: true }, entry);
+  } }));
+  player.getDialogueManager().startDialogues(chain);
+}
+
+/** Within CLICK_REFUSAL_RANGE of the loc's footprint with a clear line to it, as the engine's approach op checks. */
+function inClickRefusalReach(player, obj) {
+  const at = player.getLocation();
+  if (at.getZ() !== obj.z) return false;
+  const dx = Math.max(obj.x - at.getX(), 0, at.getX() - (obj.x + obj.sizeX - 1));
+  const dy = Math.max(obj.y - at.getY(), 0, at.getY() - (obj.y + obj.sizeY - 1));
+  if (Math.max(dx, dy) > CLICK_REFUSAL_RANGE) return false;
+  return core.RegionManager.canProjectileAttackBounds(at, new core.Location(obj.x, obj.y, obj.z), 1, 1, obj.sizeX, obj.sizeY,
+    player.getPrivateArea?.() ?? null);
+}
+
 function routeToObstacle(event) {
   const location = event.object.getLocation();
   const obstacle = findObstacle(event.objectId, { x: location.getX(), y: location.getY(), z: location.getZ() }, event.player);
-  if (!obstacle?.route || interactionClickType(obstacle, event.definition ?? event.object.getDefinition?.()) !== event.clickType) return;
+  clickRefusals.delete(event.player);
+  if (!obstacle || interactionClickType(obstacle, event.definition ?? event.object.getDefinition?.()) !== event.clickType) return;
+  if (obstacle.refusalTiming === "click" && !ObstacleRunner.isBusy(event.player)) {
+    const context = objectContext(event.player, event.object);
+    if (usable(event.player, obstacle, resolve(obstacle.level, context)).refusal) {
+      clickRefusals.set(event.player, obstacle);
+      // Already in reach: answered where the player stands (rsprox_transcripts/227/910392.txt tick 14761, the Shilo
+      // stepping stone from 5 tiles, idle); otherwise on the step that brings them in reach (227/910356.txt
+      // tick 8699, the Taverley Dungeon floor mid-run).
+      if (inClickRefusalReach(event.player, context.obj)) event.destination = { ...context.pos };
+      else event.approachRange = CLICK_REFUSAL_RANGE;
+      return;
+    }
+  }
+  if (!obstacle.route) return;
   const tile = resolve(obstacle.route, objectContext(event.player, event.object));
   if (tile) {
     event.destination = { x: tile[0], y: tile[1], z: tile[2] ?? location.getZ() };
@@ -683,7 +873,15 @@ function operateObstacle(event) {
   const obstacle = findObstacle(event.objectId, event.location, event.player);
   if (!obstacle || interactionClickType(obstacle, event.definition ?? event.object.getDefinition?.()) !== event.clickType) return false;
   if (ObstacleRunner.isBusy(event.player)) return true;
-  attemptObstacle(event.player, objectContext(event.player, event.object), obstacle);
+  const context = objectContext(event.player, event.object);
+  const refusingAtClick = clickRefusals.get(event.player) === obstacle;
+  clickRefusals.delete(event.player);
+  if (refusingAtClick) {
+    const { refusal } = usable(event.player, obstacle, resolve(obstacle.level, context));
+    if (refusal) ObstacleRunner.sendMessage(event.player, refusal);
+    return true;
+  }
+  attemptObstacle(event.player, context, obstacle);
   return true;
 }
 
@@ -772,34 +970,42 @@ buildIndex();
 
 module.exports = {
   name: "Agility",
-  description: "The Agility skill: rooftop and other obstacle courses, lap counting, marks of grace and Grace's lap-counter toggle.",
+  description: "The Agility skill: rooftop and other obstacle courses, lap counting, marks of grace and Grace's lap counts and lap-counter toggle.",
   members: true,
   register(api) {
     pluginApi = api;
     core = api.core;
     ItemOnGroundManager = api.getItemOnGroundManager();
     ObstacleRunner.init(api);
+    KaruulmPipe.init(api);
 
     api.persistAttribute(PROGRESS_ATTRIBUTE);
     api.persistAttribute(LAPS_ATTRIBUTE);
     api.persistAttribute(LAP_COUNTER_OFF_ATTRIBUTE);
     api.persistAttribute(MARK_COOLDOWN_ATTRIBUTE, 0);
     api.persistAttribute(Pyramid.PYRAMID_TOP_ATTRIBUTE, false);
-    api.onNpcInteraction("Grace", { "Toggle Counter": toggleLapCounter });
+    api.onNpcInteraction("Grace", { "View Laps": viewLaps, "Toggle Counter": toggleLapCounter });
+    api.onCustomEvent("npc-dialogue:action", openLapCounterFromDialogue);
     api.onObjectRoute(routeToObstacle);
     api.onObjectFirstClick([...OBSTACLES_BY_OBJECT.keys()], operateObstacle);
     registerOptionInteractions(api);
     api.onCustomEvent("ladders:climb", claimLadderObstacle);
+    api.onCustomEvent?.("travel:quest-requirements", shortcutTravelQuests);
+    api.onCustomEvent?.("agility:course-requirements", courseRequirements);
     api.onNpcInteraction("Agility Trainer", { "Give-Stick": operateNpcObstacle });
     api.registerArea(createTileObstacleArea());
     api.onCanTeleport(blockTeleportMidObstacle);
+    api.registerRunEnergyRestoreModifier(pauseEnergyRecoveryMidObstacle);
     api.onPlayerLogout(finishObstacleOnLogout);
     api.onPlayerLogout(pauseMarksOnLogout);
     api.onPlayerLogin(resumeMarksOnLogin);
     api.onPlayerLogin(Pyramid.syncPyramidTop);
+    api.onPlayerLogin(Pyramid.syncPyramidLevel);
     // A taken top clears once its player is off the pyramid by any way but the doorway (a teleport, a death).
     api.onPlayerProcess(({ player }) => Pyramid.clearPyramidTop(player));
     api.onCustomEvent("ground-items:taken", creditMarkTaken);
+    api.onCustomEvent("agility:course-find-taken", courseFindTaken);
+    api.onCustomEvent("interface:closed", KaruulmPipe.boxClosed);
 
     api.log("registered", {
       courses: COURSES.length,

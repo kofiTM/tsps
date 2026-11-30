@@ -16,7 +16,9 @@ before(async () => {
   const real = PluginManager.getCoreApi();
   core = real;
   real.World.getProcessCycle = () => cycle;
-  require("../plugins/skills/craftingspells/Lunar.CraftingSpells")({ core: real, onSpellCast: (handler) => { cast = handler; }, emitCustomEvent() {} });
+  require("../plugins/skills/craftingspells/Lunar.CraftingSpells")({ core: real, onSpellCast: (handler) => { cast = handler; },
+    // Tan Leather asks for the hard Fremennik Diary; every caster here has it.
+    emitCustomEvent(name, event) { if (name === "diary:is-complete") event.complete = true; } });
 });
 
 function caster() {
@@ -42,4 +44,77 @@ test("Spin Flax: several casts in one tick spin one batch; the next cast waits 5
   cycle += 1;
   cast({ player: p, spellName: "Spin Flax", handled: false });
   assert.equal(strings(), 10, "5 ticks on: the next cast");
+});
+
+test("Spin Flax: a cast clicked during the last one waits and is cast when it ends (Wiki: it queues)", () => {
+  const p = caster();
+  p.setRegistered(true);
+  const strings = () => p.getInventory().getAmount(core.ItemIdentifiers.BOW_STRING);
+  cycle += 100;
+  cast({ player: p, spellName: "Spin Flax", handled: false });
+  assert.equal(strings(), 5);
+  cycle += 1;
+  cast({ player: p, spellName: "Spin Flax", handled: false });
+  cast({ player: p, spellName: "Spin Flax", handled: false });
+  assert.equal(strings(), 5, "the second cast waits");
+  for (let tick = 0; tick < 3; tick++) { cycle += 1; core.TaskManager.process(); }
+  assert.equal(strings(), 5, "4 ticks after the first: still waiting");
+  cycle += 1; core.TaskManager.process();
+  assert.equal(strings(), 10, "5 ticks after the first: the queued cast");
+  for (let tick = 0; tick < 10; tick++) { cycle += 1; core.TaskManager.process(); }
+  assert.equal(strings(), 10, "the extra clicks queued one cast, not two");
+  p.setRegistered(false);
+});
+
+test("queued Spin Flax casts under a non-blocking panel and drops under a blocking chatbox or prompt", () => {
+  const { CustomInterfaceRegistry } = require("../dist/game/interfaces/CustomInterfaceRegistry");
+  const panelId = 30197;
+  CustomInterfaceRegistry.register({ groupId: panelId, widgets: [],
+    lifecycle: { persistOnWorldInteraction: true, blocksGameplay: false } });
+
+  for (const blocker of ["none", "chatbox", "prompt"]) {
+    const p = caster();
+    p.setRegistered(true);
+    const sender = p.getPacketSender();
+    const strings = () => p.getInventory().getAmount(core.ItemIdentifiers.BOW_STRING);
+    cycle += 100;
+    cast({ player: p, spellName: "Spin Flax", handled: false });
+    cycle++;
+    cast({ player: p, spellName: "Spin Flax", handled: false });
+    assert.equal(strings(), 5, "the second cast waits");
+
+    sender.sendInterface(panelId);
+    if (blocker === "chatbox") sender.sendChatboxInterface(231);
+    if (blocker === "prompt") p.setEnteredAmountAction({ execute() {} });
+    for (let tick = 0; tick < 4; tick++) { cycle++; core.TaskManager.process(); }
+    assert.equal(strings(), blocker === "none" ? 10 : 5, blocker);
+    assert.equal(p.getInterfaceId(), panelId);
+    p.setRegistered(false);
+  }
+});
+
+test("a different spell clicked while one waits is cast after its own casting time, not the replaced one's", () => {
+  const p = caster();
+  p.setRegistered(true);
+  const I = core.ItemIdentifiers;
+  p.getInventory().setItem(3, new core.Item(I.FIRE_RUNE, 1000));
+  for (let slot = 4; slot < 14; slot++) p.getInventory().setItem(slot, new core.Item(I.COWHIDE, 1));
+  const strings = () => p.getInventory().getAmount(I.BOW_STRING);
+  const leather = () => p.getInventory().getAmount(I.LEATHER);
+  cycle += 100;
+  cast({ player: p, spellName: "Tan Leather", handled: false });
+  cast({ player: p, spellName: "Spin Flax", handled: false });
+  assert.equal(leather(), 5);
+  assert.equal(strings(), 5);
+  cycle += 1;
+  cast({ player: p, spellName: "Spin Flax", handled: false });
+  cast({ player: p, spellName: "Tan Leather", handled: false });
+  cycle += 1; core.TaskManager.process();
+  assert.equal(leather(), 5, "Tan Leather's 3 ticks are not over yet");
+  cycle += 1; core.TaskManager.process();
+  assert.equal(leather(), 10, "3 ticks after the last tan: the queued Tan Leather, not at Spin Flax's 5");
+  for (let tick = 0; tick < 10; tick++) { cycle += 1; core.TaskManager.process(); }
+  assert.equal(leather(), 10);
+  assert.equal(strings(), 5, "the replaced Spin Flax is not cast too");
+  p.setRegistered(false);
 });

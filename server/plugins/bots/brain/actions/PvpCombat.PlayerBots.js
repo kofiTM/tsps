@@ -1,5 +1,7 @@
 "use strict";
 
+const PvpBankTrip = require("../pvp/PvpBankTrip.PlayerBots");
+
 /**
  * Brain action that keeps a PvP bot in the fight loop: re-gear after death,
  * seek a target when idle, then hand every tick to the shared PvP engine.
@@ -33,8 +35,17 @@ function createPvpCombatAction(spec, controller) {
       if ((player.getHitpoints?.() ?? 0) <= 0 || player.isDyingReturn?.() === true) {
         return "running";
       }
+      // Server custom (kofi, 2026-11-12): a bot that restocks at a bank goes there first (PvpBankTrip).
+      if (PvpBankTrip.tick({ player, state, nowMs: ctx.nowMs, api: controller.api })) {
+        return "running";
+      }
       controller.ensureLoadout(player, state);
       if (state.pvp.retreat) {
+        return "running";
+      }
+      // Generic switch (kofi, 2026-11-11): content that drives a bot itself for a while (the Deadman
+      // Tournament, while a bot is on a boss) holds the PvP loop, so it never resets that combat.
+      if (player.getAttribute?.("player-bots:hold-pvp") === true) {
         return "running";
       }
       const combat = player.getCombat?.();

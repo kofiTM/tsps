@@ -8,13 +8,15 @@
  *   (300) and sound 4038; +4 the hosts: "Tempoross is drawing in water, prepare yourselves!";
  *   +13 the hit: tethered players get "...the rope keeps you securely upright as the wave washes
  *   over you.", Tempoross is 10572 again with seq 8897, water splashes (1843) leave debris.
+ *   Rev 241/242 captures (911514, 911544, 911548, 911784, 911817) also show untethered hits:
+ *   the wave slams them down (teleport, `human_knockdown_loop`, facing the boss) away from it.
  * - lightning: "A strong wind blows as clouds roll in..." (red), a cloud shadow (41006) and
  *   sound 2186 under each strike; clouds grow at +6, charge at +11, Tempoross casts
  *   (`fsb_lightening_cast`) at +13, the clouds strike at +15 (NPC 10581,
  *   sound 4433) and at +16 each strike tile burns: Fire NPC 8643, spotanim 1840, loc 37582,
- *   sound 159. A fire spreads 40 ticks later with projectile 1839, and keeps spreading until it
- *   is doused or a wave puts it out (Wiki). Captures 552 and 1858 saw two spreads, which reads as
- *   the recording ending rather than a cap; the Wiki wins here (#2730).
+ *   sound 159. A fire spreads 40 ticks later with projectile 1839. Wiki (Fire (Tempoross Cove)):
+ *   "Each fire can spread twice before stabilising", each new fire counting its own two (#2730's
+ *   bug was a child inheriting its parent's count); captures 552 and 1858 also saw two.
  * - torrent: seq 8903, spotanim 1841 at Tempoross and projectile 1842 to a cannon, which is
  *   disabled from +6 for 24 ticks.
  * The attacks first come ~49 ticks after Tempoross surfaces, then every 50-55 ticks, wave and
@@ -27,6 +29,7 @@
  */
 
 const Shared = require("./Shared.Tempoross");
+const CombatAchievements = require("./CombatAchievements.Tempoross");
 const { coveOf, coveOfNpc } = require("./Cove.Tempoross");
 const { untetherFor } = require("./Tethers.Tempoross");
 
@@ -37,7 +40,99 @@ const L = F.lightningTicks;
 /** The template's bounds, for the flood fill below. */
 const TEMPLATE = { minX: 3008, maxX: 3071, minY: 2816, maxY: 2879 };
 const FIRE_SIZE = 2;
+/** Wiki (Fire (Tempoross Cove)): "Each fire can spread twice before stabilising". */
+const MAX_SPREADS = 2;
 const SPREAD_STEPS = [[2, 0], [-2, 0], [0, 2], [0, -2]];
+
+/** RegionManager.canMoveIsBlocked's direction ids for one-tile steps (0 north-west .. 7 south-east). */
+const STEP_DIRECTION = {
+  "0,1": 1, "1,1": 2, "1,0": 4, "1,-1": 7, "0,-1": 6, "-1,-1": 5, "-1,0": 3, "-1,1": 0,
+};
+/**
+ * A cardinal step needs one component more than twice the other. The recordings show (5,-11) and
+ * (-5,-11) going straight south (241/911548.txt, 242/911784.txt) and (-8,4) staying diagonal.
+ */
+const OCTANT_EDGE = 2;
+
+/**
+ * The tiles between the two ammunition crates on each ship: the Wiki says a player stood there is
+ * not pushed, though the wave still takes items. Derived from the crates' own tiles.
+ */
+const BETWEEN_CRATES = (() => {
+  const byShip = new Map();
+  for (const crate of DATA.cove.crates) {
+    const [x, y] = crate.tile;
+    if (!byShip.has(x)) byShip.set(x, []);
+    byShip.get(x).push(y);
+  }
+  const tiles = new Set();
+  for (const [x, ys] of byShip) {
+    ys.sort((a, b) => a - b);
+    for (let i = 0; i < ys.length - 1; i++) {
+      if (ys[i + 1] - ys[i] === 2) tiles.add(`${x},${ys[i] + 1}`);
+    }
+  }
+  return tiles;
+})();
+
+const betweenCrates = (location) => BETWEEN_CRATES.has(`${location.getX()},${location.getY()}`);
+
+/**
+ * Knocks an untethered player down: the rev 241/242 captures show a same-tick relocation (not a
+ * walk) up to `wavePush.tiles` along the eight-way octant away from the boss base, with
+ * `human_knockdown_loop` and the player facing the boss. A player already at an edge stays put and
+ * still plays the animation. The Wiki adds the ammunition-crate exemption.
+ *
+ * The cove is a template instance: `DATA.cove` holds template tiles, while the player and the
+ * collision walk are in instance tiles. Compare in template space and move in instance space.
+ */
+function wavePush(player, cove = coveOf(player)) {
+  const destination = pushDestination(player, cove);
+  if (!destination || !cove) return false;
+  const [bossX, bossY] = DATA.cove.boss;
+  player.getMovementQueue().reset();
+  if (!destination.location.equals(player.getLocation())) player.moveTo(destination.location);
+  player.setPositionToFace(cove.tile([bossX, bossY, player.getLocation().getZ()]));
+  Shared.animate(player, ANIM.KNOCKDOWN);
+  return true;
+}
+
+/**
+ * Where the wave would put `player`, or null between the crates (the Wiki says they are not
+ * pushed). The direction is the octant of the player's template tile minus the boss base, and the
+ * walk stops at the first blocked instance tile; a player with nowhere to go gets their own tile
+ * back.
+ */
+function pushDestination(player, cove = coveOf(player)) {
+  if (!cove) return null;
+  const { RegionManager, Location } = Shared.core();
+  const here = player.getLocation();
+  const [templateX, templateY, templateZ] = cove.templateTile(here);
+  if (betweenCrates(new Location(templateX, templateY, templateZ))) return null;
+  const [baseX, baseY] = DATA.cove.boss;
+  const dx = templateX - baseX;
+  const dy = templateY - baseY;
+  if (dx === 0 && dy === 0) return null;
+  const [stepX, stepY] = octantStep(dx, dy);
+  const direction = STEP_DIRECTION[`${stepX},${stepY}`];
+  let at = here.clone();
+  for (let step = 0; step < DATA.cove.wavePush.tiles; step++) {
+    if (!RegionManager.canMoveIsBlocked(at, direction, player.getPrivateArea())) break;
+    at = new Location(at.getX() + stepX, at.getY() + stepY, at.getZ());
+  }
+  return { location: at };
+}
+
+/** The nearest of the eight compass steps to a vector, diagonals included (the captures' push). */
+function octantStep(dx, dy) {
+  const x = Math.abs(dx);
+  const y = Math.abs(dy);
+  const stepX = Math.sign(dx);
+  const stepY = Math.sign(dy);
+  if (x > y * OCTANT_EDGE) return [stepX, 0];
+  if (y > x * OCTANT_EDGE) return [0, stepY];
+  return [stepX, stepY];
+}
 
 class Attacks {
   constructor(fight) {
@@ -139,7 +234,10 @@ class Attacks {
       }
       player.getPacketSender().sendClientScript(SCRIPT.WAVE_HIDE, F.waveOverlayHide);
       Shared.stopAction(player);
-      loseItems(player, "wave");
+      player.sendMessage("...the wave slams into you, knocking you to the ground.");
+      CombatAchievements.hit(fight, player);
+      wavePush(player);
+      loseItems(player, "waves");
     });
     fight.tethers.breakSites();
     this.waves += 1;
@@ -220,7 +318,7 @@ class Attacks {
     Shared.graphic(npc, GFX.FIRE_SPAWN);
     const loc = this.cove.placeLoc(LOC.FIRE_VISUALS, [x, y], { face: Shared.randomInt(0, 3) });
     this.cove.areaSound(SOUND.FIRE, this.cove.tile([x, y, 0]), 5);
-    this.fires.set(`${x},${y}`, { npc, loc, x, y, spreadAt: this.fight.ticks + F.fireSpreadTicks });
+    this.fires.set(`${x},${y}`, { npc, loc, x, y, spreads: 0, spreadAt: this.fight.ticks + F.fireSpreadTicks });
   }
 
   extinguish(fire) {
@@ -252,10 +350,11 @@ class Attacks {
     if (this.fires.size === 0) return;
     const now = this.fight.ticks;
     for (const fire of [...this.fires.values()]) {
-      if (now < fire.spreadAt) continue;
+      if (now < fire.spreadAt || (fire.spreads ?? 0) >= MAX_SPREADS) continue;
       fire.spreadAt = now + F.fireSpreadTicks;
       const step = Shared.pick(SPREAD_STEPS.filter(([dx, dy]) => this.burnable([fire.x + dx, fire.y + dy])));
       if (!step) continue;
+      fire.spreads = (fire.spreads ?? 0) + 1;
       const to = [fire.x + step[0], fire.y + step[1]];
       this.cove.projectile(GFX.FIRE_SPREAD, this.cove.tile([fire.x, fire.y, 0]), this.cove.tile([...to, 0]), {
         cycles: 60, startHeight: 1, endHeight: 0, slope: 30,
@@ -271,6 +370,7 @@ class Attacks {
       const [x, y] = this.cove.templateTile(player.getLocation());
       for (const fire of this.fires.values()) {
         if (x >= fire.x && x < fire.x + FIRE_SIZE && y >= fire.y && y < fire.y + FIRE_SIZE) {
+          CombatAchievements.hit(this.fight, player);
           loseItems(player, "fire");
           break;
         }
@@ -394,6 +494,7 @@ function douse(event) {
   player.getInventory().refreshItems();
   player.sendMessage("You extinguish the fire.");
   cove.fight.addPoints(player, DATA.points.douse);
+  CombatAchievements.doused(cove.fight, player);
   cove.fight.attacks.extinguish(fire);
   return true;
 }
@@ -430,4 +531,4 @@ function attachAttacks(api) {
   api.onItemOnNpc(waterOnFire);
 }
 
-module.exports = { Attacks, attachAttacks, loseItems };
+module.exports = { Attacks, attachAttacks, loseItems, wavePush, pushDestination, betweenCrates, BETWEEN_CRATES };

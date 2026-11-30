@@ -16,7 +16,8 @@ const RadasBlessing = require("./fishing/RadasBlessing.Fishing");
 const SpiritFlakes = require("./fishing/SpiritFlakes.Fishing");
 const KarambwanVessel = require("./fishing/Karambwan.Fishing");
 const ClueBottles = require("./fishing/ClueBottles.Fishing");
-const { pauseForLevelUp } = require("./SkillActions");
+const Relocation = require("./fishing/Relocation.Fishing");
+const { pauseForLevelUp, modalPause } = require("./SkillActions");
 
 // Ticks per resource roll (Wiki: Game tick/Action lengths): rods 5, net, cage and harpoon
 // spots 6, karambwan vessels 4. Spots the table leaves out keep the rods' 5.
@@ -29,6 +30,10 @@ const NET_CAGE_FIRST_ROLL_TICKS = 3;
 const HARPOON_ROD_FIRST_ROLL_TICKS = 4;
 // Tools without animateOnRoll restart their animation this often instead.
 const FISHING_ANIMATION_INTERVAL_TICKS = 5;
+// rsprox 231/00381 t11716-11764 (barehand shark): after the start sequence the ready loop is sent on
+// every tick but a roll's; a roll plays only its result, the fish's finish on a catch or this one on a
+// miss, and the loop is back the tick after.
+const BAREHAND_MISS_SEQ = "brut_player_hand_fishing_end_blank";
 let fishingTick = 0;
 
 // Rods cast once (human_fishing_casting), then wait on the spot (human_fish_onspot) on every
@@ -108,10 +113,12 @@ class FishingTool {
    * variants: items that count as this tool, best first, each with a level and catch bonus.
    * bait: any one of these is used up per catch. worn: one must be equipped.
    * quest: required once that quest is implemented here.
+   * unlock: training permission answered by content through "fishing:unlocked"; unanswered means locked.
    * interval: ticks between attempts, or a function giving them. unboostable: the level must be the real one.
    * spot: a module that moves its own spots and can take over a catch (minnows' flying fish).
    * vessel: a module holding the bait in the tool itself, used up by every attempt (karambwan).
    * stationary: its spots never move, so a session runs until the player stops it.
+   * moveTicks: [min, max] ticks between its spots' moves, when not the usual 250-530 (Relocation.Fishing).
    * firstRoll: ticks from the start line to the first roll, when it isn't the interval.
    * animation plays with the start line; loopAnimation (the same unless given) on every roll, or
    * every few ticks without animateOnRoll; catchAnimation, when given, plays on a successful roll.
@@ -122,12 +129,16 @@ class FishingTool {
    * table: a spot that lands one item off a drop table a catch, not its fish charts: { rolls, preRoll,
    * weighted, tertiary } (see rollTable). `fish` then lists every item on it.
    * levelStatement: the message box (given the level) shown below the tool's level.
+   * CUSTOM(skill-gaps) baitFish: for a tool whose catch depends on which bait is used, the fish each
+   * bait lands, by bait id. `fish` stays the whole list the tool can land (what a full inventory and
+   * auto-skill go by); only the rolls narrow to the bait in hand (see fishFor).
    */
   constructor({
-    id, level, animation, loopAnimation = animation, catchAnimation = null, fish, variants, bait = [], worn = [], quest = null, multi = false,
+    id, level, animation, loopAnimation = animation, catchAnimation = null, fish, variants, bait = [], baitFish = null, worn = [], quest = null, multi = false,
+    unlock = null, unlockMessage = "You need to learn this fishing method before you can fish here.",
     requires = [], interval = FISHING_ACTION_INTERVAL_TICKS, firstRoll = null, animateOnRoll = true, unboostable = false, spot = null,
-    vessel = null, stationary = false, startMessage = "You begin to fish..", followMessage = null, missMessage = null,
-    noToolStatement = null, noBaitStatement = null, noToolMessage = null, levelStatement = null, table = null, barehand = false,
+    vessel = null, stationary = false, moveTicks = null, startMessage = "You begin to fish..", followMessage = null, missMessage = null,
+    noToolStatement = null, noBaitStatement = null, noToolMessage = null, levelStatement = null, table = null, barehand = false, clueBase = null,
   }) {
     this.id = id;
     this.level = level;
@@ -137,17 +148,22 @@ class FishingTool {
     this.fish = fish;
     this.variants = variants ?? [{ ids: [id], level: 1, bonus: 100 }];
     this.bait = bait;
+    this.baitFish = baitFish; // CUSTOM(skill-gaps)
     this.worn = worn;
     this.quest = quest;
+    this.unlock = unlock;
+    this.unlockMessage = unlockMessage;
     this.multi = multi;
     this.requires = requires;
     this.interval = interval;
     this.firstRoll = firstRoll;
+    this.clueBase = clueBase;
     this.animateOnRoll = animateOnRoll;
     this.unboostable = unboostable;
     this.spot = spot;
     this.vessel = vessel;
     this.stationary = stationary;
+    this.moveTicks = moveTicks;
     this.startMessage = startMessage;
     this.followMessage = followMessage;
     this.missMessage = missMessage;
@@ -221,6 +237,11 @@ const FISH = Object.freeze({
   TROUT: new Fish({ id: ItemIds.RAW_TROUT, level: 20, rolls: [[32, 192]], xp: 50, caught: "a raw trout", petBase: 923616, message: () => "You catch a raw trout" }),
   PIKE: new Fish({ id: ItemIds.RAW_PIKE, level: 25, rolls: [[16, 96]], xp: 60, caught: "a pike", petBase: 305792 }),
   SALMON: new Fish({ id: ItemIds.RAW_SALMON, level: 30, rolls: [[16, 96]], xp: 70, caught: "a raw salmon", petBase: 923616, message: () => "You catch a raw salmon" }),
+  // CUSTOM(skill-gaps): Wiki (Raw rainbow fish): Fishing 38 and 80 XP, from the fly rod baited with a stripy
+  // feather at the same lure spots. Its chart has no low/high pair; the page's curve is 30/256 at 38, 37 at 50,
+  // 43 at 60, 54 at 80 and 65 at 99, which is [[8, 64]] through catchChance. No capture gives its catch line,
+  // so it keeps the default one (the rod's trout and salmon lines, which captures do give, have no full stop).
+  RAINBOW_FISH: new Fish({ id: ItemIds.RAW_RAINBOW_FISH, level: 38, rolls: [[8, 64]], xp: 80, caught: "a raw rainbow fish", petBase: 137739 }),
   TUNA: new Fish({ id: ItemIds.RAW_TUNA, level: 35, rolls: [[8, 64]], xp: 80, caught: "a raw tuna", petBase: 257770 }),
   LOBSTER: new Fish({ id: ItemIds.RAW_LOBSTER, level: 40, rolls: [[6, 95]], xp: 90, caught: "a lobster", petBase: 116129 }),
   SWORDFISH: new Fish({ id: ItemIds.RAW_SWORDFISH, level: 50, rolls: [[4, 48]], xp: 100, caught: "a raw swordfish", petBase: 257770,
@@ -317,6 +338,11 @@ const HARPOON = { firstRoll: HARPOON_ROD_FIRST_ROLL_TICKS, startMessage: START_H
 const ROD = { animation: ANIM.ROD, loopAnimation: ANIM.ROD_ON_SPOT, firstRoll: HARPOON_ROD_FIRST_ROLL_TICKS };
 const BAIT_ROD = { ...ROD, startMessage: CAST_LINE, noBaitStatement: NO_FISHING_BAIT, levelStatement: baitLevel };
 
+// Wiki (Fishing spots): "the sacred eel and infernal eel spots move between 100 ticks (1 minute) and
+// 300 ticks (3 minutes), and anglerfish spots move between 8 ticks (5 seconds) and 830 ticks".
+const EEL_MOVE_TICKS = Object.freeze([100, 300]);
+const ANGLERFISH_MOVE_TICKS = Object.freeze([8, 830]);
+
 const TOOLS = Object.freeze({
   NET: new FishingTool({
     id: ItemIds.SMALL_FISHING_NET, level: 1, animation: ANIM.NET, fish: [FISH.ANCHOVY, FISH.SHRIMP],
@@ -332,9 +358,16 @@ const TOOLS = Object.freeze({
     variants: FISHING_RODS, bait: [ItemIds.FISHING_BAIT], interval: () => pikeInterval(), ...BAIT_ROD,
     startMessage: CAST_AND_ATTEMPT,
   }),
+  // CUSTOM(skill-gaps): the bait picks the catch. Wiki (Fly fishing rod): "trout, salmon (both with
+  // feathers), and rainbow fish (with stripy feathers)"; the lure spot's stripy-feather table lists the
+  // rainbow fish alone, and its changes note "A bug allowing raw rainbowfish, trout, and salmon to be
+  // caught at the same time was fixed." Which bait a player holding both uses is nowhere recorded: the
+  // `bait` order decides it here, so plain feathers fish as they always have.
   FLY_FISHING_ROD: new FishingTool({
-    id: ItemIds.FLY_FISHING_ROD, level: 20, fish: [FISH.SALMON, FISH.TROUT],
-    variants: FLY_FISHING_RODS, bait: [ItemIds.FEATHER], ...ROD, startMessage: CAST_AND_ATTEMPT, noBaitStatement: NO_FEATHERS,
+    id: ItemIds.FLY_FISHING_ROD, level: 20, fish: [FISH.RAINBOW_FISH, FISH.SALMON, FISH.TROUT],
+    variants: FLY_FISHING_RODS, bait: [ItemIds.FEATHER, ItemIds.STRIPY_FEATHER],
+    baitFish: { [ItemIds.FEATHER]: [FISH.SALMON, FISH.TROUT], [ItemIds.STRIPY_FEATHER]: [FISH.RAINBOW_FISH] },
+    ...ROD, startMessage: CAST_AND_ATTEMPT, noBaitStatement: NO_FEATHERS,
   }),
   HARPOON: new FishingTool({
     id: ItemIds.HARPOON, level: 35, animation: ANIM.HARPOON, fish: [FISH.SWORDFISH, FISH.TUNA], variants: HARPOONS,
@@ -393,15 +426,15 @@ const TOOLS = Object.freeze({
   INFERNAL_EEL_ROD: new FishingTool({
     id: ItemIds.OILY_FISHING_ROD, level: 80, fish: [FISH.INFERNAL_EEL],
     variants: OILY_FISHING_RODS, bait: [ItemIds.FISHING_BAIT], worn: [ItemIds.ICE_GLOVES, ItemIds.SMITHS_GLOVES_I_],
-    ...BAIT_ROD, loopAnimation: ANIM.ROD,
+    ...BAIT_ROD, loopAnimation: ANIM.ROD, moveTicks: EEL_MOVE_TICKS,
   }),
   SACRED_EEL_ROD: new FishingTool({
     id: ItemIds.FISHING_ROD, level: 87, fish: [FISH.SACRED_EEL],
-    variants: FISHING_RODS, bait: [ItemIds.FISHING_BAIT], ...BAIT_ROD,
+    variants: FISHING_RODS, bait: [ItemIds.FISHING_BAIT], ...BAIT_ROD, moveTicks: EEL_MOVE_TICKS,
   }),
   ANGLERFISH_ROD: new FishingTool({
     id: ItemIds.FISHING_ROD, level: 82, fish: [FISH.ANGLERFISH],
-    variants: FISHING_RODS, bait: [ItemIds.SANDWORMS], ...BAIT_ROD, noBaitStatement: null,
+    variants: FISHING_RODS, bait: [ItemIds.SANDWORMS], ...BAIT_ROD, noBaitStatement: null, moveTicks: ANGLERFISH_MOVE_TICKS,
   }),
   DARK_CRAB_POT: new FishingTool({
     id: ItemIds.LOBSTER_POT, level: 85, animation: ANIM.CAGE, fish: [FISH.DARK_CRAB], bait: [ItemIds.DARK_FISHING_BAIT], ...CAGE,
@@ -417,7 +450,8 @@ const TOOLS = Object.freeze({
     fish: [FISH.LEAPING_STURGEON, FISH.LEAPING_SALMON, FISH.LEAPING_TROUT], variants: BARBARIAN_RODS,
     // Wiki: Barbarian rod. Any of these baits the rod.
     bait: [ItemIds.FISHING_BAIT, ItemIds.FEATHER, ItemIds.FISH_OFFCUTS, ItemIds.ROE, ItemIds.CAVIAR],
-    quest: "Barbarian Training", requires: FISH.LEAPING_TROUT.requires,
+    unlock: "barbarian_rod", requires: FISH.LEAPING_TROUT.requires,
+    unlockMessage: "You need to speak to Otto Godblessed about fishing with a barbarian rod first.",
     startMessage: CAST_AND_ATTEMPT, noBaitStatement: NO_BARBARIAN_BAIT,
   }),
   // Holy Lake: karambwanji first, else shrimps (Wiki: Fishing spot (karambwanji); captures 75 and
@@ -459,6 +493,10 @@ const TOOLS = Object.freeze({
 // "Small Net/Bait" spot but pike on a river "Lure/Bait" spot.
 const SPOT_TOOLS_BY_OPTIONS = new Map([
   ["Small Net/Bait", { "Small Net": TOOLS.NET, Bait: TOOLS.FISHING_ROD }],
+  // Lumbridge Swamp's and the Isle of Souls' small net/bait spots label the net "Net" (Wiki:
+  // Fishing spot (small net, bait), options "Small net/Net, Bait"). The cave "Net/Bait" spots
+  // (frog spawn and eels) go by id below.
+  ["Net/Bait", { Net: TOOLS.NET, Bait: TOOLS.FISHING_ROD }],
   ["Lure/Bait", { Lure: TOOLS.FLY_FISHING_ROD, Bait: TOOLS.PIKE_ROD }],
   ["Cage/Harpoon", { Cage: TOOLS.LOBSTER_POT, Harpoon: TOOLS.HARPOON }],
   ["Big Net/Harpoon", { "Big Net": TOOLS.BIG_NET, Harpoon: TOOLS.SHARK_HARPOON }],
@@ -470,14 +508,15 @@ const SPOT_TOOLS_BY_OPTIONS = new Map([
 ]);
 
 const FROG_SPAWN_AND_EELS = { "Small Net": TOOLS.FROG_SPAWN_NET, Net: TOOLS.FROG_SPAWN_NET, Bait: TOOLS.CAVE_EEL_ROD };
+const CAMDOZAAL_FISHING_SPOTS = [10686, 10687, 10688]; // cache camdozaal_fishingspot_1/2/3, Wiki Fishing spot (Camdozaal)
+const CAMDOZAAL_TOOLS = require("./fishing/Camdozaal.Fishing")(Fish, FishingTool, ItemIds);
 
 // Option lists that mean different fish at different spots, so they go by id. Spot types are
 // the Wiki's "Fishing spot (...)" pages, which list each type's ids.
 const SPOT_TOOLS_BY_NPC = new Map([
+  ...CAMDOZAAL_FISHING_SPOTS.map(id => [id, CAMDOZAAL_TOOLS]),
   // Tutorial Island's shrimp pond only offers "Net".
   [NpcIds.FISHING_SPOT_43, { Net: TOOLS.NET }],
-  // Lumbridge Swamp's small net/bait spot labels its net "Net".
-  [NpcIds.FISHING_SPOT_30, { Net: TOOLS.NET, Bait: TOOLS.FISHING_ROD }],
   // Piscatoris: small net for monkfish, harpoon for tuna/swordfish.
   [NpcIds.FISHING_SPOT_55, { Net: TOOLS.MONKFISH_NET, Harpoon: TOOLS.HARPOON }],
   // Frog spawn and eels, underground around Lumbridge and Dorgesh-Kaan.
@@ -517,7 +556,7 @@ const SPOT_TOOLS_BY_NPC = new Map([
 // Clue bottle bases are the documented heron bases for these catches. Other catches with no
 // sourced base remain unsupported here; this is not a claim that they cannot yield bottles.
 const CLUE_BOTTLE_FISH = new Set([
-  FISH.SHRIMP, FISH.ANCHOVY, FISH.SARDINE, FISH.HERRING, FISH.TROUT, FISH.SALMON,
+  FISH.SHRIMP, FISH.ANCHOVY, FISH.SARDINE, FISH.HERRING, FISH.TROUT, FISH.SALMON, FISH.RAINBOW_FISH, // CUSTOM(skill-gaps)
   FISH.PIKE, FISH.TUNA, FISH.LOBSTER, FISH.SWORDFISH, FISH.SHARK, FISH.SHARK_BAREHAND, FISH.TUNA_BAREHAND, FISH.SWORDFISH_BAREHAND,
   FISH.MACKEREL, FISH.COD, FISH.BASS, FISH.MONKFISH, FISH.CAVE_EEL, FISH.INFERNAL_EEL,
   FISH.SACRED_EEL, FISH.ANGLERFISH, FISH.DARK_CRAB, FISH.KARAMBWANJI, FISH.KARAMBWAN,
@@ -541,16 +580,40 @@ function spotTools(npcId, definition) {
   return found;
 }
 
+/** The FishingTools of every option a spot NPC offers. */
+function npcSpotTools(npc) {
+  const definition = npc.getDefinition?.();
+  const actions = definition?.getActions?.() ?? [];
+  const tools = [];
+  for (let clickType = 1; clickType <= actions.length; clickType++) {
+    const tool = getSpotTool(npc.getId(), definition, clickType);
+    if (tool) tools.push(tool);
+  }
+  return tools;
+}
+
 function getSpotTool(npcId, definition, clickType, player = null) {
   const actions = definition?.getActions?.() ?? [];
   const option = actions[clickType - 1];
   const tools = SPOT_TOOLS_BY_NPC.get(npcId) ??
     SPOT_TOOLS_BY_OPTIONS.get(actions.filter(Boolean).join("/"));
   const tool = option ? tools?.[option] : undefined;
-  // No harpoon carried or wielded: the harpoon option falls back to Barbarian barehanding.
-  if (tool === TOOLS.SHARK_HARPOON && player && !hasHarpoon(player)) return TOOLS.BAREHAND_SHARK;
-  if (tool === TOOLS.HARPOON && player && !hasHarpoon(player)) return TOOLS.BAREHAND_HARPOON;
+  // No harpoon carried or wielded: the harpoon option falls back to Barbarian barehanding, once
+  // Otto has taught it (otherwise the harpoon's own "no harpoon" refusal).
+  if (tool === TOOLS.SHARK_HARPOON && player && !hasHarpoon(player) && barehandTaught(player)) return TOOLS.BAREHAND_SHARK;
+  if (tool === TOOLS.HARPOON && player && !hasHarpoon(player) && barehandTaught(player)) return TOOLS.BAREHAND_HARPOON;
   return tool;
+}
+
+/**
+ * "fishing:barehand-unlocked" { player, allowed }: Barbarian Training answers whether Otto has
+ * set the harpoon section (Wiki: Barbarian Training#Barehanded fishing). No answer locks it: the
+ * members-only Barbarian Training isn't loaded on a free world.
+ */
+function barehandTaught(player) {
+  const request = { player, allowed: null };
+  pluginApi?.emitCustomEvent("fishing:barehand-unlocked", request);
+  return request.allowed === true;
 }
 
 function hasHarpoon(player) {
@@ -605,10 +668,20 @@ function catchInterval(player, tool) {
   return Math.max(1, request.ticks | 0);
 }
 
+/**
+ * CUSTOM(skill-gaps): the fish this cast can land: the tool's whole list, or, where its catch depends on
+ * the bait (`baitFish`, the fly rod's feathers), the list for the bait in hand. A tool standing in for
+ * the bait (`baitless`, a league relic's bare hands) fishes as the first bait does.
+ */
+function fishFor(player, tool) {
+  if (!tool.baitFish) return tool.fish;
+  return tool.baitFish[findBait(player, tool)] ?? tool.baitFish[tool.bait[0]] ?? tool.fish;
+}
+
 /** The best fish the player can land with this tool (the tool lists them highest first); a table's roll on it. */
 function bestCatch(player, tool) {
   if (tool.table) return rollTable(tool.table);
-  const fish = tool.fish.find((candidate) => !candidate.junk && getFishingLevel(player) >= candidate.level && meetsLevels(player, candidate.requires));
+  const fish = fishFor(player, tool).find((candidate) => !candidate.junk && getFishingLevel(player) >= candidate.level && meetsLevels(player, candidate.requires));
   return fish ? [fish] : [];
 }
 
@@ -668,6 +741,15 @@ function hasToolRequirements(player, tool) {
   if (tool.quest && !questAllows(player, tool.quest)) {
     player.sendMessage(`You need to complete ${tool.quest} to fish here.`);
     return null;
+  }
+
+  if (tool.unlock) {
+    const request = { player, unlock: tool.unlock, allowed: null };
+    pluginApi?.emitCustomEvent("fishing:unlocked", request);
+    if (request.allowed !== true) {
+      player.sendMessage(tool.unlockMessage);
+      return null;
+    }
   }
 
   const variant = findTool(player, tool);
@@ -741,13 +823,16 @@ function rollCatch(player, tool, random = Math.random, bonus = 100) {
   const level = catchLevel(player);
   if (tool.table) return random() < catchChance(level, tool.table, bonus) ? rollTable(tool.table, random) : [];
   const caught = [];
-  for (const fish of tool.fish) {
+  for (const fish of fishFor(player, tool)) { // CUSTOM(skill-gaps): the bait's fish, where the tool's differ by bait
+    if (!WorldDefinition.isMembersWorld() && CacheDefinitions.getItem(fish.id)?.isMembers === true) continue;
     if (getFishingLevel(player) < fish.level || !meetsLevels(player, fish.requires)) {
       continue;
     }
     const charted = rollsFor(player, fish);
     for (let roll = 0; roll < charted.rolls.length; roll++) {
-      if (random() < catchChance(level, charted, bonus, roll)) {
+      const chanceRequest = { player, toolId: tool.id, itemId: fish.id, chance: catchChance(level, charted, bonus, roll) };
+      pluginApi?.emitCustomEvent("fishing:catch-chance", chanceRequest);
+      if (random() < Math.max(0, Math.min(1, chanceRequest.chance))) {
         caught.push(fish);
         if (!tool.multi) {
           return caught;
@@ -848,7 +933,7 @@ function landCatch(player, tool, variant, caught, spotId = null) {
   // The park uses its own base even though its successful catches are labelled junk.
   if (spotId !== NpcIds.FISHING_SPOT_43) {
     const clueFish = landed.find(({ kind }) => CLUE_BOTTLE_FISH.has(kind))?.kind;
-    const clueBase = landed.length && tool === TOOLS.PARK_NET ? PARK_CLUE_BASE : clueFish?.petBase;
+    const clueBase = landed.length ? tool.clueBase ?? (tool === TOOLS.PARK_NET ? PARK_CLUE_BASE : clueFish?.petBase) : null;
     if (clueBase > 0) ClueBottles.rollClueBottles(player, clueBase);
   }
 
@@ -920,7 +1005,10 @@ class FishingTask extends Task {
     this.cycle++;
     fishingTick = this.cycle;
 
+    // A session restarted this tick is re-added to the map, which the loop would visit again.
+    const restarted = new Set();
     for (const [player, session] of this.activeSessions) {
+      if (restarted.has(player)) continue;
       if (!player || !player.isRegistered() || player.getHitpoints() <= 0) {
         this.activeSessions.delete(player);
         continue;
@@ -933,7 +1021,8 @@ class FishingTask extends Task {
         stopFishing(this.activeSessions, player);
         continue;
       }
-      if (session.levelUpPaused) continue;
+      const pause = modalPause(session, player);
+      if (pause === "paused") continue;
 
       const npc = World.getNpcs().get(session.npcIndex);
       if (!npc || npc.getId() !== session.npcId) {
@@ -941,7 +1030,9 @@ class FishingTask extends Task {
         continue;
       }
       if (npc.getLocation().getX() !== session.spotX || npc.getLocation().getY() !== session.spotY) {
-        stopFishing(this.activeSessions, player);
+        // rsprox captures: the player's animation isn't reset when their spot moves (Relocation.Fishing).
+        // The minnow platform's own rotation isn't captured, so it keeps the reset.
+        stopFishing(this.activeSessions, player, Boolean(session.tool.spot));
         // A spot module that moves its own spots (the minnow platform) is never followed: the Wiki's
         // Endless Harvest notes, "You will not chase minnows, and will stop harvesting when they move."
         if (!session.tool.spot && continuesFishing(player) && player.getLocation().getZ() === npc.getLocation().getZ() &&
@@ -976,14 +1067,24 @@ class FishingTask extends Task {
         continue;
       }
 
+      if (pause === "restart") {
+        // After a busy modal, with the spot still there, in reach and the tools held: start over
+        // as a click on the spot does (SkillActions.modalPause).
+        restarted.add(player);
+        startFishing(player, npc, session.tool, this.activeSessions);
+        continue;
+      }
+
       if (this.cycle === session.followMessageTick) {
         spam(player, session.tool.followMessage);
         player.performAnimation(new Animation(session.tool.animationId));
       }
 
       // rsprox captures: the animation restarts on every roll, caught or not.
-      const { animateOnRoll } = session.tool;
-      if (!animateOnRoll && this.cycle >= session.nextAnimationTick) {
+      const { animateOnRoll, barehand } = session.tool;
+      if (barehand) {
+        if (this.cycle < session.nextCatchTick) player.performAnimation(new Animation(session.tool.loopAnimationId));
+      } else if (!animateOnRoll && this.cycle >= session.nextAnimationTick) {
         player.performAnimation(new Animation(session.tool.loopAnimationId));
         session.nextAnimationTick = this.cycle + FISHING_ANIMATION_INTERVAL_TICKS;
       }
@@ -992,7 +1093,7 @@ class FishingTask extends Task {
         continue;
       }
       session.nextCatchTick = this.cycle + catchInterval(player, session.tool);
-      if (animateOnRoll) player.performAnimation(new Animation(session.tool.loopAnimationId));
+      if (animateOnRoll && !barehand) player.performAnimation(new Animation(session.tool.loopAnimationId));
 
       let caught = rollCatch(player, session.tool, Math.random, variant.bonus);
       // Content may turn a miss into a catch ("fishing:attempt", a league relic's second chance): the best fish the player can land.
@@ -1002,6 +1103,7 @@ class FishingTask extends Task {
       // A vessel's bait goes with every attempt, caught or not (Wiki: Raw karambwan).
       session.tool.vessel?.useBait(player);
       if (caught.length === 0) {
+        if (barehand) player.performAnimation(new Animation(pluginApi.core.CacheDefinitions.getSeqId(BAREHAND_MISS_SEQ)));
         if (session.tool.missMessage) spam(player, session.tool.missMessage);
         continue;
       }
@@ -1012,12 +1114,15 @@ class FishingTask extends Task {
       if (session.tool.spot?.takesCatch(player, npc)) {
         continue;
       }
-      const stopAfterCatch = landCatch(player, session.tool, variant, caught, session.npcId);
+      const catchRequest = { player, npcId: session.npcId, caught };
+      pluginApi.emitCustomEvent("fishing:catch", catchRequest);
+      const stopAfterCatch = landCatch(player, session.tool, variant, catchRequest.caught, session.npcId);
 
-      // ponytail: spots without their own movement still stop at random instead of moving. A full
-      // inventory waits for the next tick's check, which says so.
+      // ponytail: spots on no captured site (Relocation.Fishing) still stop at random instead of
+      // moving. A full inventory waits for the next tick's check, which says so.
       if (stopAfterCatch || !hasToolRequirements(player, session.tool) ||
-          (!session.tool.spot && !session.tool.stationary && Misc.getRandom(90) === 0 && !continuesFishing(player))) {
+          (!session.tool.spot && !session.tool.stationary && !Relocation.isRelocating(npc) &&
+            Misc.getRandom(90) === 0 && !continuesFishing(player))) {
         stopFishing(this.activeSessions, player);
       }
     }
@@ -1031,6 +1136,20 @@ let activeSessionsRef = null;
 
 function isFishingActive(player) {
   return activeSessionsRef?.has(player) === true;
+}
+
+/**
+ * An inventory item action (eat, drink, drop...) clears the interaction and ends fishing; worn
+ * items' actions don't (osrs-docs: Entity Interactions - Interruptions). The new action's
+ * animation is kept.
+ */
+function interruptFishingForInteraction({ player }) {
+  stopFishing(activeSessionsRef, player, false);
+}
+
+/** An accepted emote replaces fishing while keeping the emote's animation. */
+function interruptFishingForEmote({ player }) {
+  stopFishing(activeSessionsRef, player, false);
 }
 
 function pauseFishing(event) {
@@ -1056,11 +1175,14 @@ module.exports = {
     MinnowPlatform.attach(api);
     KarambwanVessel.attach(api);
     ClueBottles.attach(api);
+    Relocation.attach(api, { spotTools: npcSpotTools, names: FISHING_SPOT_NAMES });
 
     api.onPlayerDisconnect(({ player }) => {
       stopFishing(activeSessions, player, false);
     });
     api.onCustomEvent("level-up:popup-opened", pauseFishing);
+    api.onCustomEvent("player:interaction-cleared", interruptFishingForInteraction);
+    api.onCustomEvent("player:emote", interruptFishingForEmote);
 
     // Returning false leaves spots this plugin doesn't fish (aerial...) to others.
     function startFishingInteraction(event) {

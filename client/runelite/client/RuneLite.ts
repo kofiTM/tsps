@@ -1,6 +1,8 @@
+import { getDesktopProfile } from "../../config/clientEnv";
+import { DesktopPlugin } from "../../game/plugins/desktop/DesktopPlugin";
 import { subscribePluginMessages } from "../../network/serverConnection/domain/pluginMessages";
 import { PluginMessage } from "@runelite/api/events/PluginMessage";
-import { ChatMessage, GameStateChanged, StatChanged } from "@runelite/api/events";
+import { GameStateChanged, StatChanged } from "@runelite/api/events";
 import { ClientTick } from "@runelite/api/events/ClientTick";
 import { CommandExecuted } from "@runelite/api/events/CommandExecuted";
 import { FocusChanged } from "@runelite/api/events/FocusChanged";
@@ -9,7 +11,7 @@ import { PostClientTick } from "@runelite/api/events/PostClientTick";
 import { BeforeRender } from "@runelite/api/events/BeforeRender";
 import type { OsrsClient } from "../../game/OsrsClient";
 import { subscribeTick } from "../../network/serverConnection/timing";
-import { subscribeChatMessages, subscribeSkills } from "../../network/serverConnection/subscriptions/ui";
+import { subscribeSkills } from "../../network/serverConnection/subscriptions/ui";
 import { setManagedMenus } from "../../ui/menu/menuTransforms";
 import { ConfigManager } from "./config/ConfigManager";
 import { watchNotificationSettings } from "./Notifier";
@@ -24,10 +26,12 @@ import { bindOverlayFonts } from "./ui/overlay/OverlayFonts";
 import { CLIENT_TOKEN } from "./plugins/PluginInjector";
 import { CORE_PLUGINS, LEGACY_CONFIG_MIGRATIONS } from "./plugins";
 import { toRuneLiteGameState } from "../impl/GameStateMapping";
+import { bindChatEvents } from "../impl/ChatEventSource";
 import { bindNpcEvents } from "../impl/NpcEventSource";
 import { syncWorldMapPoints } from "./ui/overlay/worldmap/worldMapLayout";
 import { bindContainerEvents, WidgetSourceBinder } from "../impl/ContainerEventSource";
 import { runLegacyConfigMigrations } from "../impl/LegacyConfigMigration";
+import { initPerformancePolicy } from "../../game/performance/PerformancePolicy";
 import { migrateTileMarkersConfig } from "../../game/plugins/tilemarkers/migrateTileMarkers";
 import { migrateTimersConfig } from "../../game/plugins/statustimer/TimersPlugin";
 
@@ -120,9 +124,7 @@ export class RuneLite {
         });
 
         subscribePluginMessages(({ channel, data }) => this.eventBus.post(new PluginMessage(channel, data)));
-        subscribeChatMessages((msg) => this.eventBus.post(
-            new ChatMessage(msg.chatType ?? 0, msg.from ?? "", msg.text ?? "", msg.prefix ?? null),
-        ));
+        bindChatEvents((message) => this.eventBus.post(message));
 
         // A stats snapshot (login) or update: one StatChanged per skill it carries.
         subscribeSkills((update) => {
@@ -151,12 +153,15 @@ export class RuneLite {
         runLegacyConfigMigrations(LEGACY_CONFIG_MIGRATIONS, this.configManager);
         migrateTimersConfig(this.configManager);
         migrateTileMarkersConfig(this.configManager);
+        // Resolve Auto/Low/Medium/High before anything reads worker counts or map budgets.
+        initPerformancePolicy(this.configManager);
         this.pluginManager.loadCorePlugins(CORE_PLUGINS);
 
         // Engine hooks (shader, camera, gameframe) follow each loaded plugin.
         for (const plugin of this.pluginManager.getPlugins()) {
             this.client.clientPlugins.add(plugin);
         }
+        if (getDesktopProfile()) this.client.clientPlugins.add(new DesktopPlugin());
         // Last, so its outlines and snap corners draw over every overlay.
         this.client.clientPlugins.add(this.overlayRenderer);
         this.overlayRenderer.start();

@@ -19,8 +19,9 @@ const SCRIPT_RESTORE_INPUT = 2158;
 const OP1 = 1 << 1;
 const CLOSE = 1;
 const BURGER = 73;
-/** The burger menu's view switch: "Overview" in the log, "View Log" in the overview. */
-const BURGER_SWITCH_VIEW = 12;
+/** Both burger menus list "View Log" (slot 10) then "Overview" (slot 12); slot 11 is only its row. */
+const BURGER_VIEW_LOG = 10;
+const BURGER_OVERVIEW = 12;
 const KEYS_FIRST = 42;
 const KEYS_LAST = 70;
 const SEARCH_BUTTON = 75;
@@ -108,11 +109,37 @@ function open(player, categoryName = null) {
   Progress.sendCategoryCounts(player, category);
   sender.sendVarbit(LAST_CATEGORY_VARBIT, category.key);
   sender.sendSubInterface(FLOATER_UID, COLLECTION, OVERLAY);
-  sender.sendInterfaceFlagsRange(uid(COLLECTION, BURGER), 10, 12, OP1);
+  sender.sendInterfaceFlagsRange(uid(COLLECTION, BURGER), BURGER_VIEW_LOG, BURGER_OVERVIEW, OP1);
+  sendSearchFlags(player);
+  sendTabFlags(player, tab);
+  draw(player, tab, category);
+}
+
+/** The A-Z, space, backspace and tab keys and both search buttons. */
+function sendSearchFlags(player) {
+  const sender = player.getPacketSender();
   for (let key = KEYS_FIRST; key <= KEYS_LAST; key++) sender.sendInterfaceFlagsRange(uid(COLLECTION, key), -1, -1, OP1);
   sender.sendInterfaceFlagsRange(uid(COLLECTION, SEARCH_TOGGLE), -1, -1, OP1);
   sender.sendInterfaceFlagsRange(uid(COLLECTION, SEARCH_BUTTON), -1, -1, OP1);
-  sendTabFlags(player, tab);
+}
+
+/**
+ * A search result (sub = its global category number): shows that category, switching to its tab
+ * first when it is on another one.
+ */
+function selectSearchResult(player, global) {
+  const category = Data.categoryByGlobal(global);
+  if (!category) return;
+  const { tab } = category;
+  const tabChanged = tab.index !== currentTab(player).index;
+  const sender = player.getPacketSender();
+  player.setAttribute(TAB_ATTRIBUTE, tab.index);
+  player.setAttribute(CATEGORY_ATTRIBUTE, category.key);
+  Progress.sendCategoryCounts(player, category);
+  sender.sendVarbit(LAST_CATEGORY_VARBIT, category.key);
+  if (tabChanged) sender.sendVarbit(LAST_TAB_VARBIT, tab.index);
+  sendSearchFlags(player);
+  if (tabChanged) sendTabFlags(player, tab);
   draw(player, tab, category);
 }
 
@@ -153,10 +180,12 @@ function sendSearch(player) {
 }
 
 function openOverview(player) {
-  close(player, COLLECTION);
+  Progress.sendRuneday(player);
   const sender = player.getPacketSender();
+  // From the log's burger it replaces the log; the book's "Collections overview" has none to close.
+  if (sender.isSubInterfaceOpen(COLLECTION)) close(player, COLLECTION);
   sender.sendSubInterface(FLOATER_UID, OVERVIEW, OVERLAY);
-  sender.sendInterfaceFlagsRange(uid(OVERVIEW, OVERVIEW_BURGER), 10, 12, OP1);
+  sender.sendInterfaceFlagsRange(uid(OVERVIEW, OVERVIEW_BURGER), BURGER_VIEW_LOG, BURGER_OVERVIEW, OP1);
   sender.sendInterfaceFlagsRange(uid(OVERVIEW, OVERVIEW_SECTIONS), 0, 4, OP1);
   sender.sendInterfaceFlagsRange(uid(OVERVIEW, OVERVIEW_LATEST), 0, 0, OP1);
 }
@@ -173,7 +202,7 @@ function click(event) {
       player.getPacketSender().sendVarbit(LAST_TAB_VARBIT, slot);
       close(player, OVERVIEW);
       open(player);
-    } else if (child === OVERVIEW_BURGER && slot === BURGER_SWITCH_VIEW) {
+    } else if (child === OVERVIEW_BURGER && slot === BURGER_VIEW_LOG) {
       close(player, OVERVIEW);
       open(player);
     } else if (child === OVERVIEW_CLOSE) {
@@ -190,10 +219,12 @@ function click(event) {
     selectTab(player, tabIndex);
   } else if (child === CLOSE) {
     close(player, COLLECTION);
-  } else if (child === BURGER && slot === BURGER_SWITCH_VIEW) {
+  } else if (child === BURGER && slot === BURGER_OVERVIEW) {
     openOverview(player);
   } else if (child >= KEYS_FIRST && child <= KEYS_LAST) {
     sendSearch(player);
+  } else if (child === SEARCH_RESULTS) {
+    selectSearchResult(player, slot);
   } else if (child === COMBAT_ACHIEVEMENTS_BUTTON) {
     const category = currentCategory(player, currentTab(player));
     close(player, COLLECTION);
@@ -218,6 +249,30 @@ function onOpen({ player, category }) {
   open(player, category);
 }
 
+/**
+ * The Collection log book (22711). As captured (rsprox local 1001237, rev 231, ticks 2185 and
+ * 2245): "Read" opens the log on the next tick, "Collections overview" (tick 2197) opens the
+ * overview on the click's tick.
+ */
+function readBook({ player, item, slot }) {
+  if (player.getInventory().get(slot) !== item) return true;
+  pluginApi.getTaskManager().submit(new (class extends pluginApi.core.Task {
+    // Ours: whether a later click or move cancels it; nothing captured, so it isn't keyed to the player.
+    constructor() { super(1); }
+    execute() {
+      this.stop();
+      if (player.isRegistered()) open(player);
+    }
+  })());
+  return true;
+}
+
+function bookOverview({ player, item, slot }) {
+  if (player.getInventory().get(slot) !== item) return true;
+  openOverview(player);
+  return true;
+}
+
 module.exports = function attachInterface(api) {
   pluginApi = api;
   api.persistAttribute(TAB_ATTRIBUTE, 0);
@@ -225,6 +280,7 @@ module.exports = function attachInterface(api) {
   api.onCustomEvent("collection-log:open", onOpen);
   api.onCustomEvent("collection-log:close", onClose);
   api.onInterfaceActionClick(click);
+  api.onItemAction("Collection log", { Read: readBook, "Collections overview": bookOverview });
 };
 
-Object.assign(module.exports, { COLLECTION, OVERVIEW, TAB_COMPONENTS, TAB_ATTRIBUTE, CATEGORY_ATTRIBUTE, open, click, selectTab, showCategory, sendSearch });
+Object.assign(module.exports, { COLLECTION, OVERVIEW, TAB_COMPONENTS, TAB_ATTRIBUTE, CATEGORY_ATTRIBUTE, open, openOverview, click, selectTab, showCategory, sendSearch, readBook, bookOverview });

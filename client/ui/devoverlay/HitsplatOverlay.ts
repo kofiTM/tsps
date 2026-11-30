@@ -1,3 +1,4 @@
+import { customHitsplat } from "../../custom/sprites/SpriteTints";
 import { vec3 } from "gl-matrix";
 import {
     DrawCall,
@@ -1005,6 +1006,8 @@ export class HitsplatOverlay implements Overlay {
         const defs = this.defs;
         if (!defs || defs.size === 0) return undefined;
         if (typeof id !== "number" || id < 0) return undefined;
+        const custom = customHitsplat(id, defs);
+        if (custom) return custom;
         let t = defs.get(id);
         if (!t) return undefined;
         if (t.multihitsplats && t.multihitsplats.length >= 2) {

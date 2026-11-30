@@ -24,7 +24,7 @@ const CombatAchievements = require('../plugins/minigames/colosseum/CombatAchieve
 const Patterns = require('../plugins/minigames/colosseum/SolPatterns.Colosseum');
 const Scoreboard = require('../plugins/minigames/colosseum/Scoreboard.Colosseum');
 
-const hooks = { objects: {}, npcs: {}, buttons: [], prompts: [], dialogues: [], variants: [], custom: {}, login: [], death: [], drops: [], attack: [] };
+const hooks = { objects: {}, npcs: {}, buttons: [], prompts: [], dialogues: [], variants: [], custom: {}, login: [], death: [], drops: [], attack: [], emitted: [] };
 const spawned = [];
 let nextIndex = 1;
 
@@ -78,8 +78,10 @@ function fakeApi() {
     core: PluginManager.getCoreApi(),
     persistAttribute() {},
     onObjectInteraction: (name, actions) => { hooks.objects[name] = { ...(hooks.objects[name] ?? {}), ...actions }; },
+    onBeforeObjectInteraction: (handler) => (hooks.beforeObject ??= []).push(handler),
     onNpcInteraction: (name, actions) => { hooks.npcs[name] = actions; },
     onNpcRoute: (handler) => (hooks.npcRoute ??= []).push(handler),
+    onCanUnequip: () => {},
     onCombatHitRoll: () => {},
     registerNpcCombatMethodProvider: () => {},
     onInterfaceActionButton: (ids, handler) => hooks.buttons.push({ ids: [].concat(ids), handler }),
@@ -91,13 +93,17 @@ function fakeApi() {
     onCanAttack: (handler) => hooks.attack.push(handler),
     sendMultiChatboxPrompt: (player, title, ...args) => hooks.prompts.push({ player, title, args }),
     emitCustomEvent: (name, payload) => {
+      hooks.emitted.push([name, payload]);
       if (name === 'npc-dialogue:start') {
         hooks.dialogues.push(payload.variant);
         payload.handled = true;
       }
+      if (name === 'pets:owns') payload.owns = hooks.ownsPet === true;
+      if (name === 'pets:award') (hooks.petsAwarded ??= []).push(payload.itemId);
     },
-    spawnNpc: ({ id, x, y }) => {
+    spawnNpc: ({ id, x, y, face = 6 }) => {
       const npc = fakeNpc(id, x, y);
+      npc.face = face;
       spawned.push(npc);
       return npc;
     },
@@ -132,6 +138,8 @@ function fakePlayer(name = 'Gladiator') {
   const varbits = new Map();
   const attributes = new Map();
   const skills = fakeSkills();
+  const bonuses = new (PluginManager.getCoreApi().BonusManager)();
+  const quickPrayers = { enabled: false, checkActive() {}, setEnabled(on) { this.enabled = on; } };
   const p = {
     skills, damage: [], splats: [], poison: [], venomed: false, inventories: {}, texts: {},
     getSkillManager: () => skills,
@@ -146,6 +154,9 @@ function fakePlayer(name = 'Gladiator') {
     showHitsplat: (damage, splat) => p.splats.push([damage, splat.mine]),
     prayers: [],
     getPrayerActive: () => p.prayers,
+    getQuickPrayers: () => quickPrayers,
+    getAppearance: () => ({ setHeadHint() {} }),
+    getBonusManager: () => bonuses,
     equipment: [],
     getEquipment: () => ({ getItems: () => p.equipment }),
     isVenomed: () => p.venomed,
@@ -154,6 +165,7 @@ function fakePlayer(name = 'Gladiator') {
     isPoisoned: () => true,
     getPoisonDamage: () => p.poison.at(-1) ?? 0,
     setPoisonDamage(value) { p.poison.push(value); },
+    jingles: [], graphics: [],
     location: new Location(1805, 9506, 0), area: null, messages: [], scripts: [], interfaces: [], statements: [], flags: [],
     getUsername: () => name,
     getIndex: () => 7,
@@ -179,12 +191,24 @@ function fakePlayer(name = 'Gladiator') {
         sendConfig: (id, value) => { varbits.set(`varp${id}`, value); return sender; },
         sendSubInterface: (uid, id) => { p.interfaces.push(id); return sender; },
         sendInterface: (id) => { p.interfaceId = id; p.interfaces.push(id); return sender; },
-        sendInterfaceRemoval: () => { p.interfaceId = -1; p.interfaces.push(-1); return sender; },
+        // The core's resetInterfaceState clears busy on every main modal close.
+        sendInterfaceRemoval: () => {
+          if (varbits.get(12393)) sender.setBusyModal(false);
+          p.interfaceId = -1;
+          p.interfaces.push(-1);
+          return sender;
+        },
+        setBusyModal: (open) => sender.sendVarbit(12393, Number(open)),
+        sendQuickPrayersState: (open) => sender.sendVarbit(4103, Number(open)),
+        sendJingle: (...args) => { p.jingles.push(args); return sender; },
         sendEnterAmountPrompt: (text) => { p.amountPrompt = text; return sender; },
         sendClientScript: (id, ...args) => { p.scripts.push([id, ...args]); return sender; },
         sendInterfaceScript: (id, args) => { p.scripts.push([id, ...args]); return sender; },
         sendInterfaceFlagsRange: (...args) => { p.flags.push(args); return sender; },
-        sendGraphic: () => sender,
+        sendGraphic: (graphic, tile) => {
+          p.graphics.push([graphic.getId(), tile.getX(), tile.getY()]);
+          return sender;
+        },
         sendProjectile: () => sender,
         sendPoisonType: () => sender,
         sendInventory: (id, capacity, items) => { p.inventories[id] = items.map(({ id: item, amount }) => [item, amount]); return sender; },
@@ -217,6 +241,7 @@ before(async () => {
   Lobby(api);
   Arena(api);
   Rewards(api);
+  Sol(api);
 });
 
 beforeEach(() => {
@@ -322,9 +347,10 @@ test("Minimus's [rank] is the Glory title", () => {
 
 // ------------------------------------------------------------------ a run
 
-test('a run: Minimus greets, the screen offers the modifiers, and confirming starts wave 1', () => {
+test('a run: Minimus greets, the screen offers the modifiers, and confirming starts wave 1', (t) => {
   const player = fakePlayer('Runner');
   const run = Run.start(player);
+  t.after(() => run.end('left'));
   assert.ok(Shared.inArena(player.location));
   assert.deepEqual([player.location.getX(), player.location.getY()], [1824, 3094], 'capture');
   const route = PluginManager.getCoreApi().PathFinder.calculateWalkRoute;
@@ -354,7 +380,7 @@ test('a run: Minimus greets, the screen offers the modifiers, and confirming sta
   click(41);
   assert.equal(player.varbits.get(9790), 1, 'Blasphemy tier varbit');
   assert.equal(player.varbits.get('varp4135'), 100);
-  assert.equal(run.minimus, null);
+  assert.equal(run.minimus?.getId() ?? null, null);
   ticks(4);
   assert.equal(run.stage, 'starting');
   ticks(1);
@@ -369,9 +395,135 @@ test('a run: Minimus greets, the screen offers the modifiers, and confirming sta
   assert.equal(run.wave, 1);
   assert.equal(run.stage, 'intermission');
   assert.match(player.messages.at(-1), /^Wave 1 completed! Duration: /);
-  assert.ok(run.minimus, 'Minimus is back');
-  run.end('left');
+  for (let offset = 0; offset <= 2; offset++) {
+    assert.equal(run.minimus?.getId() ?? null, null, `237/1150 t12186-12188: no Minimus at +${offset}`);
+    assert.equal(player.getInterfaceId(), -1);
+    ticks(1);
+  }
+  assert.equal(run.minimus?.getId(), 12808, '237/1150 t12189: Minimus returns at +3');
+  assert.deepEqual([run.minimus.location.getX(), run.minimus.location.getY()],
+    [player.location.getX(), player.location.getY() + 1]);
+  assert.deepEqual(run.minimus.anims, [10862]);
+  assert.equal(run.minimus.face, 6);
+  assert.equal(player.getInterfaceId(), 865, 'the modal opens on the same tick without a click');
+  assert.equal(player.varbits.get(12393), 1, 'busy on the automatic open tick');
 });
+
+test('Start-wave before wave 1 keeps prayers on and sets busy one tick after opening', (t) => {
+  const player = fakePlayer('First offer');
+  const run = Run.start(player);
+  t.after(() => run.end('left'));
+  const magic = PluginManager.getCoreApi().PrayerHandler.PROTECT_FROM_MAGIC;
+  player.prayers[magic] = true;
+  player.getPacketSender().sendVarbit(4116, 1).sendQuickPrayersState(true);
+  player.getQuickPrayers().setEnabled(true);
+  const start = hooks.npcs.Minimus['Start-wave'];
+  start({ player, npc: run.minimus });
+  const offer = player.scripts.at(-1);
+  assert.equal(player.getInterfaceId(), 865);
+  assert.equal(player.varbits.get(12393) ?? 0, 0, '237/1150 t27298: busy is not set yet');
+  ticks(1);
+  assert.equal(player.prayers[magic], true, '237/1150 t27297–27299: prayer stays on');
+  assert.equal(player.varbits.get(4103), 1);
+  assert.equal(player.varbits.get(12393), 1, 'busy at +1');
+  const messages = player.messages.length;
+  player.getPacketSender().sendInterfaceRemoval();
+  assert.equal(player.varbits.get(12393), 0);
+  start({ player, npc: run.minimus });
+  assert.deepEqual(player.scripts.at(-1), offer);
+  assert.equal(player.messages.length, messages, '237/1150 t32509-32517: no warning before wave 1');
+  ticks(1);
+  run.selectModifier(1);
+  assert.equal(run.confirm(), true);
+  assert.equal(player.varbits.get(12393), 0, '237/1150 t12203: Confirm clears busy immediately');
+  assert.equal(player.getInterfaceId(), -1);
+  assert.equal(run.minimus?.getId() ?? null, null);
+});
+
+test('automatic intermission turns off active prayers and quick prayers on the return tick', (t) => {
+  const { player, run } = runWith({}, 'Prayers');
+  t.after(() => run.end('left'));
+  const magic = PluginManager.getCoreApi().PrayerHandler.PROTECT_FROM_MAGIC;
+  player.prayers[magic] = true;
+  player.getPacketSender().sendVarbit(4116, 1).sendVarbit(4101, 1 << 12).sendQuickPrayersState(true);
+  player.getQuickPrayers().setEnabled(true);
+  run.tick();
+  assert.equal(run.wave, 1);
+  ticks(2);
+  assert.equal(player.prayers[magic], true);
+  assert.equal(player.varbits.get(4103), 1);
+  ticks(1);
+  assert.equal(player.prayers[magic], false, '237/1150 t12189: prayer off at +3');
+  assert.equal(player.varbits.get(4116), 0);
+  assert.equal(player.varbits.get(4101), 0);
+  assert.equal(player.varbits.get(4103), 0);
+  assert.equal(player.getQuickPrayers().enabled, false);
+});
+
+test('closing a between-wave modal keeps Minimus and all eight offer arguments on reopening', (t) => {
+  const { player, run } = runWith({}, 'Reopen');
+  t.after(() => run.end('left'));
+  run.random = () => 0;
+  run.tick();
+  ticks(3);
+  const start = hooks.npcs.Minimus['Start-wave'];
+  const minimus = run.minimus;
+  assert.equal(minimus?.getId(), 12808);
+  // Both the manual baseline and the automatic return reach the same screen here.
+  if (player.getInterfaceId() !== 865) start({ player, npc: minimus });
+  const offer = player.scripts.at(-1);
+  assert.equal(offer[0], 4931);
+  const messages = player.messages.length;
+  player.getPacketSender().sendInterfaceRemoval();
+  assert.equal(player.varbits.get(12393) ?? 0, 0);
+  assert.equal(player.messages.length, messages, '237/1150 t12660: a plain close is silent');
+  assert.ok(run.minimus === minimus, 'closing leaves the same Minimus in place');
+  run.random = () => 0.999;
+  start({ player, npc: minimus });
+  assert.equal(player.getInterfaceId(), 865, '237/1150 t12662: Start-wave reopens it');
+  assert.deepEqual(player.scripts.at(-1), offer, 'the eight arguments are unchanged');
+});
+
+test('the intermission uses a bit per chosen key, including after a tier upgrade', (t) => {
+  const player = fakePlayer('Mask');
+  const run = Run.start(player, { random: () => 0.25 });
+  t.after(() => run.end('left'));
+  const start = hooks.npcs.Minimus['Start-wave'];
+  start({ player, npc: run.minimus });
+  for (const key of [4, 3, 3]) {
+    const offer = player.scripts.at(-1).slice(2, 5);
+    assert.ok(offer.includes(key), `key ${key} is offered`);
+    run.selectModifier(offer.indexOf(key) + 1);
+    assert.equal(run.confirm(), true);
+    ticks(5);
+    assert.equal(run.stage, 'wave');
+    for (const npc of run.npcs) npc.hp = 0;
+    ticks(4);
+    if (player.getInterfaceId() !== 865) start({ player, npc: run.minimus });
+  }
+  assert.equal(run.modifiers.tier(4), 1);
+  assert.equal(run.modifiers.tier(3), 2);
+  const script = player.scripts.at(-1);
+  assert.equal(script[0], 4931);
+  assert.equal(script[8], 24, '237/1150 t12493,12576: keys 4 and 3, irrespective of tier');
+});
+
+test('forfeit closes the intermission before opening its dialogue', (t) => {
+  const { player, run } = runWith({}, 'Forfeit modal');
+  t.after(() => run.end('left'));
+  run.tick();
+  ticks(3);
+  if (player.getInterfaceId() !== 865) hooks.npcs.Minimus['Start-wave']({ player, npc: run.minimus });
+  assert.equal(player.getInterfaceId(), 865);
+  hooks.npcs.Minimus.Leave({ player, npc: run.minimus });
+  assert.equal(player.statements.length, 1);
+  assert.equal(player.getInterfaceId(), -1);
+  assert.equal(player.varbits.get(12393) ?? 0, 0);
+});
+
+test('reopening a between-wave offer sends the retail choice warning', {
+  skip: 'The retail system message is omitted from this change.',
+}, () => {});
 
 test('reinforcements come through the nearest gate after 40 seconds', () => {
   const player = fakePlayer('Slow');
@@ -583,8 +735,13 @@ test('damage taken: the wave total, Blasphemy drains prayer, Doom stacks and kil
   assert.equal(player.damage.length, 4);
   run.hurt(1);
   assert.equal(player.damage.at(-1), player.getHitpoints(), 'the fifth stack kills at Doom III');
+  hooks.emitted.length = 0;
   run.completeWave();
   assert.equal(run.doomStacks, 0, 'stacks clear with the wave');
+  const waves = hooks.emitted.filter(([name]) => name === 'colosseum:wave-completed');
+  assert.equal(waves.length, 1, 'colosseum:wave-completed, once (a league\'s Colosseum wave tasks)');
+  assert.equal(waves[0][1].player, player);
+  assert.equal(waves[0][1].wave, run.wave, 'the wave just cleared (completeWave counts it first)');
   run.end('left');
 });
 
@@ -795,6 +952,95 @@ function solRun(name = 'Challenger') {
   return { player, run, fight: run.solFight, sol };
 }
 
+function hudEvents(player) {
+  return hooks.emitted.filter(([name, payload]) => name.startsWith('boss-hud:') && payload.player === player);
+}
+
+test('Sol shows his own health bar two ticks after landing and keeps it on his hitpoints', () => {
+  const { player, run, sol } = solRun('SolHud');
+  try {
+    ticks(1);
+    assert.deepEqual(hudEvents(player), [], '237/1150 ticks 14765–14766: no bar on landing or the next tick');
+    ticks(1);
+    assert.deepEqual(hudEvents(player), [
+      ['boss-hud:show', { player, npcId: Sol.SOL, current: 1500, maximum: 1500, fadeIn: false }],
+    ], '237/1150 tick 14767: Sol shows at full health in boss mode');
+
+    for (const current of [1474, 1468]) {
+      sol.setHitpoints(current);
+      for (const onDamage of hooks.custom['combat:damage-applied']) onDamage({ target: sol });
+    }
+    assert.deepEqual(hudEvents(player).slice(1), [
+      ['boss-hud:update', { player, current: 1474 }],
+      ['boss-hud:update', { player, current: 1468 }],
+    ], '237/1150 tick 14777: two hits in one tick each update the bar');
+
+    sol.setHitpoints(1500);
+    ticks(1);
+    assert.deepEqual(hudEvents(player).at(-1), ['boss-hud:update', { player, current: 1500 }], 'the bar also follows healing');
+    ticks(1);
+    assert.equal(hudEvents(player).length, 4, 'unchanged HP sends no redundant update');
+  } finally {
+    run.end('left');
+  }
+});
+
+test('Sol refreshes his health bar after a phase change and keeps it through the end of the fight', () => {
+  const { player, run, sol } = solRun('SolHudTimings');
+  const fades = () => hudEvents(player).filter(([name]) => name === 'boss-hud:fade').map(([, payload]) => payload.fadeIn);
+  const hides = () => hudEvents(player).filter(([name]) => name === 'boss-hud:hide');
+  try {
+    ticks(2);
+    sol.setHitpoints(1350);
+    ticks(1);
+    assert.deepEqual(fades(), [], 'the phase line comes first');
+    for (let count = 1; count <= 5; count++) {
+      ticks(1);
+      assert.deepEqual(fades(), Array(count).fill(true), '237/1150 ticks 14798–14802: refresh each tick');
+    }
+    ticks(1);
+    assert.equal(fades().length, 5, 'the phase refresh is over');
+
+    sol.setHitpoints(0);
+    ticks(1);
+    assert.equal(run.stage, 'won');
+    assert.deepEqual(hudEvents(player).at(-1), ['boss-hud:update', { player, current: 0 }], 'zero HP on the kill tick');
+    for (let count = 1; count <= 8; count++) {
+      ticks(1);
+      assert.equal(fades().length, 5 + count, '237/1150 ticks 14992–14999: refresh after the kill');
+    }
+    ticks(4);
+    assert.equal(fades().length, 13, 'no more refreshes');
+    assert.deepEqual(hides(), [], 'no fade-out by kill +12');
+    ticks(1);
+    assert.deepEqual(hides(), [
+      ['boss-hud:hide', { player, clearContainer: true }],
+    ], '237/1150 ticks 15004 and 15008: fade at +13 and empty the container when the bar clears');
+  } finally {
+    run.end('left');
+  }
+});
+
+test('Sol drops the health bar on player death and never opens it after a player leaves', () => {
+  const { player, run } = solRun('SolHudDeath');
+  try {
+    ticks(2);
+    assert.equal(hudEvents(player).at(-1)?.[0], 'boss-hud:show', 'the player has a bar to hide');
+    Arena.dyingInRun({ player });
+    assert.deepEqual(hudEvents(player).at(-1), ['boss-hud:hide', { player, fade: false, afterTicks: 0 }]);
+    run.end('death');
+    ticks(17);
+    assert.equal(hudEvents(player).length, 2, 'clearing the run does not hide the bar a second time');
+  } finally {
+    run.end('left');
+  }
+
+  const early = solRun('SolHudEarlyLeave');
+  early.run.end('teleported');
+  ticks(2);
+  assert.deepEqual(hudEvents(early.player), [], 'a delayed show cannot survive the end of the run');
+});
+
 test("Sol's weapon and footwork achievements track attacks and actual run steps", () => {
   const { Equipment, ItemIdentifiers } = Shared.core();
   const { player, run, fight, sol } = solRun();
@@ -816,9 +1062,10 @@ test("Sol's weapon and footwork achievements track attacks and actual run steps"
   run.end('left');
 });
 
-test('wave 12: Sol greets by attempt, lands behind the barricade, and his death brings out the chest', () => {
+test('wave 12: Sol greets by attempt, lands behind the barricade, and his death brings out the chest', (t) => {
   const player = fakePlayer('Twelve');
   const run = Run.start(player);
+  t.after(() => run.end('left'));
   run.removeMinimus();
   run.wave = 11;
   run.loot.future = Loot.roll(12, player);
@@ -828,6 +1075,7 @@ test('wave 12: Sol greets by attempt, lands behind the barricade, and his death 
   assert.equal(player.getAttribute(Sol.ATTR.ATTEMPTS), 1);
   assert.equal(player.statements.length, 1);
   run.stage = 'sol-landing';
+  run.modifiers.add(Modifiers.byId('solarflare').key);
   Sol.land(run);
   assert.equal(run.stage, 'wave');
   assert.equal(run.sol, null, 'the seated Sol is gone');
@@ -836,20 +1084,127 @@ test('wave 12: Sol greets by attempt, lands behind the barricade, and his death 
   assert.deepEqual(sol.chats, ["Let's start by testing your footwork."]);
   assert.ok(run.barricade.length > 40);
   assert.ok(run.npcs.has(sol));
+  const orb = run.solarflare.npc;
+  assert.equal(orb.isRegistered(), true);
   sol.hp = 0;
   run.tick();
   assert.equal(run.stage, 'won');
+  const completed = hooks.emitted.filter(([name, payload]) =>
+    name === 'colosseum:wave-completed' && payload.player === player);
+  assert.equal(completed.length, 1, 'wave completion event is emitted on the kill tick');
+  assert.equal(completed[0][1].wave, 12);
+  assert.equal(orb.isRegistered(), false, '237/1150 t25440: orb goes on the kill tick');
   assert.equal(player.getAttribute(Sol.ATTR.KILLS), 1);
   assert.equal(player.getAttribute(Scoreboard.ATTR.BEST), run.totalTicks, "the run's time is the scoreboard's best");
-  ticks(5);
+  ticks(7);
+  assert.equal(run.minimus?.getId() ?? null, null, '237/1150 t25447: no Minimus through +7');
+  assert.equal(run.chest?.getId() ?? null, null);
+  assert.deepEqual(player.jingles, []);
+  ticks(1);
+  assert.deepEqual(player.jingles, [[305, 0]], '237/1150 t25448: jingle at +8');
+  assert.deepEqual([run.minimus.location.getX(), run.minimus.location.getY(), run.minimus.face],
+    [1830, 3103, 3], 'Minimus appears at +8 facing west');
+  assert.equal(run.chest?.getId() ?? null, null);
+  ticks(1);
   assert.equal(run.stage, 'finished');
-  assert.ok(run.chest, 'the rewards chest');
-  assert.deepEqual([run.minimus.location.getX(), run.minimus.location.getY()], [1830, 3103], 'Minimus beside it');
+  assert.deepEqual(
+    [run.chest.getId(), run.chest.getLocation().getX(), run.chest.getLocation().getY(), run.chest.getType(), run.chest.getFace()],
+    [50741, 1829, 3105, 10, 1], '237/1150 t25449: the rewards chest at +9');
   assert.ok(run.loot.rewards.some(({ id }) => id === 28947), "Dizana's quiver");
   assert.ok(Shared.gloryOf(player) > 0, 'Glory kept');
   run.end('left');
   assert.equal(run.barricade.length, 0);
 });
+
+test('Volatility delays the chest and Solarflare and leaves Sol’s gib for three ticks', (t) => {
+  const { player, run, sol } = solRun('Volatile');
+  t.after(() => run.end('left'));
+  run.modifiers.add(Modifiers.byId('volatility').key);
+  run.modifiers.add(Modifiers.byId('solarflare').key);
+  Hazards.waveStarted(run);
+  const orb = run.solarflare.npc;
+  assert.equal(orb.isRegistered(), true);
+  // The body in the capture is five tiles wide, with its origin at the south-west corner.
+  sol.location = new Location(1822, 3106, 0);
+  sol.getSize = () => 5;
+  sol.hp = 0;
+  run.tick();
+  assert.equal(player.getAttribute(Sol.ATTR.KILLS), 1);
+  ticks(8);
+  assert.equal(run.chest?.getId() ?? null, null);
+  assert.equal(run.minimus?.getId() ?? null, null);
+  assert.deepEqual(player.jingles, []);
+  assert.equal(orb.isRegistered(), true, '237/1150 t14991–14999: the orb survives the kill tick');
+  assert.equal(player.graphics.some(([id]) => id === 2724), false, 'no early explosion');
+  ticks(1);
+  const gib = spawned.find((npc) => npc.__colosseumRun === run && npc.getId() === 12832);
+  assert.ok(gib?.isRegistered(), '237/1150 t15000: the gib at +9');
+  assert.deepEqual([gib.location.getX(), gib.location.getY()], [1822, 3106]);
+  assert.equal(run.npcs.has(gib), false, 'the gib is not an enemy');
+  assert.deepEqual(player.graphics.filter(([id]) => id === 2724), [[2724, 1824, 3108]]);
+  assert.equal(run.minimus?.getId() ?? null, null);
+  ticks(1);
+  assert.deepEqual(player.jingles, [[305, 0]], '237/1150 t15001: jingle at +10');
+  assert.equal(run.minimus?.getId(), 12808);
+  assert.equal(run.chest?.getId() ?? null, null);
+  assert.equal(orb.isRegistered(), true);
+  ticks(1);
+  assert.equal(run.chest?.getId(), 50741, '237/1150 t15002: chest at +11');
+  assert.equal(orb.isRegistered(), false, 'orb removed with the chest');
+  assert.equal(gib.isRegistered(), true);
+  ticks(1);
+  assert.equal(gib.isRegistered(), false, '237/1150 t15003: gib removed at +12');
+});
+
+test('leaving a run cancels Sol’s gib while its spawn is still queued', (t) => {
+  const { run, sol } = solRun('Queued gib');
+  const api = Shared.api();
+  const spawnNpc = api.spawnNpc;
+  const removeNpc = api.removeNpc;
+  const queue = api.core.World.getAddNPCQueue();
+  const gibId = 12832;
+  let gib;
+  t.after(() => {
+    run.end('logout');
+    if (gib) PluginManager.removeNpc(gib);
+  });
+  t.mock.method(api, 'spawnNpc', (options) => {
+    const npc = spawnNpc(options);
+    if (options.id === gibId) {
+      gib = npc;
+      gib.registered = false;
+      queue.push(gib);
+    }
+    return npc;
+  });
+  t.mock.method(api, 'removeNpc', (npc) => npc === gib ? PluginManager.removeNpc(npc) : removeNpc(npc));
+  run.modifiers.add(Modifiers.byId('volatility').key);
+
+  sol.hp = 0;
+  run.tick();
+  ticks(9);
+  assert.ok(gib && queue.includes(gib) && !gib.isRegistered(), 'the gib is pending registration');
+  run.end('logout');
+  assert.equal(queue.includes(gib), false, 'the ended run leaves no queued gib');
+});
+
+test('dying after Sol falls cancels the pending victory rewards', (t) => {
+  const { player, run, sol } = solRun('Dying victor');
+  t.after(() => run.end('death'));
+  sol.hp = 0;
+  run.tick();
+  assert.equal(run.stage, 'won');
+  ticks(7);
+  Arena.dyingInRun({ player });
+  ticks(4);
+  assert.equal(run.chest?.getId() ?? null, null);
+  assert.equal(run.minimus?.getId() ?? null, null);
+  assert.deepEqual(player.jingles, []);
+});
+
+test('victory sends the retail chest message at the reward tick', {
+  skip: 'The retail system message is omitted from this change.',
+}, () => {});
 
 test("Sol opens with a Spear, and a second Spear or Shield in a row uses the second pattern", () => {
   const { run, fight, sol } = solRun();
@@ -1013,6 +1368,19 @@ test('forfeiting between waves brings out the chest; teleporting out loses it al
   ticks(3);
   assert.equal(away.player.location, before, 'not pulled back to the lobby');
   assert.equal(Shared.gloryOf(away.player), 0, 'no Glory for a teleport');
+
+  // A first death goes to Death's Office, whose death hook answers before the arena's: leaving that way is a death.
+  const first = runWith({}, 'FirstDeath');
+  first.run.completeWave();
+  const glory = first.run.glory;
+  hooks.custom['player:dying'].forEach((handler) => handler({ player: first.player }));
+  const taken = first.player.damage.length;
+  first.run.hurt(8);
+  assert.equal(first.player.damage.length, taken, 'nothing more lands on a dying player (it landed after the respawn)');
+  first.run.area.postLeave(first.player, false);
+  assert.equal(first.run.stage, 'ended');
+  assert.equal(Shared.gloryOf(first.player), glory, "a death keeps the run's Glory");
+  assert.equal(first.player.getAttribute(Scoreboard.ATTR.DEATHS), 1, 'the death is counted');
 });
 
 test('rewards chest supports captured item withdrawals and bank-all (rsprox 4117 and 1227)', () => {
@@ -1104,6 +1472,55 @@ test('reward clicks reject stale items and leave what does not fit in the chest'
   player.getPacketSender().sendInterfaceRemoval();
   handler({ player, buttonId, slot: 0, itemId: 28924, opId: 3 });
   assert.deepEqual(received, [2]);
+  run.end('left');
+});
+
+test('a full bank or inventory gives one refusal line and the chest keeps its rewards (rsprox 1193, 1194)', () => {
+  const { player, run } = runWith({}, 'Refusals');
+  run.completeWave();
+  run.finish();
+  run.loot.rewards.push({ id: 1201, amount: 4 });
+  Rewards.openChest({ player });
+  let space = 0;
+  const received = [];
+  player.getInventory = () => ({ getAddableAmount: (item) => Math.min(space, item.getAmount()), add: (item) => received.push([item.getId(), item.getAmount()]), refreshItems() {} });
+  let bankSpace = 0;
+  const banked = [];
+  player.getBank = () => ({ contains: () => bankSpace > 0, getFreeSlots: () => bankSpace, getAddableAmount: (item) => (bankSpace > 0 ? item.getAmount() : 0), add: (item) => banked.push([item.getId(), item.getAmount()]) });
+  const handler = (child) => hooks.buttons.find((entry) => entry.ids.includes((864 << 16) | child)).handler;
+  const VALUE = (246 << 16) | 3;
+  const before = player.texts[VALUE];
+  const lines = () => player.messages.splice(0);
+  lines();
+
+  delete player.texts[VALUE];
+  handler(15)({ player, opId: 6 });
+  assert.deepEqual(lines(), ['Your bank cannot hold your items.'], 'one line for the whole chest');
+  assert.deepEqual(run.loot.rewards, [{ id: 28924, amount: 80 }, { id: 1201, amount: 4 }]);
+  assert.equal(player.texts[VALUE], before, 'the value line is resent');
+
+  handler(14)({ player, opId: 1 });
+  assert.deepEqual(lines(), ["You don't have enough space to take anything."]);
+  assert.deepEqual(received, []);
+
+  handler(17)({ player, buttonId: (864 << 16) | 17, slot: 0, itemId: 28924, opId: 1 });
+  assert.deepEqual(lines(), ["You don't have enough inventory space to take any."]);
+  assert.equal(run.loot.rewards[0].amount, 80);
+
+  space = 1;
+  handler(14)({ player, opId: 1 });
+  assert.deepEqual(lines(), [], 'no line when some of it fits');
+  assert.deepEqual(received, [[28924, 1], [1201, 1]]);
+  assert.deepEqual(run.loot.rewards, [{ id: 28924, amount: 79 }, { id: 1201, amount: 3 }]);
+
+  bankSpace = 1;
+  handler(15)({ player, opId: 6 });
+  assert.deepEqual(lines(), []);
+  assert.deepEqual(banked, [[28924, 79], [1201, 3]]);
+  assert.deepEqual(run.loot.rewards, []);
+  handler(15)({ player, opId: 6 });
+  assert.deepEqual(lines(), ['You have nothing to deposit.']);
+  assert.ok(player.scripts.at(-1)[0] === 4929 && player.scripts.at(-1)[1] === 0n, 'the empty value is resent');
   run.end('left');
 });
 
@@ -1318,4 +1735,53 @@ test('native Minotaur healing uses the arena visibility and eligibility rules', 
     pulse();
     assert.equal(target.getHitpoints(), 220);
   });
+});
+
+test('a spare uncharged quiver used on Minimus trades for 4,000 splinters or a 1/200 Smol Heredit gamble', (t) => {
+  const Exchange = require('../plugins/minigames/colosseum/QuiverExchange.Colosseum');
+  Shared.bind(fakeApi());
+  const I = PluginManager.getCoreApi().ItemIdentifiers;
+  const bag = new Map();
+  const player = {
+    getInventory: () => ({
+      contains: (id) => (bag.get(id) ?? 0) > 0,
+      getAmount: (id) => bag.get(id) ?? 0,
+      deleteNumber: (id, n) => bag.set(id, (bag.get(id) ?? 0) - n),
+      adds: (id, n) => bag.set(id, (bag.get(id) ?? 0) + n),
+      refreshItems() {},
+    }),
+  };
+  const use = (itemId) => {
+    const event = { player, npcId: Shared.NPC.MINIMUS_LOBBY, itemId, handled: false };
+    Exchange.useQuiverOnMinimus(event);
+    return event.handled;
+  };
+  const choose = (option) => Exchange.chose({ player, npcId: Shared.NPC.MINIMUS_LOBBY, option });
+  const ask = (stepId) => Exchange.answer({ player, npcId: Shared.NPC.MINIMUS_LOBBY, stepId });
+
+  assert.equal(use(I.BLESSED_DIZANAS_QUIVER), true);
+  assert.equal(hooks.dialogues.at(-1), Exchange.VARIANT.REFUSE, 'only spare uncharged quivers');
+
+  bag.set(I.DIZANAS_QUIVER_UNCHARGED_, 1);
+  assert.equal(use(I.DIZANAS_QUIVER_UNCHARGED_), true);
+  assert.equal(hooks.dialogues.at(-1), Exchange.VARIANT.OFFER);
+  choose('Yes, exchange Dizana\'s quiver for 4,000 Sunfire splinters?');
+  assert.equal(bag.get(I.DIZANAS_QUIVER_UNCHARGED_), 0);
+  assert.equal(bag.get(I.SUNFIRE_SPLINTERS), 4000);
+  assert.equal(ask('mejTXJ'), true);
+  assert.equal(ask('dgiQD4'), false);
+
+  bag.set(I.DIZANAS_QUIVER_UNCHARGED_, 1);
+  use(I.DIZANAS_QUIVER_UNCHARGED_);
+  t.mock.method(Math, 'random', () => 0);
+  choose('Yes, gamble for a Smol Heredit?');
+  assert.equal(bag.get(I.DIZANAS_QUIVER_UNCHARGED_), 0);
+  assert.deepEqual(hooks.petsAwarded, [I.SMOL_HEREDIT]);
+  assert.equal(ask('0LFF3m'), true);
+
+  hooks.ownsPet = true;
+  bag.set(I.DIZANAS_QUIVER_UNCHARGED_, 1);
+  use(I.DIZANAS_QUIVER_UNCHARGED_);
+  assert.equal(hooks.dialogues.at(-1), Exchange.VARIANT.OFFER_HAS_PET, 'with the pet, only the splinters');
+  hooks.ownsPet = false;
 });

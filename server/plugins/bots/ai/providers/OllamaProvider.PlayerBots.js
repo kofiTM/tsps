@@ -18,7 +18,7 @@ class OllamaProvider {
     this.fetch = options.fetch ?? globalThis.fetch;
   }
 
-  async generate({ system, prompt, tools }) {
+  async generate({ system, prompt, tools = [], options = null }) {
     const response = await this.fetch(`${this.url}/api/chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -26,11 +26,15 @@ class OllamaProvider {
       body: JSON.stringify({
         model: this.model,
         stream: false,
+        // Server custom (kofi, 2026-11-24): the caller's Ollama settings (the bots' chat: think off, keep the model
+        // loaded, short replies). qwen3 thinks out loud first by default, so a chat line came too late (9 s) and the
+        // bot used a written line.
+        ...(options && typeof options === "object" ? options : {}),
         messages: [
           { role: "system", content: system },
           { role: "user", content: prompt },
         ],
-        tools: tools.map((tool) => ({
+        tools: (tools ?? []).map((tool) => ({
           type: "function",
           function: { name: tool.name, description: tool.description, parameters: tool.parameters },
         })),

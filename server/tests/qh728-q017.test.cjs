@@ -256,9 +256,13 @@ test('Harold wagers use native NPC, amount, Roll and Continue dispatch', async (
     sender.sendMessage = text => { messages.push(text); return message(text); };
     sender.sendInterfaceAnimation = (uid, seq) => { animations.push({ uid, seq }); return animation(uid, seq); };
     const send = async packet => { await connection.dispatch([packet]); connection.processTurnPackets(); };
-    const click = name => send(name === 'continue_button'
+    const tick = (n = 1) => { for (let i = 0; i < n; i++) core.TaskManager.process(); };
+    // Harold's dice land 3 and 6 ticks after the interface opens and Roll shows at 9; the player's dice
+    // take the same 6 ticks before Continue (rsprox local 1001800 ticks 24357-24375).
+    const press = name => send(name === 'continue_button'
       ? { type: 'dialogue_continue', widgetId: component(name), childIndex: -1 }
       : { type: 'widget_action', widgetId: component(name), groupId: 99, childId: component(name) & 65535, buttonNum: 1 });
+    const click = async name => { await press(name); if (name === 'roll_button') tick(6); };
     async function drain() {
       for (let i = 0; i < 50; i++) {
         if (player.getEnteredAmountAction() || player.getInterfaceId() === 99) return;
@@ -282,9 +286,12 @@ test('Harold wagers use native NPC, amount, Roll and Continue dispatch', async (
       await talk();
       assert.ok(player.getEnteredAmountAction(), 'native Enter amount prompt remains armed after the transcript action');
       await send({ type: 'dialogue_amount', amount });
-      if (finishPreamble) await drain();
+      if (finishPreamble) {
+        await drain();
+        if (player.getInterfaceId() === 99) tick(9);
+      }
     }
-    return { player, send, click, drain, talk, wager, messages, animations, coins: () => player.getInventory().getAmount(I().COINS) };
+    return { player, send, press, click, tick, drain, talk, wager, messages, animations, coins: () => player.getInventory().getAmount(I().COINS) };
   }
 
   await t.test('sober loss debits the chosen stake once; Continue cannot skip Roll', async (t) => {
@@ -456,6 +463,48 @@ test('Harold wagers use native NPC, amount, Roll and Continue dispatch', async (
       assert.equal(f.coins(), 2000);
     }
   });
+});
+
+// Transcript:Death_Plateau: before Eohric, the player's "I'd better not go into someone's bedroom without a reason!";
+// after, "You knock on the door." and "Harold: Come in!", then the door opens (233/03247.txt:4659-4744).
+test("Harold's door: the player's refusal line before Eohric, the knock and Harold's reply after", () => {
+  const { quest } = registered;
+  const opened = [];
+  const listener = (event) => opened.push(event);
+  (PluginManager.customEventHooks.get('door:open') ?? PluginManager.customEventHooks.set('door:open', []).get('door:open'))
+    .push({ pluginName: 'DeathPlateauDoorTest', handler: listener });
+  try {
+    const player = playerFixture();
+    const said = [];
+    player.getDialogueManager = () => ({ startDialogues(chain) {
+      for (const entry of [...chain.getDialogues().values()].sort((a, b) => a.getIndex() - b.getIndex())) {
+        said.push(entry.constructor.name + ':' + JSON.stringify(entry));
+        if (entry.constructor.name === 'ActionDialogue') entry.send(player);
+      }
+    } });
+    player.getLocation = () => new core.Location(2907, 3543, 1);
+    const object = { getId: () => core.ObjectIdentifiers.DOOR_115, getLocation: () => new core.Location(2906, 3543, 1) };
+    const click = () => {
+      const request = { player, object, objectId: core.ObjectIdentifiers.DOOR_115, location: { x: 2906, y: 3543, z: 1 }, handled: false };
+      PluginManager.emitCustomEvent('door:toggle', request);
+      return request;
+    };
+    quest.setStage(player, 10);
+    assert.equal(click().handled, true);
+    assert.ok(said.some((line) => line.startsWith('PlayerDialogue') && line.includes("bedroom without a reason")), said.join(' | '));
+    assert.equal(opened.length, 0);
+    said.length = 0;
+    quest.setStage(player, 20);
+    assert.equal(click().handled, true);
+    assert.ok(said.some((line) => line.startsWith('StatementDialogue') && line.includes('You knock on the door.')), said.join(' | '));
+    assert.ok(said.some((line) => line.startsWith('NpcDialogue') && line.includes('Come in!')));
+    assert.equal(opened.length, 1, 'then the door opens');
+    player.getLocation = () => new core.Location(2906, 3542, 1);
+    assert.equal(click().handled, false, 'leaving needs no knock');
+  } finally {
+    const hooks = PluginManager.customEventHooks.get('door:open') ?? [];
+    PluginManager.customEventHooks.set('door:open', hooks.filter((hook) => hook.pluginName !== 'DeathPlateauDoorTest'));
+  }
 });
 
 test('fresh login sends stage 0 and the start hook advances to the canonical 10 wire value', () => {

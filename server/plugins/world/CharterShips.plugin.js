@@ -100,6 +100,8 @@ const RULES = {
   port_roberts: { needs: [{ varbit: "port_roberts_visited", min: 1 }] },
 };
 const CRANDOR = "crandor";
+/** The Great Conch's port, The Summer Shore (Wiki: The Great Conch), as the cache's charter row. */
+const GREAT_CONCH_PORT = "summer_shore";
 
 let core = null;
 let pluginApi = null;
@@ -358,6 +360,12 @@ function sail(player, destination, fare, dontAskAgain = false) {
   // The fare was worked out when the question was asked; a ring of charos taken off since makes it dearer, so
   // ask again at the fare it is now rather than charge the old one. Away from any port there is no fare to charge.
   const port = portOf(player);
+  // The map's own rule (script 9104) is asked again too: a quest stage, a visit or the port the player now
+  // stands at can have changed since the destination was picked, and the question doesn't settle it.
+  if (destination === port || !available(player, port, destination)) {
+    setVarbit(player, BUSY_VARBIT, 0);
+    return;
+  }
   const now = fareFor(player, port, destination);
   if (now === null) return;
   if (now !== fare) {
@@ -593,6 +601,8 @@ function transcriptOpensMap(event) {
 function answerTranscriptCondition({ player, definition, text }) {
   if (!TRADERS.includes(definition?.getName?.())) return null;
   const value = String(text).toLowerCase();
+  // "What brings you all the way out here?" is only asked of the crew at the Great Conch.
+  if (value === "at the great conch") return portAt(player.getLocation?.())?.slug === GREAT_CONCH_PORT;
   if (value.includes("does not have")) return !carriesRefused(player);
   if (value.includes("crandor")) return false;
   return refusalCarried(player, text);
@@ -607,6 +617,42 @@ function restore({ player }) {
   if (!player || player.isPlayerBot?.() === true) return;
   setVarbit(player, PREVIOUS_DESTINATION_VARBIT, Number(player.getAttribute(PREVIOUS_DESTINATION_ATTRIBUTE) ?? 0));
   if (skipConfirmation(player)) setVarbit(player, CONFIRM_WARNING_VARBIT, 1);
+}
+
+/**
+ * Server custom (kofi, 2026-11-25, Luka's Auto-skill travel port): "travel:transport-options" { player, type, origins,
+ * options } for type "charter_ships": from every trader in `origins` ({ id, name, from }), each port the map would
+ * offer this player there, at the fare they'd pay now (only when it's in the inventory), landing on the ship's deck.
+ * Auto-skill's travel clicks Charter, the map marker (`slot`: sub 2k+1 for row k) and "Yes." to the fare question.
+ * Nothing when they carry rum or a bedsheet (the crew refuse), during a voyage, or to Crandor (the crew refuse it).
+ */
+function transportOptions(request) {
+  if (request?.type !== "charter_ships" || !request.player || !Array.isArray(request.options)) return;
+  const { player } = request;
+  if (voyages.has(player) || carriesRefused(player)) return;
+  const coins = player.getInventory().getAmount(core.ItemIdentifiers.COINS);
+  const interfaceId = mapInterface();
+  const widgetId = core.CacheDefinitions.getComponentId(MAP_MARKERS);
+  for (const origin of request.origins ?? []) {
+    const [x, y, z] = origin.from ?? [];
+    const port = portAt(new core.Location(x, y, z));
+    if (!port) continue;
+    for (const destination of destinations()) {
+      if (destination === port || !destination.deck || destination.slug === CRANDOR) continue;
+      if (!available(player, port, destination)) continue;
+      const fare = fareFor(player, port, destination);
+      if (fare == null || coins < fare) continue;
+      const { deck } = destination;
+      request.options.push({
+        type: "charter_ships", from: origin.from, to: [deck.x, deck.y, deck.z], id: origin.id,
+        menu: `Charter ${origin.name}`, info: destination.name, ticks: CLOSE_OVERLAY_TICKS,
+        action: {
+          provider: "charter_ships", key: `${port.slug}>${destination.slug}`, fare, label: destination.name,
+          interfaceId, widgetId, slot: destination.index * SLOTS_PER_ROW + 1,
+        },
+      });
+    }
+  }
 }
 
 function start(api) {
@@ -637,5 +683,6 @@ module.exports = {
     api.onCustomEvent("interface:closed", mapClosed);
     api.onCustomEvent("npc-dialogue:action", transcriptOpensMap);
     api.onNpcDialogueCondition(answerTranscriptCondition);
+    api.onCustomEvent("travel:transport-options", transportOptions);
   },
 };

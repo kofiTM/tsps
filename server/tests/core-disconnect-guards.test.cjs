@@ -78,6 +78,10 @@ function stubPersistence(overrides = {}) {
   };
 }
 
+function idleCombat() {
+  return { isAnimationStalled: () => false, isHeldStall: () => false, reset() {} };
+}
+
 test('interaction stop cancels queued walking without routing back to an old tile', async () => {
   const connection = new net.ClientConnection(stubChannel());
   const stopped = [];
@@ -87,7 +91,7 @@ test('interaction stop cancels queued walking without routing back to an old til
       reset: () => stopped.push('route'),
       walkToReset: () => stopped.push('walk-task'),
     }),
-    getCombat: () => ({ reset() {} }),
+    getCombat: idleCombat,
     setFollowing() {},
     setMobileInteraction() {},
     setPositionToFace() {},
@@ -111,7 +115,7 @@ test('a walk click made during an animation stall runs when the stall releases',
     getAttribute: () => undefined,
     getStatus: () => PlayerStatus.NONE,
     getArea: () => null,
-    getCombat: () => ({ isAnimationStalled: () => stalled, reset() {} }),
+    getCombat: () => ({ isAnimationStalled: () => stalled, isHeldStall: () => false, reset() {} }),
     getMovementQueue: () => ({
       requestWalk: (destination) => walks.push(`${destination.getX()},${destination.getY()}`),
       getMobility: () => ({ canMove: () => true }),
@@ -224,6 +228,76 @@ test('a throwing removal hook cannot corrupt list size or leak its slot', () => 
   const next = stubMobile();
   assert.equal(list.add(next), true);
   assert.equal(next.getIndex(), 1, 'the freed slot is reused');
+});
+
+test('a list that holds freed slots gives them out again only after releaseHeldSlots (issue 6113)', () => {
+  const list = new MobileList(8, undefined, undefined, { holdFreedSlots: true });
+  const gone = stubMobile();
+  assert.equal(list.add(gone), true);
+  const index = gone.getIndex();
+  list.remove(gone);
+  const sameCycle = stubMobile();
+  assert.equal(list.add(sameCycle), true);
+  assert.notEqual(sameCycle.getIndex(), index, 'a slot freed this cycle is not handed to a new mobile');
+  list.releaseHeldSlots();
+  const nextCycle = stubMobile();
+  assert.equal(list.add(nextCycle), true);
+  assert.equal(nextCycle.getIndex(), index, 'released, the lowest free slot is reused');
+});
+
+for (const failureAt of ['onAdd', 'onAdded']) {
+  test(`registration rollback preserves list and position state when ${failureAt} throws`, () => {
+    const positions = new Set();
+    const failure = new Error(`${failureAt} failed`);
+    let doomed, removed = 0;
+    const list = new MobileList(4, mobile => {
+      positions.add(mobile);
+      if (mobile === doomed && failureAt === 'onAdded') throw failure;
+    }, mobile => positions.delete(mobile));
+    const bystander = stubMobile();
+    assert.equal(list.add(bystander), true);
+    const bystanderIndex = bystander.getIndex();
+    doomed = stubMobile({ index: 91,
+      onAdd() { positions.add(this); if (failureAt === 'onAdd') throw failure; },
+      onRemove() { removed++; },
+    });
+    assert.throws(() => list.add(doomed), error => error === failure);
+    assert.equal(list.sizeReturn(), 1);
+    assert.equal(doomed.isRegistered(), false);
+    assert.equal(doomed.getIndex(), 91, 'pre-registration index restored');
+    assert.equal(removed, 1);
+    assert.deepEqual([...positions], [bystander]);
+    assert.equal(list.get(bystanderIndex), bystander);
+    assert.equal(bystander.isRegistered(), true);
+    assert.deepEqual([...list], [bystander]);
+    const next = stubMobile();
+    assert.equal(list.add(next), true);
+    assert.equal(next.getIndex(), 2, 'failed allocation returned exactly once to the free heap');
+    const last = stubMobile();
+    assert.equal(list.add(last), true);
+    assert.equal(last.getIndex(), 3, 'no duplicate free slot');
+    assert.equal(list.sizeReturn(), 3);
+    assert.equal(list.get(2), next);
+  });
+}
+
+test('registration rollback attempts both cleanup hooks and retains the original failure', () => {
+  const failure = new Error('registration failed');
+  const positionFailure = new Error('position cleanup failed');
+  const mobileFailure = new Error('mobile cleanup failed');
+  let removed = 0;
+  const list = new MobileList(2, () => { throw failure; }, () => { throw positionFailure; });
+  const doomed = stubMobile({ onRemove() { removed++; throw mobileFailure; } });
+  assert.throws(() => list.add(doomed), error => {
+    assert.equal(error.cause, failure);
+    assert.deepEqual(error.errors, [failure, positionFailure, mobileFailure]);
+    return true;
+  });
+  assert.equal(removed, 1);
+  assert.equal(list.sizeReturn(), 0);
+  assert.equal(doomed.isRegistered(), false);
+  assert.equal(doomed.getIndex(), -1);
+  assert.deepEqual([...list], []);
 });
 
 test('a critically backpressured socket is closed instead of buffering', () => {
@@ -419,12 +493,10 @@ test('an accepted logout first sets clicks back to walking, then logs out', () =
   new PlayerSession(channel).logout();
   const bytes = [...Buffer.concat(frames)];
   // SET_INTERACTION_MODE (145): default world (-2), walk, all entities (rsprox: before every
-  // logout_withreason), HIDE_NPC_OPS (148) and HIDE_OBJ_OPS (149, since 45e9204db) false so NPC and
-  // ground-item actions come back, then LOGOUT_RESPONSE (4).
+  // logout_withreason), then LOGOUT_RESPONSE (4). No HIDE_NPC_OPS/HIDE_OBJ_OPS reset: no recorded
+  // logout has one (47 of 3,157 with NPC ops hidden); the client clears both itself.
   assert.deepEqual(bytes.slice(0, 5), [145, 0xff, 0xfe, 1, 1]);
-  assert.deepEqual(bytes.slice(5, 7), [148, 0]);
-  assert.deepEqual(bytes.slice(7, 9), [149, 0]);
-  assert.equal(bytes[9], 4);
+  assert.equal(bytes[5], 4);
 });
 
 test('malformed client frames are rejected at the boundary without a throw downstream', async () => {
@@ -797,7 +869,10 @@ test('inventory Drop and Release reach item action hooks before the ground/drop 
 });
 
 
-test('alchemy policy keeps rune and spellbook checks before neutralising a permitted item', () => {
+test('alchemy policy keeps rune and spellbook checks before neutralising a permitted item', (t) => {
+  const {ItemDefinition}=require('../dist/game/definition/ItemDefinition');
+  // The missing-rune message now reads rune names; this transport fixture has no cache.
+  t.mock.method(ItemDefinition,'forId',id=>({getName:()=>id===561?'Nature rune':'Fire rune'}));
   const {PluginManager}=require('../dist/plugins/PluginManager');
   const {MagicOnItemPacketListener}=require('../dist/net/packet/impl/MagicOnItemPacketListener');
   const {MagicSpellbook}=require('../dist/game/model/MagicSpellbook');
@@ -844,7 +919,7 @@ test('Casting a utility spell cannot immediately select its newly opened choice 
  const original=LunarSpells.handleSelf,teleport=SpellTeleports.handleSelf;let active=false,selected=0;
  const connection=new net.ClientConnection(stubChannel());
  connection.resolveSpellName=()=> 'Astral Contact';
- connection.player={getAttribute(){},getInterfaceId:()=>-1,getStatus:()=>PlayerStatus.NONE,
+ connection.player={getAttribute(){},getInterfaceId:()=>-1,getStatus:()=>PlayerStatus.NONE,getCombat:idleCombat,
   getQuickPrayers:()=>({handleWidgetAction:()=>false}),getDialogueManager:()=>({isActive:()=>active,getCurrent:()=>active?{}:null,handleOption:()=>selected++})};
  try {
   SpellTeleports.handleSelf=()=>false;LunarSpells.handleSelf=()=>{active=true;return true;};
@@ -968,7 +1043,7 @@ test('a logged-in player\'s input waits for their turn; upkeep and plugin traffi
     getAttribute: () => undefined,
     getSession: () => ({ sendClientPacket: (frame) => pluginReplies.push(frame) }),
     getMovementQueue: () => ({ reset: () => stopped.push('route'), walkToReset() {} }),
-    getCombat: () => ({ reset() {} }),
+    getCombat: idleCombat,
     setFollowing() {},
     setMobileInteraction() {},
     setPositionToFace() {},
@@ -994,7 +1069,12 @@ test('a logged-in player\'s input waits for their turn; upkeep and plugin traffi
 test('a client flooding one turn with input is disconnected', async () => {
   const channel = stubChannel();
   const connection = new net.ClientConnection(channel);
-  connection.player = { getAttribute: () => undefined, setDisconnectSource() {}, getTrading: () => ({ closeTrade() {} }) };
+  connection.player = {
+    getAttribute: () => undefined,
+    getCombat: idleCombat,
+    setDisconnectSource() {},
+    getTrading: () => ({ closeTrade() {} }),
+  };
   const originalSave = GameConstants.PLAYER_PERSISTENCE?.requestSave;
   if (GameConstants.PLAYER_PERSISTENCE) GameConstants.PLAYER_PERSISTENCE.requestSave = () => {};
   const removeQueue = World.getRemovePlayerQueue();

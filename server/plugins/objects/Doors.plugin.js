@@ -9,6 +9,7 @@ let core;
 const DOOR_AUTO_CLOSE_TICKS = 500;
 /** MovementQueue.IGNORE_CLIPPING_FLAG: the flagged mobile's steps go on whatever the map blocks. */
 const IGNORE_CLIPPING_FLAG = "movement:ignore-clipping";
+const WALK_OVER_ATTRIBUTE = "doors:walk-over-prior-clipping";
 /** A walkOver opener keeps the flag until they are across, and no longer than this. */
 const WALK_OVER_MAX_TICKS = 2;
 
@@ -33,7 +34,7 @@ const DOOR_NAMES = new Set([
   // The Ranging Guild's entrance (11665, diagonal, Open only). Its 40 Ranged gate is
   // areas/RangingGuild.plugin.js; this only swings the leaf.
   "Guild door",
-  "Gate", "Metal gate", "Doorway", "Tree Door", "Storeroom Door", "Ardougne Wall Door",
+  "Gate", "Metal gate", "Wooden gate", "Doorway", "Tree Door", "Storeroom Door", "Ardougne Wall Door",
   "Vitur door", "Myrmel door", "Shadum door", "Jovkai door", "Chained door", "Trapdoor",
   "Longhall door", "Prison door", "Arena Entrance", "Arena Exit",
   // Pollnivneach curtains: closed 1533 "Open" -> open 1534 "Close" (closed id + 1, cache-derived).
@@ -54,8 +55,22 @@ const DOOR_NAMES = new Set([
  * for these; each is the actionless, same-model leaf of a named closed door.
  */
 const NAMELESS_DOOR_LEAF_IDS = Object.freeze({
+  IKOV_LUCIEN_DOOR_OPEN: 11403, // ikov_luciendoor_open: same-model, actionless open leaf of O.DOOR_13
+
   DOOR_47_OPEN: 2001, // closed O.DOOR_47 (2000); same models, cache-derived
   DOOR_48_OPEN: 2003, // closed O.DOOR_48 (2002); same models, cache-derived
+  // The Forsaken Tower's entrance (33491 at 1382,3817) opens into this actionless, same-model
+  // loc, so the cache scan cannot pair it (#6912). Its click is a pass-through gate, which puts
+  // this leaf on the tile outside (1382,3816).
+  FORSAKEN_TOWER_DOOR_OPEN: 33492,
+  // Creature of Fenkenstrain's locked doors open into these actionless leaves (pass-through gates).
+  FENK_MAUSOLEUM_DOOR_OPEN: 5171, // fenk_mausoleum_door_open
+  FENK_TOWER_DOOR_OPEN: 5173, // fenk_tower_door_open
+  FENK_SHED_DOOR_OPEN: 5175, // fenk_shed_door_open
+  // Clock Tower's cellar (local recording 1002024): the blue cog cell's pushed wall and the
+  // white cog room's unhinged gate open into these actionless leaves (pass-through gates).
+  CLOCK_TOWER_SECRET_WALL_OPEN: 1599, // inactivesecretdoor2
+  CLOCK_TOWER_RAT_GATE_OPEN: 1548, // inactiveprisondoor
   PLAGUE_HOUSE_DOOR: 37321, // plagueelenadoorshut, a multi (varbit 9016) with no name of its own
   PLAGUE_HOUSE_DOOR_OPEN: 37322, // plagueelenadooropen
   LARGE_DOOR_100_OPEN: 39252, // Sins of the Father Arboretum; capture 1637
@@ -78,10 +93,17 @@ const NAMELESS_DOOR_LEAF_IDS = Object.freeze({
   PIP_CELL_GATE_OPEN: 3464,
   CRANDOR_SECRET_DOOR_OPEN: 25039, // dragonsecretdoor_open; capture 2951
   INVISWALL: 38848, // actionless collision blocker; captures 2951 and 740
+  OGRE_GUARD_GATE_LEFT_OPEN: 37393, // ogreguardgatel_open: Gu'Tanoth's city gates open (Watchtower capture t2228, t2319)
+  OGRE_GUARD_GATE_RIGHT_OPEN: 37394, // ogreguardgater_open
+  RUM_DEAL_GATE_OPEN: 10173, // deal_gate_open: the open leaf of O.GATE_96 (Rum Deal capture tick 1467)
+  HAROLD_DOOR_OPEN: 1542, // inactiveposhdoor: Harold's door (3747) open, 233/03247.txt:4726; Temple of Ikov's trap-lever door (92), 242/912156.txt:26149
+  CASTLE_DOOR_OPEN: 3744, // castledoor_inactive: the Death Plateau equipment room door (3743) open, 233/03252.txt:36063
+  SHERPA_DOOR_OPEN: 14975, // death_sherpa_opendoor: Tenzing's front (3745) and back (3746) doors open, rsprox local 1001800 ticks 24737, 25264
   MOURNER_CAGE_GATE_LEFT_OPEN: 2059, // mournerquaters_gatelopen; Biohazard capture tick 557
   MOURNER_CAGE_GATE_RIGHT_OPEN: 2061, // mournerquaters_gateropen
-  // inactivepoordoor: Melzar's front door opens onto it (Dragon Slayer I capture 20261106T101002 tick
-  // 2070), which the cache doesn't pair by name; ObjectIdentifiers has no property for it.
+  // inactivepoordoor: Melzar's front door and the Mining Guild doors open onto it (Dragon Slayer I capture
+  // 20261106T101002 tick 2070, 233/03241.txt tick 12674), which the cache doesn't pair by name;
+  // ObjectIdentifiers has no property for it.
   MELZAR_DOOR_OPEN: 1539,
   // grim_inactiveposhdoor: Witch's House front and back doors open onto it (capture 20261108T030409
   // ticks 154, 389); ObjectIdentifiers has no property for it.
@@ -90,14 +112,74 @@ const NAMELESS_DOOR_LEAF_IDS = Object.freeze({
   // tick 940, 239 tick 1649); nameless in the cache, so ObjectIdentifiers has no property for them.
   FARMING_GUILD_DOOR_LEFT_OPEN: 34465,
   FARMING_GUILD_DOOR_RIGHT_OPEN: 34466,
+  ELEMENTAL_WORKSHOP_WALL_LEFT_OPEN: 26117, // elemental_workshop_oddwall_l_open: nameless, actionless open leaf
+  ELEMENTAL_WORKSHOP_WALL_RIGHT_OPEN: 26116, // elemental_workshop_oddwall_r_open
+  // kr_camelot_metalgateopenl/r: the Camelot castle gate's leaves while it lets the player through
+  // (local 1001994 ticks 16539, 17417, 17541); nameless in the cache, so ObjectIdentifiers has none.
+  CAMELOT_GATE_LEFT_OPEN: 26083,
+  CAMELOT_GATE_RIGHT_OPEN: 26084,
+  // wydindooropen: Wydin's stock-room door (2069) while it lets the player through (the user's rev 242
+  // capture PiratesTreasure ticks 937, 973); nameless in the cache, so ObjectIdentifiers has none.
+  WYDIN_DOOR_OPEN: 2070,
 });
 
 let SELF_OPENING_DOOR_IDS, IN_PLACE_DOOR_IDS, OWN_TILE_DOOR_IDS, SINGLE_DOOR_OPEN_IDS, COMPOSITE_DOOR_OPENINGS, WOODEN_GATES, WOODEN_GATE_BY_ID;
 let DOUBLE_DOOR_ID_FAMILIES, DOUBLE_DOOR_FAMILY_IDS_BY_ID, DORGESH_CITY_DOOR_IDS;
 let SPECIAL_DOUBLE_DOOR_PAIRS, SPECIAL_DOUBLE_DOOR_PARTNER_IDS_BY_ID, SPECIAL_DOUBLE_DOOR_OPEN_IDS_BY_CLOSED_ID;
-let PASS_THROUGH_GATES, PASS_THROUGH_FAMILIES;
+let PASS_THROUGH_GATES, PASS_THROUGH_FAMILIES, ARCEUUS_DOUBLE_DOORS;
+let DOOR_CLICK_SOUNDS, DOUBLE_DOOR_CLICKED_LEAF_OPEN_IDS;
 
-function defineDoorData({ ObjectIdentifiers: O }) {
+function defineDoorData({ ObjectIdentifiers: O, Sound }) {
+  // Doors whose own open/close synths differ from the generic door/gate ones, keyed by closed
+  // loc id (a double door: either closed leaf). An unlisted side keeps the generic sound.
+  // Double doors that live swings with nicedoor_open (81) / nicedoor_close (80) instead of
+  // the plain door pair, in DOOR_CLICK_SOUNDS (docs/door-sounds.md). Kourend's Arceuus
+  // doors play it as an area sound of range 1 on the clicked leaf's tile (local 1001998 ticks
+  // 1223/1336, local 1000453 tick 9681, rsprox 2297 ticks 451-455); the goblin outpost's inner
+  // doors send it as the opener's private synth (local 1001339 ticks 302/309, rsprox 3243).
+  const arceuusSounds = { open: new Sound(81, 1, 0, 0), close: new Sound(80, 1, 0, 0), areaRadius: 1 };
+  const goblinOutpostSounds = { open: new Sound(81, 1, 0, 0), close: new Sound(80, 1, 0, 0) };
+  // rsprox 3050 ticks 381/383 and 3053 ticks 481/483: these map-door families use
+  // A_DOOR_OPEN/A_DOOR_CLOSE as private synths when operated.
+  const darkmeyerSounds = { open: new Sound(36, 1, 0, 0), close: new Sound(35, 1, 0, 0) };
+  // Neitiznot's palisade gate opens with synth 36 (rsprox 2722 tick 75; 3027 ticks 6880, 7466,
+  // 8896, 10387); no recorded close was the player's own (docs/door-sounds.md).
+  const palisadeSounds = { open: new Sound(36, 1, 0, 0) };
+  DOOR_CLICK_SOUNDS = new Map([
+    [O.DOOR_612, darkmeyerSounds], // darkm_poor_door_closed
+    [O.DOOR_614, darkmeyerSounds], // darkm_middle_door_closed
+    [core.CacheDefinitions.getLocId("fris_palisade_door_l"), palisadeSounds],
+    [core.CacheDefinitions.getLocId("fris_palisade_door_r"), palisadeSounds],
+    // Jatizso's town wall door opens with synth 71 (rsprox 3027 ticks 3760, 4738); its close is unrecorded.
+    [core.CacheDefinitions.getLocId("frisd_town_wall_door"), { open: new Sound(71, 1, 0, 0) }],
+    [O.DOOR_529, arceuusSounds], // archeuus_door_double_left_turquoise
+    [O.DOOR_533, arceuusSounds], // archeuus_door_double_right_turquoise
+    [O.DOOR_530, arceuusSounds], // archeuus_door_double_left_green
+    [O.DOOR_534, arceuusSounds], // archeuus_door_double_right_green
+    [O.DOOR_532, arceuusSounds], // archeuus_door_double_left_blue
+    [O.DOOR_536, arceuusSounds], // archeuus_door_double_right_blue
+    [O.DOOR_531, arceuusSounds], // archeuus_door_double_left_red (same family, uncaptured)
+    [O.DOOR_535, arceuusSounds], // archeuus_door_double_right_red
+    [O.LARGE_DOOR_43, goblinOutpostSounds], // goblin_outpost_poordoor_double_inner
+    [O.LARGE_DOOR_45, goblinOutpostSounds], // goblin_outpost_poordoor_doubler_inner
+    // Meiyerditch's area_sanguine_ghetto_door2 closes with small_creaky_door_close 55 (Darkness of
+    // Hallowvale capture t2667, 3625,3252); it opens with door_open 62, the default. door1's (17600)
+    // close is unrecorded.
+    [O.DOOR_377, { close: new Sound(55, 1, 0, 0) }],
+  ]);
+  // Double doors whose leaves open by role rather than as their own id + 1: the clicked leaf as
+  // `clicked`, its partner as `partner`. Neitiznot's palisade gate: whichever leaf is clicked opens
+  // as fris_palisade_door_open_r and the other as _open_l (rsprox 2722 tick 75 and 3027 tick 8896
+  // from door_l; 3027 ticks 6880, 7466, 10387 from door_r). Closing restores door_l and door_r.
+  const palisadeOpenIds = Object.freeze({
+    clicked: core.CacheDefinitions.getLocId("fris_palisade_door_open_r"),
+    partner: core.CacheDefinitions.getLocId("fris_palisade_door_open_l"),
+  });
+  DOUBLE_DOOR_CLICKED_LEAF_OPEN_IDS = new Map([
+    [core.CacheDefinitions.getLocId("fris_palisade_door_l"), palisadeOpenIds],
+    [core.CacheDefinitions.getLocId("fris_palisade_door_r"), palisadeOpenIds],
+  ]);
+
   // Doors with no open variant in the cache: OSRS opens them by rotating the same loc
   // (open id === closed id). Their consecutive ids are unrelated doors with the same
   // model, so the same-model pairing below must not pair them. Tutorial Island:
@@ -106,12 +188,19 @@ function defineDoorData({ ObjectIdentifiers: O }) {
   // GATE_52 (Gnome Ball pitch and Tree Gnome Village): its same-model open variants (193, 2395)
   // are nameless with no actions and are never placed, so the pairing below cannot find them.
   SELF_OPENING_DOOR_IDS = new Set([O.DOOR_223, O.DOOR_225, O.DOOR_226, O.DOOR_227, O.DOOR_228, O.DOOR_229, O.DOOR_230, O.DOOR_231,
-    O.DOOR_67, // Khazard stronghold: Open-only door 2184 has no paired open loc.
     O.DOOR_283, // Ardougne Castle's lockpick door has no separate open loc in the cache.
+    // The magic axe hut's and Pirates' Hideout's lockpick doors (toollock2/3, #5744) have no open loc either: their
+    // same-model Close locs belong to other doors, so the leaf swings in place (LockedDoors.Thieving.js unlocks them).
+    O.DOOR_285, O.DOOR_286,
+    // The Chaos Druid Tower's lockpick door (11723) likewise swings in place.
+    O.DOOR_282,
     // The Ranging Guild's entrance (11665) is Open only; 11666 is a ladder, so there is no
     // open leaf to pair with and the leaf swings in place.
     O.GUILD_DOOR,
+    // Harold's door and the equipment room door (Death Plateau) are pass-through gates, which take their clicks first.
     O.DOOR_287, O.DOOR_358, O.GATE_52, O.WALL_9, O.DOOR_115, O.LARGE_DOOR_23,
+    // Tenzing's front and back doors (Death Plateau) are pass-through doors too.
+    O.DOOR_113, O.DOOR_114,
     // The Blood Moon Rises crank-wheel house exit (61824) has no cache Close partner.
     O.DOOR_831,
     // The Vitur food-shop door (61838) also has no cache Close partner.
@@ -142,8 +231,6 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     // whistle-room door (22, whistledoor) are Open-only; their id+1 are a clock spindle and the
     // sacks, and their same-model Close locs (1536, none for 22) belong to other doors.
     O.DOOR_3, O.DOOR_4,
-    // Khazard stronghold: Open-only ordinary door models, no distinct open loc.
-    O.DOOR_67,
     // Ross's house in East Ardougne (40178 at 2610,3316), a Mahogany Homes client: Open/Pick-lock with
     // the models of Ardougne's picklock doors (11719/11720); its id neighbours are a hotspot and a mirror.
     O.DOOR_624]);
@@ -187,6 +274,10 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     // Tower of Life's door: the open loc 21815 has the same model but no action (cache gameval
     // tol_tower_wall_door / tol_tower_wall_door_open).
     [O.TOWER_DOOR, O.TOWER_DOOR + 1],
+    // The Forsaken Tower's entrance: 33491 at 1382,3817 opens into the nameless, actionless
+    // 33492, the same model (#6912). The click itself is a PASS_THROUGH_GATES entry; the pair is
+    // kept for the reverse lookup, as Tower of Life's is.
+    [O.DOOR_571, NAMELESS_DOOR_LEAF_IDS.FORSAKEN_TOWER_DOOR_OPEN],
     // Slepe church crypt gate: its open form 39513 has the same model but no action.
     [O.GATE_210, O.GATE_211],
     // Active cache dump (osrs-241 2026-10-20): 2000/2002 "Door" have Open and
@@ -215,6 +306,20 @@ function defineDoorData({ ObjectIdentifiers: O }) {
   // Yanille's south entrance door has blocked floor immediately west of the doorway, so its
   // map-backed open pose turns on the closed tile instead of swinging into that wall.
   OWN_TILE_DOOR_IDS = new Set([O.GATE_155, O.GATE_157, O.DOOR_287, O.DOOR_129, O.DOOR_130, O.DOOR_271, O.DOOR_272]);
+  // Arceuus's double doors: [left, right, left open, right open] per colour. The two leaves of a
+  // colour are four ids apart, so the consecutive-id pairing never finds them. Both leaves turn on
+  // their own tiles into their _open locs (local 1001998 ticks 1223/1336 blue, local 1000453 tick
+  // 9681 green, rsprox 2297 tick 451 turquoise); the red set is the same cache family, uncaptured.
+  ARCEUUS_DOUBLE_DOORS = Object.freeze([
+    [O.DOOR_529, O.DOOR_533, O.DOOR_537, O.DOOR_541], // archeuus_door_double_*_turquoise
+    [O.DOOR_530, O.DOOR_534, O.DOOR_538, O.DOOR_542], // archeuus_door_double_*_green
+    [O.DOOR_531, O.DOOR_535, O.DOOR_539, O.DOOR_543], // archeuus_door_double_*_red
+    [O.DOOR_532, O.DOOR_536, O.DOOR_540, O.DOOR_544], // archeuus_door_double_*_blue
+  ]);
+  for (const [left, right] of ARCEUUS_DOUBLE_DOORS) {
+    OWN_TILE_DOOR_IDS.add(left);
+    OWN_TILE_DOOR_IDS.add(right);
+  }
 
   // Tree Gnome Stronghold main gate: one 5x2 loc (190, face 2) opens into two
   // nameless 2x2 leaves (191/192), leaving the centre tile clear.
@@ -256,6 +361,8 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     woodenGate(O.GATE_322, O.GATE_319, O.GATE_320, O.GATE_321),
     // Tutorial Island survival gate: swings open into 8810/8811's open panels (Zenyte Gate.java).
     woodenGate(O.GATE_90, O.GATE_91, O.GATE_85, O.GATE_86),
+    // Shilo Village's inner gate (2261/2262) is the quest's: shut before it, a step through after it
+    // (quests/shilovillage/Village.ShiloVillage.js).
   ]);
 
   WOODEN_GATE_BY_ID = new Map();
@@ -313,8 +420,6 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     // the nameless cache locs 3491/3492; all four use model 3544.
     Object.freeze([O.LARGE_DOOR_21, O.LARGE_DOOR_22,
       NAMELESS_DOOR_LEAF_IDS.PIP_TEMPLE_DOOR_LEFT_OPEN, NAMELESS_DOOR_LEAF_IDS.PIP_TEMPLE_DOOR_RIGHT_OPEN]),
-    // Sophanem's north entrance: closed leaves 44036/44038, nameless open leaves 44037/44039.
-    Object.freeze([O.GATE_232, O.GATE_233, 44037, 44039]),
     // Lassar residential shadow gate: 48278/48279 open into the paired
     // Close-action leaves 48282/48283 (48280/48281 are unused cache locs).
     Object.freeze([O.DOORS_21, O.DOORS_22, O.DOORS_25, O.DOORS_26]),
@@ -341,19 +446,16 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     [O.GATE_92, O.GATE_93],
     [O.GATE_94, O.GATE_95],
     [O.GATE_8, O.GATE_9],
-    [O.GATE_232, O.GATE_233],
     [O.DOORS_21, O.DOORS_22],
     [O.DOORS_25, O.DOORS_26],
     [O.DOORS_29, O.DOORS_30],
     [O.DOORS_31, O.DOORS_32],
-    [44037, 44039],
     [O.LARGE_DOOR_24, O.LARGE_DOOR_25],
     [O.LARGE_DOOR_26, O.LARGE_DOOR_27],
     [O.LARGE_DOOR_29, O.LARGE_DOOR_28],
     [O.LARGE_DOOR_31, O.LARGE_DOOR_30],
     [O.LARGE_DOOR_98, O.LARGE_DOOR_99],
     [O.LARGE_DOOR_21, O.LARGE_DOOR_22],
-    [O.GATE_232, O.GATE_233],
     [O.LARGE_DOOR_16, O.LARGE_DOOR_18],
     [O.LARGE_DOOR_7, O.LARGE_DOOR_9],
     [O.LARGE_DOOR_8, O.LARGE_DOOR_10],
@@ -399,8 +501,6 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     [O.LARGE_DOOR_98, O.LARGE_DOOR_16],
     [O.LARGE_DOOR_21, NAMELESS_DOOR_LEAF_IDS.PIP_TEMPLE_DOOR_LEFT_OPEN],
     [O.LARGE_DOOR_22, NAMELESS_DOOR_LEAF_IDS.PIP_TEMPLE_DOOR_RIGHT_OPEN],
-    [O.GATE_232, 44037],
-    [O.GATE_233, 44039],
     [O.DOORS_21, O.DOORS_25],
     [O.DOORS_22, O.DOORS_26],
     [O.DOORS_29, O.DOORS_31],
@@ -416,8 +516,258 @@ function defineDoorData({ ObjectIdentifiers: O }) {
   // centrepiece); crossX/crossY is the boundary the player crosses. crossDiagonal { outside, inside }
   // is a diagonal door crossed corner to corner (eastwardFrom says which side is outside). crossBetween [low, high] with
   // crossRows is a gate more than one tile thick whose tiles the map blocks: the player is carried
-  // across, from the low side to the high side or back, along their own row.
+  // across, from the low side to the high side or back, along their own row. crossDelay holds the
+  // opener that many ticks after the opening sound before the gate opens and they cross. silent sends
+  // no opening sound (a gate live opens without a synth). strictCrossing (walkOver gates) opens the
+  // gate, with its sound, only once the opener's one-tile crossing step is accepted: a frozen opener
+  // leaves it shut.
   PASS_THROUGH_GATES = Object.freeze([
+    // Zombie-pirate hideout's living lower door: rsprox 3032 (rev 231), t4905-4910 and the
+    // second Open at t5074-5076. Live swaps in inviswall on the doorway and the secure-open leaf
+    // one tile west, plays door_open (62), crosses the west edge and restores the closed loc two
+    // ticks later. Approached Open resolves one extra pre-movement pass after arrival.
+    Object.freeze({
+      closed: [[core.CacheDefinitions.getLocId("brain_living_lower_door"), 3817, 2841, 0, 0]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3817, 2841, 0, 0],
+        [core.CacheDefinitions.getLocId("brain_living_lower_door_secureopen"), 3816, 2841, 0, 1],
+      ],
+      crossX: 3817,
+      walkOver: true,
+      strictCrossing: true,
+      operateBeforeMovement: true,
+      operateBeforeMovementApproachDelay: 1,
+      deferInitialFaceUntilApproachDelay: true,
+      faceTowardDoorOnCross: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // Museum cleaning gate: captures 1702 (rev226) and 1704 (rev227) show this shared
+    // swap and three-tick restore; MuseumEntrance owns the admission check.
+    Object.freeze({
+      closed: [[core.CacheDefinitions.getLocId("vm_barrier_guard_gate"), 3261, 3446, 0, 1]],
+      opened: [
+        [core.CacheDefinitions.getLocId("vm_invisbarrier"), 3261, 3446, 0, 1],
+        [core.CacheDefinitions.getLocId("vm_barrier_guard_gate"), 3261, 3447, 0, 0],
+      ],
+      crossY: 3447,
+      walkOver: true,
+      closeTicks: 3,
+    }),
+    // The fence gate east of Varrock by the quetzal platform (rsprox 232/3228 ticks 561-568, 642-644,
+    // 931-937; 232/3227 tick 4504; 232/3231 tick 288): vm_fencing_invisible_wall in the doorway, both
+    // leaves swung west, the player walks across the next tick and the gate is back two ticks after
+    // it opened. No synth is sent for it.
+    Object.freeze({
+      closed: [
+        [core.CacheDefinitions.getLocId("vm_fencegate_l"), 3296, 3428, 0, 0],
+        [core.CacheDefinitions.getLocId("vm_fencegate_r"), 3296, 3429, 0, 0],
+      ],
+      opened: [
+        [core.CacheDefinitions.getLocId("vm_fencing_invisible_wall"), 3296, 3429, 0, 0],
+        [core.CacheDefinitions.getLocId("vm_fencing_invisible_wall"), 3296, 3428, 0, 0],
+        [core.CacheDefinitions.getLocId("vm_fencegate_r"), 3295, 3429, 0, 1],
+        [core.CacheDefinitions.getLocId("vm_fencegate_l"), 3294, 3429, 0, 1],
+      ],
+      crossX: 3296,
+      walkOver: true,
+      closeTicks: 2,
+      silent: true,
+    }),
+    // Witchaven's puzzle doors keep their clipped threshold while each permitted
+    // player crosses. Explicit placements also identify a temporarily open leaf: live's open leaf is
+    // inactiveposhdoor, and famcrest_doori2h1_open for the gold room's door (Family Crest, revision 242
+    // capture local 1002252 ticks 1241, 1254, 1283, 1356).
+    ...[
+      [O.DOOR_73, 2719, 9671, 1, null, 9672, "inactiveposhdoor"],
+      [O.DOOR_75, 2722, 9671, 1, null, 9672, "inactiveposhdoor"],
+      [O.DOOR_76, 2727, 9690, 2, 2728, null, "famcrest_doori2h1_open"],
+      [O.DOOR_77, 2723, 9711, 3, null, 9711, "inactiveposhdoor"],
+    ].map(([id, x, y, face, crossX, crossY, leaf]) => {
+      const [dx, dy] = [[-1, 0], [0, 1], [1, 0], [0, -1]][face];
+      return Object.freeze({
+        closed: [[id, x, y, 0, face]],
+        opened: [
+          [NAMELESS_DOOR_LEAF_IDS.INVISWALL, x, y, 0, face],
+          [core.CacheDefinitions.getLocId(leaf) ?? id, x + dx, y + dy, 0, (face + 1) & 3],
+        ],
+        crossX, crossY,
+        walkOver: true,
+        closeTicks: 2,
+        openSoundId: 62,
+      });
+    }),
+    // Zanaris market's eastbound and southbound entrances. Keep the wall clipped
+    // while the opener crosses so a second player cannot follow through unpaid. strictCrossing:
+    // the door opens only once the crossing step is accepted, so a frozen opener keeps the toll.
+    Object.freeze({
+      closed: [[O.MAGIC_DOOR_2, 2469, 4438, 0, 2], [O.MAGIC_DOOR_4, 2469, 4437, 0, 2]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2469, 4438, 0, 2],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2469, 4437, 0, 2],
+        [O.MAGIC_DOOR_3, 2470, 4438, 0, 1],
+        [O.MAGIC_DOOR_5, 2470, 4437, 0, 3],
+      ],
+      crossX: 2470,
+      walkOver: true,
+      strictCrossing: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    Object.freeze({
+      closed: [[O.MAGIC_DOOR_2, 2466, 4434, 0, 3], [O.MAGIC_DOOR_4, 2465, 4434, 0, 3]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2466, 4434, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2465, 4434, 0, 3],
+        [O.MAGIC_DOOR_3, 2466, 4433, 0, 2],
+        [O.MAGIC_DOOR_5, 2465, 4433, 0, 0],
+      ],
+      crossY: 4434,
+      walkOver: true,
+      strictCrossing: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // The members' gate in the Edgeville Dungeon, between the zombies and the Wilderness chaos druids (rsprox
+    // capture rev 243, ticks 132-146 going north and 398-401 coming back): on arrival both leaves become
+    // invisible walls and the actionless open leaves (inacmetalgateopenl/r) stand one tile north, with
+    // iron_door_open (71); the player walks across on that tick and the gate is shut two ticks later.
+    Object.freeze({
+      closed: [
+        [core.CacheDefinitions.getLocId("membergatel"), 3131, 9917, 0, 1],
+        [core.CacheDefinitions.getLocId("membergater"), 3132, 9917, 0, 1],
+      ],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3131, 9917, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3132, 9917, 0, 1],
+        [core.CacheDefinitions.getLocId("inacmetalgateopenl"), 3131, 9918, 0, 0],
+        [core.CacheDefinitions.getLocId("inacmetalgateopenr"), 3132, 9918, 0, 2],
+      ],
+      crossY: 9918,
+      walkOver: true,
+      operateBeforeMovement: true,
+      closeTicks: 2,
+      openSoundId: 71,
+    }),
+    // Gu'Tanoth's city gates (Watchtower capture Watchtower.bin, rev 242): the east gate opens with
+    // two invisible walls in the doorway and its leaves swung south (t2228), the north-west gate with
+    // its leaves swung west (t2319); sound 46 and back two ticks later. Who may pass is Watchtower's
+    // (door:toggle).
+    Object.freeze({
+      closed: [[O.CITY_GATE_4, 2549, 3028, 0, 3], [O.CITY_GATE_3, 2550, 3028, 0, 3]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2549, 3028, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2550, 3028, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.OGRE_GUARD_GATE_LEFT_OPEN, 2549, 3027, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.OGRE_GUARD_GATE_RIGHT_OPEN, 2550, 3027, 0, 2],
+      ],
+      crossY: 3028,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 46,
+    }),
+    Object.freeze({
+      closed: [[O.CITY_GATE_5, 2504, 3062, 0, 0], [O.CITY_GATE_6, 2504, 3063, 0, 0]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.OGRE_GUARD_GATE_LEFT_OPEN, 2503, 3062, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.OGRE_GUARD_GATE_RIGHT_OPEN, 2503, 3063, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2504, 3062, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2504, 3063, 0, 0],
+      ],
+      crossX: 2504,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 46,
+    }),
+    // Lucien's house: the maintainer's review5926064464 cites 242/912207 ticks13005–13007
+    // and 232/03233 ticks944–946: a blocker stays at the entrance while the opener walks
+    // across, and the closed door returns two ticks later (not an ordinary shared opening).
+    Object.freeze({
+      closed: [[O.DOOR_13, 3122, 3488, 0, 3]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3122, 3488, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.IKOV_LUCIEN_DOOR_OPEN, 3122, 3487, 0, 0],
+      ],
+      crossY: 3488,
+      walkOver: true,
+      closeTicks: 2,
+    }),
+    // Authored Ikov passage: a shared blocker preserves unqualified players' clipping.
+    // The authorized opener is explicitly carried one tile; this is not ordinary clipped walking.
+    Object.freeze({
+      closed: [[O.DOOR_11, 2646, 9870, 0, 1]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2646, 9870, 0, 1], [O.DOOR_11, 2646, 9871, 0, 2]],
+      crossY: 9871,
+      carry: true,
+      guardCarry: true,
+      closeTicks: 2,
+    }),
+    // Braindeath Island: the compound's north gate by 50% Luke (Rum Deal capture ticks 1467-1469, 1579-1581).
+    // Inviswall 38848 in the doorway and the open leaf the tile north with door_open (62); the player walks
+    // over and the gate is back two ticks later. Rum Deal opens it through door:open after Luke's lines.
+    Object.freeze({
+      closed: [[O.GATE_96, 2120, 5098, 0, 1]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2120, 5098, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.RUM_DEAL_GATE_OPEN, 2120, 5099, 0, 0],
+      ],
+      crossY: 5099,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // Death Plateau: Harold's door (233/03247.txt:4726-4744, and leaving at :5755-5783). The doorway gets inviswall
+    // 38848 and the open door the tile south; the player walks over, and the door is back two ticks later. Entering,
+    // the quest knocks first ("You knock on the door.", "Harold: Come in!") and opens it through door:open.
+    Object.freeze({
+      closed: [[O.DOOR_115, 2906, 3543, 1, 3]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2906, 3543, 1, 3],
+        [NAMELESS_DOOR_LEAF_IDS.HAROLD_DOOR_OPEN, 2906, 3542, 1, 0],
+      ],
+      crossY: 3543,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 81,
+    }),
+    // Death Plateau equipment room door (233/03252.txt:36053-36090): the same swap, the open door the tile north.
+    Object.freeze({
+      closed: [[O.LARGE_DOOR_23, 2894, 3566, 0, 1]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2894, 3566, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.CASTLE_DOOR_OPEN, 2894, 3567, 0, 2],
+      ],
+      crossY: 3567,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 81,
+    }),
+    // Tenzing's front door (death_sherpa_door), rsprox local 1001800 ticks 24737 and 25196: inviswall in the
+    // doorway, the open door the tile east and door_open (62); the player steps through and the door is back two
+    // ticks later. Before he has met the player, Death Plateau knocks first (door:toggle) and opens it through door:open.
+    Object.freeze({
+      closed: [[O.DOOR_113, 2822, 3555, 0, 2]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2822, 3555, 0, 2],
+        [NAMELESS_DOOR_LEAF_IDS.SHERPA_DOOR_OPEN, 2823, 3555, 0, 3],
+      ],
+      crossX: 2823,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // Tenzing's back door (death_sherpa_backdoor), tick 25264: the same, the open door the tile north.
+    Object.freeze({
+      closed: [[O.DOOR_114, 2820, 3557, 0, 1]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2820, 3557, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.SHERPA_DOOR_OPEN, 2820, 3558, 0, 2],
+      ],
+      crossY: 3558,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
     // Grand Tree footage at 6:58 and 7:48 shows the player walking through the opened leaves.
     Object.freeze({
       closed: [[O.PRISON_DOOR_8, 2465, 3496, 3, 0]],
@@ -430,13 +780,16 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       closeTicks: 2,
       openSoundId: 69,
     }),
+    // The Karamja shipyard gate swings west as one piece, both leaves in a row along y 3041, from
+    // either side: captures local 1002189 tick 11325 (in, rev 242) and local 1001562 tick 6137 (out,
+    // rev 241). Sound 67 (the default) and the gate is back two ticks later.
     Object.freeze({
       closed: [[O.GATE_55, 2945, 3041, 0, 0], [O.GATE_56, 2945, 3042, 0, 0]],
       opened: [
         [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2945, 3041, 0, 0],
         [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2945, 3042, 0, 0],
-        [NAMELESS_DOOR_LEAF_IDS.SHIPYARD_GATE_LEFT_OPEN, 2946, 3041, 0, 3],
-        [NAMELESS_DOOR_LEAF_IDS.SHIPYARD_GATE_RIGHT_OPEN, 2946, 3042, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.SHIPYARD_GATE_LEFT_OPEN, 2944, 3041, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.SHIPYARD_GATE_RIGHT_OPEN, 2943, 3041, 0, 3],
       ],
       crossX: 2945,
       walkOver: true,
@@ -478,6 +831,24 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       closeTicks: 2,
       openSoundId: 62,
     }),
+    // The Elemental Workshop's odd looking wall (elemental_workshop_oddwall_l/_r), the user's rev 242
+    // capture ElementalWorkshop1.bin ticks 197-200 (in) and 239-242 (out): Open puts
+    // elemental_workshop_inviswall (18505) on both wall tiles and the open leaves on the tiles north,
+    // scrape (2410), the player steps across in the same tick both ways and the wall is back two ticks
+    // later. The key rule is ElementalWorkshopI.Quest's, which opens it through door:open.
+    Object.freeze({
+      closed: [[O.ODD_LOOKING_WALL_8, 2709, 3495, 0, 1], [O.ODD_LOOKING_WALL_7, 2710, 3495, 0, 1]],
+      opened: [
+        [O.ODD_LOOKING_WALL_6, 2709, 3495, 0, 1],
+        [O.ODD_LOOKING_WALL_6, 2710, 3495, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.ELEMENTAL_WORKSHOP_WALL_LEFT_OPEN, 2709, 3496, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.ELEMENTAL_WORKSHOP_WALL_RIGHT_OPEN, 2710, 3496, 0, 2],
+      ],
+      crossY: 3496,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 2410,
+    }),
     // Observatory Quest's kitchen gate (keepgate_closed/_left), RSProx 20261110T110141-5ab63b4
     // ticks 856-858, 888-890 and 914-920 (rev 242): Open puts inviswall 38848 on both doorway
     // tiles and the open leaves (inacmetalgateopenr/l) on the tiles north, sound 71, the player
@@ -495,6 +866,149 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       walkOver: true,
       closeTicks: 2,
       openSoundId: 71,
+    }),
+    // Ardougne Sewers gate (picklock3_l/_r), rsprox capture 1625 (rev 226) ticks 2003-2005 and 2512-2515: the
+    // clicked leaf alone swaps for inviswall 38848 and its open leaf (inacmetalgateopenr) the tile east, sound 71,
+    // the player walks across and the leaf is back two ticks later. Only the south leaf (9714) was captured; the
+    // north leaf takes inacmetalgateopenl turned the other way, as the kitchen gate's pair does (Ours). The lock
+    // from the west is skills/thieving/LockedDoors.Thieving.js (door:toggle), which opens it through door:open.
+    ...[
+      [O.GATE_100, 9714, NAMELESS_DOOR_LEAF_IDS.MORT_MYRE_GATE_LEFT_OPEN, 3],
+      [O.GATE_99, 9715, NAMELESS_DOOR_LEAF_IDS.MORT_MYRE_GATE_RIGHT_OPEN, 1],
+    ].map(([id, y, openId, openFace]) => Object.freeze({
+      closed: [[id, 2655, y, 0, 2]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2655, y, 0, 2], [openId, 2656, y, 0, openFace]],
+      crossX: 2656,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 71,
+    })),
+    // Camelot castle's grounds gate (kr_camelot_metalgateclosedl/r), crossed both ways in the user's rsprox captures
+    // (local 1001994 ticks 16536-16541, 17415-17419 and 17539-17543, local 1001800 ticks 23184 and 23277; rev 242):
+    // Open puts inviswall 38848 on both gate tiles and the nameless open leaves on the tiles north, sound 69
+    // (grate_open), the player steps across in the same tick and the gate is back two ticks later. It never stays
+    // open: its open leaves have no name, so a client shows them no menu. King's Ransom sends a player Morgan holds
+    // back to the cell first (door:toggle).
+    Object.freeze({
+      closed: [[O.GATE_175, 2757, 3482, 0, 1], [O.GATE_176, 2758, 3482, 0, 1]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2757, 3482, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.CAMELOT_GATE_LEFT_OPEN, 2757, 3483, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2758, 3482, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.CAMELOT_GATE_RIGHT_OPEN, 2758, 3483, 0, 2],
+      ],
+      crossY: 3483,
+      walkOver: true,
+      operateBeforeMovement: true,
+      closeTicks: 2,
+      openSoundId: 69,
+    }),
+    // Sophanem's north gate (sophanem_gate_left/right 44036/44038), crossed inward in the user's rsprox capture
+    // (local 1002026 ticks 2150-2154; rev 242) and rsprox.net 331 (rev 230, ticks 1367-1372, 1680, 1744): Open puts
+    // inviswall 38848 on both gate tiles and the nameless sophanem_gate_left/right_inactive leaves on the tiles
+    // north, sound 69 (grate_open), the player steps across in the same tick and the gate is back two ticks later.
+    // It never stays open.
+    Object.freeze({
+      closed: [[O.GATE_232, 3283, 2809, 0, 1], [O.GATE_233, 3284, 2809, 0, 1]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3283, 2809, 0, 1],
+        [core.CacheDefinitions.getLocId("sophanem_gate_left_inactive"), 3283, 2810, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3284, 2809, 0, 1],
+        [core.CacheDefinitions.getLocId("sophanem_gate_right_inactive"), 3284, 2810, 0, 2],
+      ],
+      crossY: 2810,
+      walkOver: true,
+      operateBeforeMovement: true,
+      closeTicks: 2,
+      openSoundId: 69,
+    }),
+    // Sophanem's small east gate (sophanem_gate_small 44040 at 3322,2761, face 2), rsprox.net 331 (rev 230, ticks
+    // 13597-13603, 14086-14089, 16874), 2660 and 2666 (rev 229): Open puts inviswall on the gate and
+    // sophanem_gate_small_inactive (44041) on the tile east, rotation 3, sound 69 (grate_open); the player steps
+    // across on the tick after reaching the gate and it is back two ticks later.
+    Object.freeze({
+      closed: [[O.GATE_234, 3322, 2761, 0, 2]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3322, 2761, 0, 2],
+        [core.CacheDefinitions.getLocId("sophanem_gate_small_inactive"), 3323, 2761, 0, 3],
+      ],
+      crossX: 3323,
+      walkOver: true,
+      operateBeforeMovement: true,
+      closeTicks: 2,
+      openSoundId: 69,
+    }),
+    // Mining Guild doors (mguild_door, mguild_door_inner1/2), rsprox_transcripts/233/03241.txt tick 12674 and
+    // 233/03239.txt ticks 581 and 2234: Open puts inviswall 38848 on the doorway and inactivepoordoor (1539) on the
+    // tile north, sound 81, the player steps across and the door is back two ticks later. A distant observer gets
+    // the same swap (233/03241.txt ticks 13489, 13847). The Mining level and members checks are MiningGuild's
+    // (door:toggle).
+    ...[[O.DOOR_562, 3046, 9756], [O.DOOR_563, 3019, 9732], [O.DOOR_564, 3043, 9729]].map(([id, x, y]) => Object.freeze({
+      closed: [[id, x, y, 0, 1]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, x, y, 0, 1], [NAMELESS_DOOR_LEAF_IDS.MELZAR_DOOR_OPEN, x, y + 1, 0, 2]],
+      crossY: y + 1,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 81,
+    })),
+    // Tree Gnome Village's Khazard stronghold front door (khazard_stronghold_door 2184), crossed from inside in the
+    // user's rsprox captures (local 1001802 ticks 1587-1592; revision 242): Open puts inviswall 38848 on the doorway
+    // and inactivepoordoor (1539) on the tile north, sound 46 (bigdoor_open), the player steps out onto the doorway
+    // tile and the door is back two ticks later. From outside it stays locked: TreeGnomeVillage's door:toggle.
+    Object.freeze({
+      closed: [[O.DOOR_67, 2502, 3250, 0, 1]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2502, 3250, 0, 1], [NAMELESS_DOOR_LEAF_IDS.MELZAR_DOOR_OPEN, 2502, 3251, 0, 2]],
+      crossY: 3251,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 46,
+    }),
+    // Fight Arena's two plain doors (fightarena_door1 81), the user's rsprox captures local 1001680 ticks
+    // 7032-7036 and 7335-7337, local 1002138 ticks 11377-11380 and 11676-11678 (revisions 241, 242): Open puts
+    // inviswall 38848 on the doorway and inactivepoordoor (1539) on the tile beside it, sound 62, the player
+    // steps onto the doorway tile the same tick and the door is back two ticks later (docs/fight-arena-doors.md).
+    // Both recordings cross from the leaf's side only; the other way is ours, the same swap.
+    Object.freeze({
+      closed: [[O.DOOR_8, 2617, 3171, 0, 1]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2617, 3171, 0, 1], [NAMELESS_DOOR_LEAF_IDS.MELZAR_DOOR_OPEN, 2617, 3172, 0, 2]],
+      crossY: 3172,
+      walkOver: true,
+      operateBeforeMovement: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    Object.freeze({
+      closed: [[O.DOOR_8, 2585, 3141, 0, 0]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2585, 3141, 0, 0], [NAMELESS_DOOR_LEAF_IDS.MELZAR_DOOR_OPEN, 2584, 3141, 0, 1]],
+      crossX: 2585,
+      walkOver: true,
+      operateBeforeMovement: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // Wydin's stock-room door in Port Sarim (wydindoor 2069), the user's rev 242 capture PiratesTreasure ticks
+    // 935-939 (in) and 973-975 (out): Open puts inviswall 38848 on the doorway and wydindooropen (2070) on the
+    // tile west, sound 62, the player steps across and the door is back two ticks later. From the shop only
+    // Wydin's employee in the white apron goes in: PiratesTreasure's door:toggle.
+    Object.freeze({
+      closed: [[O.DOOR_56, 3012, 3204, 0, 0]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3012, 3204, 0, 0], [NAMELESS_DOOR_LEAF_IDS.WYDIN_DOOR_OPEN, 3011, 3204, 0, 1]],
+      crossX: 3012,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // Temple of Ikov's trap-lever door (ikov_trapleverdoor 92), rsprox_transcripts/242/912156.txt ticks 1764-1768,
+    // 1885-1893 and 2014-2019: Open puts inviswall 38848 on the doorway and inactiveposhdoor (1542) on the tile
+    // north, sound 62, the player steps across (either way) and the door is back two ticks later. TempleOfIkov
+    // keeps it shut until the trapped lever is pulled safely (door:toggle).
+    Object.freeze({
+      closed: [[O.DOOR_10, 2648, 9857, 0, 1]],
+      opened: [[NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2648, 9857, 0, 1], [NAMELESS_DOOR_LEAF_IDS.HAROLD_DOOR_OPEN, 2648, 9858, 0, 2]],
+      crossY: 9858,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
     }),
     // Waterfall guide xWBSnGkQTi4 3:53.2-3:54.4: Golrie's panel opens, the player walks
     // through, then it closes (~1.2s). Cache 1991 is Open-only model609, with no open loc.
@@ -601,6 +1115,39 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       closeTicks: 2,
       openSoundId: 62,
     }),
+    // Forthos Dungeon's east Temple Door (hosdun_east_door at 1825,9973, face 0; rsprox capture 3926
+    // ticks 613-616): inviswall on the doorway and hosdun_grubby_door_open on the tile west, sound
+    // 62, the opener's plain walk step east (no exactmove in player_info, tick 614) over the
+    // clipped doorway, and the door back two ticks later. Only eastward, and only through
+    // door:open: areas/ForthosDungeon.plugin.js owns the one-way rule.
+    Object.freeze({
+      closed: [[core.CacheDefinitions.getLocId("hosdun_east_door"), 1825, 9973, 0, 0]],
+      opened: [
+        [core.CacheDefinitions.getLocId("hosdun_grubby_door_open"), 1824, 9973, 0, 1],
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 1825, 9973, 0, 0],
+      ],
+      crossX: 1825,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // Keep Le Faye's large front doors (lefayeunopenabledoorl/r), Merlin's Crystal capture MerlinsCrystal.bin
+    // (rev 242) tick 1254: from inside, inviswall in both doorways and the inactive leaves (73/74) on the tiles
+    // inside, door_open (62); the player walks out and they are back two ticks later. From outside they stay
+    // locked (MerlinsCrystal.Quest's door:toggle, tick 1264).
+    Object.freeze({
+      closed: [[O.LARGE_DOOR, 2763, 3402, 0, 2], [O.LARGE_DOOR_2, 2763, 3401, 0, 2]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2763, 3402, 0, 2],
+        [O.LARGE_DOOR_3, 2764, 3402, 0, 1], // inaclefayeunopenabledoorl
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2763, 3401, 0, 2],
+        [O.LARGE_DOOR_4, 2764, 3401, 0, 3], // inaclefayeunopenabledoorr
+      ],
+      crossX: 2764,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
     // Grum's Gold Exchange, Port Sarim (capture 465 ticks 9416-9421 in, 9476-9479 out): DOOR_5 has
     // no Close partner. Open puts the open leaf on the north edge of the tile inside, the player
     // steps through and the door shuts two ticks later. Live also puts loc 38848 on the door's
@@ -672,6 +1219,21 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       closeTicks: 2,
       openSoundId: 71,
     }),
+    // Necrovarus's tomb door in the Temple of Phasmatys once unlocked (Ghosts Ahoy capture
+    // 20261112T092603-5ab63b4 ticks 1691-1693 in, 1711-1713 out): INVISWALL on the door's tile and
+    // the open door on the tile west, sound 56, the player walks across and the door is back two
+    // ticks later. The quest keeps it locked until the bone key is used on it (door:toggle).
+    Object.freeze({
+      closed: [[O.DOOR_144, 3656, 3514, 1, 0]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3656, 3514, 1, 0],
+        [O.DOOR_145, 3655, 3514, 1, 1],
+      ],
+      crossX: 3656,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 56,
+    }),
     // Dragon Slayer's secret wall into Crandor's dungeon (capture 2951 ticks 85-89): the quest opens it
     // through door:open once the shortcut is unlocked. The player walks 2836,9598 -> 9599 -> 9600 while
     // dragonsecretdoor (2606, 2836,9600 rot 3) becomes dragonsecretdoor_open (25039, 2836,9599 rot 0)
@@ -714,6 +1276,99 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       walkOver: true,
       closeTicks: 2,
       openSoundId: 62,
+    }),
+    // The Forsaken Tower's entrance (33491 lovaquest_tower_entry_door, a south-edge wall, face 3, at
+    // 1382,3817; the tower is north). rsprox local 1002193 (oploc1 at tick 759, ticks 763-765) and
+    // 1002135 (ticks 27386-27388): inviswall on the doorway, the actionless same-model 33492 (face 0)
+    // on the tile outside, iron_door_open (71), and the closed door back two ticks later — a
+    // walk-through that shuts behind the player, not a door left open. The Wiki attaches no
+    // requirement to the door itself, so there is no quest gate before this (door:toggle).
+    Object.freeze({
+      closed: [[O.DOOR_571, 1382, 3817, 0, 3]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 1382, 3817, 0, 3],
+        [NAMELESS_DOOR_LEAF_IDS.FORSAKEN_TOWER_DOOR_OPEN, 1382, 3816, 0, 0],
+      ],
+      crossY: 3817,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 71,
+    }),
+    // Creature of Fenkenstrain's three locked doors (the user's revision 243 capture): each puts
+    // inviswall on its doorway and its actionless open leaf on the tile across, the player steps
+    // through on the same tick and the door is back two ticks later. The quest's key and unlocked
+    // checks run first (door:toggle, and the mausoleum's Open, which is an "Entrance").
+    // The mausoleum's door in the Experiment cave (5170, east edge, face 2, at 3510,9957; the
+    // mausoleum is west): ticks 1081-1083 (in) and 1254-1256 (out), iron_door_open (71).
+    Object.freeze({
+      closed: [[O.ENTRANCE_7, 3510, 9957, 0, 2]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3510, 9957, 0, 2],
+        [NAMELESS_DOOR_LEAF_IDS.FENK_MAUSOLEUM_DOOR_OPEN, 3511, 9957, 0, 3],
+      ],
+      crossX: 3511,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 71,
+    }),
+    // The gardener's shed (5174, west edge, face 0, at 3548,3565; the shed is west): ticks 1515-1517
+    // (in) and 1525-1527 (out), door_open (62).
+    Object.freeze({
+      closed: [[O.DOOR_139, 3548, 3565, 0, 0]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3548, 3565, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.FENK_SHED_DOOR_OPEN, 3547, 3565, 0, 1],
+      ],
+      crossX: 3548,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 62,
+    }),
+    // The tower's door on the first floor (5172, north edge, face 1, at 3548,3551,1; the tower is
+    // north): ticks 1927-1929 (in), 2176-2178 (out), 2311 and 2356, iron_door_open (71).
+    Object.freeze({
+      closed: [[O.DOOR_138, 3548, 3551, 1, 1]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 3548, 3551, 1, 1],
+        [NAMELESS_DOOR_LEAF_IDS.FENK_TOWER_DOOR_OPEN, 3548, 3552, 1, 2],
+      ],
+      crossY: 3552,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 71,
+    }),
+    // Clock Tower's cellar (the user's revision 242 capture, local recording 1002024). The blue cog
+    // cell's wall (secretdoor2 1597, east edge, face 2, at 2575,9631; the cell is west): Push puts
+    // inviswall on the wall's tile and inactivesecretdoor2 on the tile east, turned a quarter, with
+    // scrape (2410); the player steps on to the wall's tile the same tick and the wall is back two
+    // ticks later (ticks 11135-11139). Any player may push it, so ClockTower.Quest asks for it with
+    // door:open.
+    Object.freeze({
+      closed: [[O.WALL_5, 2575, 9631, 0, 2]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2575, 9631, 0, 2],
+        [NAMELESS_DOOR_LEAF_IDS.CLOCK_TOWER_SECRET_WALL_OPEN, 2576, 9631, 0, 3],
+      ],
+      crossX: 2576,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 2410,
+    }),
+    // The white cog room's gate (ctratgatec 39, west edge, face 0, at 2579,9656; the room is west),
+    // once the rats are poisoned: after the message box is continued, inviswall on the gate's tile
+    // and inactiveprisondoor on the tile west, iron_door_open (71); the player walks west the same
+    // tick and the gate is back two ticks later (ticks 11466-11469). ClockTower.Quest decides and
+    // asks with door:open.
+    Object.freeze({
+      closed: [[O.GATE_3, 2579, 9656, 0, 0]],
+      opened: [
+        [NAMELESS_DOOR_LEAF_IDS.INVISWALL, 2579, 9656, 0, 0],
+        [NAMELESS_DOOR_LEAF_IDS.CLOCK_TOWER_RAT_GATE_OPEN, 2578, 9656, 0, 1],
+      ],
+      crossX: 2579,
+      walkOver: true,
+      closeTicks: 2,
+      openSoundId: 71,
     }),
     // Witch's House, Taverley (revision 242 capture 20261108T030409): the front door (ticks 154-156),
     // back door (389-391) and shed door (652-654) each swap for INVISWALL on their own tile and an
@@ -772,7 +1427,9 @@ function defineDoorData({ ObjectIdentifiers: O }) {
     // swaps for an inviswall plus inactivepoordoor (1539, no action) at 2658,3439 the opener moves
     // the two tiles across the diagonal to 2659,3437; the door is back two ticks later. Only entering
     // was captured; leaving is the same crossing in reverse. RangingGuild.plugin's 40 Ranged check
-    // runs before this (door:toggle). The inviswall keeps anyone else from following.
+    // runs before this (door:toggle). The inviswall keeps anyone else from following. In all three the
+    // sound is on the opener's arrival tick and the door swaps and they cross two ticks later
+    // (229/02601 sound 65, cross 67, shut 69; 230/02966 sound 1563, cross 1565, shut 1567).
     Object.freeze({
       closed: [[O.GUILD_DOOR, 2658, 3438, 0, 0, 9]],
       opened: [
@@ -784,6 +1441,7 @@ function defineDoorData({ ObjectIdentifiers: O }) {
       // tile) shares the leaf's x but is outside.
       eastwardFrom: (here) => here.getX() - here.getY() <= 2658 - 3438,
       closeTicks: 2,
+      crossDelay: 2,
       openSoundId: 67, // gate_open, as captured
     }),
     Object.freeze({
@@ -877,6 +1535,8 @@ const CATALOG_DOUBLE_DOOR_IDS = new Set();
 const OPEN_OBJECT_STATES = new Map();
 /** Pass-through gates swung open right now, by anchor key. */
 const OPEN_PASS_THROUGH_GATES = new Set();
+// Pass-through gates whose opener is held through their crossDelay; other clicks wait for it.
+const PENDING_PASS_THROUGH_GATES = new Set();
 const RUNTIME_DOUBLE_DOOR_RECORDS = [];
 const PRIVATE_AREA_IDS = new WeakMap();
 let nextPrivateAreaId = 0;
@@ -1002,6 +1662,18 @@ function buildDoorCatalog() {
   for (const left of sameModelPairs) {
     if (!SINGLE_DOOR_OPEN_IDS.has(left) && !SINGLE_DOOR_OPEN_IDS.has(left + 1)) addSameModelDoubleDoor(left, left + 1);
   }
+  for (const [left, right, leftOpen, rightOpen] of ARCEUUS_DOUBLE_DOORS) {
+    addCatalogDoubleDoor(left, right, leftOpen, rightOpen);
+  }
+  // The map also mixes colours in one doorway (blue left 28459 beside green right 28461 at
+  // 1678,3784-3785, opened as a pair in rsprox 1702 tick 767; turquoise left beside red right at
+  // 1678,3802-3803), so any Arceuus left leaf partners any right leaf in the same state.
+  const arceuusFamily = ARCEUUS_DOUBLE_DOORS.flat();
+  const arceuusSide = (index) => ARCEUUS_DOUBLE_DOORS.map((set) => set[index]);
+  for (const [leaves, partners] of [[0, 1], [1, 0], [2, 3], [3, 2]].map(([a, b]) => [arceuusSide(a), arceuusSide(b)])) {
+    for (const id of leaves) SPECIAL_DOUBLE_DOOR_PARTNER_IDS_BY_ID.set(id, partners);
+  }
+  for (const id of arceuusFamily) DOUBLE_DOOR_FAMILY_IDS_BY_ID.set(id, arceuusFamily);
   // Mirrored leaves that each have their own "Close" loc (w_ardougnedoubledoorl 2546 -> 2547,
   // w_ardougnedoubledoorr 2548 -> 2549) are one double door too: paired as two single doors,
   // both leaves turned the same way. Live opens them as a pair (rsprox 1694 tick 8364; also
@@ -1057,7 +1729,11 @@ function namedOpenLeaf(closedId) {
   const name = core.CacheDefinitions.getLocNames().get(closedId);
   if (!name) return null;
   const models = JSON.stringify(core.CacheDefinitions.getObject(closedId)?.models);
-  for (const candidate of [`${name}_open`, name.replace("closed", "open")]) {
+  // The cache spells it three ways: <name>_open, closed -> open, and "open_" before the last word
+  // (Meiyerditch's area_sanguine_ghetto_door1 17600 -> area_sanguine_ghetto_open_door1 18031, the
+  // Darkness of Hallowvale capture t841; only door1/door2 in the cache use that form).
+  const openWord = name.replace(/_((?:door|gate)\d*)$/, "_open_$1");
+  for (const candidate of [`${name}_open`, name.replace("closed", "open"), openWord]) {
     const id = candidate === name ? null : core.CacheDefinitions.getLocId(candidate);
     if (id != null && JSON.stringify(core.CacheDefinitions.getObject(id)?.models) === models) return id;
   }
@@ -1551,7 +2227,8 @@ function handleMappedDoor(player, object, objectId, location) {
     rememberOpenObjects(anchorKey, [previousObject], [nextObject], closedId);
   }
 
-  core.Sounds.sendSound(player, doorSound(closedId, !open));
+  const clickSounds = DOOR_CLICK_SOUNDS.get(closedId);
+  core.Sounds.sendSound(player, (open ? clickSounds?.close : clickSounds?.open) ?? doorSound(closedId, !open));
 
   return true;
 }
@@ -1683,7 +2360,7 @@ function resolveOpenedDoubleDoorId(record) {
 
 // Swings one leaf of a double door: opening steps it a tile along its closed face (or keeps it on
 // its tile, see OWN_TILE_DOOR_IDS) and turns it to openFaces[closed face], closing puts it back.
-function toggleDoubleDoorLeaf(record, openFaces) {
+function toggleDoubleDoorLeaf(record, openFaces, openId = resolveOpenedDoubleDoorId(record)) {
   const closedPose = record.currentFace === record.originalFace;
   const [dx, dy] = closedPose && !OWN_TILE_DOOR_IDS.has(record.originalId) ? COORD_OFFSETS[record.originalFace] : [0, 0];
   if (record.x === record.originalX && record.y === record.originalY) {
@@ -1693,7 +2370,7 @@ function toggleDoubleDoorLeaf(record, openFaces) {
     record.x = record.originalX;
     record.y = record.originalY;
   }
-  record.currentId = record.currentId === record.originalId ? resolveOpenedDoubleDoorId(record) : record.originalId;
+  record.currentId = record.currentId === record.originalId ? openId : record.originalId;
   record.currentFace = closedPose ? openFaces[record.originalFace] : record.originalFace;
 }
 
@@ -1748,8 +2425,12 @@ function handleDoubleDoor(player, object, objectId, location) {
 
   const previousObjects = pair.map((record) => doubleDoorRecordToObject(record));
 
-  toggleDoubleDoorLeaf(pair[0], LEFT_LEAF_OPEN_FACES);
-  toggleDoubleDoorLeaf(pair[1], RIGHT_LEAF_OPEN_FACES);
+  const roleOpenIds = DOUBLE_DOOR_CLICKED_LEAF_OPEN_IDS.get(clickedDoor.originalId);
+  const openIdOf = (record) => roleOpenIds
+    ? (record === clickedDoor ? roleOpenIds.clicked : roleOpenIds.partner)
+    : resolveOpenedDoubleDoorId(record);
+  toggleDoubleDoorLeaf(pair[0], LEFT_LEAF_OPEN_FACES, openIdOf(pair[0]));
+  toggleDoubleDoorLeaf(pair[1], RIGHT_LEAF_OPEN_FACES, openIdOf(pair[1]));
 
   const currentObjects = pair.map((record) => doubleDoorRecordToObject(record));
   for (const previousObject of previousObjects) {
@@ -1768,10 +2449,18 @@ function handleDoubleDoor(player, object, objectId, location) {
     if (privateArea) forgetDoubleDoorRecords(pair);
   }
 
-  core.Sounds.sendSound(
-    player,
-    doorSound(pair[0].originalId, pair.some(isDoubleDoorOpen))
-  );
+  const opened = pair.some(isDoubleDoorOpen);
+  const clickSounds = DOOR_CLICK_SOUNDS.get(pair[0].originalId) ?? DOOR_CLICK_SOUNDS.get(pair[1].originalId);
+  const sound = (opened ? clickSounds?.open : clickSounds?.close) ?? doorSound(pair[0].originalId, opened);
+  if (clickSounds?.areaRadius != null) {
+    // On the clicked leaf's tile, heard by the players around it (the opener's private area only).
+    core.Sounds.playAreaSound({
+      soundId: sound.getId(), x, y, level: z, loops: 1, delay: sound.getDelay(),
+      radius: clickSounds.areaRadius, source: player,
+    });
+  } else {
+    core.Sounds.sendSound(player, sound);
+  }
 
   return true;
 }
@@ -1852,9 +2541,22 @@ function carryOneTile(player, gate, x, y, z) {
   const delta = (position < cross ? cross : cross - 1) - position;
   if (Math.abs(delta) !== 1) return;
   const direction = acrossX ? (delta > 0 ? 1 : 3) : (delta > 0 ? 0 : 2);
-  core.TaskManager.submit(new core.ForceMovementTask(player, 1,
+  const task = new core.ForceMovementTask(player, 1,
     new core.ForceMovement(cloneLocation(here.getX(), here.getY(), z),
-      new core.Location(acrossX ? delta : 0, acrossX ? 0 : delta, 0), 0, 30, direction, GATE_WALK_ANIMATION)));
+      new core.Location(acrossX ? delta : 0, acrossX ? 0 : delta, 0), 0, 30, direction, GATE_WALK_ANIMATION));
+  if (gate.guardCarry) {
+    const start = here.clone(), area = player.getArea(), privateArea = player.getPrivateArea();
+    const teleportSerial = player.getTeleportSerial();
+    const execute = task.execute.bind(task);
+    task.execute = () => {
+      if (!player.isRegistered() || player.getHitpoints() <= 0 || player.getArea() !== area
+        || player.getPrivateArea() !== privateArea || player.getTeleportSerial() !== teleportSerial
+        || !player.getLocation().equals(start)) { task.stop(); return; }
+      execute();
+    };
+  }
+  // The anchor's separate close task still owns shared restoration if this actor cancels.
+  core.TaskManager.submit(task);
 }
 
 /** Players walking over a walkOver gate's blocker, with whether they had the flag before. */
@@ -1862,9 +2564,17 @@ const WALKING_OVER = new WeakMap();
 
 function endWalkOver(player, token) {
   const state = WALKING_OVER.get(player);
-  if (!state || (token && state.token !== token)) return;
+  if (token && state?.token !== token) return;
+  const previous = state ? state.previous : player.getAttribute(WALK_OVER_ATTRIBUTE);
+  if (!state && typeof previous !== "boolean") return;
   WALKING_OVER.delete(player);
-  if (!state.previous) player.removeFlag?.(IGNORE_CLIPPING_FLAG);
+  state?.task.stop();
+  player.setAttribute(WALK_OVER_ATTRIBUTE, null);
+  if (previous === false) player.removeFlag?.(IGNORE_CLIPPING_FLAG);
+}
+
+function settleWalkOver({ player }) {
+  endWalkOver(player);
 }
 
 /**
@@ -1872,25 +2582,56 @@ function endWalkOver(player, token) {
  * one step ignores clipping and the flag ends once they are across (at most WALK_OVER_MAX_TICKS),
  * so the blocker stops everyone else and no forced movement is sent.
  */
-function walkOverGate(player, destination) {
+function walkOverGate(player, destination, doorLocation = null, strict = false) {
+  const queue = player.getMovementQueue();
+  const here = player.getLocation();
+  // A strictCrossing gate takes only a one-tile step the opener can make now; other walk-over
+  // gates keep their own reach and mobility rules (a cage gate crossed from two tiles off).
+  if (strict && (!queue.getMobility?.().canMove() || here.getZ() !== destination.getZ() ||
+    Math.abs(here.getX() - destination.getX()) + Math.abs(here.getY() - destination.getY()) !== 1)) return false;
   endWalkOver(player);
   const token = {};
-  WALKING_OVER.set(player, { token, previous: player.hasFlag?.(IGNORE_CLIPPING_FLAG) === true });
+  const previous = player.hasFlag?.(IGNORE_CLIPPING_FLAG) === true;
+  const task = new core.Task(1, false);
+  WALKING_OVER.set(player, { token, previous, task });
+  // An autosave during the borrowed step must be recoverable without clearing unrelated flags.
+  player.setAttribute(WALK_OVER_ATTRIBUTE, previous);
   player.setFlag?.(IGNORE_CLIPPING_FLAG, true);
-  const queue = player.getMovementQueue();
   queue.reset();
   queue.addSteps(destination);
+  if (strict && (queue.size?.() ?? 0) !== 1) {
+    endWalkOver(player, token);
+    return false;
+  }
+  // The capture has no face mask on the crossing itself. On a westward crossing, turn back toward
+  // the doorway on the following tick only if the player is still on the crossed-to tile.
+  if (doorLocation) {
+    player.setPositionToFace(null);
+    if (destination.getX() !== doorLocation.getX() || destination.getY() !== doorLocation.getY()) {
+      const face = new core.Task(1, false);
+      face.execute = () => {
+        face.stop();
+        const current = player.getLocation();
+        if (player.isRegistered?.() !== false && current.getX() === destination.getX() &&
+          current.getY() === destination.getY() && current.getZ() === destination.getZ()) {
+          player.forcePositionToFace(doorLocation.clone());
+        }
+      };
+      core.TaskManager.submit(face);
+    }
+  }
   let ticks = WALK_OVER_MAX_TICKS;
-  const task = new core.Task(1, false);
   task.execute = () => {
+    if (WALKING_OVER.get(player)?.token !== token) { task.stop(); return; }
     const here = player.getLocation();
     const across = here.getX() === destination.getX() && here.getY() === destination.getY();
-    if (across || --ticks <= 0 || (queue.size?.() ?? 0) === 0) {
-      task.stop();
+    if (!player.isRegistered() || player.getHitpoints() <= 0
+      || across || --ticks <= 0 || (queue.size?.() ?? 0) === 0) {
       endWalkOver(player, token);
     }
   };
   core.TaskManager.submit(task);
+  return true;
 }
 
 /**
@@ -1898,46 +2639,55 @@ function walkOverGate(player, destination) {
  * tile on their side, is set on that tile and moved the two tiles across in one tick, as captured.
  */
 function carryAcrossDiagonal(player, gate, z) {
-  const here = player.getLocation();
-  const entering = gate.eastwardFrom(here);
-  const [fromX, fromY] = entering ? gate.crossDiagonal.outside : gate.crossDiagonal.inside;
+  const from = standAtDiagonal(player, gate, z);
+  if (!from) return;
+  const entering = gate.eastwardFrom(from);
   const [toX, toY] = entering ? gate.crossDiagonal.inside : gate.crossDiagonal.outside;
-  if (Math.abs(here.getX() - fromX) > 1 || Math.abs(here.getY() - fromY) > 1) return;
-  const from = cloneLocation(fromX, fromY, z);
-  if (!here.equals(from)) player.moveTo(from.clone());
+  const [fromX, fromY] = [from.getX(), from.getY()];
   core.TaskManager.submit(new core.ForceMovementTask(player, 1,
     new core.ForceMovement(from.clone(), new core.Location(toX - fromX, toY - fromY, 0), 0, 30,
       entering ? 1 : 3, GATE_WALK_ANIMATION)));
+}
+
+/** Sets the opener on the diagonal's corner tile on their side; null when they are not beside it. */
+function standAtDiagonal(player, gate, z) {
+  const here = player.getLocation();
+  const [fromX, fromY] = gate.eastwardFrom(here) ? gate.crossDiagonal.outside : gate.crossDiagonal.inside;
+  if (Math.abs(here.getX() - fromX) > 1 || Math.abs(here.getY() - fromY) > 1) return null;
+  const from = cloneLocation(fromX, fromY, z);
+  if (!here.equals(from)) player.moveTo(from.clone());
+  return from;
 }
 
 /** The player crosses on the clicked row or column, from whichever side they stand on. */
 function stepThroughGate(player, gate, x, y, z) {
   if (gate.crossDiagonal) {
     carryAcrossDiagonal(player, gate, z);
-    return;
+    return true;
   }
   if (gate.crossBetween) {
     carryAcrossGate(player, gate, y, z);
-    return;
+    return true;
   }
   if (gate.carry) {
     carryOneTile(player, gate, x, y, z);
-    return;
+    return true;
   }
   const destination = gate.crossX != null
     ? cloneLocation(player.getLocation().getX() < gate.crossX ? gate.crossX : gate.crossX - 1, y, z)
     : cloneLocation(x, player.getLocation().getY() < gate.crossY ? gate.crossY : gate.crossY - 1, z);
   if (gate.walkOver) {
-    walkOverGate(player, destination);
-    return;
+    return walkOverGate(player, destination, gate.faceTowardDoorOnCross ? cloneLocation(x, y, z) : null,
+      gate.strictCrossing === true);
   }
   const queue = player.getMovementQueue();
   queue.reset();
   queue.addSteps(destination);
+  return true;
 }
 
 /** Opens a pass-through gate, steps the player across it and shuts it again (see PASS_THROUGH_GATES). */
-function handlePassThroughGate(player, objectId, location, object = null) {
+function handlePassThroughGate(player, objectId, location, object = null, outcome = null) {
   const x = location?.getX?.() ?? location?.x;
   const y = location?.getY?.() ?? location?.y;
   const z = location?.getZ?.() ?? location?.z ?? 0;
@@ -1947,20 +2697,67 @@ function handlePassThroughGate(player, objectId, location, object = null) {
   const anchorKey = doorStateKey(`pass-through:${gate.closed[0].slice(1).join(",")}`, privateArea);
   // Someone else's opening: step through it while it stands open.
   if (OPEN_PASS_THROUGH_GATES.has(anchorKey)) {
-    stepThroughGate(player, gate, x, y, z);
+    const accepted = stepThroughGate(player, gate, x, y, z);
+    if (outcome) outcome.crossingAccepted = accepted;
+    return true;
+  }
+  if (PENDING_PASS_THROUGH_GATES.has(anchorKey)) {
+    if (outcome) outcome.crossingAccepted = false;
     return true;
   }
 
+  // Captured: the opening sound only; the gate shuts silently (1636, 1663, 3220). A strictCrossing
+  // gate waits until its crossing step is accepted, so a frozen or held opener opens nothing.
+  const sendOpenSound = () => {
+    if (!gate.silent)
+      core.Sounds.sendSound(player, gate.openSoundId == null ? core.Sound.GATE_OPEN : new core.Sound(gate.openSoundId, 1, 0, 0));
+  };
+  if (!gate.strictCrossing || gate.crossDelay) sendOpenSound();
+  if (gate.crossDelay) {
+    holdForPassThroughGate(player, gate, z, anchorKey, () => openPassThroughGate(player, gate, x, y, z, privateArea, anchorKey));
+    if (outcome) outcome.crossingAccepted = false;
+    return true;
+  }
+  const opened = openPassThroughGate(player, gate, x, y, z, privateArea, anchorKey);
+  if (outcome) outcome.crossingAccepted = opened;
+  if (opened && gate.strictCrossing) sendOpenSound();
+  return true;
+}
+
+/** Holds the opener still (on the diagonal's corner tile) for the gate's crossDelay, then runs `open`. */
+function holdForPassThroughGate(player, gate, z, anchorKey, open) {
+  PENDING_PASS_THROUGH_GATES.add(anchorKey);
+  if (gate.crossDiagonal) standAtDiagonal(player, gate, z);
+  const queue = player.getMovementQueue();
+  const wasBlocked = queue.isMovementBlocked() === true;
+  queue.reset();
+  queue.setBlockMovement(true);
+  // Released only while the hold is still ours (MovementQueue.getBlockMovementGeneration).
+  const generation = queue.getBlockMovementGeneration();
+  const hold = new core.Task(gate.crossDelay, false);
+  hold.execute = () => {
+    hold.stop();
+    PENDING_PASS_THROUGH_GATES.delete(anchorKey);
+    if (!wasBlocked && queue.getBlockMovementGeneration() === generation) queue.setBlockMovement(false);
+    // An opener who logged out (or died) while held leaves the door shut.
+    if (player.isRegistered?.() !== false && player.getHitpoints?.() !== 0) open();
+  };
+  core.TaskManager.submit(hold);
+}
+
+/** Swaps the gate open, steps the player across and shuts it `closeTicks` later. */
+function openPassThroughGate(player, gate, x, y, z, privateArea, anchorKey) {
+  // A strictCrossing gate opens only once its crossing step is accepted.
+  if (gate.strictCrossing && !stepThroughGate(player, gate, x, y, z)) return false;
   swapLocs(gate.closed, gate.opened, privateArea);
   OPEN_PASS_THROUGH_GATES.add(anchorKey);
-  // Captured: the opening sound only; the gate shuts silently (1636, 1663, 3220).
-  core.Sounds.sendSound(player, gate.openSoundId == null ? core.Sound.GATE_OPEN : new core.Sound(gate.openSoundId, 1, 0, 0));
-  stepThroughGate(player, gate, x, y, z);
+  if (!gate.strictCrossing) stepThroughGate(player, gate, x, y, z);
 
   const task = new core.Task(gate.closeTicks, anchorKey);
   task.execute = () => {
     task.stop();
     OPEN_PASS_THROUGH_GATES.delete(anchorKey);
+    if (privateArea?.isDestroyed?.()) return;
     swapLocs(gate.opened, gate.closed, privateArea);
   };
   core.TaskManager.submit(task);
@@ -1970,7 +2767,11 @@ function handlePassThroughGate(player, objectId, location, object = null) {
 function toggleDoor({ player, object, objectId, definition, location, clickType }) {
   if (!player || !object || !location) return false;
   if (DORGESH_CITY_DOOR_IDS.has(objectId) || DORGESH_CITY_DOOR_IDS.has(definition?.id)) return false;
-  const request = { player, object, objectId, definition, location, clickType, handled: false };
+  // Server custom (kofi, 2026-11-26, watchdog): the "Open" option route passes a plain {x,y,z}; the door:toggle handlers
+  // (quests, guilds) call location.getX() etc., so they get a real Location (it has .x/.y/.z too). Fishing Contest's
+  // Hemenster gate threw "location.getZ is not a function" on every bot that opened it.
+  const asked = typeof location.getX === "function" ? location : cloneLocation(location.x, location.y, location.z);
+  const request = { player, object, objectId, definition, location: asked, clickType, handled: false };
   api.emitCustomEvent("door:toggle", request);
   if (request.handled) return true;
   if (handlePassThroughGate(player, objectId, location, object)) return true;
@@ -1987,8 +2788,10 @@ function requestDoorOpen(event) {
   const location = event.object.getLocation();
   const definition = core.ObjectDefinition.forPlayer(objectId, event.player) ?? event.object.getDefinition();
   // A pass-through gate may have no "Open" of its own (the troll prison door is "Unlock").
-  if (handlePassThroughGate(event.player, objectId, location, event.object)) {
+  const gateOutcome = {};
+  if (handlePassThroughGate(event.player, objectId, location, event.object, gateOutcome)) {
     event.handled = true;
+    event.crossingAccepted = gateOutcome.crossingAccepted;
     return;
   }
   const area = event.player.getPrivateArea?.() ?? null;
@@ -2041,6 +2844,13 @@ function routeWallDoor(event) {
   // player across) but stands beside the doorway like any open leaf, so it keeps ordinary wall reach.
   if (isPassThroughOpenLeaf(event.object)) return;
   event.blockAccessFlags = (event.blockAccessFlags ?? 0) | 0x5;
+  const at = event.object.getLocation();
+  const gate = passThroughGateAt(event.objectId, at.getX(), at.getY(), at.getZ());
+  if (event.clickType === 1 && gate?.operateBeforeMovement === true) {
+    event.operateBeforeMovement = true;
+    event.operateBeforeMovementApproachDelay = gate.operateBeforeMovementApproachDelay;
+    event.deferInitialFaceUntilApproachDelay = gate.deferInitialFaceUntilApproachDelay === true;
+  }
 }
 
 function isPassThroughOpenLeaf(object) {
@@ -2078,6 +2888,21 @@ module.exports = {
     api.onServerStartup(registerWallDoorRoutes);
     api.onCustomEvent("door:open", requestDoorOpen);
     api.onCustomEvent("door:state", readDoorState);
+    api.persistAttribute(WALK_OVER_ATTRIBUTE, null);
+    api.onPlayerLogout(settleWalkOver);
+    api.onPlayerDeath(settleWalkOver);
+    api.onPlayerLogin(settleWalkOver);
   },
   __internals: { OPEN_OBJECT_STATES, RUNTIME_DOUBLE_DOOR_RECORDS },
+  // Server custom (kofi, 2026-11-23): for bots (progressive/NearDoors). A pass-through door (opens, steps the
+  // clicker across, shuts again: quest doors, guild doors) as { crossX } or { crossY }, the first tile past
+  // its boundary; null for an ordinary door.
+  passThroughCrossing: (objectId, x, y, z, face) => {
+    if (!PASS_THROUGH_GATES || !PASS_THROUGH_FAMILIES) return null;
+    const gate = passThroughGateAt(objectId, x, y, z) ?? familyGateAt(objectId, x, y, z, face);
+    if (!gate) return null;
+    if (Number.isFinite(gate.crossX)) return { crossX: gate.crossX };
+    if (Number.isFinite(gate.crossY)) return { crossY: gate.crossY };
+    return { unknown: true };
+  },
 };

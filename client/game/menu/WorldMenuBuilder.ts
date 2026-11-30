@@ -7,6 +7,7 @@
  *
  * Menu construction follows the same priority and structure as the Java client.
  */
+import type { OpVarReader } from "../../rs/config/EntityOps";
 import {
     type MenuEntry,
     MenuTargetType,
@@ -57,6 +58,8 @@ export interface MenuBuildContext {
     localPlayerCombatLevel: number;
     followerOpsLowPriority: boolean; // When true, all options on follower NPCs are deprioritized
     followerIndex?: number; // Active follower NPC server index; follower menus are gated to this NPC only
+    /** Varps and varbits, for an option's conditional name and sub-menu rows. */
+    vars?: OpVarReader;
 }
 
 /**
@@ -85,6 +88,15 @@ export interface MenuActionCallbacks {
     }) => void;
     onFollowPlayer: (serverId: number) => void;
     onTradePlayer: (serverId: number) => void;
+    /** Picks one of an option's cache sub-menu rows (a fairy ring's favourite code). */
+    onLocSubOption?: (params: {
+        locId: number;
+        mapX: number;
+        mapY: number;
+        opNum: number;
+        subOp: number;
+        name: string;
+    }) => void;
     closeMenu: () => void;
 }
 
@@ -138,8 +150,13 @@ const MORPHABLE_PET_NPC_IDS = new Set([
 
 const CASTLE_WARS_BARRICADE_IDS = new Set([5722, 5724, 15582, 15584]);
 
-export function getNpcMenuActions(npcType: NpcType): string[] {
+export function getNpcMenuActions(npcType: NpcType, vars?: OpVarReader): string[] {
     const actions = [...(npcType.actions ?? [])];
+    // A varp/varbit condition can rename an option, or blank it (the option is then not offered).
+    const ops = npcType.entityOps;
+    if (ops && !ops.isEmpty && vars) {
+        for (let i = 0; i < actions.length; i++) actions[i] = ops.opName(i, actions[i], vars) as string;
+    }
     if (CASTLE_WARS_BARRICADE_IDS.has(npcType.id)) {
         return actions.map((action) => action === "Burn" ? "" : action);
     }
@@ -174,6 +191,36 @@ export function getNpcMenuOptions(npcType: NpcType): NpcMenuOption[] {
 
 function ensureMenuEntry(entry: MenuEntry | undefined): OsrsMenuEntry {
     return entry ? entry : EMPTY_MENU_ENTRY;
+}
+
+/** An option's cache sub-menu rows: a fairy ring's saved favourites, 1-based as the cache ids. */
+export function locSubMenuRows(
+    locType: LocType,
+    actionIndex: number,
+    vars?: OpVarReader,
+): Array<{ subOp: number; name: string }> {
+    return locType.entityOps?.subOpNames(actionIndex, vars) ?? [];
+}
+
+/** Menu entries for a loc option's sub-menu rows, in cache order (an empty list for none). */
+export function buildLocSubEntries(
+    locType: LocType,
+    actionIndex: number,
+    target: { id: number; name: string; mapX: number; mapY: number },
+    vars: OpVarReader | undefined,
+    onPick: (row: { subOp: number; name: string }) => void,
+): OsrsMenuEntry[] {
+    return locSubMenuRows(locType, actionIndex, vars).map(({ subOp, name }) => ({
+        option: name,
+        targetId: target.id,
+        targetType: MenuTargetType.LOC,
+        targetName: target.name,
+        targetLevel: -1,
+        mapX: target.mapX,
+        mapY: target.mapY,
+        opcode: MenuOpcode.Custom,
+        onClick: () => onPick({ subOp, name }),
+    }));
 }
 
 /**
@@ -233,6 +280,23 @@ export function buildLocMenuEntries(
         const option = locType.actions[actionIdx];
         if (!option) continue;
 
+        const subEntries = callbacks.onLocSubOption
+            ? buildLocSubEntries(
+                  locType,
+                  actionIdx,
+                  { id: locType.id, name: locType.name, mapX, mapY },
+                  ctx.vars,
+                  (row) => callbacks.onLocSubOption?.({
+                      locId: locType.id,
+                      mapX,
+                      mapY,
+                      opNum: actionIdx + 1,
+                      subOp: row.subOp,
+                      name: row.name,
+                  }),
+              )
+            : [];
+
         actions.push({
             option,
             targetId: locType.id,
@@ -242,6 +306,7 @@ export function buildLocMenuEntries(
             mapX,
             mapY,
             actionIndex: actionIdx,
+            ...(subEntries.length > 0 ? { subEntries } : {}),
         });
     }
 
@@ -385,7 +450,7 @@ export function buildNpcMenuEntries(
 ): { actions: OsrsMenuEntry[]; examine: OsrsMenuEntry | null } {
     const actions: OsrsMenuEntry[] = [];
 
-    if (npcType.name === "null" && !ctx.debugId) {
+    if ((npcType.name === "null" || npcType.isInteractable === false) && !ctx.debugId) {
         return { actions: [], examine: null };
     }
 
@@ -397,7 +462,7 @@ export function buildNpcMenuEntries(
         return { actions: [], examine: null };
     }
 
-    const isFollowerLowPriority = npcType.isFollower && ctx.followerOpsLowPriority;
+    const isFollowerLowPriority = npcType.lowPriorityFollowerOps === true && ctx.followerOpsLowPriority;
 
     // OSRS: When follower has low priority, Examine is added FIRST (appears at top of menu)
     // This ensures left-click doesn't trigger follower actions
@@ -473,7 +538,7 @@ export function buildNpcMenuEntries(
             // npcAttackOption === 2: Left-click where available, never deprioritize
         }
         // Follower low priority: deprioritize ALL options on followers
-        if (npcType.isFollower && ctx.followerOpsLowPriority) {
+        if (isFollowerLowPriority) {
             deprioritized = true;
         }
 
@@ -610,52 +675,20 @@ export function buildPlayerMenuEntries(
 }
 
 /**
- * Check if mouse position is in a UI region (chatbox, minimap, sidebar)
- * The Java client uses dynamic region checks based on frame dimensions
+ * Check if mouse position is in a UI region (minimap) of the resizable layouts.
+ *
+ * The side panel, its tab stones and the chatbox are not hardcoded here: which of them take a
+ * click is decided by the widgets drawn there (isPointOverWidget), so the gaps around them stay
+ * click-through to the world in every layout, panel arrangement and screen size.
  */
 export function isMouseInUIRegion(
     mx: number,
     my: number,
     canvasWidth: number,
-    canvasHeight: number,
+    _canvasHeight: number,
 ): boolean {
     const fw = canvasWidth;
-    const fh = canvasHeight;
-
-    // Java: Bottom-right buttons area (adjusts based on screen width)
-    const bottomRightX = fw - (fw <= 1000 ? 240 : 420);
-    const bottomRightY = fh - (fw <= 1000 ? 90 : 37);
-    if (mx >= bottomRightX && mx <= fw && my >= bottomRightY && my <= fh) {
-        return true;
-    }
-
-    // Chatbox region: NOT hardcoded here.
-    // chatbox click-blocking is driven entirely by the widget system.
-    // CS2 script toplevel_chatbox_background calls if_setnoclickthrough(true/false, chatbox:chat_background)
-    // depending on transparency and blockclick settings. isPointOverWidget (noClickThrough flag) is
-    // the authoritative gate — hardcoding this region would break transparent/hidden click-through.
 
     // Minimap/orbs region: top-right area
-    if (mx >= fw - 216 && mx <= fw && my >= 0 && my <= 172) {
-        return true;
-    }
-
-    // Sidebar/tab area (right side)
-    if (fw > 1000) {
-        // Wide screen: tabs at bottom-right
-        const inTabButtons = mx >= fw - 420 && mx <= fw && my >= fh - 37 && my <= fh;
-        const inTabPanel = mx >= fw - 225 && mx <= fw && my >= fh - 37 - 274 && my <= fh;
-        if (inTabButtons || inTabPanel) {
-            return true;
-        }
-    } else {
-        // Narrower screen: tabs stacked
-        const inTabButtons = mx >= fw - 210 && mx <= fw && my >= fh - 74 && my <= fh;
-        const inTabPanel = mx >= fw - 225 && mx <= fw && my >= fh - 74 - 274 && my <= fh;
-        if (inTabButtons || inTabPanel) {
-            return true;
-        }
-    }
-
-    return false;
+    return mx >= fw - 216 && mx <= fw && my >= 0 && my <= 172;
 }

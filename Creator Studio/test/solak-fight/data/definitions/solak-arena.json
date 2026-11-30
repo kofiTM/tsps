@@ -1,0 +1,8 @@
+{ "id": "solak-arena", "definitions": [
+  { "kind": "loc", "id": 64500, "symbol": "solak_arena_blessing" }, { "kind": "loc", "id": 64501, "symbol": "solak_arena_connection" },
+  { "kind": "loc", "id": 64502, "symbol": "solak_arena_dome" }, { "kind": "loc", "id": 64503, "symbol": "solak_arena_hand" },
+  { "kind": "loc", "id": 64504, "symbol": "solak_arena_sigil" }, { "kind": "loc", "id": 64505, "symbol": "solak_arena_sigilCharged" },
+  { "kind": "loc", "id": 64506, "symbol": "solak_arena_mark" }, { "kind": "loc", "id": 64507, "symbol": "solak_arena_seed" },
+  { "kind": "loc", "id": 64508, "symbol": "solak_arena_roots" }, { "kind": "loc", "id": 64509, "symbol": "solak_arena_updraft" },
+  { "kind": "loc", "id": 64400, "symbol": "solak_arena_floor_0_0_8" }
+] }

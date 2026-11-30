@@ -9,6 +9,7 @@ export type BrowserHostNpcSpawn = {
     direction?: number;
     /** Wandering range; 0 anchors the NPC. Omitted means the server default. */
     wanderRadius?: number;
+    leashRadius?: number | null;
     /** Marks a persisted game spawn as removed rather than added. */
     remove?: boolean;
 };
@@ -24,6 +25,7 @@ export type EditedNpcSpawn = {
     level: number;
     direction?: number;
     wanderRadius?: number;
+    leashRadius?: number | null;
     remove?: boolean;
 };
 
@@ -48,6 +50,7 @@ export type NpcSpawnRecord = {
     plane: number;
     direction?: number;
     wanderRadius?: number;
+    leashRadius?: number | null;
     remove?: boolean;
 };
 
@@ -124,6 +127,33 @@ export class HiddenNpcSpawns {
     }
 }
 
+/** A loaded spawn and the client id it shows under; `hidden`: suppressed by a removal marker. */
+export type LoadedNpcSpawnEntry<T> = { spawn: T; serverId: number; hidden?: boolean };
+
+/**
+ * A region's spawns as loaded entries. The ones a removal marker already hides are kept too, hidden, with a
+ * reserved id, so undoing that marker (showNpcSpawn) can bring them back without reloading the region.
+ */
+export function loadNpcSpawnRegion<T extends { id: number; tileX: number; tileY: number; plane: number }>(
+    spawns: readonly T[],
+    hidden: HiddenNpcSpawns,
+    spawnNpc: (spawn: T) => number | undefined,
+    reserveId: () => number,
+): LoadedNpcSpawnEntry<T>[] {
+    // As HiddenNpcSpawns.visible: each key's first `count` spawns are the hidden ones.
+    const skipped = new Map<string, number>();
+    return spawns.flatMap((spawn): LoadedNpcSpawnEntry<T>[] => {
+        const key = npcSpawnKey(spawn);
+        const done = skipped.get(key) ?? 0;
+        if (done < hidden.count(key)) {
+            skipped.set(key, done + 1);
+            return [{ spawn, serverId: reserveId(), hidden: true }];
+        }
+        const serverId = spawnNpc(spawn);
+        return serverId === undefined ? [] : [{ spawn, serverId }];
+    });
+}
+
 export function parseNpcSpawnRecords(contents: string): NpcSpawnRecord[] {
     if (typeof contents !== "string" || contents.length > 20_000_000) throw new Error("Invalid npc-spawns.json");
     const parsed = JSON.parse(contents);
@@ -137,6 +167,7 @@ export function parseNpcSpawnRecords(contents: string): NpcSpawnRecord[] {
         || (!integer(spawn.id, 0x7fffffff) && typeof spawn.key !== "string")
         || (spawn.direction !== undefined && !integer(spawn.direction, 7))
         || (spawn.wanderRadius !== undefined && !integer(spawn.wanderRadius, 255))
+        || (spawn.leashRadius != null && !integer(spawn.leashRadius, 255))
         || (spawn.remove !== undefined && typeof spawn.remove !== "boolean")
     )) throw new Error("Invalid npc-spawns.json");
     return parsed.flatMap((spawn): NpcSpawnRecord[] => {
@@ -148,6 +179,7 @@ export function parseNpcSpawnRecords(contents: string): NpcSpawnRecord[] {
             plane: spawn.level,
             ...(Number.isInteger(spawn.direction) ? { direction: spawn.direction } : {}),
             ...(Number.isInteger(spawn.wanderRadius) ? { wanderRadius: spawn.wanderRadius } : {}),
+            ...(spawn.leashRadius === undefined ? {} : { leashRadius: spawn.leashRadius }),
             ...(spawn.remove === true ? { remove: true } : {}),
         }];
     });
@@ -164,6 +196,7 @@ export function parseNpcSpawns(contents: string): BrowserHostNpcSpawn[] {
             plane: record.plane,
             ...(record.direction === undefined ? {} : { direction: record.direction }),
             ...(record.wanderRadius === undefined ? {} : { wanderRadius: record.wanderRadius }),
+            ...(record.leashRadius === undefined ? {} : { leashRadius: record.leashRadius }),
         }];
     });
 }

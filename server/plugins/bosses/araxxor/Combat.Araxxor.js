@@ -121,6 +121,8 @@ function araneaNegates(target, attribute, cooldownTicks, damage) {
   return true;
 }
 
+const ENRAGE_RAISES = [["DEFENCE", 35], ["MAGIC", 28], ["RANGED", 31]];
+
 /** Hits that would take Araxxor past the threshold flip her into the enrage. */
 function checkEnrage(npc, incomingDamage = 0) {
   if (!alive(npc) || npc.getAttribute?.(Shared.ATTR_DYING) === true) return;
@@ -132,6 +134,16 @@ function checkEnrage(npc, incomingDamage = 0) {
   if (projected <= 0) return;
   if (projected > Math.floor(Shared.MAX_HITPOINTS * Shared.ENRAGE_THRESHOLD)) return;
   npc.setAttribute(Shared.ATTR_ENRAGED, true);
+  // Wiki (Araxxor/Strategies): the enrage "will additionally increase his Defence level by 35, Magic by 28 and Ranged
+  // by 31" (infobox: 135 -> 170, 190 -> 218, 210 -> 241).
+  // The raise goes on her base level (NPC.setMaxLevelBoost: setCurrentLevels alone clamps to the definition's), and a
+  // stat drained before the enrage comes up by the same amount.
+  for (const [skill, raise] of ENRAGE_RAISES) {
+    const id = core.Skill[skill];
+    const current = npc.getCurrentLevel(id);
+    npc.setMaxLevelBoost(id, raise);
+    npc.setCurrentLevels(id, current + raise);
+  }
   // Captured: 11488, then 11489 two ticks later with the body change (the two front legs
   // coat in venom). The screech is in the animations themselves: no sound packet goes out.
   npc.performAnimation(new core.Animation(BOSS_ANIMATIONS.enrage));
@@ -338,23 +350,42 @@ function redirectToMirrorback(boss, hit) {
     minion?.getId?.() === Shared.MINION_ID.mirrorback && alive(minion));
   if (!mirrorback) return;
   const hits = hit.getHits?.() ?? [];
-  const total = hits.reduce((sum, part) => sum + (part.getDamage?.() ?? 0), 0);
-  const redirect = Math.floor(total * Shared.MIRRORBACK_REDIRECT_FACTOR);
-  if (redirect <= 0) return;
+  // Each part of the hit moves its own fifth and recoils its own half (rsprox_transcripts/237/01156.txt
+  // tick 1351: four parts put 3, 1, 2 and 2 on the Mirrorback and 1, 0, 1 and 1 on the player).
+  const shares = hits.map((part) => Math.floor((part.getDamage?.() ?? 0) * Shared.MIRRORBACK_REDIRECT_FACTOR));
+  if (!shares.some((share) => share > 0)) return;
   for (const part of hits) {
     part.setDamage(Math.floor((part.getDamage?.() ?? 0) * (1 - Shared.MIRRORBACK_REDIRECT_FACTOR)));
   }
   hit.updateTotalDamage?.();
-  mirrorback.getCombat().getHitQueue().addPendingDamage([
-    new core.HitDamage(redirect, core.HitMask.RED),
-  ]);
-  const recoil = Math.floor(redirect * Shared.MIRRORBACK_RECOIL_FACTOR);
-  if (recoil > 0) {
-    attacker.getAsPlayer().getCombat().getHitQueue().addPendingDamage([
-      new core.HitDamage(recoil, core.HitMask.RED),
-    ]);
-    CombatAchievements.avoidableDamage(attacker.getAsPlayer(), recoil);
+  mirrorback.getCombat().getHitQueue().addPendingDamage(
+    shares.filter((share) => share > 0).map((share) => new core.HitDamage(share, core.HitMask.RED)),
+  );
+  const player = attacker.getAsPlayer();
+  const recoils = shares.map((share) => (share > 0 ? Math.floor(share * Shared.MIRRORBACK_RECOIL_FACTOR) : null));
+  const first = recoils.findIndex((recoil) => recoil > 0);
+  if (first >= 0 && player.hasVengeanceReturn?.()) {
+    // Vengeance takes the first part's recoil: the player is not hit by it, and three quarters of
+    // that part's share rebounds onto Araxxor; later parts still recoil (rsprox_transcripts/237/01156.txt
+    // tick 1353: 10 and 4 on the Mirrorback, the message, "Taste vengeance!", 7 on Araxxor and 2 on
+    // the player; tick 3589: 7 and 5, the player unhit).
+    player.sendMessage(Shared.MIRRORBACK_VENGEANCE_MESSAGE);
+    core.CombatFactory.handleVengeance(player, boss, shares[first]);
+    recoils[first] = null;
   }
+  const total = recoils.reduce((sum, recoil) => sum + (recoil ?? 0), 0);
+  if (total <= 0) return;
+  player.getCombat().getHitQueue().addPendingDamage(
+    recoils.filter((recoil) => recoil != null).map((recoil) => new core.HitDamage(recoil, core.HitMask.RED)),
+  );
+  CombatAchievements.avoidableDamage(player, total, CombatAchievements.FAILURE.reflected);
+}
+
+/** Captured: every tick she takes a hit (a 0 too) has area sound 3609 on her tile. */
+function bossHitSound({ target }) {
+  if (!target?.isNpc?.() || target.getId?.() !== Shared.BOSS_ID) return;
+  if (target.getAttribute?.(Shared.ATTR_DYING) === true) return;
+  Shared.playHitSound(core, target, Shared.HIT_SOUND.boss);
 }
 
 function attach(pluginApi) {
@@ -362,6 +393,7 @@ function attach(pluginApi) {
   core = pluginApi.core;
   PrayerHandler = pluginApi.getPrayerHandler();
   pluginApi.onNpcHitModify(modifyHit);
+  pluginApi.onCustomEvent("combat:damage-apply", bossHitSound);
   pluginApi.registerNpcCombatMethodProvider(
     [core.NpcIdentifiers.ARAXXOR],
     combatClass(),
@@ -378,6 +410,7 @@ module.exports = {
   chooseDistantAttack,
   checkEnrage,
   startCleave,
+  bossHitSound,
   drainSkill,
-  _test: { isAdjacent, protections, chooseDistantAttack, shotTicks, araneaNegates, wearsAraneaBoots },
+  _test: { isAdjacent, protections, chooseDistantAttack, shotTicks, araneaNegates, wearsAraneaBoots, redirectToMirrorback },
 };

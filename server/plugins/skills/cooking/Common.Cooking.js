@@ -12,6 +12,7 @@ let recipesByIngredient = null;
 let recipesByProduct = null;
 let doughs = null;
 let wines = null;
+let sinewByRaw = null;
 
 function init(pluginApi) {
   api = pluginApi;
@@ -20,7 +21,7 @@ function init(pluginApi) {
 
 function gameval(kind, name) {
   const { CacheDefinitions } = core;
-  const lookup = { obj: CacheDefinitions.getObjId, seq: CacheDefinitions.getSeqId, spotanim: CacheDefinitions.getSpotanimId }[kind];
+  const lookup = { obj: CacheDefinitions.getObjId, seq: CacheDefinitions.getSeqId, spotanim: CacheDefinitions.getSpotanimId, loc: CacheDefinitions.getLocId }[kind];
   const id = lookup.call(CacheDefinitions, name);
   if (!Number.isInteger(id)) throw new Error(`[Cooking] unknown ${kind} gameval ${name}`);
   return id;
@@ -28,6 +29,8 @@ function gameval(kind, name) {
 
 /** An obj gameval name, or a numeric item id for items the cache names ambiguously. */
 const obj = (nameOrId) => typeof nameOrId === "number" ? nameOrId : gameval("obj", nameOrId);
+/** A recipe's tool, carried but not used up: "knife" is any plain knife, anything else one obj. */
+const tool = (name) => name === "knife" ? knives() : new Set([obj(name)]);
 const ingredient = (entry) => Array.isArray(entry)
   ? { id: obj(entry[0]), count: entry[1] }
   : { id: obj(entry), count: 1 };
@@ -49,6 +52,8 @@ function index() {
       productId: obj(row.product),
       ingredients: row.ingredients.map(ingredient),
       returns: (row.returns ?? []).map(ingredient),
+      productSlotId: row.productSlot === undefined ? undefined : obj(row.productSlot),
+      tools: (row.tools ?? []).map(tool),
       xp: row.xp ?? 0,
       timing: row.timing ?? [1, 2],
     };
@@ -68,9 +73,18 @@ function index() {
   wines = DATA.wines.map((row) => ({
     ...row, grapesId: obj(row.grapes), unfermentedId: obj(row.unfermented), wineId: obj(row.wine), badId: obj(row.bad),
   }));
+  const { raws, product, burnt, level, xp, chance, message, burnMessage } = DATA.sinew;
+  sinewByRaw = new Map(raws.map((raw) => [obj(raw), {
+    level, xp, chance, message, burnMessage, name: "sinew", raw: obj(raw), cooked: obj(product), burnt: obj(burnt),
+    sinew: true, rangeOnly: true, members: true,
+  }]));
 }
 
-/** Every food a fire or range cooks, by its raw item ({ raw, cooked, burnt, level, xp, stopBurn, ... }); none before init. */
+/**
+ * Every food a fire or range cooks, by its raw item ({ raw, cooked, burnt, level, xp, chance, ... });
+ * none before init. `chance` is the Wiki's low and high values by cooker ({ fire, range,
+ * lumbridge, gauntlets }); a food without a Wiki chart has `stopBurn` instead.
+ */
 function cookables() {
   if (!core) return new Map();
   index();
@@ -96,10 +110,31 @@ function doughData() {
   return doughs;
 }
 
+/**
+ * The sinew a meat dries into on a range ({ raw, cooked: sinew, burnt: burnt meat, level, xp, chance,
+ * message, burnMessage, sinew: true, rangeOnly, members }), or undefined for any other item.
+ */
+function sinewFor(rawId) {
+  if (!core) return undefined;
+  index();
+  return sinewByRaw.get(rawId);
+}
+
 /** The wines ({ grapesId, unfermentedId, wineId, badId, level, xp, chance }). */
 function wineData() {
   index();
   return wines;
+}
+
+/**
+ * The chance of cooking a food at `level`, from its low and high values out of 256
+ * (Wiki: Module:Skilling success chart, `interp`): a straight line from `low` at level 1 to
+ * `high` at 99. It keeps rising past 99, so levels up to 150 keep lowering the burn chance,
+ * and a food that still burns at 99 stops at a higher level.
+ */
+function successChance(low, high, level) {
+  const value = Math.floor((low * (99 - level)) / 98 + (high * (level - 1)) / 98 + 0.5) + 1;
+  return Math.min(Math.max(value / 256, 0), 1);
 }
 
 /** The Cooking level the skill checks: the current level, raised by content ("skills:level-boost", a league relic's invisible +12). */
@@ -170,7 +205,7 @@ function run(player, step) {
 }
 
 module.exports = {
-  init, gameval, cookables, recipeWith, recipeForProduct, doughData, wineData, level, actionsPerCycle, wearsCookingCape, withArticle,
+  init, gameval, cookables, sinewFor, recipeWith, recipeForProduct, doughData, wineData, successChance, level, actionsPerCycle, wearsCookingCape, withArticle,
   spam, mesbox, sendVarbit, knives, addXp, run,
   get api() { return api; },
   get core() { return core; },

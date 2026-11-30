@@ -15,9 +15,10 @@ const CrystalAxe = require("./woodcutting/CrystalAxe.Woodcutting");
 const EntTrunk = require("./woodcutting/EntTrunk.Woodcutting");
 const ThickVines = require("./woodcutting/ThickVines.Woodcutting");
 const Shrine = require("./woodcutting/Shrine.Woodcutting");
+const SplitLogs = require("./woodcutting/SplitLogs.Woodcutting");
 const KandarinHeadgear = require("./woodcutting/KandarinHeadgear.Woodcutting");
 const FarmedRedwood = require("./farming/Redwood.Farming");
-const { pauseForLevelUp, actionInterval } = require("./SkillActions");
+const { pauseForLevelUp, modalPause, actionInterval } = require("./SkillActions");
 
 const DEFAULT_TREE_STUMP_ID = ObjectIds.TREE_STUMP_2;
 // Older trees share models but not stumps, and some sit next to an unrelated stump id; key their
@@ -109,9 +110,12 @@ const BIRD_NESTS = Object.freeze({
   LEGACY_SEED_NEST: ItemIds.BIRD_NEST_4,
   RING_NEST: ItemIds.BIRD_NEST_5,
   EMPTY_NEST: ItemIds.BIRD_NEST_6,
+  // bird_nest_decentseeds_jan2019: Wyson the gardener's seed nest (plugins/npcs/Wyson.plugin.js),
+  // its own seed table (rsprox capture local 1000323).
+  WYSON_SEED_NEST: ItemIds.BIRD_NEST_12,
 });
 
-const SEED_NEST_IDS = new Set([BIRD_NESTS.SEED_NEST, BIRD_NESTS.LEGACY_SEED_NEST]);
+const SEED_NEST_IDS = new Set([BIRD_NESTS.SEED_NEST, BIRD_NESTS.LEGACY_SEED_NEST, BIRD_NESTS.WYSON_SEED_NEST]);
 
 const SEARCHABLE_NEST_IDS = new Set([
   BIRD_NESTS.RED_EGG_NEST,
@@ -134,15 +138,19 @@ const LUMBERJACK_OUTFIT = [
   { slot: Equipment.FEET_SLOT, itemIds: [ItemIds.LUMBERJACK_BOOTS, ItemIds.FORESTRY_BOOTS], bonus: 0.002 },
 ];
 const LUMBERJACK_SET_BONUS = 0.005;
+/** The full Lumberjack outfit in the equipment effects panel (enum 3047). */
+const LUMBERJACK_SET_TEXT = 17;
 
 // OSRS Wiki (Woodcutting, Maple tree): the Kandarin Diary medium reward makes the maples in Seers'
 // Village give 110 XP per log; the Lumberjack outfit bonus applies on top. The box is the diary's
-// own Seers' Village region (plugins/achievements/diaries/KandarinDiaryFinish.AchievementDiaries.js).
-const SEERS_VILLAGE = { minX: 2670, maxX: 2780, minY: 3430, maxY: 3530, z: 0 };
+// own Seers' Village region (plugins/achievements/diaries/KandarinDiaryFinish.AchievementDiaries.js)
+// cut off west of x 2700: the Maple tree page's Seers' Village maples are at x 2720-2749, and the
+// four at x 2679-2684 belong to its "Woods west of Sinclair Mansion", which pay 100.
+const SEERS_VILLAGE = { minX: 2700, maxX: 2780, minY: 3430, maxY: 3530, z: 0 };
 
 // OSRS Wiki seed nest table (1,011 slots). `text` is the seed as the search line names it (rsprox
-// captures 549, 552, 1723 and others); magic, mahogany and redwood are unrecorded and follow the
-// yew and teak lines.
+// captures 549, 552, 1723 and others; the magic seed's capital letters are rsprox capture 1002026
+// tick 31877); mahogany and redwood are unrecorded and follow the teak and yew lines.
 const NEST_SEEDS = [
   { id: ItemIds.ACORN, text: "an acorn", weight: 214 },
   { id: ItemIds.APPLE_TREE_SEED, text: "an apple tree seed", weight: 170 },
@@ -158,11 +166,46 @@ const NEST_SEEDS = [
   { id: ItemIds.CALQUAT_TREE_SEED, text: "a calquat tree seed", weight: 17 },
   { id: ItemIds.SPIRIT_SEED, text: "a Spirit Tree seed", weight: 11 },
   { id: ItemIds.DRAGONFRUIT_TREE_SEED, text: "a dragonfruit tree seed", weight: 6 },
-  { id: ItemIds.MAGIC_SEED, text: "a magic tree seed", weight: 5 },
+  { id: ItemIds.MAGIC_SEED, text: "a Magic Tree seed", weight: 5 },
   { id: ItemIds.TEAK_SEED, text: "a teak seed", weight: 4 },
   { id: ItemIds.MAHOGANY_SEED, text: "a mahogany seed", weight: 4 },
   { id: ItemIds.CELASTRUS_SEED, text: "a celastrus tree seed", weight: 3 },
   { id: ItemIds.REDWOOD_TREE_SEED, text: "a redwood tree seed", weight: 2 },
+];
+
+const seedText = (table, itemId) => table.find((seed) => seed.id === itemId).text;
+
+// OSRS Wiki "Bird nest (Wyson)" seed table (684 slots), with its quantities. The sweetcorn and
+// cadantine lines are rsprox capture local 1000323; the tree seeds read as in the nest above.
+// Ours: the other allotment and herb seed lines are unrecorded and follow the sweetcorn and
+// cadantine lines.
+const WYSON_NEST_SEEDS = [
+  { id: ItemIds.ACORN, amount: 1, text: seedText(NEST_SEEDS, ItemIds.ACORN), weight: 80 },
+  { id: ItemIds.SWEETCORN_SEED, amount: 6, text: "6 sweetcorn seeds", weight: 102 },
+  { id: ItemIds.STRAWBERRY_SEED, amount: 6, text: "6 strawberry seeds", weight: 100 },
+  { id: ItemIds.LIMPWURT_SEED, amount: 2, text: "2 limpwurt seeds", weight: 80 },
+  { id: ItemIds.WATERMELON_SEED, amount: 2, text: "2 watermelon seeds", weight: 70 },
+  { id: ItemIds.SNAPE_GRASS_SEED, amount: 2, text: "2 snape grass seeds", weight: 40 },
+  { id: ItemIds.WILLOW_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.WILLOW_SEED), weight: 16 },
+  { id: ItemIds.MAPLE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.MAPLE_SEED), weight: 6 },
+  { id: ItemIds.PINEAPPLE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.PINEAPPLE_SEED), weight: 16 },
+  { id: ItemIds.CADANTINE_SEED, amount: 1, text: "a cadantine seed", weight: 24 },
+  { id: ItemIds.LANTADYME_SEED, amount: 1, text: "a lantadyme seed", weight: 30 },
+  { id: ItemIds.DWARF_WEED_SEED, amount: 1, text: "a dwarf weed seed", weight: 30 },
+  { id: ItemIds.TEAK_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.TEAK_SEED), weight: 20 },
+  { id: ItemIds.MAHOGANY_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.MAHOGANY_SEED), weight: 20 },
+  { id: ItemIds.TORSTOL_SEED, amount: 1, text: "a torstol seed", weight: 4 },
+  { id: ItemIds.CALQUAT_TREE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.CALQUAT_TREE_SEED), weight: 12 },
+  { id: ItemIds.PAPAYA_TREE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.PAPAYA_TREE_SEED), weight: 10 },
+  { id: ItemIds.PALM_TREE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.PALM_TREE_SEED), weight: 2 },
+  { id: ItemIds.DRAGONFRUIT_TREE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.DRAGONFRUIT_TREE_SEED), weight: 2 },
+  { id: ItemIds.RANARR_SEED, amount: 1, text: "a ranarr seed", weight: 4 },
+  { id: ItemIds.SNAPDRAGON_SEED, amount: 1, text: "a snapdragon seed", weight: 4 },
+  { id: ItemIds.YEW_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.YEW_SEED), weight: 4 },
+  { id: ItemIds.MAGIC_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.MAGIC_SEED), weight: 2 },
+  { id: ItemIds.SPIRIT_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.SPIRIT_SEED), weight: 4 },
+  { id: ItemIds.CELASTRUS_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.CELASTRUS_SEED), weight: 1 },
+  { id: ItemIds.REDWOOD_TREE_SEED, amount: 1, text: seedText(NEST_SEEDS, ItemIds.REDWOOD_TREE_SEED), weight: 1 },
 ];
 
 // OSRS Wiki ring nest table.
@@ -265,7 +308,9 @@ const TREES = [
   },
   {
     name: "normal tree",
-    objectNames: ["Tree", "Dead tree", "Evergreen tree", "Dying tree"],
+    // "Jungle tree" is the Feldip, Ape Atoll and Crash Island kind with a Chop-down option. The decorative
+    // ones have no option, and Trouble Brewing's (Cut-Down) is handled by its own minigame plugin.
+    objectNames: ["Tree", "Dead tree", "Evergreen tree", "Dying tree", "Jungle tree"],
     action: ["Chop down", "Chop-down"],
     requiredLevel: 1,
     xpReward: 25,
@@ -312,6 +357,8 @@ const TREES = [
     respawnTicksMax: 98,
     stumpId: ObjectIds.TREE_STUMP_2,
     multi: false,
+    // Regular and achey trees give clue nests, never the other kinds of bird nest (Wiki: Tree).
+    birdNests: false,
   },
   {
     name: "achey tree",
@@ -326,6 +373,7 @@ const TREES = [
     respawnTicksMax: 98,
     stumpId: ObjectIds.ACHEY_TREE_STUMP,
     multi: false,
+    birdNests: false,
   },
   {
     name: "oak",
@@ -334,6 +382,7 @@ const TREES = [
     requiredLevel: 15,
     xpReward: 37.5,
     logId: ItemIds.OAK_LOGS, petBase: 361146,
+    leavesId: ItemIds.OAK_LEAVES,
     objectIds: [
       ObjectIds.ARCTIC_PINE_TREE,
       ObjectIds.OAK_TREE, ObjectIds.OAK_TREE_2, ObjectIds.OAK_TREE_3, ObjectIds.OAK_TREE_4,
@@ -355,6 +404,7 @@ const TREES = [
     requiredLevel: 30,
     xpReward: 67.5,
     logId: ItemIds.WILLOW_LOGS, petBase: 289286,
+    leavesId: ItemIds.WILLOW_LEAVES,
     objectIds: [
       ObjectIds.WILLOW_TREE, ObjectIds.WILLOW_TREE_2, ObjectIds.WILLOW_TREE_3, ObjectIds.WILLOW_TREE_4,
       ObjectIds.WILLOW_TREE_5, ObjectIds.WILLOW_TREE_6, ObjectIds.WILLOW_TREE_7, ObjectIds.WILLOW_TREE_8,
@@ -408,6 +458,7 @@ const TREES = [
     xpReward: 100,
     diaryXp: { diary: "kandarin", tier: "medium", percent: 10, region: SEERS_VILLAGE },
     logId: ItemIds.MAPLE_LOGS, petBase: 221918,
+    leavesId: ItemIds.MAPLE_LEAVES,
     objectIds: [
       ObjectIds.MAPLE_TREE, ObjectIds.MAPLE_TREE_2, ObjectIds.MAPLE_TREE_3, ObjectIds.MAPLE_TREE_4,
       ObjectIds.MAPLE_TREE_5, ObjectIds.MAPLE_TREE_6, ObjectIds.MAPLE_TREE_7, ObjectIds.MAPLE_TREE_8,
@@ -447,6 +498,7 @@ const TREES = [
     requiredLevel: 60,
     xpReward: 175,
     logId: ItemIds.YEW_LOGS, petBase: 145013,
+    leavesId: ItemIds.YEW_LEAVES,
     objectIds: [
       ObjectIds.YEW_TREE, ObjectIds.YEW_TREE_2, ObjectIds.YEW_TREE_3, ObjectIds.YEW_TREE_4,
       ObjectIds.YEW_TREE_5, ObjectIds.YEW_TREE_6, ObjectIds.YEW_TREE_7, ObjectIds.YEW_TREE_8,
@@ -467,6 +519,7 @@ const TREES = [
     requiredLevel: 75,
     xpReward: 250,
     logId: ItemIds.MAGIC_LOGS, petBase: 72321,
+    leavesId: ItemIds.MAGIC_LEAVES,
     objectIds: [
       ObjectIds.MAGIC_TREE, ObjectIds.MAGIC_TREE_2, ObjectIds.MAGIC_TREE_3, ObjectIds.MAGIC_TREE_4,
       ObjectIds.MAGIC_TREE_5, ObjectIds.MAGIC_TREE_6, ObjectIds.MAGIC_TREE_7, ObjectIds.MAGIC_TREE_8,
@@ -524,6 +577,8 @@ const TREES = [
     respawnTicks: 199,
     multi: true,
     despawnTicks: 440,
+    // Redwoods give clue nests but no regular bird nests (Wiki: Woodcutting), farmed ones too.
+    birdNests: false,
   },
   {
     name: "hollow",
@@ -642,6 +697,22 @@ const TREES = [
 ];
 
 const TREES_BY_NAME = new Map(TREES.flatMap((tree) => tree.objectNames.map((name) => [name, tree])));
+// Pest Control's island trees chop and fall as normal trees, but say nothing when the log comes, show no stump
+// countdown and leave the logs-chopped count alone. Kept out of TREES, so bots don't look for them.
+const PEST_CONTROL_TREE = Object.freeze({
+  ...TREES.find((tree) => tree.name === "normal tree"),
+  name: "pest control tree",
+  objectNames: [],
+  objectIds: [ObjectIds.TREE_59, ObjectIds.TREE_60],
+  logLine: false,
+  countsLogs: false,
+  respawnTimer: false,
+});
+const TREES_BY_OBJECT_ID = new Map(PEST_CONTROL_TREE.objectIds.map((id) => [id, PEST_CONTROL_TREE]));
+// The Kharazi Jungle's wall of trees (every placement of these two ids, in a line at y 2935-2942) is not a regular
+// chop: rsprox 230/02951 ticks 985-1005 walk the player through the tree for 100 xp and a 7 tick respawn. Left out
+// of the "Jungle tree" name hook until that passage exists (Legends' Quest).
+const KHARAZI_WALL_TREE_IDS = new Set([ObjectIds.JUNGLE_TREE_2, ObjectIds.JUNGLE_TREE_3]);
 // Farmed sailing hardwoods chop like the wild trees but regrow on farming's own patch timer.
 const FARMED_HARDWOODS = ["camphor", "ironwood", "rosewood"].map((name) => ({
   ...TREES.find((tree) => tree.name === name),
@@ -760,6 +831,8 @@ function groupBonus(player, state, sessions = activeSessionsRef) {
     if (session.requested || session.objectId !== state.objectId || session.privateArea !== state.privateArea) continue;
     if (!session.location?.equals?.(state.location)) continue;
     if (other.isRegistered?.() === false) continue;
+    // A level-up dialogue or a busy modal holds the session without chopping: not a chopper meanwhile.
+    if ((session.levelUpPaused || other.inBusyModal?.() === true) && other !== player) continue;
     chopping++;
   }
   return Math.min(GROUP_BONUS_MAX, chopping);
@@ -800,6 +873,13 @@ function lumberjackXpMultiplier(player) {
   return 1 + bonus + (worn.length === LUMBERJACK_OUTFIT.length ? LUMBERJACK_SET_BONUS : 0);
 }
 
+function addLumberjackSetText(request) {
+  const player = request?.player;
+  if (player?.getEquipment && LUMBERJACK_OUTFIT.every((piece) => isWearing(player, piece.slot, piece.itemIds))) {
+    request.setTexts?.push(LUMBERJACK_SET_TEXT);
+  }
+}
+
 /** A query only: axe selection must not spend the ration before a successful action. */
 function availableFellingRations(player) {
   if (!pluginApi.core.WorldDefinition.isMembersWorld()) return 0;
@@ -823,12 +903,21 @@ function useFellingRation(player, axe) {
   return request.taken === 1;
 }
 
-/** Ordinary one-handed axes can use a ration for energy on a successful chop.
+/** One-handed axes and felling axes can use a ration for energy on a successful chop.
  * Jagex Forestry Part One specifies 30% and 20 run-energy points; Wiki: Forester's ration
- * specifies the below-90% threshold. Felling axes retain their separate existing behavior.
+ * specifies the below-90% threshold. Wiki (Forester's ration): "Both regular axes and felling axes can trigger this
+ * effect"; a felling axe's chop has already eaten its ration (`fellingRationUsed`), so that ration restores the energy
+ * with "The Forester's ration restores some of your energy." and no second one is spent.
  */
-function rollForesterRationEnergy(player, axe) {
-  if (!axe || axe.felling || !AXES.includes(axe) || !pluginApi.core.WorldDefinition.isMembersWorld()) return false;
+function rollForesterRationEnergy(player, axe, fellingRationUsed = false) {
+  if (!axe || !AXES.includes(axe) || !pluginApi.core.WorldDefinition.isMembersWorld()) return false;
+  if (axe.felling) {
+    if (!fellingRationUsed || player.getRunEnergyUnits() >= 9000 || Math.random() >= 0.3) return false;
+    player.addRunEnergyUnits(2000);
+    player.getPacketSender().sendRunEnergy();
+    player.sendMessage("The Forester's ration restores some of your energy.");
+    return true;
+  }
   if (pluginApi.core.ItemDefinition.forId(axe.id).isDoubleHanded()) return false;
   if (!player.getInventory().contains(axe.id) && getEquippedWeaponId(player) !== axe.id) return false;
   if (player.getRunEnergyUnits() >= 9000 || availableFellingRations(player) < 1) return false;
@@ -863,6 +952,26 @@ function logMessage(tree) {
 
 function sendSpam(player, text) {
   player.getPacketSender().sendTypedMessage(pluginApi.core.ChatType.SPAM, text);
+}
+
+/**
+ * Tree leaves (Wiki: Oak/Willow/Maple/Yew/Magic leaves and the trees' drop tables): one leaf, 1/4 a
+ * log, only while a Forestry kit or forestry basket is carried or worn; it goes into the kit.
+ * rsprox recording 293 (rev 229, a normal world): 202 lines on 919 willow logs, each sent straight
+ * after its log's line; none on a roll that gave no log. Recordings 1098/1104/1108 (Leagues) have
+ * the same line for oak, willow, maple, yew and magic. Ours: an infernal axe's burnt log still rolls,
+ * as its log line is still sent.
+ */
+const TREE_LEAVES_CHANCE = 4;
+
+function rollTreeLeaves(player, tree) {
+  if (!tree.leavesId || Math.floor(Math.random() * TREE_LEAVES_CHANCE) !== 0) return;
+  // No skill on the request: the kit takes it, as Forestry's bark; Leagues resource changes are for logs.
+  const request = { player, itemId: tree.leavesId, amount: 1, stored: 0 };
+  pluginApi.emitCustomEvent("storage:gather", request);
+  if (request.stored < 1) return;
+  const name = pluginApi.core.ItemDefinition.forId(tree.leavesId).getName().toLowerCase();
+  sendSpam(player, `Some ${name} fall to the ground and you place them into your Forestry kit.`);
 }
 
 /** Live names what didn't fit, with the full-inventory sound (rsprox recordings 293, 1302, 1850). */
@@ -1021,8 +1130,8 @@ function maybeDropBirdNest(player) {
   return true;
 }
 
-function rollNestSeed() {
-  return rollWeighted(NEST_SEEDS);
+function rollNestSeed(nestId) {
+  return rollWeighted(nestId === BIRD_NESTS.WYSON_SEED_NEST ? WYSON_NEST_SEEDS : NEST_SEEDS);
 }
 
 function rollNestRing() {
@@ -1037,8 +1146,9 @@ function searchBirdNest(player, nestId) {
 
   const inventory = player.getInventory();
   const freeSlots = inventory.getFreeSlots();
-  const seed = freeSlots > 0 && SEED_NEST_IDS.has(nestId) ? rollNestSeed() : null;
-  if (freeSlots <= 0 || (seed && inventory.getAddableAmount(new Item(seed.id, 1)) < 1)) {
+  const seed = freeSlots > 0 && SEED_NEST_IDS.has(nestId) ? rollNestSeed(nestId) : null;
+  const amount = seed?.amount ?? 1;
+  if (freeSlots <= 0 || (seed && inventory.getAddableAmount(new Item(seed.id, amount)) < amount)) {
     player.getDialogueManager().startDialogues(
       new pluginApi.core.DialogueChainBuilder().add(new pluginApi.core.StatementDialogue(0, NEST_FULL_MESSAGE))
     );
@@ -1049,7 +1159,7 @@ function searchBirdNest(player, nestId) {
   inventory.adds(BIRD_NESTS.EMPTY_NEST, 1);
 
   if (seed) {
-    inventory.adds(seed.id, 1);
+    inventory.adds(seed.id, amount);
     // "woodcutting:nest-search" { player, itemId }: the seed taken from the nest, for a league's
     // "Obtain a High level tree seed from a birds nest".
     pluginApi.emitCustomEvent("woodcutting:nest-search", { player, itemId: seed.id });
@@ -1090,6 +1200,12 @@ class TreeRespawnTask extends Task {
   }
 
   execute() {
+    // A private template may have ended while this tree was depleted. Its delayed
+    // respawn must not put an object back into the world after area destruction.
+    if (this.originalTreeObject.getPrivateArea()?.isDestroyed()) {
+      this.stop();
+      return;
+    }
     const existingStump = MapObjects.get(
       this.stumpObject.getId(),
       this.stumpObject.getLocation(),
@@ -1160,7 +1276,7 @@ function depleteTree(player, treeObject, tree) {
   );
   ObjectManager.deregister(treeObject, true);
   ObjectManager.register(stump, true);
-  sendRespawnTimer(player, stump, respawnTicks);
+  if (tree.respawnTimer !== false) sendRespawnTimer(player, stump, respawnTicks);
   TaskManager.submit(new TreeRespawnTask(respawnTicks, treeObject, stump));
   return true;
 }
@@ -1171,6 +1287,28 @@ function choppingAxeEligible(axe) {
   if (!pluginApi) return true;
   const { WorldDefinition, CacheDefinitions } = pluginApi.core;
   return WorldDefinition.isMembersWorld() || CacheDefinitions.getItem(axe.id)?.isMembers !== true;
+}
+
+/** The current tree, including an unchanged loc lazily copied into a template scene. */
+function treeAt(id, location, privateArea, type, face) {
+  if (privateArea?.isDestroyed()) return null;
+  const matches = (object) => object && object.getId() === id
+    && object.getPrivateArea() === privateArea && object.getLocation().equals(location)
+    && object.getType() === type && object.getFace() === face;
+  const current = MapObjects.get(id, location, privateArea)
+    ?? ObjectManager.objectsAt(location).find(matches);
+  if (current) return matches(current) ? current : null;
+  if (!privateArea?.usesTemplateMap()) return null;
+  const tree = privateArea.resolveObject(id, location);
+  if (!matches(tree)) return null;
+  // The template index still describes the original map after depletion. A stump,
+  // replacement, or remembered removal in that shape slot hides the lazy original.
+  const sameSlot = (object) => object.getPrivateArea() === privateArea
+    && object.getType() === tree.getType() && object.getLocation().equals(location);
+  if (privateArea.getObjects().some(sameSlot)
+    || ObjectManager.objectsAt(location).some(sameSlot)
+    || pluginApi.core.World.getRemovedObjects().some(sameSlot)) return null;
+  return tree;
 }
 
 function startWoodcutting(player, treeObject, tree, activeSessions) {
@@ -1195,10 +1333,12 @@ function startWoodcutting(player, treeObject, tree, activeSessions) {
   }
 
   const location = treeObject.getLocation().clone();
-  const existingTree = MapObjects.get(
+  const existingTree = treeAt(
     treeObject.getId(),
     location,
-    treeObject.getPrivateArea()
+    treeObject.getPrivateArea(),
+    treeObject.getType(),
+    treeObject.getFace()
   );
   if (!existingTree) {
     player.sendMessage("You can't reach that tree right now.");
@@ -1222,6 +1362,8 @@ function startWoodcutting(player, treeObject, tree, activeSessions) {
     objectId: treeObject.getId(),
     location,
     privateArea: treeObject.getPrivateArea(),
+    objectType: treeObject.getType(),
+    objectFace: treeObject.getFace(),
     nextActionTick: woodcuttingTick + FIRST_ROLL_DELAY_TICKS,
     nextAnimationTick: woodcuttingTick + FIRST_ROLL_DELAY_TICKS,
   });
@@ -1248,12 +1390,15 @@ function processWoodcuttingTick(activeSessions, currentTick) {
       stopWoodcutting(activeSessions, player);
       continue;
     }
-    if (state.levelUpPaused) continue;
+    const pause = modalPause(state, player);
+    if (pause === "paused") continue;
 
-    const activeTree = MapObjects.get(
+    const activeTree = treeAt(
       state.objectId,
       state.location,
-      state.privateArea
+      state.privateArea,
+      state.objectType,
+      state.objectFace
     );
     if (!activeTree) {
       stopWoodcutting(activeSessions, player);
@@ -1302,6 +1447,17 @@ function processWoodcuttingTick(activeSessions, currentTick) {
       continue;
     }
 
+    if (pause === "restart") {
+      // After a busy modal, with the tree still standing, in reach and an axe held: start over as
+      // a click on the tree does (startWoodcutting): the swing message and animation, then the
+      // first roll (SkillActions.modalPause).
+      state.nextActionTick = currentTick + FIRST_ROLL_DELAY_TICKS;
+      state.nextAnimationTick = currentTick + FIRST_ROLL_DELAY_TICKS;
+      sendSpam(player, SWING_MESSAGE);
+      player.performAnimation(new Animation(state.axe.animationId));
+      continue;
+    }
+
     tickTreeDespawnTimer(state, currentTick);
 
     if (currentTick >= state.nextAnimationTick) {
@@ -1322,9 +1478,10 @@ function processWoodcuttingTick(activeSessions, currentTick) {
     }
 
     // A nest falls instead of that roll's log: no log, line or XP (rsprox capture 293, five nests).
-    if (state.tree.logId >= 0 && !maybeDropBirdNest(player)) {
+    // Trees without bird nests (birdNests: false) still roll clue nests below.
+    if (state.tree.logId >= 0 && !(state.tree.birdNests !== false && maybeDropBirdNest(player))) {
       const felling = fellingChop(player, state.axe);
-      rollForesterRationEnergy(player, state.axe);
+      rollForesterRationEnergy(player, state.axe, felling.bonus);
       const baseXp = treeBaseXp(player, state.tree, state.location) * lumberjackXpMultiplier(player);
       const xp = felling.bonus ? baseXp + baseXp / 10 : baseXp;
       const logAmount = KandarinHeadgear.logsPerChop(player, state.tree.logId);
@@ -1334,11 +1491,12 @@ function processWoodcuttingTick(activeSessions, currentTick) {
         burnt = InfernalAxe.tryBurnLog(player, state.axe.id, state.tree.logId);
         if (!burnt) {
           pendingLog = prepareLog(player, state.tree.logId, xp, logAmount);
-          countLog(player);
+          if (state.tree.countsLogs !== false) countLog(player);
         }
       }
       // A burnt log still says it was cut (rsprox captures 1637, 3996); a felling skip gives no log.
-      if (!felling.skipLog) sendSpam(player, logMessage(state.tree));
+      if (!felling.skipLog && state.tree.logLine !== false) sendSpam(player, logMessage(state.tree));
+      if (!felling.skipLog) rollTreeLeaves(player, state.tree);
       // Only the charged crystal axe doing the chopping spends a charge: one carried beside the axe in use (an infernal
       // axe ranked above it, or a dragon axe below the crystal's 50 Agility) is left alone, as Mining's pickaxe.
       if (state.axe?.id === ItemIds.CRYSTAL_AXE || state.axe?.id === ItemIds.CRYSTAL_FELLING_AXE) {
@@ -1405,8 +1563,8 @@ let ObjectManager;
 let ItemOnGroundManager;
 
 function handleChop(event) {
-  const tree = TREES_BY_NAME.get(event.definition.getName());
-  if (!tree) {
+  const tree = TREES_BY_OBJECT_ID.get(event.object?.getId?.()) ?? TREES_BY_NAME.get(event.definition.getName());
+  if (!tree || KHARAZI_WALL_TREE_IDS.has(event.object?.getId?.())) {
     return;
   }
 
@@ -1438,7 +1596,7 @@ function pauseWoodcutting(event) {
   pauseForLevelUp(event, activeSessionsRef, (player) => stopWoodcutting(activeSessionsRef, player, false));
 }
 
-/** Inventory actions clear the player interaction and end that player's chop. */
+/** An inventory action or an attack (auto-retaliate too) clears the player interaction and ends the chop. */
 function interruptForInteraction({ player }) {
   stopWoodcutting(activeSessionsRef, player, false);
 }
@@ -1471,6 +1629,7 @@ module.exports = {
     ThickVines.attach(api, { axesBestFirst: AXES_BEST_FIRST, lumberjackXpMultiplier });
     KandarinHeadgear.attach(api);
     Shrine.attach(api);
+    SplitLogs.attach(api, { findBestUsableAxe, lumberjackXpMultiplier });
 
     api.onPlayerDisconnect(({ player }) => {
       stopWoodcutting(activeSessions, player, false);
@@ -1481,6 +1640,7 @@ module.exports = {
     api.persistAttribute(LOGS_CHOPPED_ATTRIBUTE, 0);
     api.onPlayerLogin(sendLogsChopped);
     api.onCustomEvent("woodcutting:logs-chopped", answerLogsChopped);
+    api.onCustomEvent("equipment:effects", addLumberjackSetText);
 
     api.onItemFirstAction((event) => {
       if (searchBirdNest(event.player, event.itemId)) {
@@ -1506,6 +1666,8 @@ module.exports = {
   },
   AXES,
   AXES_BEST_FIRST,
+  NO_AXE_MESSAGE,
+  SWING_MESSAGE,
   TREES,
   TREE_LOG_IDS,
   findBestUsableAxe,
@@ -1514,5 +1676,5 @@ module.exports = {
   calculateCutChance,
   /** Stops the player's chopping (a Forestry event spawning beside them). */
   stopWoodcutting: (player) => activeSessionsRef && stopWoodcutting(activeSessionsRef, player),
-  _test: { maybeDropBirdNest, groupBonus, answerGroupBonus, sessions: () => activeSessionsRef, setApi: (api) => { pluginApi = api; ItemOnGroundManager = api.getItemOnGroundManager(); } },
+  _test: { addLumberjackSetText, maybeDropBirdNest, searchBirdNest, WYSON_NEST_SEEDS, groupBonus, answerGroupBonus, sessions: () => activeSessionsRef, setApi: (api) => { pluginApi = api; ItemOnGroundManager = api.getItemOnGroundManager(); } },
 };

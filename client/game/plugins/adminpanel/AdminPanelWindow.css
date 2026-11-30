@@ -1,0 +1,362 @@
+/* ::admin window (AdminPanelPlugin): the stone frame of the Lookup and Watchdog windows, sized like the panel it copies. */
+.ap-backdrop {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 41;
+}
+
+.ap-window {
+    pointer-events: auto;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: min(1060px, 94%);
+    height: min(700px, 90%);
+    background: #4a4134;
+    border: 3px solid #1c1813;
+    box-shadow: inset 0 0 0 3px #5e5444, inset 0 0 0 5px #2d2720, 0 8px 28px rgba(0, 0, 0, 0.6);
+    color: #f2e0a8;
+    font-family: "OSRS Plain", "OSRS Small", sans-serif;
+    font-size: 15px;
+    text-shadow: 1px 1px 0 #000;
+    user-select: none;
+}
+
+.ap-titlebar {
+    position: relative;
+    padding: 9px 44px 7px;
+    text-align: center;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 22px;
+    color: #ff981f;
+    border-bottom: 3px solid #2d2720;
+    background: #3f382d;
+}
+.ap-close {
+    position: absolute;
+    top: 6px;
+    right: 8px;
+    width: 28px;
+    height: 28px;
+    border: 2px solid #5e5444;
+    background: #2d2720;
+    color: #c9b48a;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 17px;
+    line-height: 1;
+    cursor: pointer;
+}
+.ap-close:hover { color: #ffffff; }
+
+.ap-target {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 16px 4px;
+}
+.ap-target-name { font-family: "OSRS Bold", sans-serif; font-size: 18px; color: #ffb83f; }
+.ap-target-links { display: flex; gap: 22px; }
+.ap-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: #e0d5bd;
+    font: inherit;
+    text-shadow: inherit;
+    cursor: pointer;
+}
+.ap-link:hover { color: #ffffff; }
+
+.ap-tabs, .ap-subtabs {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 16px;
+}
+.ap-subtabs { min-height: 30px; gap: 6px; }
+.ap-tab, .ap-subtab {
+    padding: 4px 14px;
+    border: 1px solid #1c1813;
+    box-shadow: inset 0 0 0 1px #5e5444;
+    background: #3b3328;
+    color: #e0d5bd;
+    font-family: "OSRS Plain", sans-serif;
+    font-size: 16px;
+    text-shadow: 1px 1px 0 #000;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.ap-tab { padding: 6px 18px; }
+.ap-subtab { font-size: 15px; padding: 3px 12px; }
+.ap-tab:hover, .ap-subtab:hover { background: #4a4031; }
+.ap-active { background: #5a4c37; color: #ffffff; }
+.ap-top-hint { margin-left: 10px; }
+.ap-wide-top { margin-left: auto; }
+
+.ap-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 4px 16px 14px;
+}
+
+.ap-dim { color: #b7a57c; }
+
+.ap-search {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 6px 10px;
+    background: #1e1a15;
+    border: 1px solid #5a4f3f;
+    color: #f2e0a8;
+    font-family: "OSRS Plain", sans-serif;
+    font-size: 16px;
+}
+.ap-search::placeholder { color: #8f8576; }
+
+.ap-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 26px;
+    margin: 4px 0;
+    color: #b7a57c;
+}
+
+.ap-button {
+    padding: 4px 12px;
+    border: 1px solid #1c1813;
+    box-shadow: inset 0 0 0 1px #5e5444;
+    background: #3b3328;
+    color: #ffd27f;
+    font-family: "OSRS Plain", sans-serif;
+    font-size: 15px;
+    text-shadow: 1px 1px 0 #000;
+    cursor: pointer;
+}
+.ap-button:hover { background: #544632; color: #ffffff; }
+.ap-bottom { margin-top: 8px; width: 100%; padding: 6px; }
+
+.ap-split {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 18px;
+}
+.ap-split-top { margin-top: 4px; }
+
+.ap-list, .ap-well, .ap-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: #241f19;
+    border: 1px solid #1c1813;
+}
+.ap-list-full { flex: 1; }
+.ap-scroll { padding: 10px; }
+
+.ap-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 30px;
+    padding: 0 10px;
+    border-bottom: 1px solid #3a3127;
+    background: #2c261f;
+    cursor: pointer;
+}
+.ap-row:nth-child(odd) { background: #29231d; }
+.ap-row:hover { background: #3d3428; }
+.ap-row-tall { min-height: 48px; }
+.ap-row-selected, .ap-row-selected:nth-child(odd) { background: #4f4231; }
+.ap-row-section { color: #ffffff; }
+.ap-box {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border: 1px solid #8f8576;
+    color: #ffffff;
+    font-size: 14px;
+    line-height: 1;
+    flex: 0 0 auto;
+}
+.ap-row-header { color: #ff981f; cursor: default; }
+
+.ap-panel {
+    flex: 0 0 260px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    padding: 14px 12px;
+    background: #241f19;
+    border: 1px solid #1c1813;
+    text-align: center;
+    overflow-y: auto;
+}
+.ap-panel-hint { margin-top: 14px; color: #e0d5bd; }
+.ap-panel-title { font-family: "OSRS Bold", sans-serif; font-size: 19px; color: #ffb83f; }
+.ap-panel-subtitle { margin-top: 10px; }
+.ap-panel-info { margin-top: 14px; color: #b7a57c; white-space: pre-line; }
+.ap-panel-preview {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 16px 0;
+    text-align: left;
+}
+.ap-panel-icon, .ap-npc-model { flex: 0 0 auto; }
+.ap-npc-model { image-rendering: pixelated; cursor: grab; touch-action: none; }
+.ap-panel-description { color: #e0d5bd; line-height: 1.25; }
+.ap-panel-buttons {
+    margin-top: auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+/* Skills: the stats tab, three across. */
+.ap-skills {
+    display: grid;
+    grid-template-columns: repeat(3, 170px);
+    gap: 5px;
+    justify-content: center;
+}
+.ap-skill {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 46px;
+    padding: 0 8px;
+    border: 1px solid #1c1813;
+    background: #2c261f;
+    color: inherit;
+    font: inherit;
+    text-shadow: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.ap-skill:hover { background: #3d3428; }
+.ap-skill-selected { background: #4f4231; box-shadow: inset 0 0 0 1px #ff981f; }
+.ap-skill-icon { width: 28px; display: flex; justify-content: center; }
+.ap-skill-icon img { image-rendering: pixelated; }
+.ap-skill-text { display: flex; flex-direction: column; line-height: 1.15; }
+.ap-skill-name { color: #ffb83f; }
+.ap-skill-level { display: flex; gap: 18px; color: #ffff00; }
+.ap-total { margin: 10px 0; text-align: center; color: #ffff00; }
+.ap-presets { display: flex; gap: 8px; justify-content: center; align-items: center; }
+.ap-skill-actions { margin-top: 10px; }
+
+/* Item slots: inventory, bank, the paperdoll. */
+.ap-item { display: inline-block; image-rendering: pixelated; }
+.ap-centre { display: flex; justify-content: center; align-items: flex-start; padding: 14px; }
+.ap-inventory {
+    display: grid;
+    grid-template-columns: repeat(4, 46px);
+    gap: 6px;
+}
+.ap-slot {
+    position: relative;
+    width: 44px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid #5c4d39;
+    background: #2c261f;
+    cursor: pointer;
+}
+.ap-slot:hover { border-color: #9a8358; }
+.ap-slot-selected { border-color: #ff981f; background: #4f4231; }
+.ap-slot-over { border-color: #ffff00; background: #3d3428; }
+.ap-amount {
+    position: absolute;
+    top: 0;
+    left: 2px;
+    font-family: "OSRS Small", sans-serif;
+    font-size: 16px;
+    line-height: 1;
+    color: #ffff00;
+    text-shadow: 1px 1px 0 #000;
+    pointer-events: none;
+}
+.ap-amount-k { color: #ffffff; }
+.ap-amount-m { color: #00ff80; }
+
+.ap-paperdoll {
+    display: grid;
+    grid-template-columns: repeat(3, 46px);
+    grid-template-rows: repeat(5, 46px);
+    gap: 6px 20px;
+}
+.ap-worn {
+    position: relative;
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    justify-self: center;
+    cursor: pointer;
+}
+.ap-worn-tile { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+.ap-worn-empty { position: relative; image-rendering: pixelated; opacity: 0.85; }
+.ap-worn .ap-item { position: relative; }
+
+.ap-bank { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.ap-bank-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.ap-bank-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, 48px);
+    gap: 4px;
+}
+
+/* An amount or a name, asked inside the window. */
+.ap-prompt {
+    position: absolute;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    background: #3f382d;
+    border: 2px solid #1c1813;
+    box-shadow: inset 0 0 0 1px #5e5444, 0 4px 16px rgba(0, 0, 0, 0.6);
+    z-index: 2;
+}
+.ap-prompt-title { color: #ffb83f; white-space: nowrap; }
+.ap-prompt-input { width: 180px; }
+
+/* The right-click menu, as the game draws one. */
+.ap-menu {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    min-width: 160px;
+    background: #5d5447;
+    border: 1px solid #000000;
+    pointer-events: auto;
+    z-index: 50;
+}
+.ap-menu-title { padding: 2px 4px; background: #000000; color: #5d5447; font-family: "OSRS Bold", sans-serif; }
+.ap-menu-item {
+    padding: 2px 6px;
+    border: 0;
+    background: none;
+    color: #ffffff;
+    font-family: "OSRS Bold", sans-serif;
+    font-size: 15px;
+    text-align: left;
+    text-shadow: 1px 1px 0 #000;
+    cursor: pointer;
+}
+.ap-menu-item:hover { color: #ffff00; }
+.ap-menu-target { color: #ff9040; }

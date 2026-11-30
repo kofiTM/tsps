@@ -325,3 +325,129 @@ test("Krystilia's offered boss is a Wilderness one; any task assigned spends a w
   Tasks.assign(waiting, Data.get().masters.get(10));
   assert.deepEqual(Offer.stored(waiting), [], "another task (Mortimer's) spends the offer");
 });
+
+// Wiki, Krystilia (Tasks): her boss tasks are the Wilderness bosses; the Abyssal Sire and the King Black Dragon are not hers.
+const KRYSTILIA_BOSSES = ["Callisto", "Venenatis", "Vet'ion", "The Chaos Elemental", "The Chaos Fanatic", "Crazy Archaeologists", "Scorpia"];
+
+test("Krystilia's ordinary boss task is one of her Wilderness bosses; other masters keep every boss", () => {
+  const krystilia = Data.get().masters.get(7);
+  const player = character("krystilia-boss", { profile: "main" });
+  const bossRow = krystilia.tasks.find((entry) => entry.task.id === Data.BOSS_TASK_ID);
+  assert.ok(Tasks.eligible(player, krystilia, bossRow, new Set()), "Like a Boss makes her Boss row eligible");
+  const choices = krystilia.tasks.filter((entry) => Tasks.eligible(player, krystilia, entry, new Set()));
+  const total = choices.reduce((sum, entry) => sum + entry.weight, 0);
+  const before = choices.slice(0, choices.indexOf(bossRow)).reduce((sum, entry) => sum + entry.weight, 0);
+  const seen = new Set();
+  for (let roll = 0; roll < 20; roll++) {
+    let call = 0;
+    // The first roll lands on her Boss row; the next picks the boss.
+    Tasks.assign(player, krystilia, () => (call++ === 0 ? (before + 0.5) / total : (roll + 0.5) / 20));
+    const task = Tasks.current(player);
+    assert.equal(task.taskId, Data.BOSS_TASK_ID);
+    seen.add(task.task.displayName);
+  }
+  assert.deepEqual([...seen].sort(), [...KRYSTILIA_BOSSES].sort());
+  const duradel = Tasks.bossChoices(player, Data.get().masters.get(5)).map(([, task]) => task.displayName);
+  assert.ok(duradel.includes("General Graardor") && duradel.includes("The King Black Dragon") && duradel.includes("The Abyssal Sire"));
+});
+
+test("Krystilia's offered boss (Culling Spree) is never the Abyssal Sire or the King Black Dragon", () => {
+  const krystilia = Data.get().masters.get(7);
+  const player = character("krystilia-offer", { areas: [WILDERNESS] });
+  const offer = Offer.offerFor(player, krystilia);
+  const seen = new Set();
+  for (let roll = 0; roll < 20; roll++) {
+    let next = 0;
+    Math.random = () => ((next++ === 0) ? (roll + 0.5) / 20 : 0.5);
+    const boss = Offer.roll(player, krystilia, offer).filter((choice) => choice.boss);
+    Math.random = realRandom;
+    assert.equal(boss.length, 1);
+    seen.add(Data.get().bosses.get(boss[0].boss).displayName);
+  }
+  assert.ok(!seen.has("The Abyssal Sire") && !seen.has("The King Black Dragon"), [...seen].join(", "));
+  assert.ok([...seen].every((name) => KRYSTILIA_BOSSES.includes(name)), [...seen].join(", "));
+
+  // An offer saved before (the King Black Dragon) is rolled again rather than shown.
+  const kbd = [...Data.get().bosses.entries()].find(([, task]) => task.displayName === "The King Black Dragon")[0];
+  const regular = krystilia.tasks.find((entry) => entry.task.id !== Data.BOSS_TASK_ID && Tasks.eligible(player, krystilia, entry, new Set()));
+  const stale = [{ master: 7, task: regular.task.id, boss: 0 }, { master: 7, task: regular.task.id, boss: 0 }, { master: 7, task: Data.BOSS_TASK_ID, boss: kbd }];
+  player.setAttribute(Offer.OFFER_ATTRIBUTE, stale);
+  assert.equal(Offer.open(player, krystilia), true);
+  assert.ok(!Offer.stored(player).some((choice) => choice.boss === kbd), "the saved King Black Dragon is not offered");
+});
+
+// Wiki (Demonic_Pacts_League/Areas): Slayer masters "assign their standard task list, taking into
+// account unlocked areas" (leagueareas/Slayer.LeagueAreaUnlocks.js over `slayer:task-available`).
+const MORYTANIA = 5;
+const eligibleNames = (player, master) =>
+  master.tasks.filter((entry) => Tasks.eligible(player, master, entry, new Set())).map((entry) => entry.task.displayName);
+
+test("a master leaves out a task none of whose monsters lives in an area the character may enter", () => {
+  const duradel = Data.get().masters.get(5);
+  const varlamore = character("areas-varlamore", { picks: {}, areas: [VARLAMORE], likeABoss: false });
+  assert.equal(eligibleNames(varlamore, duradel).includes("Araxytes"), false, "Araxytes live in Morytania alone");
+  const morytania = character("areas-morytania", { picks: {}, areas: [VARLAMORE, MORYTANIA], likeABoss: false });
+  assert.equal(eligibleNames(morytania, duradel).includes("Araxytes"), true, "Morytania unlocked");
+  const main = character("areas-main", { profile: "main", likeABoss: false });
+  assert.equal(eligibleNames(main, duradel).includes("Araxytes"), true, "a main character is never asked");
+});
+
+test("a spawn on a square no area names is not an area the character may enter", () => {
+  const duradel = Data.get().masters.get(5);
+  const varlamore = eligibleNames(character("areas-unclaimed", { picks: {}, areas: [VARLAMORE], likeABoss: false }), duradel);
+  // Iorwerth Dungeon (Tirannwn), the Wilderness Slayer Cave, Dusk on the Slayer Tower's roof, ...
+  for (const name of ["Dark Beasts", "Kurask", "Nechryael", "Dust Devils", "Greater Demons", "Gargoyles", "Metal Dragons",
+    "Hellhounds", "Black Demons", "Fire Giants", "Bloodveld"]) {
+    assert.equal(varlamore.includes(name), false, `${name} for a Varlamore-only character`);
+  }
+  // Demonic Pacts opens Zanaris and the Abyss to every area (the league's `area: null` overrides).
+  assert.equal(varlamore.includes("Abyssal Demons"), true, "the Abyss is open from every area");
+  const tirannwn = eligibleNames(character("areas-tirannwn", { picks: {}, areas: [VARLAMORE, 7], likeABoss: false }), duradel);
+  assert.equal(tirannwn.includes("Dark Beasts"), true, "the Iorwerth Dungeon's dark beasts with Tirannwn");
+});
+
+test("a boss task's boss is in the Slayer guide's area, Krystilia's tasks count only in the Wilderness", () => {
+  const duradel = Data.get().masters.get(5);
+  const bosses = (player) => Tasks.bossChoices(player, duradel).map(([, task]) => task.displayName);
+  const varlamore = character("boss-varlamore", { picks: {}, areas: [VARLAMORE], likeABoss: false });
+  assert.equal(bosses(varlamore).includes("Cerberus"), false, "Cerberus is Asgarnia's");
+  assert.equal(bosses(varlamore).includes("Vardorvis"), true);
+  const asgarnia = character("boss-asgarnia", { picks: {}, areas: [VARLAMORE, ASGARNIA], likeABoss: false });
+  assert.equal(bosses(asgarnia).includes("Cerberus"), true);
+
+  // Released after the league, not in the guide's table: never given, as Culling Spree never offers them.
+  const reloaded = character("boss-reloaded", { picks: {}, areas: [1, 2], likeABoss: false });
+  reloaded.setAttribute("league:type", 4);
+  assert.deepEqual(bosses(reloaded).filter((name) => name === "The Shellbane Gryphon" || name === "The Maggot King"), []);
+  assert.deepEqual(bosses(varlamore).filter((name) => name === "The Shellbane Gryphon" || name === "The Maggot King"), []);
+
+  const krystilia = Data.get().masters.get(7);
+  assert.deepEqual(eligibleNames(varlamore, krystilia), [], "no Wilderness, no task from Krystilia");
+  const wilderness = character("boss-wilderness", { picks: {}, areas: [VARLAMORE, WILDERNESS], likeABoss: false });
+  assert.ok(eligibleNames(wilderness, krystilia).length > 0);
+});
+
+test("Konar sends the character only to an area it may enter", () => {
+  const konar = Data.get().masters.get(8);
+  const tally = (areas) => {
+    const player = character(`konar-${areas.join("-")}`, { picks: {}, areas, likeABoss: false });
+    const seen = new Map();
+    for (let i = 0; i < 200; i++) {
+      Tasks.clear(player);
+      Tasks.assign(player, konar);
+      const text = Tasks.current(player)?.area?.text ?? null;
+      seen.set(text, (seen.get(text) ?? 0) + 1);
+    }
+    return seen;
+  };
+  const varlamore = tally([VARLAMORE]);
+  // Taverley Dungeon's second box is Cerberus' lair, an instance no area names; the Lithkren Vault
+  // is on a square no area names either.
+  for (const text of ["in Taverley Dungeon", "in the Lithkren Vault", "in the Ancient Cavern", "in the Myths' Guild Dungeon",
+    "in the Slayer Tower"]) {
+    assert.equal(varlamore.has(text), false, `${text} for a Varlamore-only character`);
+  }
+  assert.ok(varlamore.has("in the Abyss"), "the Abyss is open from every area");
+  assert.ok(tally([VARLAMORE, ASGARNIA]).has("in Taverley Dungeon"), "Taverley Dungeon with Asgarnia");
+  assert.ok(tally([VARLAMORE, MORYTANIA]).has("in the Slayer Tower"), "the Slayer Tower with Morytania");
+});

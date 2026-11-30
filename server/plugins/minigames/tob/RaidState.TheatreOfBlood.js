@@ -38,6 +38,8 @@ const ENTER_DELAY = 1;
 const ENTER_SOUND = 1952;
 /** The room bar's maximum: the bar is in thousandths. */
 const BAR_SCALE = 1000;
+/** Ticks the room's bar stays at empty after the killing hit before it's taken away. */
+const BAR_EMPTY_TICKS = 2;
 /** The audio setting holding the music player's mode (0 plays each area's track). */
 const MUSIC_MODE_SETTING = 18;
 /** The jingle when a room is completed, as captured. */
@@ -52,6 +54,13 @@ let AreaClass = null;
 
 function registerRoom(key, RoomClass) {
   roomTypes.set(key, RoomClass);
+}
+
+/** An invisible developer (::invis) watching a fight: no boss targets or counts them. */
+function watching(player) {
+  const query = { player, invisible: false };
+  Shared.api().emitCustomEvent("admin:is-invisible", query);
+  return query.invisible === true;
 }
 
 function raidOf(player) {
@@ -82,23 +91,15 @@ function areaClass() {
     }
 
     postLeave(mobile, logout) {
-      if (mobile.isPlayer?.() && this.raid.isSpectator(mobile.getAsPlayer())) this.raid.spectators.delete(mobile.getAsPlayer());
-      else if (mobile.isPlayer?.()) this.raid.onAreaLeave(mobile.getAsPlayer(), logout);
+      if (mobile.isPlayer?.()) this.raid.onAreaLeave(mobile.getAsPlayer(), logout);
       super.postLeave(mobile, logout);
     }
 
-    /**
-     * The raid ticks once a turn, on its first mobile (an NPC, before players move). A player's own
-     * call comes after their movement, while the step's direction is still set: rooms that need what a
-     * player stepped over read it then (`onPlayerMoved`).
-     */
     process(mobile) {
       this.raid.processOnce();
-      if (mobile.isPlayer?.()) this.raid.room?.onPlayerMoved?.(mobile.getAsPlayer());
     }
 
     canTeleport(player) {
-      if (this.raid.isSpectator(player)) return true;
       Shared.statement(player, "You can't teleport from the Theatre of Blood.");
       return false;
     }
@@ -106,7 +107,7 @@ function areaClass() {
     /** Scripted NPCs (an entrance, a phase change) and the jailed don't attack. */
     canAttack(attacker) {
       if (attacker?.__tobScripted) return false;
-      if (attacker?.isPlayer?.() && (this.raid.isSpectator(attacker) || this.raid.member(attacker)?.jailed)) return false;
+      if (attacker?.isPlayer?.() && this.raid.member(attacker)?.jailed) return false;
       return null;
     }
   };
@@ -220,6 +221,9 @@ class Room {
     if (!npc) return null;
     npc.__skipDefaultRespawn = true;
     npc.__tobRoom = this;
+    // No theatre NPC heals itself back for going unhit: the engine's rule (10% a tick after 20 seconds
+    // without a hit) had the Maiden back to full while her team killed her Matomenos (kofi saw the heals).
+    npc.setFlag?.("combat:no-regen");
     if (scripted) {
       npc.__tobScripted = true;
       npc.setScriptedMovement?.(true);
@@ -238,11 +242,14 @@ class Room {
     Shared.api().removeNpc(npc);
   }
 
-  /** Party members in this room, alive and not jailed, who crossed into the fight. */
+  /**
+   * Party members in this room, alive and not jailed, who crossed into the fight. A developer who is
+   * invisible (::invis, AdminCommands "admin:is-invisible") only watches: the bosses take no notice.
+   */
   fighters() {
     return this.raid.players.filter((player) => {
       const member = this.raid.member(player);
-      return member.roomKey === this.key && member.inFight && !member.jailed && player.getHitpoints() > 0;
+      return member.roomKey === this.key && member.inFight && !member.jailed && player.getHitpoints() > 0 && !watching(player);
     });
   }
 
@@ -255,12 +262,7 @@ class Room {
     this.stage = STAGE.STARTED;
     this.startCycle = Shared.cycle();
     // The overall time runs from the Maiden's fight (rsprox 237/01163, 227/01758).
-    if (!this.raid.startCycle) {
-      this.raid.startCycle = this.startCycle;
-      // Captured (227/01764): as the first fight starts, Hard Mode states its target.
-      const target = Shared.MODES[this.raid.mode].challengeTicks?.[this.raid.size];
-      if (target) for (const player of this.raid.players) player.sendMessage(`Time to beat: <col=ff0000>${Math.floor((target * 0.6) / 60)}:00</col>`);
-    }
+    if (!this.raid.startCycle) this.raid.startCycle = this.startCycle;
     this.onStart();
   }
 
@@ -272,6 +274,12 @@ class Room {
     if (this.stage === STAGE.COMPLETED) return;
     this.stage = STAGE.COMPLETED;
     const raid = this.raid;
+    // Nothing of the room's lands once it's won (kofi: the King was hit twice walking out after Sotetseg died):
+    // its NPCs' queued hits are dropped; each room's own balls and timers check isCompleted.
+    for (const player of raid.players) {
+      const queue = player.getCombat().getHitQueue();
+      for (const npc of this.npcs) queue.cancelFrom?.(npc);
+    }
     const ticks = Shared.cycle() - (this.startCycle || Shared.cycle());
     raid.totalTicks += ticks;
     raid.roomTicks[this.key] = ticks;
@@ -282,13 +290,11 @@ class Room {
     }
     const duration = `Duration: <col=ff0000>${Shared.formatTicks(ticks)}</col>`;
     const total = `Total: <col=ff0000>${Shared.formatTicks(raid.totalTicks)}</col>`;
-    const wave = `Wave '${this.def.name}' ${Shared.MODES[raid.mode].tag} complete!<br>${duration}`;
+    const message = `Wave '${this.def.name}' ${Shared.MODES[raid.mode].tag} complete!<br>${duration} ${total}`;
     for (const player of raid.players) {
       player.getPacketSender().sendJingle?.(ROOM_COMPLETE_JINGLE, 0);
-      // The last wave's line and the raid's records come from Stats (as captured).
-      if (this.def.next === "REWARDS") Shared.api().emitCustomEvent("tob:raid-won", { raid, player, wave });
-      else player.sendMessage(`${wave} ${total}`);
-      Shared.api().emitCustomEvent("tob:room-won", { raid, room: this, player });
+      player.sendMessage(message);
+      this.tellPoints(player);
       raid.restore(player);
       if (raid.member(player).jailed) raid.release(player, this);
     }
@@ -298,6 +304,23 @@ class Room {
       this.openSupplyChest();
     }
     raid.refreshHealthBars();
+  }
+
+  /**
+   * The points this room gave the player (kofi: in the chatbox at the end of each kill) - the vault's loot
+   * points (Rewards.roomPoints): fighting here, MVP, deaths, and the raid's total so far.
+   */
+  tellPoints(player) {
+    if (player.isPlayerBot?.()) return;
+    const Rewards = require("./Rewards.TheatreOfBlood");
+    const { fought, deaths, bonus, gained, total } = Rewards.roomPoints(this.raid, player, this.key);
+    // Nothing to tell for a room it never fought in (a watcher, a room skipped with ::tobroom).
+    if (!fought && !deaths && !bonus) return;
+    const parts = [`+${fought} for the fight`];
+    if (bonus) parts.push(`+${bonus} MVP`);
+    if (deaths) parts.push(`-${deaths} for dying`);
+    const sign = gained >= 0 ? "+" : "";
+    player.sendMessage(`<col=ef1020>Points this room: ${sign}${gained} (${parts.join(", ")}). Raid total: ${Math.round(total * 10) / 10}.</col>`);
   }
 
   /** The way through a barrier: into the fight (the leader starts it), or out once it's won. */
@@ -313,7 +336,7 @@ class Room {
       }
       if (this.stage === STAGE.IDLE) {
         if (!raid.party.isLeader(player)) {
-          Shared.statement(player, `Your leader, ${Shared.displayName(raid.party.leader)}, must go first.`);
+          Shared.statement(player, `Your leader, ${Shared.partyDisplayName(raid.party.leader)}, must go first.`);
           return;
         }
         const ask = () => Shared.options(player, "Is your party ready to fight?",
@@ -411,8 +434,7 @@ class Room {
     }
     this.supplyChest = this.placeObject(Shared.OBJECT.SUPPLY_CHEST_OPEN, { ...chest, z: this.def.entrance.z }, 10, chest.face);
     for (const player of this.roomPlayers()) {
-      // Captured: Entry Mode's chest holds bandages rather than points.
-      player.sendMessage(`The Vampyres are impressed by your prowess. <col=ff0000>Check the chest</col> to see ${this.raid.isEntry ? "what they've sent you" : "how many points they've granted you"}.`);
+      player.sendMessage("The Vampyres are impressed by your prowess. <col=ef1020>Check the chest</col> to see how many points they've granted you.");
     }
   }
 
@@ -427,14 +449,34 @@ class Room {
   }
 }
 
-/** Steps through a barrier to the tile on its far side. */
+/** A step through a barrier: the walk animation, BARRIER_CYCLES client cycles a tile (a tick). */
+const BARRIER_WALK = 819;
+const BARRIER_CYCLES = 30;
+/** Forced-movement facing by the way walked: north, east, south, west. */
+const FACING = { "0,1": 0, "1,0": 1, "0,-1": 2, "-1,0": 3 };
+
+/**
+ * Walks through a barrier to the tile on its far side (kofi: players walk through it - moved there
+ * at once they vanished for a moment): a forced walk over the tiles between, a tick a tile, movement
+ * held till it's done.
+ */
 function cross(player, barrier) {
+  // Already walking through: a second pass would restart it (the walk ends on the far tile).
+  if (player.getForceMovement?.()) return;
   const at = Shared.tileOf(player);
   const across = barrier.face === 0 || barrier.face === 2
     ? { x: at.x, y: barrier.y + (at.y > barrier.y ? -1 : 1), z: at.z }
     : { x: barrier.x + (at.x > barrier.x ? -1 : 1), y: at.y, z: at.z };
-  player.getMovementQueue().reset();
-  player.moveTo(Shared.loc(across));
+  const dx = across.x - at.x;
+  const dy = across.y - at.y;
+  const tiles = Math.max(1, Math.abs(dx), Math.abs(dy));
+  const { ForceMovement, ForceMovementTask, TaskManager, Location } = Shared.core();
+  const queue = player.getMovementQueue();
+  queue.reset();
+  queue.setBlockMovement?.(true);
+  TaskManager.submit(new ForceMovementTask(player, tiles, new ForceMovement(Shared.loc(at), new Location(dx, dy), 0,
+    tiles * BARRIER_CYCLES, FACING[`${Math.sign(dx)},${Math.sign(dy)}`] ?? 0, BARRIER_WALK)));
+  Shared.later(player, tiles, () => queue.setBlockMovement?.(false));
 }
 
 // ---------------------------------------------------------------- the raid
@@ -462,42 +504,10 @@ class Raid {
     this.overallTicks = 0;
     this.roster = null;
     this.lastCycle = -1;
-    /** Players watching (Spectate.*): never members; they see what the raid's area sees. */
-    this.spectators = new Set();
-    /** Combat Achievement tasks already failed this raid. */
-    this.failedTasks = new Set();
     this.over = false;
     this.failed = false;
     for (const player of party.members) this.add(player);
     raids.set(this.id, this);
-  }
-
-  isSpectator(player) {
-    return this.spectators.has(player);
-  }
-
-  get isEntry() {
-    return this.mode === "entry";
-  }
-
-  get isHard() {
-    return this.mode === "hard";
-  }
-
-  /**
-   * Combat Achievements (CombatAchievements.*): a task the raid can still earn. Rooms name the
-   * task as the Wiki does and say why it failed, as the captured "You have failed" message does.
-   */
-  failTask(task, reason) {
-    Shared.api().emitCustomEvent("tob:task-failed", { raid: this, task, reason });
-  }
-
-  completeTask(task, players = this.players) {
-    Shared.api().emitCustomEvent("tob:task-complete", { raid: this, task, players });
-  }
-
-  taskLive(task) {
-    return !this.failedTasks.has(task);
   }
 
   member(player) {
@@ -513,6 +523,29 @@ class Raid {
     if (!this.players.includes(player)) this.players.push(player);
     player.setAttribute(ATTR_RAID, this);
     this.member(player);
+    this.refreshNames();
+  }
+
+  /** The party in the HUD's order: King of TOB on top when he's in the raid (kofi), the rest as they joined. */
+  hudOrder() {
+    const king = this.players.find((player) => player.getUsername?.() === "King of TOB");
+    return king ? [king, ...this.players.filter((player) => player !== king)] : [...this.players];
+  }
+
+  /**
+   * The HUD's names (and each viewer's own slot) again for everyone inside, as the party changes (kofi: the bots,
+   * added after their owner arrived, showed as "-" - the names were only sent as each player arrived).
+   */
+  refreshNames() {
+    const order = this.hudOrder();
+    const names = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) => (order[i] ? Shared.displayName(order[i]) : ""));
+    for (const viewer of this.players) {
+      const member = this.members.get(viewer);
+      if (viewer.isPlayerBot?.() || !member?.roomKey || member.roomKey === "REWARDS") continue;
+      const sender = viewer.getPacketSender();
+      sender.sendVarbit(VARBIT.MY_SLOT, order.indexOf(viewer) + 1);
+      sender.sendClientScript(SCRIPT.HUD_NAMES, ...names);
+    }
   }
 
   /** Wiki: hitpoints by team size (Shared.MODES); the team is whoever started the raid. */
@@ -529,7 +562,6 @@ class Raid {
     this.room?.destroy();
     this.room = new RoomClass(this, ROOMS[key]);
     this.room.build();
-    Shared.api().emitCustomEvent("tob:room-built", { raid: this, room: this.room });
     return this.room;
   }
 
@@ -537,7 +569,6 @@ class Raid {
   enter(player) {
     if (!this.players.includes(player)) return;
     if (!this.room) this.buildRoom("MAIDEN");
-    Shared.api().emitCustomEvent("tob:raid-entered", { raid: this, player });
     Shared.sound(player, ENTER_SOUND);
     player.sendMessage(`You enter the Theatre of Blood ${Shared.MODES[this.mode].tag}...`);
     Shared.fade(player, 0, "The Theatre awaits...");
@@ -553,10 +584,14 @@ class Raid {
     member.roomKey = room.key;
     member.inFight = false;
     Shared.fade(player, 255, room.def.name);
+    // The party's health on screen in every room but the vault (kofi: it ends there; openHud checks).
     this.openHud(player);
+    this.refreshNames();
     this.playMusic(player, room);
     this.redrawObjects(player, room);
     room.onArrive?.(player);
+    // For the bot teammates (Bots.TheatreOfBlood): they come in with their owner.
+    Shared.api().emitCustomEvent("tob:arrived", { player, raid: this, room });
   }
 
   /**
@@ -576,8 +611,8 @@ class Raid {
   }
 
   /**
-   * Each room's track, as captured on arrival. Sent a tick later so it follows the music area's
-   * own track, which the move to the room would otherwise play (Xarpus' room has another).
+   * Each room's track, as captured on arrival. Sent a tick later so it follows the region's
+   * own music, which the move to the room would otherwise play (Xarpus' region lists another).
    */
   playMusic(player, room) {
     const track = room.def.music;
@@ -620,7 +655,6 @@ class Raid {
     if (now === this.lastCycle || this.over) return;
     this.lastCycle = now;
     if (this.room && !this.room.destroyed) this.room.tick();
-    Shared.api().emitCustomEvent("tob:raid-tick", { raid: this });
     this.refreshHealthBars();
     this.refreshStatuses();
   }
@@ -629,11 +663,17 @@ class Raid {
 
   /** The party HUD (28) with the names, the viewer's slot and each slot's state, as captured. */
   openHud(player) {
+    // Not in the vault (kofi): the party's health ends there.
+    if (this.member(player)?.roomKey === "REWARDS") {
+      this.closeHud(player);
+      return;
+    }
     const sender = player.getPacketSender();
     sender.sendSubInterface(Shared.OVERLAY_HUD_UID, INTERFACE.PARTY_HUD, 1);
     sender.sendVarbit(VARBIT.PARTY_STATE, 2);
-    sender.sendVarbit(VARBIT.MY_SLOT, this.players.indexOf(player) + 1);
-    const names = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) => (this.players[i] ? Shared.displayName(this.players[i]) : ""));
+    const order = this.hudOrder();
+    sender.sendVarbit(VARBIT.MY_SLOT, order.indexOf(player) + 1);
+    const names = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) => (order[i] ? Shared.displayName(order[i]) : ""));
     sender.sendClientScript(SCRIPT.HUD_NAMES, ...names);
     this.member(player).hud.clear();
     this.refreshStatuses();
@@ -641,6 +681,11 @@ class Raid {
   }
 
   closeHud(player) {
+    const member = this.members.get(player);
+    if (member?.bossBar) {
+      Shared.api().emitCustomEvent("boss-hud:hide", { player });
+      member.bossBar = null;
+    }
     const sender = player.getPacketSender();
     sender.sendVarbit(VARBIT.HEALTH_BAR, Shared.HEALTH_BAR.REMOVED);
     sender.sendVarbit(VARBIT.PARTY_STATE, 0);
@@ -659,15 +704,44 @@ class Raid {
   }
 
   refreshStatuses() {
-    const statuses = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) => (this.players[i] ? this.statusOf(this.players[i]) : 0));
+    const order = this.hudOrder();
+    const statuses = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) => (order[i] ? this.statusOf(order[i]) : 0));
     for (const viewer of this.players) {
       const member = this.member(viewer);
       statuses.forEach((status, i) => {
-        const value = this.players[i] === viewer ? 1 : status;
+        const value = order[i] === viewer ? 1 : status;
         if (member.hud.get(i) === value) return;
         member.hud.set(i, value);
         viewer.getPacketSender().sendVarbit(VARBIT.SLOT_BASE + i, value);
       });
+    }
+  }
+
+  /**
+   * The room's boss bar for every human in the fight (BossHud: the boss's name and hitpoints; kofi kept this one
+   * over the party HUD's): shown while the boss is up, updated as it changes, hidden as it dies or they leave.
+   */
+  bossBars() {
+    const room = this.room;
+    const health = room?.isStarted?.() && !room.isCompleted?.() ? room.healthBar?.() : null;
+    const boss = room ? room.maiden ?? room.bloat ?? room.sotetseg ?? room.xarpus ?? room.verzik ?? room.vasilias
+      ?? [...(room.supports?.values?.() ?? [])][0] ?? null : null;
+    const api = Shared.api();
+    for (const player of this.players) {
+      if (player.isPlayerBot?.()) continue;
+      const member = this.member(player);
+      const shown = member.bossBar;
+      const up = health && health.current > 0 && member.roomKey === room.key;
+      if (up) {
+        // A bar with its own title has no npc (the client writes the npc's name over any title it's given).
+        const bar = { player, npcId: health.name ? -1 : boss?.getId?.() ?? -1, current: health.current, maximum: health.maximum, name: health.name };
+        if (!shown) api.emitCustomEvent("boss-hud:show", bar);
+        else if (bar.current !== shown.current || bar.npcId !== shown.npcId || bar.name !== shown.name || bar.maximum !== shown.maximum) api.emitCustomEvent("boss-hud:update", bar);
+        member.bossBar = bar;
+      } else if (shown) {
+        api.emitCustomEvent("boss-hud:hide", { player });
+        member.bossBar = null;
+      }
     }
   }
 
@@ -677,9 +751,27 @@ class Raid {
    */
   refreshHealthBars() {
     const bar = this.room?.isStarted() ? this.room.healthBar() : null;
-    const value = bar && bar.current > 0
-      ? [bar.kind ?? Shared.HEALTH_BAR.REGULAR, Math.max(1, Math.round((BAR_SCALE * bar.current) / Math.max(1, bar.maximum))), BAR_SCALE]
-      : [Shared.HEALTH_BAR.REMOVED, 0, 0];
+    let value;
+    if (bar && bar.current > 0) {
+      value = [bar.kind ?? Shared.HEALTH_BAR.REGULAR, Math.max(1, Math.round((BAR_SCALE * bar.current) / Math.max(1, bar.maximum))), BAR_SCALE];
+      this.barKind = value[0];
+      this.barEmptyUntil = null;
+    } else if (this.barKind != null) {
+      // The killing hit takes the bar to empty for a moment before it goes (kofi: it vanished at its last value).
+      this.barEmptyUntil ??= Shared.cycle() + BAR_EMPTY_TICKS;
+      if (Shared.cycle() < this.barEmptyUntil) {
+        value = [this.barKind, 0, BAR_SCALE];
+      } else {
+        value = [Shared.HEALTH_BAR.REMOVED, 0, 0];
+        this.barKind = null;
+        this.barEmptyUntil = null;
+      }
+    } else {
+      value = [Shared.HEALTH_BAR.REMOVED, 0, 0];
+    }
+    // Not on the party HUD (kofi: it doubled the named bar) - every player gets the boss bar (bossBars) instead.
+    value = [Shared.HEALTH_BAR.REMOVED, 0, 0];
+    this.bossBars();
     const key = value.join(",");
     for (const player of this.players) {
       const member = this.member(player);
@@ -725,21 +817,9 @@ class Raid {
     member.deaths++;
     member.roomStats(room.key).deaths++;
     member.deathTile = Shared.tileOf(player);
-    // A room can take something off the dead before the jail: Verzik's Dawnbringer is dropped
-    // for the rest of the party (Wiki: "drop instantly on death so other players can use it").
-    room.onMemberDied?.(player, member);
-    this.tellDeath(player);
     Shared.fade(player, 255, "If your party survives the wave, you will respawn.");
     this.jail(player, room);
     this.checkWipe();
-  }
-
-  /** Captured: "You have died. Death count: N." and "<name> has died. Death count: N." */
-  tellDeath(player) {
-    const count = `Death count: <col=ff0000>${this.members.get(player)?.deaths ?? 0}</col>.`;
-    player.sendMessage(`You have died. ${count}`);
-    for (const other of this.players) if (other !== player) other.sendMessage(`<col=ff0000>${Shared.displayName(player)}</col> has died. ${count}`);
-    Shared.api().emitCustomEvent("tob:player-died", { raid: this, player });
   }
 
   jail(player, room) {
@@ -789,50 +869,49 @@ class Raid {
   }
 
   /**
-   * Members actually in the current fight: those who crossed its barrier and those already dead
-   * in it. A party member who never entered, or was left behind at the barrier's "they will be
-   * abandoned", has no business keeping a wipe alive.
+   * The raid fails once every member is jailed (or away after dying). An invisible watcher (::invis) doesn't keep
+   * it going (kofi: his bots all died, the raid went on with nobody fighting and he couldn't get out).
    */
-  fightMembers() {
-    const room = this.room;
-    if (!room) return [];
-    return this.players.filter((player) => {
-      const member = this.member(player);
-      return member.jailed || (member.roomKey === room.key && member.inFight);
-    });
-  }
-
-  /** The raid fails once every member in the fight is jailed. */
   checkWipe() {
-    if (this.over) return;
-    const inFight = this.fightMembers();
-    if (inFight.length === 0 || inFight.some((player) => !this.member(player).jailed)) return;
+    if (this.over || this.players.length === 0) return;
+    if (!this.wiped()) return;
     Shared.later(this, WIPE_DELAY, () => {
-      const waiting = this.fightMembers();
-      if (this.over || waiting.length === 0 || waiting.some((player) => !this.member(player).jailed)) return;
-      if (this.isEntry) this.retryRoom();
+      if (this.over || !this.wiped()) return;
+      if (this.players.some((player) => watching(player))) this.retryRoom();
       else this.fail();
     });
   }
 
   /**
-   * Wiki: Entry Mode has unlimited attempts, and a wipe hands the team bandages. The room starts
-   * again from nothing, with everyone restored at its entrance. Our wording and the room restart
-   * are estimates: no capture has an Entry Mode wipe.
+   * Everyone fighting down while a developer watches (::invis): the room again, fresh (kofi) - the dead up and
+   * healed, the room rebuilt, the watcher back before its barrier; a bot team walks back in on its own (Bots:
+   * Team.nextRoom sees the new room).
    */
   retryRoom() {
     const room = this.room;
     if (!room) return;
-    const rebuilt = this.buildRoom(room.key);
     for (const player of this.players) {
-      // Someone who never reached this room stays where they are instead of being pulled in.
-      if (this.member(player).roomKey !== room.key) continue;
-      this.release(player, rebuilt);
+      if (this.member(player).jailed) this.release(player, room);
       this.restore(player);
-      this.arrive(player, rebuilt);
-      Shared.api().emitCustomEvent("tob:entry-wipe", { raid: this, player });
-      player.sendMessage("You may retry this challenge. Entry Mode has unlimited attempts.");
     }
+    const fresh = this.buildRoom(room.key);
+    for (const player of this.players) {
+      if (player.__tobTeamBot) continue;
+      const back = this.member(player).beforeBarrier;
+      Shared.fadeRed(player, "");
+      Shared.later(player, ENTER_DELAY, () => {
+        if (this.over || this.room !== fresh) return;
+        this.arrive(player, fresh);
+        if (back) player.moveTo(Shared.loc(back));
+        player.sendMessage(`Your party fell. ${fresh.def.name} begins again - cross the barrier when you're ready.`);
+      });
+    }
+  }
+
+  /** Everyone jailed, but for invisible watchers - with at least one jailed (watchers alone never wipe). */
+  wiped() {
+    const jailed = this.players.filter((player) => this.member(player).jailed);
+    return jailed.length > 0 && this.players.every((player) => this.member(player).jailed || watching(player));
   }
 
   fail() {
@@ -840,11 +919,10 @@ class Raid {
     this.failed = true;
     const Retrieval = require("./Retrieval.TheatreOfBlood");
     for (const player of [...this.players]) {
-      // Only the dead have items to retrieve. A member who never joined the fight keeps
-      // theirs: a wipe in a room they aren't in must not take anything off them.
-      if (this.member(player).jailed) {
-        Retrieval.storeAfterWipe(player, { free: this.isEntry });
-        player.sendMessage("A magical chest has retrieved some of your items. You can collect them from it outside the Theatre of Blood.");
+      // A watcher wasn't in the fight: out with the party, items kept.
+      if (!watching(player)) {
+        Retrieval.storeAfterWipe(player);
+        player.sendMessage("A magical chest has retrieved some of your items. You can collect them from it outside of the Theatre of Blood.");
       }
       this.leave(player, "Your party has failed.", { heal: true });
     }
@@ -869,7 +947,6 @@ class Raid {
   remove(player) {
     const member = this.members.get(player);
     Shared.removeDawnbringer(player);
-    Shared.removeBandages(player);
     if (member?.jailed) {
       member.jailed = false;
       player.getMovementQueue().setBlockMovement(false);
@@ -879,11 +956,12 @@ class Raid {
       const sender = player.getPacketSender();
       for (const { uid, group } of JAIL_TABS) sender.sendSubInterface(uid, group, 1);
     }
+    // Its HUD and boss bar shut while it's still a member (closeHud reads its bar off the member).
+    this.closeHud(player);
     this.players = this.players.filter((other) => other !== player);
     this.members.delete(player);
     player.setAttribute(ATTR_RAID, null);
     player.setAttribute(ATTR_LOGOUT, null);
-    this.closeHud(player);
     this.party.remove(player);
     for (const other of this.players) this.openHud(other);
     if (this.players.length === 0 && this.away.size === 0) this.dispose();
@@ -892,7 +970,17 @@ class Raid {
 
   onAreaLeave(player, logout) {
     if (!this.players.includes(player)) return;
-    if (logout) this.onLogout(player);
+    if (logout) {
+      this.onLogout(player);
+      return;
+    }
+    // Teleported out some other way (kofi: the rotten potato) - the raid never heard, so no new raid could start.
+    // A tick on, still a member but out of the theatre (not a move between rooms, all inside it): out of the raid.
+    Shared.later(player, 1, () => {
+      if (!this.players.includes(player) || !player.isRegistered?.()) return;
+      if (Shared.inTheatre(player.getLocation()) || player.getArea?.() === this.area) return;
+      this.remove(player);
+    });
   }
 
   /**
@@ -905,7 +993,7 @@ class Raid {
     if (fight) member.deaths++;
     // The member (deaths, damage, supply points) is kept for when they come back.
     this.away.set(player.getUsername(), { fight: fight || member.jailed, member });
-    player.setAttribute(ATTR_LOGOUT, { raid: this.id, fight: fight || member.jailed, mode: this.mode });
+    player.setAttribute(ATTR_LOGOUT, { raid: this.id, fight: fight || member.jailed });
     this.players = this.players.filter((other) => other !== player);
     this.members.delete(player);
     player.setAttribute(ATTR_RAID, null);
@@ -916,13 +1004,6 @@ class Raid {
       return;
     }
     this.checkWipe();
-  }
-
-  /** A member who logged out won't come back (their crystal took them out). */
-  forget(player) {
-    this.away.delete(player.getUsername());
-    this.party.members = this.party.members.filter((member) => member.getUsername() !== player.getUsername());
-    if (this.players.length === 0 && this.away.size === 0) this.dispose();
   }
 
   /** Back from a logout: into the room the party is in, among the dead if they died. */
@@ -940,10 +1021,6 @@ class Raid {
     if (away.fight && room?.isStarted()) {
       this.member(player).roomKey = room.key;
       this.jail(player, room);
-      // Finishing logging in lifts movement blocks, so the jail takes hold again a tick on.
-      Shared.later(player, 1, () => {
-        if (this.members.get(player)?.jailed) player.getMovementQueue().setBlockMovement(true).reset();
-      });
     } else {
       this.arrive(player, room);
     }
@@ -955,7 +1032,6 @@ class Raid {
   dispose() {
     if (this.over) return;
     this.over = true;
-    Shared.api().emitCustomEvent("tob:raid-over", { raid: this });
     this.room?.destroy();
     this.room = null;
     if (!this.area.isDestroyed()) this.area.destroy();
@@ -971,12 +1047,19 @@ function begin(leader) {
   const party = Parties.partyOf(leader);
   if (!party) return null;
   if (party.raid) return party.raid;
+  // "group-pvm:can-start" / "group-pvm:started": content may refuse or follow who raids together.
+  const check = { players: [...party.members], activity: "the Theatre of Blood", allowed: true, reason: null };
+  Shared.api().emitCustomEvent("group-pvm:can-start", check);
+  if (check.allowed === false) {
+    if (check.reason) leader.sendMessage(check.reason);
+    return null;
+  }
   const raid = new Raid(party);
-  Shared.api().emitCustomEvent("tob:raid-begun", { raid });
+  Shared.api().emitCustomEvent("group-pvm:started", { players: [...party.members], activity: "the Theatre of Blood" });
   for (const member of raid.players) {
     if (member === leader) continue;
     member.getPacketSender().sendVarbit(VARBIT.PARTY_STATE, 2);
-    member.sendMessage(`${Shared.displayName(leader)} has entered the Theatre of Blood ${Shared.MODES[raid.mode].tag}. Step inside to join ${Shared.objectPronoun(leader)}...`);
+    member.sendMessage(`${Shared.partyDisplayName(leader)} has entered the Theatre of Blood ${Shared.MODES[raid.mode].tag}. Step inside to join ${Shared.objectPronoun(leader)}...`);
   }
   return raid;
 }
@@ -1016,11 +1099,6 @@ function styleMethod(style) {
  * leaves only an onion. Performance here is a player's share of the damage dealt in those two
  * rooms against the team's average, a band lower per death (an estimate: the Wiki gives the
  * bands, not how they're judged).
- *
- * Hard Mode's chest gives fewer points (Wiki, "Theatre of Blood/Hard Mode": "they give less
- * points than normal mode - assuming no deaths before or during Sotetseg, the player will
- * usually have an average of 15 points, though the highest is 18"). A band lower is our fit to
- * that line, since the Wiki gives no rule (estimate).
  */
 const SUPPLY_BANDS = [[6, 9], [8, 11], [10, 13]];
 const SUPPLY_ROOMS = { BLOAT: ["MAIDEN", "BLOAT"], SOTETSEG: ["NYLOCAS", "SOTETSEG"] };
@@ -1031,7 +1109,6 @@ function supplyGrade(raid, player, keys) {
   const share = average > 0 ? damageOf(player) / average : 1;
   let grade = share >= 1.25 ? 2 : share <= 0.75 ? 0 : 1;
   for (const key of keys) grade -= raid.member(player).roomStats(key).deaths;
-  if (raid.isHard) grade--;
   return Math.max(0, grade);
 }
 

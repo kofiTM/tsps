@@ -1,0 +1,6 @@
+{
+  "name": "tsps-autoskill",
+  "private": true,
+  "description": "TSPS auto-skill add-on for tsps: an orb by the minimap opens a window where a player picks what to gather near them (or make from their bank) and where to bank, and is then walked through it with their own clicks.",
+  "type": "commonjs"
+}

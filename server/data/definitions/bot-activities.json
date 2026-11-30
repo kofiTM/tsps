@@ -1,86 +1,105 @@
 {
   "tiers": {
-    "novices":       { "skills": [1, 19],  "combat": [3, 30] },
-    "intermediates": { "skills": [20, 39], "combat": [30, 60] },
-    "advanced":      { "skills": [40, 59], "combat": [60, 90] },
-    "experts":       { "skills": [60, 99], "combat": [90, 126] }
+    "novices": {
+      "skills": [
+        1,
+        19
+      ],
+      "combat": [
+        3,
+        30
+      ]
+    },
+    "intermediates": {
+      "skills": [
+        20,
+        39
+      ],
+      "combat": [
+        30,
+        60
+      ]
+    },
+    "advanced": {
+      "skills": [
+        40,
+        59
+      ],
+      "combat": [
+        60,
+        90
+      ]
+    },
+    "experts": {
+      "skills": [
+        60,
+        99
+      ],
+      "combat": [
+        90,
+        126
+      ]
+    }
   },
   "templates": {
     "chop_trees": {
       "mode": "woodcutting",
       "repeat": true,
-      "requires": [{"skill":{"id":"woodcutting","min":"$level"}}],
+      "requires": [
+        {
+          "skill": {
+            "id": "woodcutting",
+            "min": "$level"
+          }
+        }
+      ],
       "setup": [],
-      "produces": ["logs","woodcutting"],
+      "produces": [
+        "logs",
+        "woodcutting"
+      ],
       "actions": [
-        {"type":"equipTool","tool":"axe"},
+        {
+          "type": "equipTool",
+          "tool": "axe"
+        },
         {
           "type": "interactObject",
           "catalog": "tree",
           "tier": "$tier",
           "option": "Chop down",
-          "until": {"inventoryFull":true},
+          "until": {
+            "inventoryFull": true
+          },
           "stallSeconds": 120
         },
         {
           "type": "choose",
           "options": [
-            {"weight":1,"actions":[{"type":"dropItems","itemIds":["$log"]}]},
             {
               "weight": 1,
               "actions": [
                 {
-                  "type": "sellItems",
-                  "itemIds": ["$log"],
-                  "orElse": {"type":"dropItems","itemIds":["$log"]}
-                }
-              ]
-            },
-            {"weight":1,"actions":[{"type":"ensureItem","item":"tinderbox"},{"type":"lightFire"}]}
-          ]
-        }
-      ]
-    },
-    "mine_rocks": {
-      "mode": "mining",
-      "repeat": true,
-      "requires": [{"skill":{"id":"mining","min":"$level"}}],
-      "setup": [],
-      "actions": [
-        {"type":"equipTool","tool":"pickaxe"},
-        {
-          "type": "interactObject",
-          "catalog": "rock",
-          "tier": "$tier",
-          "option": "Mine",
-          "until": {"inventoryFull":true},
-          "stallSeconds": 120
-        },
-        {
-          "type": "choose",
-          "options": [
-            {"weight":1,"actions":[{"type":"dropItems","itemIds":"$resources"}]},
-            {
-              "weight": 1,
-              "actions": [
-                {
-                  "type": "sellItems",
-                  "itemIds": "$resources",
-                  "orElse": {"type":"dropItems","itemIds":"$resources"}
+                  "type": "dropItems",
+                  "itemIds": [
+                    "$log"
+                  ]
                 }
               ]
             },
             {
               "weight": 1,
               "actions": [
-                {"type":"smelt","bar":"$bar"},
                 {
-                  "type": "bank",
-                  "itemIds": ["$bar"],
+                  "type": "sellItems",
+                  "itemIds": [
+                    "$log"
+                  ],
                   "orElse": {
-                    "type": "sellItems",
-                    "itemIds": ["$bar"],
-                    "orElse": {"type":"dropItems","itemIds":["$bar"]}
+                    "type": "dropItems",
+                    "itemIds": [
+                      "$log"
+                    ]
                   }
                 }
               ]
@@ -88,17 +107,127 @@
             {
               "weight": 1,
               "actions": [
-                {"type":"smelt","bar":"$bar"},
                 {
-                  "type": "sellItems",
-                  "itemIds": "$smelted",
-                  "orElse": {"type":"dropItems","itemIds":"$smelted"}
+                  "type": "ensureItem",
+                  "item": "tinderbox"
+                },
+                {
+                  "type": "lightFire"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "mine_rocks": {
+      "mode": "mining",
+      "repeat": true,
+      "requires": [
+        {
+          "skill": {
+            "id": "mining",
+            "min": "$level"
+          }
+        }
+      ],
+      "setup": [],
+      "actions": [
+        {
+          "type": "equipTool",
+          "tool": "pickaxe"
+        },
+        {
+          "type": "interactObject",
+          "catalog": "rock",
+          "tier": "$tier",
+          "option": "Mine",
+          "until": {
+            "inventoryFull": true
+          },
+          "stallSeconds": 120
+        },
+        {
+          "type": "choose",
+          "options": [
+            {
+              "weight": 1,
+              "actions": [
+                {
+                  "type": "dropItems",
+                  "itemIds": "$resources"
                 }
               ]
             },
             {
               "weight": 1,
-              "actions": [{"type":"smelt","bar":"$bar"},{"type":"dropItems","itemIds":"$smelted"}]
+              "actions": [
+                {
+                  "type": "sellItems",
+                  "itemIds": "$resources",
+                  "orElse": {
+                    "type": "dropItems",
+                    "itemIds": "$resources"
+                  }
+                }
+              ]
+            },
+            {
+              "weight": 1,
+              "actions": [
+                {
+                  "type": "smelt",
+                  "bar": "$bar"
+                },
+                {
+                  "type": "bank",
+                  "itemIds": [
+                    "$bar"
+                  ],
+                  "orElse": {
+                    "type": "sellItems",
+                    "itemIds": [
+                      "$bar"
+                    ],
+                    "orElse": {
+                      "type": "dropItems",
+                      "itemIds": [
+                        "$bar"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "weight": 1,
+              "actions": [
+                {
+                  "type": "smelt",
+                  "bar": "$bar"
+                },
+                {
+                  "type": "sellItems",
+                  "itemIds": "$smelted",
+                  "orElse": {
+                    "type": "dropItems",
+                    "itemIds": "$smelted"
+                  }
+                }
+              ]
+            },
+            {
+              "weight": 1,
+              "actions": [
+                {
+                  "type": "smelt",
+                  "bar": "$bar"
+                },
+                {
+                  "type": "dropItems",
+                  "itemIds": "$smelted"
+                }
+              ]
             }
           ]
         }
@@ -107,79 +236,433 @@
     "catch_fish": {
       "mode": "fishing",
       "repeat": true,
-      "requires": [{"skill":{"id":"fishing","min":"$level"}}],
+      "requires": [
+        {
+          "skill": {
+            "id": "fishing",
+            "min": "$level"
+          }
+        }
+      ],
       "setup": [],
-      "produces": ["fish","fishing"],
+      "produces": [
+        "fish",
+        "fishing"
+      ],
       "actions": [
-        {"type":"ensureItem","item":"$tool"},
-        {"type":"fish","tool":"$spotTool","bait":"$bait","until":{"inventoryFull":true}},
+        {
+          "type": "ensureItem",
+          "item": "$tool"
+        },
+        {
+          "type": "fish",
+          "tool": "$spotTool",
+          "bait": "$bait",
+          "until": {
+            "inventoryFull": true
+          }
+        },
         {
           "type": "choose",
           "options": [
-            {"weight":1,"actions":[{"type":"dropItems","itemIds":"$resources"}]},
+            {
+              "weight": 1,
+              "actions": [
+                {
+                  "type": "dropItems",
+                  "itemIds": "$resources"
+                }
+              ]
+            },
             {
               "weight": 1,
               "actions": [
                 {
                   "type": "sellItems",
                   "itemIds": "$resources",
-                  "orElse": {"type":"dropItems","itemIds":"$resources"}
+                  "orElse": {
+                    "type": "dropItems",
+                    "itemIds": "$resources"
+                  }
                 }
               ]
             },
             {
               "weight": 1,
               "actions": [
-                {"type":"cook"},
+                {
+                  "type": "cook"
+                },
                 {
                   "type": "bank",
                   "itemIds": "$dishes",
                   "orElse": {
                     "type": "sellItems",
                     "itemIds": "$dishes",
-                    "orElse": {"type":"dropItems","itemIds":"$dishes"}
+                    "orElse": {
+                      "type": "dropItems",
+                      "itemIds": "$dishes"
+                    }
                   }
                 },
-                {"type":"dropItems","itemIds":"$cooked"}
+                {
+                  "type": "dropItems",
+                  "itemIds": "$cooked"
+                }
               ]
             },
             {
               "weight": 1,
               "actions": [
-                {"type":"cook"},
+                {
+                  "type": "cook"
+                },
                 {
                   "type": "sellItems",
                   "itemIds": "$cooked",
-                  "orElse": {"type":"dropItems","itemIds":"$cooked"}
+                  "orElse": {
+                    "type": "dropItems",
+                    "itemIds": "$cooked"
+                  }
                 }
               ]
             },
-            {"weight":1,"actions":[{"type":"cook"},{"type":"dropItems","itemIds":"$cooked"}]}
+            {
+              "weight": 1,
+              "actions": [
+                {
+                  "type": "cook"
+                },
+                {
+                  "type": "dropItems",
+                  "itemIds": "$cooked"
+                }
+              ]
+            }
           ]
+        }
+      ]
+    },
+    "pickpocket_npcs": {
+      "_about": "Server custom (kofi, 2026-11-23): pickpocketing (brain/actions/Pickpocket.PlayerBots.js). Sticky: one NPC, attempt after attempt, until stunned or it leaves. Bots get coins, not coin pouches.",
+      "mode": "thieving",
+      "repeat": true,
+      "requires": [
+        {
+          "skill": {
+            "id": "thieving",
+            "min": "$level"
+          }
+        }
+      ],
+      "setup": [],
+      "produces": [
+        "thieving"
+      ],
+      "actions": [
+        {
+          "type": "pickpocket",
+          "npcs": "$npcs",
+          "label": "$label"
+        }
+      ]
+    },
+    "run_rooftop": {
+      "_about": "Server custom (kofi, 2026-11-23): rooftop agility laps (brain/actions/Rooftop.PlayerBots.js). Marks of Grace are picked up; after `laps` laps holding marks the action ends and they are banked (never sold).",
+      "mode": "agility",
+      "repeat": true,
+      "requires": [
+        {
+          "skill": {
+            "id": "agility",
+            "min": "$level"
+          }
+        }
+      ],
+      "setup": [],
+      "produces": [
+        "agility"
+      ],
+      "actions": [
+        {
+          "type": "rooftop",
+          "course": "$course",
+          "start": "$start",
+          "laps": [
+            6,
+            12
+          ]
+        },
+        {
+          "type": "bank",
+          "itemIds": [
+            "mark_of_grace"
+          ]
+        }
+      ]
+    },
+    "craft_runes": {
+      "_about": "Server custom (kofi, 2026-11-23): runecrafting the normal way (brain/actions/Runecraft.PlayerBots.js): talisman on the ruins, Craft-rune, out, bank the runes. Essence: bought (non-irons) or mined via Aubury (irons).",
+      "mode": "runecrafting",
+      "repeat": true,
+      "requires": [
+        {
+          "skill": {
+            "id": "runecrafting",
+            "min": "$level"
+          }
+        }
+      ],
+      "setup": [],
+      "produces": [
+        "runecrafting"
+      ],
+      "actions": [
+        {
+          "type": "runecraft",
+          "altar": "$altar"
+        },
+        {
+          "type": "bank",
+          "itemIds": "$runes"
+        }
+      ]
+    },
+    "craft_items": {
+      "_about": "Server custom (kofi, 2026-11-23): Crafting in Al Kharid (brain/actions/Craft.PlayerBots.js): leather tanned at Ellis and sewn, gold/gem jewellery at the Al Kharid furnace, gem cutting. Materials from the bank or bought at the GE; products banked (Al Kharid bank) and sold by the bank clean-up.",
+      "mode": "crafting",
+      "repeat": true,
+      "requires": [
+        {
+          "skill": {
+            "id": "crafting",
+            "min": "$level"
+          }
+        }
+      ],
+      "setup": [],
+      "produces": [
+        "crafting"
+      ],
+      "actions": [
+        {
+          "type": "craft",
+          "method": "$method"
+        },
+        {
+          "type": "bank"
+        }
+      ]
+    },
+    "autoskill_skill": {
+      "_about": "Server custom (kofi, 2026-11-23): a skill trained through Auto-skill (plugins/0-tsps-autoskill, from Luka's tsps bot framework) for progressive bots: brain/actions/AutoSkill.PlayerBots.js picks the best method from plugins/bots/data/autoskill-methods.json it has supplies for (else puts them on its GE list), walks to its site and has Auto-skill run it (autoskill:managed-work); the bag is banked after.",
+      "mode": "$skill",
+      "repeat": true,
+      "capacity": 200,
+      "failureCooldownSeconds": 120,
+      "requires": [
+        {
+          "skill": {
+            "id": "$skill",
+            "min": 1
+          }
+        }
+      ],
+      "setup": [],
+      "produces": [
+        "$skill"
+      ],
+      "actions": [
+        {
+          "type": "autoSkill",
+          "skill": "$skill"
+        },
+        {
+          "type": "bank"
+        }
+      ]
+    },
+    "autoskill_atlas": {
+      "_about": "Server custom (kofi, 2026-11-23): a gathering skill trained through Auto-skill's atlas for progressive bots (woodcutting, mining, fishing, thieving, agility): brain/actions/AutoSkill.PlayerBots.js (spec.atlas) picks one of the best jobs its level allows anywhere on its land, as a player does in the Auto-skill window, and has Auto-skill run the window's trip for it (bank on the way, tools out, the walk, the run, banking when full). What the best job lacks (a harpoon, feathers, a better axe) is bought or saved for. Own mode (autoskill_<skill>), so the gather bots' sites never pick it.",
+      "mode": "autoskill_$skill",
+      "repeat": true,
+      "capacity": 500,
+      "failureCooldownSeconds": 120,
+      "requires": [
+        {
+          "skill": {
+            "id": "$skill",
+            "min": 1
+          }
+        }
+      ],
+      "setup": [],
+      "produces": [
+        "$skill"
+      ],
+      "actions": [
+        {
+          "type": "autoSkill",
+          "skill": "$skill",
+          "atlas": true
+        },
+        {
+          "type": "bank"
         }
       ]
     }
   },
   "activities": [
-    {"id":"normal_trees","template":"chop_trees","capacity":300,"fields":{"level":1,"tier":"normal","log":"logs"}},
+    {
+      "id": "normal_trees",
+      "template": "chop_trees",
+      "capacity": 300,
+      "fields": {
+        "level": 1,
+        "tier": "normal",
+        "log": "logs"
+      }
+    },
     {
       "id": "copper_tin_rocks",
       "template": "mine_rocks",
       "capacity": 160,
       "fields": {
         "level": 1,
-        "tier": ["copper","tin"],
-        "resources": ["copper_ore","tin_ore"],
+        "tier": [
+          "copper",
+          "tin"
+        ],
+        "resources": [
+          "copper_ore",
+          "tin_ore"
+        ],
         "bar": "Bronze bar",
-        "smelted": ["bronze_bar","copper_ore","tin_ore"]
+        "smelted": [
+          "bronze_bar",
+          "copper_ore",
+          "tin_ore"
+        ]
       }
     },
-    {"id":"oak_trees","template":"chop_trees","capacity":160,"fields":{"level":15,"tier":"oak","log":"oak_logs"}},
-    {"id":"willow_trees","template":"chop_trees","capacity":160,"fields":{"level":30,"tier":"willow","log":"willow_logs"}},
-    {"id":"yew_trees","template":"chop_trees","capacity":160,"fields":{"level":60,"tier":"yew","log":"yew_logs"}},
-    {"id":"iron_rocks","template":"mine_rocks","capacity":160,"fields":{"level":15,"tier":"iron","resources":["iron_ore"],"bar":"Iron bar","smelted":["iron_bar","iron_ore"]}},
-    {"id":"coal_rocks","template":"mine_rocks","capacity":160,"fields":{"level":30,"tier":"coal","resources":["coal"],"bar":"Steel bar","smelted":["steel_bar","coal"]}},
-    {"id":"mithril_rocks","template":"mine_rocks","capacity":160,"fields":{"level":50,"tier":"mithril","resources":["mithril_ore"],"bar":"Mithril bar","smelted":["mithril_bar","mithril_ore"]}},
+    {
+      "id": "oak_trees",
+      "template": "chop_trees",
+      "capacity": 160,
+      "fields": {
+        "level": 15,
+        "tier": "oak",
+        "log": "oak_logs"
+      }
+    },
+    {
+      "id": "willow_trees",
+      "template": "chop_trees",
+      "capacity": 160,
+      "fields": {
+        "level": 30,
+        "tier": "willow",
+        "log": "willow_logs"
+      }
+    },
+    {
+      "id": "maple_trees",
+      "template": "chop_trees",
+      "capacity": 160,
+      "fields": {
+        "level": 45,
+        "tier": "maple",
+        "log": "maple_logs"
+      }
+    },
+    {
+      "id": "yew_trees",
+      "template": "chop_trees",
+      "capacity": 160,
+      "fields": {
+        "level": 60,
+        "tier": "yew",
+        "log": "yew_logs"
+      }
+    },
+    {
+      "id": "magic_trees",
+      "template": "chop_trees",
+      "capacity": 80,
+      "fields": {
+        "level": 75,
+        "tier": "magic",
+        "log": "magic_logs"
+      }
+    },
+    {
+      "id": "iron_rocks",
+      "template": "mine_rocks",
+      "capacity": 160,
+      "fields": {
+        "level": 15,
+        "tier": "iron",
+        "resources": [
+          "iron_ore"
+        ],
+        "bar": "Iron bar",
+        "smelted": [
+          "iron_bar",
+          "iron_ore"
+        ]
+      }
+    },
+    {
+      "id": "coal_rocks",
+      "template": "mine_rocks",
+      "capacity": 160,
+      "fields": {
+        "level": 30,
+        "tier": "coal",
+        "resources": [
+          "coal"
+        ],
+        "bar": "Steel bar",
+        "smelted": [
+          "steel_bar",
+          "coal"
+        ]
+      }
+    },
+    {
+      "id": "mithril_rocks",
+      "template": "mine_rocks",
+      "capacity": 160,
+      "fields": {
+        "level": 50,
+        "tier": "mithril",
+        "resources": [
+          "mithril_ore"
+        ],
+        "bar": "Mithril bar",
+        "smelted": [
+          "mithril_bar",
+          "mithril_ore"
+        ]
+      }
+    },
+    {
+      "id": "adamantite_rocks",
+      "template": "mine_rocks",
+      "capacity": 120,
+      "fields": {
+        "level": 70,
+        "tier": "adamantite",
+        "resources": [
+          "adamantite_ore"
+        ],
+        "bar": "Adamantite bar",
+        "smelted": [
+          "adamantite_bar",
+          "adamantite_ore"
+        ]
+      }
+    },
     {
       "id": "net_fishing",
       "template": "catch_fish",
@@ -189,9 +672,22 @@
         "tool": "small_fishing_net",
         "spotTool": "NET",
         "bait": null,
-        "resources": ["raw_shrimps","raw_anchovies"],
-        "dishes": ["shrimps","anchovies"],
-        "cooked": ["shrimps","anchovies","burnt_shrimp","burnt_fish","raw_shrimps","raw_anchovies"]
+        "resources": [
+          "raw_shrimps",
+          "raw_anchovies"
+        ],
+        "dishes": [
+          "shrimps",
+          "anchovies"
+        ],
+        "cooked": [
+          "shrimps",
+          "anchovies",
+          "burnt_shrimp",
+          "burnt_fish",
+          "raw_shrimps",
+          "raw_anchovies"
+        ]
       }
     },
     {
@@ -203,9 +699,21 @@
         "tool": "fly_fishing_rod",
         "spotTool": "FLY_FISHING_ROD",
         "bait": "feather",
-        "resources": ["raw_trout","raw_salmon"],
-        "dishes": ["trout","salmon"],
-        "cooked": ["trout","salmon","burnt_fish_3","raw_trout","raw_salmon"]
+        "resources": [
+          "raw_trout",
+          "raw_salmon"
+        ],
+        "dishes": [
+          "trout",
+          "salmon"
+        ],
+        "cooked": [
+          "trout",
+          "salmon",
+          "burnt_fish_3",
+          "raw_trout",
+          "raw_salmon"
+        ]
       }
     },
     {
@@ -217,9 +725,17 @@
         "tool": "lobster_pot",
         "spotTool": "LOBSTER_POT",
         "bait": null,
-        "resources": ["raw_lobster"],
-        "dishes": ["lobster"],
-        "cooked": ["lobster","burnt_lobster","raw_lobster"]
+        "resources": [
+          "raw_lobster"
+        ],
+        "dishes": [
+          "lobster"
+        ],
+        "cooked": [
+          "lobster",
+          "burnt_lobster",
+          "raw_lobster"
+        ]
       }
     },
     {
@@ -231,10 +747,138 @@
         "tool": "harpoon",
         "spotTool": "HARPOON",
         "bait": null,
-        "resources": ["raw_tuna","raw_swordfish"],
-        "dishes": ["tuna","swordfish"],
-        "cooked": ["tuna","swordfish","burnt_fish_7","burnt_swordfish","raw_tuna","raw_swordfish"]
+        "resources": [
+          "raw_tuna",
+          "raw_swordfish"
+        ],
+        "dishes": [
+          "tuna",
+          "swordfish"
+        ],
+        "cooked": [
+          "tuna",
+          "swordfish",
+          "burnt_fish_7",
+          "burnt_swordfish",
+          "raw_tuna",
+          "raw_swordfish"
+        ]
       }
+    },
+    {
+      "id": "catherby_lobster_cook_bank",
+      "$comment": "Catherby: lobsters off the beach, walk to the bank, cook on the range there (the cook step finds a range within 24 tiles), bank the lobsters, drop the burnt ones, back to fishing. Its own mode, so only sites asking for fish_cook_bank use it.",
+      "mode": "fish_cook_bank",
+      "capacity": 16,
+      "repeat": true,
+      "fields": {
+        "level": 40
+      },
+      "requires": [
+        {
+          "skill": {
+            "id": "fishing",
+            "min": 40
+          }
+        }
+      ],
+      "produces": [
+        "fish",
+        "fishing",
+        "cooking"
+      ],
+      "actions": [
+        {
+          "type": "ensureItem",
+          "item": "lobster_pot"
+        },
+        {
+          "type": "fish",
+          "tool": "LOBSTER_POT",
+          "bait": null,
+          "until": {
+            "inventoryFull": true
+          }
+        },
+        {
+          "type": "walkTo",
+          "x": 2809,
+          "y": 3436,
+          "radius": 5
+        },
+        {
+          "type": "cook"
+        },
+        {
+          "type": "bank",
+          "itemIds": [
+            "lobster"
+          ],
+          "orElse": {
+            "type": "dropItems",
+            "itemIds": [
+              "lobster"
+            ]
+          }
+        },
+        {
+          "type": "dropItems",
+          "itemIds": [
+            "burnt_lobster",
+            "raw_lobster"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "guild_harpoon_bank",
+      "$comment": "Fishing Guild: tuna and swordfish off the docks, bank them in the guild bank, back to fishing. Its own mode, so only sites asking for fish_bank use it.",
+      "mode": "fish_bank",
+      "capacity": 16,
+      "repeat": true,
+      "fields": {
+        "level": 60
+      },
+      "requires": [
+        {
+          "skill": {
+            "id": "fishing",
+            "min": 60
+          }
+        }
+      ],
+      "produces": [
+        "fish",
+        "fishing"
+      ],
+      "actions": [
+        {
+          "type": "ensureItem",
+          "item": "harpoon"
+        },
+        {
+          "type": "fish",
+          "tool": "HARPOON",
+          "bait": null,
+          "until": {
+            "inventoryFull": true
+          }
+        },
+        {
+          "type": "bank",
+          "itemIds": [
+            "raw_tuna",
+            "raw_swordfish"
+          ],
+          "orElse": {
+            "type": "dropItems",
+            "itemIds": [
+              "raw_tuna",
+              "raw_swordfish"
+            ]
+          }
+        }
+      ]
     },
     {
       "id": "combat_training",
@@ -242,32 +886,132 @@
       "capacity": 1000,
       "repeat": true,
       "failureCooldownSeconds": 30,
-      "produces": ["attack","strength","defence","ranged","magic","hitpoints"],
+      "produces": [
+        "attack",
+        "strength",
+        "defence",
+        "ranged",
+        "magic",
+        "hitpoints"
+      ],
       "actions": [
         {
           "type": "trainCombat",
-          "durationSeconds": {"min":300,"max":720},
+          "durationSeconds": {
+            "min": 300,
+            "max": 720
+          },
           "food": "TROUT",
           "foodAmount": 16,
           "maxFailedTargets": 6,
-          "styles": ["melee","ranged","magic"],
+          "styles": [
+            "melee",
+            "ranged",
+            "magic"
+          ],
           "spreadDistance": 150,
-          "excludeNames": ["Duck","Duckling"],
+          "excludeNames": [
+            "Duck",
+            "Duckling"
+          ],
           "stages": [
-            {"id":"beginner","minLevel":1,"npcLevels":{"min":1,"max":5}},
-            {"id":"novice","minLevel":10,"npcLevels":{"min":2,"max":13}},
-            {"id":"intermediate","minLevel":20,"npcLevels":{"min":9,"max":27}},
-            {"id":"advanced","minLevel":40,"npcLevels":{"min":20,"max":45}},
-            {"id":"expert","minLevel":60,"npcLevels":{"min":45,"max":100}}
+            {
+              "id": "beginner",
+              "minLevel": 1,
+              "npcLevels": {
+                "min": 1,
+                "max": 5
+              }
+            },
+            {
+              "id": "novice",
+              "minLevel": 10,
+              "npcLevels": {
+                "min": 2,
+                "max": 13
+              }
+            },
+            {
+              "id": "intermediate",
+              "minLevel": 20,
+              "npcLevels": {
+                "min": 9,
+                "max": 27
+              }
+            },
+            {
+              "id": "advanced",
+              "minLevel": 40,
+              "npcLevels": {
+                "min": 20,
+                "max": 45
+              }
+            },
+            {
+              "id": "expert",
+              "minLevel": 60,
+              "npcLevels": {
+                "min": 45,
+                "max": 100
+              }
+            }
           ],
           "gearRef": "combat_training"
         }
       ]
     },
-    {"id":"pvp","mode":"pvp","capacity":64,"repeat":true,"failureCooldownSeconds":5,"actions":[{"type":"pvpCombat"}]},
-    {"id":"pvp_engage","mode":"pvp","capacity":64,"repeat":false,"ephemeral":true,"failureCooldownSeconds":5,"actions":[{"type":"pvpCombat","exitWhenIdle":true}]},
-    {"id":"roam","mode":"roaming","capacity":1024,"repeat":true,"failureCooldownSeconds":5,"actions":[{"type":"wander"}]},
-    {"id":"follow_owner","mode":"follow_owner","capacity":64,"repeat":false,"ephemeral":true,"manual":true,"failureCooldownSeconds":5,"actions":[{"type":"followOwner"}]},
+    {
+      "id": "pvp",
+      "mode": "pvp",
+      "capacity": 64,
+      "repeat": true,
+      "failureCooldownSeconds": 5,
+      "actions": [
+        {
+          "type": "pvpCombat"
+        }
+      ]
+    },
+    {
+      "id": "pvp_engage",
+      "mode": "pvp",
+      "capacity": 64,
+      "repeat": false,
+      "ephemeral": true,
+      "failureCooldownSeconds": 5,
+      "actions": [
+        {
+          "type": "pvpCombat",
+          "exitWhenIdle": true
+        }
+      ]
+    },
+    {
+      "id": "roam",
+      "mode": "roaming",
+      "capacity": 1024,
+      "repeat": true,
+      "failureCooldownSeconds": 5,
+      "actions": [
+        {
+          "type": "wander"
+        }
+      ]
+    },
+    {
+      "id": "follow_owner",
+      "mode": "follow_owner",
+      "capacity": 64,
+      "repeat": false,
+      "ephemeral": true,
+      "manual": true,
+      "failureCooldownSeconds": 5,
+      "actions": [
+        {
+          "type": "followOwner"
+        }
+      ]
+    },
     {
       "id": "bank_trip",
       "mode": "bank_run",
@@ -276,7 +1020,365 @@
       "ephemeral": true,
       "manual": true,
       "failureCooldownSeconds": 5,
-      "actions": [{"type":"bank","until":{"inventoryFull":false},"suppressAutoRetaliate":true}]
+      "actions": [
+        {
+          "type": "bank",
+          "until": {
+            "inventoryFull": false
+          },
+          "suppressAutoRetaliate": true
+        }
+      ]
+    },
+    {
+      "id": "pickpocket_men",
+      "template": "pickpocket_npcs",
+      "capacity": 200,
+      "fields": {
+        "level": 1,
+        "npcs": [
+          "Man",
+          "Woman"
+        ],
+        "label": "men and women"
+      }
+    },
+    {
+      "id": "pickpocket_knights",
+      "template": "pickpocket_npcs",
+      "capacity": 60,
+      "fields": {
+        "level": 55,
+        "npcs": [
+          "Knight of Ardougne"
+        ],
+        "label": "Knights of Ardougne"
+      }
+    },
+    {
+      "id": "draynor_rooftop",
+      "template": "run_rooftop",
+      "capacity": 60,
+      "fields": {
+        "level": 1,
+        "course": "draynor",
+        "start": [
+          3104,
+          3277,
+          0
+        ]
+      }
+    },
+    {
+      "id": "varrock_rooftop",
+      "template": "run_rooftop",
+      "capacity": 60,
+      "fields": {
+        "level": 30,
+        "course": "varrock",
+        "start": [
+          3222,
+          3414,
+          0
+        ]
+      }
+    },
+    {
+      "id": "falador_rooftop",
+      "template": "run_rooftop",
+      "capacity": 50,
+      "fields": {
+        "level": 50,
+        "course": "falador",
+        "start": [
+          3036,
+          3340,
+          0
+        ]
+      }
+    },
+    {
+      "id": "seers_rooftop",
+      "template": "run_rooftop",
+      "capacity": 50,
+      "fields": {
+        "level": 60,
+        "course": "seers",
+        "start": [
+          2729,
+          3488,
+          0
+        ]
+      }
+    },
+    {
+      "id": "ardougne_rooftop",
+      "template": "run_rooftop",
+      "capacity": 40,
+      "fields": {
+        "level": 90,
+        "course": "ardougne",
+        "start": [
+          2673,
+          3297,
+          0
+        ]
+      }
+    },
+    {
+      "id": "air_runecrafting",
+      "template": "craft_runes",
+      "capacity": 60,
+      "fields": {
+        "level": 1,
+        "altar": "air",
+        "runes": [
+          "air_rune"
+        ]
+      }
+    },
+    {
+      "id": "mind_runecrafting",
+      "template": "craft_runes",
+      "capacity": 60,
+      "fields": {
+        "level": 2,
+        "altar": "mind",
+        "runes": [
+          "mind_rune"
+        ]
+      }
+    },
+    {
+      "id": "water_runecrafting",
+      "template": "craft_runes",
+      "capacity": 60,
+      "fields": {
+        "level": 5,
+        "altar": "water",
+        "runes": [
+          "water_rune"
+        ]
+      }
+    },
+    {
+      "id": "earth_runecrafting",
+      "template": "craft_runes",
+      "capacity": 60,
+      "fields": {
+        "level": 9,
+        "altar": "earth",
+        "runes": [
+          "earth_rune"
+        ]
+      }
+    },
+    {
+      "id": "body_runecrafting",
+      "template": "craft_runes",
+      "capacity": 60,
+      "fields": {
+        "level": 20,
+        "altar": "body",
+        "runes": [
+          "body_rune"
+        ]
+      }
+    },
+    {
+      "id": "craft_leather",
+      "template": "craft_items",
+      "capacity": 60,
+      "fields": {
+        "level": 1,
+        "method": "leather"
+      }
+    },
+    {
+      "id": "craft_jewellery",
+      "template": "craft_items",
+      "capacity": 60,
+      "fields": {
+        "level": 5,
+        "method": "jewellery"
+      }
+    },
+    {
+      "id": "cut_gems",
+      "template": "craft_items",
+      "capacity": 60,
+      "fields": {
+        "level": 20,
+        "method": "gems"
+      }
+    },
+    {
+      "id": "alkharid_rooftop",
+      "template": "run_rooftop",
+      "capacity": 50,
+      "fields": {
+        "level": 20,
+        "course": "alkharid",
+        "start": [
+          3276,
+          3194,
+          0
+        ]
+      }
+    },
+    {
+      "id": "fire_runecrafting",
+      "template": "craft_runes",
+      "capacity": 60,
+      "fields": {
+        "level": 14,
+        "altar": "fire",
+        "runes": [
+          "fire_rune"
+        ]
+      }
+    },
+    {
+      "id": "pickpocket_warriors",
+      "template": "pickpocket_npcs",
+      "capacity": 60,
+      "fields": {
+        "level": 25,
+        "npcs": [
+          "Al Kharid warrior",
+          "Warrior"
+        ],
+        "label": "Al Kharid warriors"
+      }
+    },
+    {
+      "id": "autoskill_fletching",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "fletching"
+      }
+    },
+    {
+      "id": "autoskill_smithing",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "smithing"
+      }
+    },
+    {
+      "id": "autoskill_cooking",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "cooking"
+      }
+    },
+    {
+      "id": "autoskill_firemaking",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "firemaking"
+      }
+    },
+    {
+      "id": "autoskill_farming",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "farming"
+      }
+    },
+    {
+      "id": "autoskill_herblore",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "herblore"
+      }
+    },
+    {
+      "id": "autoskill_prayer",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "prayer"
+      }
+    },
+    {
+      "id": "autoskill_woodcutting",
+      "template": "autoskill_atlas",
+      "fields": {
+        "level": 1,
+        "skill": "woodcutting"
+      }
+    },
+    {
+      "id": "autoskill_mining",
+      "template": "autoskill_atlas",
+      "fields": {
+        "level": 1,
+        "skill": "mining"
+      }
+    },
+    {
+      "id": "autoskill_fishing",
+      "template": "autoskill_atlas",
+      "fields": {
+        "level": 1,
+        "skill": "fishing"
+      }
+    },
+    {"id": "autoskill_combat", "mode": "autoskill_combat", "repeat": true, "capacity": 1000, "failureCooldownSeconds": 60, "produces": ["attack", "strength", "defence", "ranged", "hitpoints"], "_about": "Server custom (kofi, 2026-11-24): melee and ranged combat training through Auto-skill's fights (brain/actions/AutoSkill.PlayerBots.js, spec.fight): a monster from about half its combat level to a few above, anywhere on its land, as a player picks one in the Auto-skill window; food out of its bank first; Auto-skill walks there, fights, eats, loots.", "actions": [{"type": "autoSkill", "skill": "attack", "atlas": true, "fight": true}, {"type": "bank"}]},
+    {"id": "poh_prayer", "mode": "prayer-poh-off", "_off": "2026-11-25 (kofi): bots stay out of houses for now; mode back to prayer to bring it back.", "repeat": true, "capacity": 8, "failureCooldownSeconds": 300, "produces": ["prayer"], "_about": "Server custom (kofi, 2026-11-24): Prayer at Kofi's house altar (bots' poh owner), only while he has his house loaded: in as a guest, bones offered at the altar with both burners always lit (brain/actions/PohAltar.PlayerBots.js, Construction's construction:guest-altar), out by the portal when the bones run out. Up to 8 at once.", "actions": [{"type": "pohAltar"}, {"type": "bank"}]},
+    {"id": "runecrafting_abyss", "mode": "autoskill_runecrafting", "repeat": true, "capacity": 25, "failureCooldownSeconds": 900, "produces": ["runecrafting"], "fields": {"level": 35}, "_about": "Server custom (kofi, 2026-11-25): runecrafting through the Abyss: essence and a teleport tablet out of the bank, the Wilderness opened for the trip, walked to the Mage of Zamorak (level 5), teleported in, through a Passage, the best rift for its level (Law 54, Nature 44, Chaos 35, Cosmic 27 with Lost City), Craft-rune, the tablet out (brain/actions/AbyssRc.PlayerBots.js). Only after Enter the Abyss, with a tablet, a rift and 10+ pure essence, never Hardcores (ACTIVITY_GATES). Level 35 so the planner prefers it to the normal altars when it is open.", "actions": [{"type": "abyssRc"}]},
+    {"id": "prayer_chaos_altar", "mode": "prayer", "repeat": true, "capacity": 15, "failureCooldownSeconds": 900, "produces": ["prayer"], "fields": {"level": 30}, "_about": "Server custom (kofi, 2026-11-25): bones offered at the Chaos Temple altar in the Wilderness (3.5x, half kept): a bag of its best bones, the Wilderness opened for the trip, walked there by Auto-skill and back out to Edgeville (brain/actions/ChaosAltar.PlayerBots.js). Members only, 10+ bones, never Hardcores (ACTIVITY_GATES). Level 30 so the planner prefers it to burying.", "actions": [{"type": "chaosAltar"}]},
+    {"id": "agility_graceful", "mode": "autoskill_agility", "repeat": false, "capacity": 20, "failureCooldownSeconds": 900, "produces": ["agility"], "fields": {"level": 1}, "_about": "Server custom (kofi, 2026-11-25): the Graceful outfit as an Agility goal: once it has the marks of grace for its next piece it walks to Grace in the Rogues' Den and buys what it can afford (brain/actions/Graceful.PlayerBots.js). Opens only then (Progressive ACTIVITY_GATES), and is then the agility group's only choice.", "actions": [{"type": "graceful"}]},
+    {"id": "magic_alching", "mode": "magic-alch", "repeat": true, "capacity": 60, "failureCooldownSeconds": 600, "produces": ["magic"], "fields": {"level": 55}, "_about": "Server custom (kofi, 2026-11-25): High Alchemy from 55 Magic, only on what the bot does not need (its bank clean-up list) and items it bought at the GE to alch at a profit (brain/actions/Alch.PlayerBots.js, progressive:alch-list).", "actions": [{"type": "alch"}]},
+    {
+      "id": "autoskill_thieving",
+      "template": "autoskill_atlas",
+      "fields": {
+        "level": 1,
+        "skill": "thieving"
+      }
+    },
+    {
+      "id": "autoskill_agility",
+      "template": "autoskill_atlas",
+      "fields": {
+        "level": 1,
+        "skill": "agility"
+      }
+    },
+    {
+      "id": "autoskill_hunter",
+      "template": "autoskill_atlas",
+      "_about": "Server custom (kofi, 2026-11-25: \"lets finally add hunter\"): Hunter through Auto-skill's atlas (its trapping: bird snares, box traps, net traps, deadfalls, butterfly nets), as Thieving and Agility.",
+      "fields": {
+        "level": 1,
+        "skill": "hunter"
+      }
+    },
+    {
+      "id": "autoskill_runecrafting",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "runecrafting"
+      },
+      "mode": "autoskill_runecrafting"
+    },
+    {
+      "id": "autoskill_crafting",
+      "template": "autoskill_skill",
+      "fields": {
+        "level": 1,
+        "skill": "crafting"
+      },
+      "mode": "autoskill_crafting"
     }
   ]
 }

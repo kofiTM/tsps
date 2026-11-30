@@ -156,6 +156,44 @@ test('once the teleporting animation starts, walking no longer interrupts it', (
     assert.ok(ticks.flat().includes('arrived'));
 });
 
+test('casting again mid-cast starts the cast over: one set of sounds, one landing (#6630)', (t) => {
+    const soundsTo = stubWorld(t);
+    const { player, ticks, log, nextTick } = recordingPlayer();
+    soundsTo(log);
+    Sequence.startHomeTeleport(core, player, new Location(2609, 3121, 0), () => log('arrived'));
+    run(ticks, nextTick, 2);
+    // rsprox 1001238: the second click 2 ticks in resets on its tick, and the cast runs from there.
+    Sequence.startHomeTeleport(core, player, new Location(2609, 3121, 0), () => log('arrived'));
+    run(ticks, nextTick, 30);
+    const byTick = Object.fromEntries(ticks.map((sent, tick) => [tick, sent]).filter(([, sent]) => sent.length));
+    assert.deepEqual(byTick, {
+        0: ['anim 65535', 'gfx -1', 'varbit 12393=0'],
+        1: ['gfx 800', 'anim 4847', 'sound 193 r4'],
+        2: ['anim 65535', 'gfx -1', 'varbit 12393=0'],
+        3: ['gfx 800', 'anim 4847', 'sound 193 r4'],
+        9: ['anim 4850', 'sound 196 r4'],
+        15: ['gfx 802', 'anim 4853', 'sound 194 r4'],
+        19: ['gfx 803 h-10', 'anim 4855', 'sound 195 r4'],
+        23: ['gfx 804', 'anim 4857', 'varbit 12393=1', 'locked'],
+        26: ['varbit 12393=0', 'free', 'teleport 2609,3121', 'anim 65535', 'gfx -1', 'arrived'],
+        27: ['anim 65535'],
+    });
+});
+
+test('once the cast has locked, casting again is refused and the first teleport lands', (t) => {
+    stubWorld(t)(() => {});
+    const { player, ticks, log, nextTick } = recordingPlayer();
+    Sequence.startHomeTeleport(core, player, new Location(2609, 3121, 0), () => log('arrived'));
+    run(ticks, nextTick, 22);
+    assert.equal(Sequence.startHomeTeleport(core, player, new Location(3222, 3218, 0), () => log('second')), null);
+    run(ticks, nextTick, 30);
+    const all = ticks.flat();
+    assert.deepEqual(all.filter((e) => e === 'arrived' || e === 'second' || e.startsWith('teleport')),
+        ['teleport 2609,3121', 'arrived']);
+    // Right after landing a new cast may start again (its own cooldown is the spell's business).
+    assert.notEqual(Sequence.startHomeTeleport(core, player, new Location(3222, 3218, 0)), null);
+});
+
 test('interface 951 maps its components to the cache minigames, and every one has a destination', async () => {
     await CachePipeline.initialize(path.resolve(__dirname, '..'));
   attachPlugins([]);
@@ -169,9 +207,14 @@ test('interface 951 maps its components to the cache minigames, and every one ha
     assert.deepEqual(names.filter((name) => !data[name]), [], 'missing from minigame-teleports.json');
 });
 
+/** world.json pluginConfig values the attached plugins read; empty means the shipped defaults. */
+const pluginConfig = {};
+
 function attachPlugins(prompts, quests = [], zones = [], customHooks = [], interfaceHooks = []) {
     const api = {
         core,
+        getTaskManager: () => TaskManager,
+        getPluginConfig: (key, fallback) => (key in pluginConfig ? pluginConfig[key] : fallback),
         persistAttribute: () => {},
     onInterfaceActionClick: (handler) => interfaceHooks.push(handler),
     onItemAction: () => {},
@@ -286,6 +329,48 @@ test('cooldowns: the captured messages, and the varps set on landing', async (t)
     assert.ok(fresh.ticks.flat().includes(`varp 892=${Sequence.dateMinutes()}`));
 });
 
+test('HomeTeleports:cooldownMinutes sets the cooldown, and varp 892 shifts so the spellbook greys it as long', async (t) => {
+    stubWorld(t)(() => {});
+    await CachePipeline.initialize(path.resolve(__dirname, '..'));
+    t.mock.method(Date, 'now', () => 1_800_000_000_000);
+    pluginConfig['HomeTeleports:cooldownMinutes'] = 5;
+    t.after(() => { delete pluginConfig['HomeTeleports:cooldownMinutes']; });
+    attachPlugins([]);
+    const { LAST_HOME_TELEPORT_ATTRIBUTE: LAST, castHomeTeleport, clientMinute, sendLastHomeTeleport } = HomeTeleports._test;
+    const now = Sequence.dateMinutes();
+    const lumbridge = CacheDefinitions.getSpellByName('Lumbridge Home Teleport');
+    const cast = (player) => castHomeTeleport({
+        player, buttonId: lumbridge.widgetId, itemId: lumbridge.itemId, opId: 1, handled: false,
+    });
+
+    const waiting = recordingPlayer();
+    waiting.player.setAttribute(LAST, now - 1);
+    cast(waiting.player);
+    assert.deepEqual(waiting.ticks.flat(), ['You need to wait another 4 minutes to cast this spell.']);
+
+    // The client greys the spell for 30 minutes from varp 892, so the minute it gets is 25 earlier.
+    const ready = recordingPlayer();
+    ready.player.setAttribute(LAST, now - 5);
+    cast(ready.player);
+    run(ready.ticks, ready.nextTick, 26);
+    assert.ok(ready.ticks.flat().includes(`varp 892=${now - 25}`));
+    assert.equal(ready.player.getAttribute(LAST), now, 'the saved minute is the real one');
+
+    const login = recordingPlayer();
+    login.player.setAttribute(LAST, now);
+    sendLastHomeTeleport({ player: login.player });
+    assert.ok(login.ticks.flat().includes(`varp 892=${now - 25}`), 'login sends the same shifted minute');
+
+    assert.equal(clientMinute(now, 30), now, 'the OSRS cooldown sends the minute itself');
+    pluginConfig['HomeTeleports:cooldownMinutes'] = 0;
+    const free = recordingPlayer();
+    free.player.setAttribute(LAST, now);
+    cast(free.player);
+    run(free.ticks, free.nextTick, 26);
+    assert.ok(!free.ticks.flat().some((line) => /wait another/.test(line)), '0 removes the cooldown');
+    assert.ok(free.ticks.flat().includes(`varp 892=${now - 30}`));
+});
+
 test('Animation opens the native picker for every home spell without casting or checking its cooldown', async (t) => {
     stubWorld(t)(() => { throw new Error('Animation must not start a teleport'); });
     await CachePipeline.initialize(path.resolve(__dirname, '..'));
@@ -352,11 +437,19 @@ test('native Grouping selections use the existing teleport, cooldown and refusal
         await f.connection.dispatch([{ type: 'widget_action', widgetId: (76 << 16) | 32, groupId: 76, childId: 32, buttonNum: opId, opId, slot, itemId: -1 }]);
         f.connection.processTurnPackets();
     };
-    for (const slot of [0, -1, 999, slotFor('Shield of Arrav')]) {
+    // Live (rev 242): an activity without a teleport says so, and so does the button with no activity
+    // chosen (slot 0); a slot past the activities (no button to click) says nothing.
+    for (const [slot, message] of [
+        [0, "That activity doesn't have a teleport."], [-1, undefined], [999, undefined],
+        [slotFor('Shield of Arrav'), "That activity doesn't have a teleport."],
+        [slotFor('Tombs of Amascut'), "That activity doesn't have a teleport."],
+        [slotFor('Theatre of Blood'), "That activity doesn't have a teleport."],
+    ]) {
         const f = who(); await click(f, slot);
         for (let tick = 0; tick < 26; tick++) TaskManager.process();
         assert.deepEqual(position(f), [3222, 3218, 0], `ineligible grouping slot ${slot} stays put`);
         assert.equal(f.player.getAttribute(MinigameTeleports._test.LAST_MINIGAME_TELEPORT_ATTRIBUTE), undefined);
+        assert.equal(f.messages.at(-1), message, `slot ${slot}`);
     }
     const wrongOp = who(); await click(wrongOp, slotFor('Castle Wars'), 2);
     assert.equal(wrongOp.player.getAttribute(MinigameTeleports._test.LAST_MINIGAME_TELEPORT_ATTRIBUTE), undefined);

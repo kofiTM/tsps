@@ -2,6 +2,7 @@
  * Shared Taverley Dungeon key doors, Velrak's canonical dusty-key hand-out and the suits of
  * armour guarding the Cauldron of Thunder's prison door.
  */
+const { hasKey, ownsStoredKey } = require("../items/KeyAvailability");
 const DOORS = [
   { id: 'DOOR_99', key: 'JAIL_KEY', tile: [2931, 9690, 0], inside: [2931, 9689, 0], freeExit: true },
   { id: 'DOOR_99', key: 'JAIL_KEY', tile: [2931, 9694, 0], inside: [2931, 9695, 0], freeExit: true },
@@ -54,12 +55,18 @@ function doorAt(core, event) {
   return DOORS.find(door => event.objectId === core.ObjectIdentifiers[door.id] && at(location, door.tile));
 }
 
-function checkDoorKey(core, event) {
+function checkDoorKey(api, event) {
+  const core = api.core;
   if (event.handled) return;
   const door = doorAt(core, event);
   if (!door) return;
   if (door.freeExit && at(event.player.getLocation(), door.inside)) return;
-  if (event.player.getInventory().getAmount(core.ItemIdentifiers[door.key]) > 0) return;
+  if (hasKey(api, event.player, core.ItemIdentifiers[door.key])) {
+    // `taverley-dungeon:key-door` { player, key }: a locked door opened with its key (a league's "Unlock a gate
+    // in Taverley Dungeon using the Dusty Key"); key is the identifier, "DUSTY_KEY".
+    api.emitCustomEvent('taverley-dungeon:key-door', { player: event.player, key: door.key });
+    return;
+  }
   event.player.sendMessage('The door is locked.');
   event.handled = true;
 }
@@ -77,21 +84,24 @@ function isVelrak(core, event) {
     && event.pages?.some(({ page }) => page === VELRAK_PAGE);
 }
 
-function answerVelrak(core, event) {
+function answerVelrak(api, event) {
+  const core = api.core;
   if (!isVelrak(core, event)) return null;
-  const held = event.player.getInventory().getAmount(core.ItemIdentifiers.DUSTY_KEY) > 0;
+  const held = event.player.getInventory().contains(core.ItemIdentifiers.DUSTY_KEY)
+    || ownsStoredKey(api, event.player, core.ItemIdentifiers.DUSTY_KEY);
   if (event.text === 'Without having a dusty key in the inventory:') return !held;
   if (event.text === 'With a dusty key in the inventory:') return held;
   return null;
 }
 
-function giveDustyKey(core, event) {
+function giveDustyKey(api, event) {
+  const core = api.core;
   if (event.kind !== 'message' || event.stepId !== DUSTY_KEY_RECEIPT || !isVelrak(core, event)) return;
   event.handled = true;
   const inventory = event.player.getInventory();
   const key = core.ItemIdentifiers.DUSTY_KEY;
   const before = inventory.getAmount(key);
-  if (before > 0) {
+  if (before > 0 || ownsStoredKey(api, event.player, key)) {
     event.end = true;
     return;
   }
@@ -199,16 +209,42 @@ function wakeSuit(api, event) {
   watchSuit(api, key, suit.object, npc);
 }
 
+/** Slieve's upper black-dragon lair, including both baby groups; ground-floor dragons are public. */
+function createBlackDragonArea(api) {
+  const { Area, Boundary, DialogueChainBuilder, NpcDialogue, NpcIdentifiers } = api.core;
+  class BlackDragonLair extends Area {
+    canAttack(attacker, target) {
+      if (!attacker?.isPlayer?.() || !target?.isNpc?.()) return null;
+      const name = (target.getCurrentDefinition?.() ?? target.getDefinition())?.getName();
+      if (name !== "Black dragon" && name !== "Baby black dragon") return null;
+      if (!this.getBoundaries().some(boundary => boundary.inside(target.getLocation()))) return null;
+      const request = { player: attacker, npc: target, onTask: false };
+      api.emitCustomEvent("slayer:on-task", request);
+      if (request.onTask) return null;
+      const combat = attacker.getCombat();
+      // Permission probes and auto-retaliation must not keep reopening the guardian's dialogue.
+      if (combat.getTarget() === target && !combat.isAutoRetaliating()) {
+        attacker.getDialogueManager().startDialogues(new DialogueChainBuilder().add(
+          new NpcDialogue(0, NpcIdentifiers.SLIEVE,
+            "Hey, go and train somewhere else! I'm not having people mess with my dragons unless a Slayer Master's told them to do it.", "Slieve")));
+      }
+      return false;
+    }
+  }
+  return new BlackDragonLair([new Boundary(2752, 2880, 9792, 9855, 1)]);
+}
+
 module.exports = {
   name: 'TaverleyDungeon',
-  description: 'Taverley Dungeon\'s key doors, Velrak\'s dusty key and the suits of armour that come alive at the Cauldron of Thunder prison door.',
+  description: 'Taverley Dungeon\'s key doors, dusty key, animated suits of armour and Slieve\'s task-only black-dragon lair.',
   members: true,
   register(api) {
-    api.onCustomEvent('door:toggle', checkDoorKey.bind(null, api.core));
+    api.registerArea(createBlackDragonArea(api));
+    api.onCustomEvent('door:toggle', checkDoorKey.bind(null, api));
     api.onCustomEvent('door:toggle', wakeSuit.bind(null, api));
     api.onItemOnObject(useKey.bind(null, api), { noted: false });
-    api.onNpcDialogueCondition(answerVelrak.bind(null, api.core));
-    api.onCustomEvent('npc-dialogue:action', giveDustyKey.bind(null, api.core));
+    api.onNpcDialogueCondition(answerVelrak.bind(null, api));
+    api.onCustomEvent('npc-dialogue:action', giveDustyKey.bind(null, api));
   },
-  _test: { awakeSuits },
+  _test: { awakeSuits, createBlackDragonArea },
 };

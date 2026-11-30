@@ -20,6 +20,15 @@ const depleted = new WeakMap();
 // Mainland stalls allow a theft every two ticks; Port Roberts' every five (below).
 const STEAL_DELAY_MS = 1000;
 const PORT_ROBERTS_STEAL_DELAY_MS = 3000;
+/**
+ * Stalls whose thefts go in the client's loot tracker ("loot-tracker:add-loc"), by cache loc name,
+ * with the category live sends. rsprox captures (rev 241/242): all 12,498 Ardougne baker's stall
+ * thefts in 59 recordings (local 1001550 ...) send it with category 6. Other stalls didn't, in
+ * revisions that send it elsewhere: the tea stall (83 thefts, local 1001438, rev 241), the Draynor
+ * seed stall (local 1002184, rev 242, the same session as baker's stall entries) and Civitas's silk
+ * and baker's stalls (rev 237). Stalls with no capture since the tracker are left out.
+ */
+const LOOT_TRACKED_STALLS = new Map([["cakethiefstall", 6]]);
 
 const STALLS = new Map([
   [
@@ -268,6 +277,9 @@ function hiddenFromGuards(nearby, player) {
  * thief from being caught ("thieving:stall-watch" { player, object, unseen }, a league relic).
  */
 function caughtStealing(player, stall, object) {
+  // Server custom (kofi, 2026-11-24): bots are never caught at a stall (Auto-skill's thieving stood them in fights
+  // with the guards and owners). Players still are.
+  if (player?.isPlayerBot?.() === true) return false;
   const watch = { player, object, unseen: false };
   pluginApi.emitCustomEvent("thieving:stall-watch", watch);
   if (watch.unseen === true) return false;
@@ -399,19 +411,34 @@ function finishTheft(event, stall) {
   if (object.getPrivateArea()?.isDestroyed()) return;
   // Another item can fill the final slot during the attempt tick.
   if (player.getInventory().isFull()) { player.getInventory().full(); return; }
-  if (stall.success && Math.random() >= successChance(stall.success, player.getSkillManager().getCurrentLevel(core.Skill.THIEVING))) {
-    player.sendMessage(MISSED_THEFT_MESSAGE);
-    return;
+  if (stall.success) {
+    const roll = { player, object, success: Math.random() < successChance(stall.success, player.getSkillManager().getCurrentLevel(core.Skill.THIEVING)) };
+    pluginApi.emitCustomEvent("thieving:stall-roll", roll);
+    if (!roll.success) {
+      player.sendMessage(MISSED_THEFT_MESSAGE);
+      return;
+    }
   }
   const { item: reward, message } = rollStall(stall);
   const request = { player, itemId: reward.getId(), amount: reward.getAmount(), stored: 0 };
   pluginApi.emitCustomEvent("storage:gather", request);
-  if (reward.getAmount() > request.stored) player.getInventory().addItem(new core.Item(reward.getId(), reward.getAmount() - request.stored));
+  const inventory = player.getInventory();
+  const remaining = new core.Item(reward.getId(), Math.max(0, reward.getAmount() - request.stored));
+  // Relics can deliver the full final bundle before plain-item capacity truncates it.
+  const delivery = { player, object, stall: event.definition.getName(), itemId: remaining.getId(), amount: remaining.getAmount(), handled: false };
+  pluginApi.emitCustomEvent("thieving:stall-reward", delivery);
+  const amount = delivery.handled ? remaining.getAmount() : inventory.getAddableAmount(remaining);
+  if (!delivery.handled && remaining.getAmount() > 0) inventory.addItem(remaining);
+  // Live: the tracker entry follows the inventory update, before the XP (1001550 tick 3905).
+  const lootCategory = LOOT_TRACKED_STALLS.get(core.CacheDefinitions.getLocNames().get(object.getId()));
+  if (lootCategory !== undefined) {
+    pluginApi.emitCustomEvent("loot-tracker:add-loc", { player, locId: object.getId(), category: lootCategory, items: [[reward.getId(), reward.getAmount()]] });
+  }
   player.getSkillManager().addExperiences(core.Skill.THIEVING, stall.xp);
   spam(player, message ?? stealLine(reward));
   if (stall.marksMerchant !== false) rememberTheft(player, stall, theftVarbitKey(object, stall));
   pluginApi.emitCustomEvent("thieving:success", { player, skill: core.Skill.THIEVING, petBase: stall.petBase, method: "stall",
-    stall: event.definition.getName(), itemId: reward.getId(), location: object.getLocation() });
+    stall: event.definition.getName(), itemId: reward.getId(), amount, location: object.getLocation(), objectId: object.getId() });
   const ticks = object.getId() === core.ObjectIdentifiers.BAKERY_STALL_2 ? 16 : stall.respawnTicks;
   // Content may keep the stall stocked ("thieving:deplete-stall", a league relic) and ask for another go ("thieving:done").
   const depletion = { player, object, handled: false };
@@ -438,6 +465,10 @@ function handleStealFromStall(event) {
   if (depleted.has(event.object)) return;
 
   const player = event.player;
+  // A quest can keep a stall's trader distrustful ({ refused: true } after showing its own line).
+  const access = { player, object: event.object, name: event.definition.getName(), refused: false };
+  pluginApi.emitCustomEvent("thieving:stall-access", access);
+  if (access.refused) return;
   if (stall.humanOnly && inMonkeyForm(player)) {
     player.sendMessage(MONKEY_FORM_MESSAGE);
     return;

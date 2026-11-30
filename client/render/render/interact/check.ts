@@ -1,3 +1,5 @@
+import { menuCooldownBlocksPass } from "./menuCooldown";
+import { wrapExamineWithClickCross } from "./checkExamineCross";
 import { isGroundItemOperationEnabled } from "../../../game/data/ground/GroundItemStore";
 import { buildPlayerActionEntries } from "./playerMenu";
 import Denque from "denque";
@@ -29,13 +31,15 @@ import {
     subscribeTick,
 } from "../../../network/ServerConnection";
 import { sendLogin } from "../../../network/ServerConnection";
-import { sendPlayerOption, sendWorldEntityOption } from "../../../network/serverConnection/outgoing/interact";
+import { sendPlayerOption, sendWorldEntityOption, sendLocInteract } from "../../../network/serverConnection/outgoing/interact";
 import { flushPackets } from "../../../network/packet";
 import { createTextureArray } from "../../../picogl/PicoTexture";
 import { RS_TO_RADIANS } from "../../../rs/MathConstants";
+import { baseNpcTypeId } from "../../../custom/npcs/NpcModelOverrideRegistry";
 import { CollisionFlag } from "../../../common/CollisionFlag";
 import { VARBIT_IN_WILDERNESS, VARBIT_TRADE_OPTION_DISABLED } from "../../../common/vars";
 import {
+    getMapWarpActions,
     getWorldLocChanges,
     getWorldLocSpawns,
     getWorldTerrainOverrides,
@@ -99,9 +103,9 @@ import { layoutWidgets } from "../../../widgets/layout/WidgetLayout";
 import { collectWidgetsAtPoint } from "../../../widgets/menu/utils";
 import {
     getCanvasCssSize,
+    hasCoarsePointer,
     isIos,
     isMobileMode,
-    isTouchDevice,
     isWebGL2Supported,
 } from "../../../common/utils/DeviceUtil";
 import { clamp } from "../../../common/utils/MathUtil";
@@ -128,6 +132,7 @@ import type { PlayerAnimKey } from "../../../game/ecs/PlayerEcs";
 import { GameState, LoginIndex } from "../../../game/login";
 import { Ray, rayIntersectsBox } from "../../../game/math/Raycast";
 import {
+    buildLocSubEntries,
     getNpcMenuActions,
     isMouseInUIRegion as checkMouseInUIRegion,
 } from "../../../game/menu/WorldMenuBuilder";
@@ -198,6 +203,9 @@ import { KNOWN_WATER_TEXTURE_IDS } from "../../water/WaterTextureIds";
 import type { WebGLOsrsRendererHost } from "../hostInterface";
 import { RENDER_CONSTANTS, formatPlayerCombatLabel } from "../constants";
 import { chatLineMenuEntriesAt } from "../../../game/widgets/interaction/chatLineMenu";
+
+/** OSRS adds no further player or NPC once the menu holds this many entries. */
+const MAX_ACTOR_MENU_ENTRIES = 400;
 
 /** What the last world interaction pass saw, per renderer host. */
 type InteractionPassInputs = {
@@ -273,27 +281,23 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
         host.lastInteractionMenuOptionCount = 0;
         let raycastHitCount = 0;
 
-        // If the click is inside the bottom-right UI tabs region, consume it (don't interact with world).
-        if (leftClicked) {
-            const contW = 241;
-            const contH = 37 + 261 + 37; // strip + panel + strip
-            const contX = host.app.width - 8 - contW; // right margin 8
-            const contY = host.app.height - 8 - contH; // bottom margin 8
-            const mx = inputManager.leftClickX;
-            const my = inputManager.leftClickY;
-            if (mx >= contX && mx <= contX + contW && my >= contY && my <= contY + contH) {
-                host.clearInteractHighlightHoverTarget();
-                return;
-            }
-        }
-
-        const menuCooldown = isTouchDevice ? 50 : 10;
+        // Touch-menu rules follow the main pointer, not touch hardware: a mouse-driven PC with a
+        // touchscreen, precision touchpad or pen tablet reports maxTouchPoints > 0, and treating it
+        // as a phone dropped right-clicks for 50 frames after each menu and kept stale menus open.
+        const touchMenu = hasCoarsePointer;
+        const menuCooldown = touchMenu ? 50 : 10;
 
         if (
-            (mouseX === -1 ||
-                mouseY === -1 ||
-                frameCount - host.osrsClient.menuOpenedFrame < menuCooldown) &&
-            !leftClicked
+            menuCooldownBlocksPass({
+                mouseX,
+                mouseY,
+                frameCount,
+                menuOpenedFrame: host.osrsClient.menuOpenedFrame,
+                cooldownFrames: menuCooldown,
+                leftClicked,
+                picked,
+                touch: touchMenu,
+            })
         ) {
             if (mouseX === -1 || mouseY === -1) {
                 host.clearInteractHighlightHoverTarget();
@@ -305,7 +309,7 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
         }
 
         // Don't auto close menu on touch devices
-        if (host.osrsClient.menuOpen && !picked && !isMouseDown && isTouchDevice) {
+        if (host.osrsClient.menuOpen && !picked && !isMouseDown && touchMenu) {
             return;
         }
 
@@ -519,6 +523,7 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                 return normalized.length > 0 && clanMemberNames.has(normalized);
             };
 
+            let deferredCombatTarget: { ecsIndex: number; worldTileX: number; worldTileY: number } | undefined;
             const addPlayerMenuEntries = (
                 ecsIndex: number,
                 worldTileX: number,
@@ -526,8 +531,9 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
             ): void => {
                 const idx = ecsIndex | 0;
                 if (idx < 0) return;
-                if (playerIds.has(idx)) return;
-                playerIds.add(idx);
+                // OSRS stops adding actors at 400 entries, and lists a stacked actor once for
+                // every actor under the cursor it shares a tile with.
+                if (menuEntries.length >= MAX_ACTOR_MENU_ENTRIES) return;
 
                 const sidRaw = playerEcs.getServerIdForIndex?.(idx);
                 if (typeof sidRaw !== "number") return;
@@ -669,10 +675,19 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                 const sid = npcServerId | 0;
                 const ecsId = npcEcsId | 0;
                 if (sid <= 0 || ecsId <= 0) return;
-                if (npcIds.has(sid)) return;
-                npcIds.add(sid);
+                if (menuEntries.length >= MAX_ACTOR_MENU_ENTRIES) return;
 
+                // The pick carries the cache type; a server type customisation (an Echo boss's
+                // name and level) lives on the NPC's synthetic ECS type for that same base. The
+                // menu shows the customised type under the cache id: its options, examine and
+                // packets name the real NPC.
+                const ecsTypeId = npcEcs.getNpcTypeId(ecsId) | 0;
+                const baseId = baseNpcTypeId(npcTypeId | 0);
                 let npcType = host.osrsClient.npcTypeLoader.load(npcTypeId | 0);
+                if (ecsTypeId !== baseId && baseNpcTypeId(ecsTypeId) === baseId) {
+                    const custom = host.osrsClient.npcTypeLoader.load(ecsTypeId);
+                    npcType = Object.assign(Object.create(Object.getPrototypeOf(custom)), custom, { id: baseId });
+                }
                 if (npcType.transforms) {
                     const transformed = npcType.transform(
                         host.osrsClient.varManager,
@@ -681,6 +696,8 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                     if (transformed) npcType = transformed;
                 }
                 if (npcType.name === "null" && !host.osrsClient.debugId) return;
+                // A non-interactable NPC adds nothing to the menu, not even Examine.
+                if (npcType.isInteractable === false && !host.osrsClient.debugId) return;
                 if (npcType.isFollower && (ClientState.followerIndex | 0) !== (sid | 0)) {
                     return;
                 }
@@ -689,7 +706,7 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                 const localY = (worldTileY - baseY) | 0;
                 const npcPlane = npcEcs.getLevel(ecsId) | 0;
                 const isFollowerLowPriority =
-                    npcType.isFollower && ClientState.followerOpsLowPriority;
+                    npcType.lowPriorityFollowerOps === true && ClientState.followerOpsLowPriority;
 
                 // OSRS: For followers with low priority, insert Examine first (opcode 1003).
                 if (isFollowerLowPriority) {
@@ -777,7 +794,9 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                     return;
                 }
 
-                const actions = getNpcMenuActions(npcType);
+                const actions = getNpcMenuActions(npcType, host.osrsClient.varManager);
+                // The NPC 'Attack' options setting moves only Attack: a higher-level NPC's other
+                // options (Pickpocket, Talk-to) stay the left click.
                 const followerDeprioritized = isFollowerLowPriority;
 
                 // OSRS: Non-attack options first (4..0).
@@ -900,12 +919,17 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                             resolvedLocType = transformed;
                         }
                     }
-                    if (resolvedLocType.name === "null" && !host.osrsClient.debugId) continue;
-
                     const worldTileX = (hit.tileX ?? 0) | 0;
                     const worldTileY = (hit.tileY ?? 0) | 0;
                     const localX = (worldTileX - baseX) | 0;
                     const localY = (worldTileY - baseY) | 0;
+                    const weIndex = (host as any).getWorldEntityIndexForMapId?.(hit.mapId);
+                    const currentWorldView = host.getControlledPlayerWorldViewId?.() ?? -1;
+                    const warpActions = !host.instanceActive && currentWorldView < 0 && (weIndex === undefined || weIndex < 0)
+                        ? getMapWarpActions(interactId, worldTileX, worldTileY, hit.locLevel ?? interactionPlane)
+                        : undefined;
+                    if (resolvedLocType.name === "null" && !host.osrsClient.debugId && !warpActions?.size) continue;
+                    const targetName = resolvedLocType.name === "null" && warpActions?.size ? "Scenery" : resolvedLocType.name;
 
                     const dedupeKey = `${interactId | 0}|${localX | 0}|${localY | 0}`;
                     if (locIds.has(dedupeKey)) continue;
@@ -913,8 +937,6 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
 
                     // A loc hit on a static ship's deck scene offers the world entity's own
                     // actions (Board/Attack) instead, unless the player is already on it.
-                    const weIndex = (host as any).getWorldEntityIndexForMapId?.(hit.mapId);
-                    const currentWorldView = (host as any).getControlledPlayerWorldViewId?.() ?? -1;
                     if (typeof weIndex === "number" && weIndex >= 0 && !worldEntityIds.has(weIndex)) {
                         worldEntityIds.add(weIndex);
                         const overlay = (host as any).worldEntityOverlays?.get(weIndex);
@@ -995,20 +1017,44 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
 
                     // LOC actions inserted 4..0, then Examine; op flags from the server hide ops.
                     const opFlags = host.osrsClient.locOpFlagsAt?.(worldTileX, worldTileY, interactId);
+                    const locLevel = hit.locLevel ?? interactionPlane;
                     for (let actionIdx = 4; actionIdx >= 0; actionIdx--) {
-                        const option = resolvedLocType.actions?.[actionIdx];
+                        const customAction = warpActions?.get(actionIdx);
+                        const option = customAction ?? (resolvedLocType.entityOps
+                            ? resolvedLocType.entityOps.opName(actionIdx, resolvedLocType.actions?.[actionIdx], host.osrsClient.varManager)
+                            : resolvedLocType.actions?.[actionIdx]);
                         if (!option) continue;
-                        if (opFlags !== undefined && (opFlags & (1 << actionIdx)) === 0) continue;
-                        menuEntries.push({
+                        if (!customAction && opFlags !== undefined && (opFlags & (1 << actionIdx)) === 0) continue;
+                        const entry: OsrsMenuEntry = {
                             option,
                             targetId: interactId,
                             targetType: MenuTargetType.LOC,
-                            targetName: resolvedLocType.name,
+                            targetName,
                             targetLevel: -1,
                             mapX: localX,
                             mapY: localY,
                             actionIndex: actionIdx,
-                        });
+                        };
+                        // The option's cache sub-ops (a fairy ring's favourites) open a nested menu;
+                        // picking a row answers the option with that 1-based row.
+                        if (!customAction) {
+                            const subEntries = buildLocSubEntries(
+                                resolvedLocType,
+                                actionIdx,
+                                { id: interactId, name: targetName, mapX: localX, mapY: localY },
+                                host.osrsClient.varManager,
+                                ({ subOp, name }) => sendLocInteract(
+                                    interactId,
+                                    { x: worldTileX, y: worldTileY },
+                                    locLevel,
+                                    name,
+                                    actionIdx + 1,
+                                    subOp,
+                                ),
+                            );
+                            if (subEntries.length > 0) entry.subEntries = subEntries;
+                        }
+                        menuEntries.push(entry);
                         // A loc's first option (the sail cloth's Trim) stays the left-click over
                         // "Set heading" (live: Trim on a left-click while a gust waits).
                         if (actionIdx === 0 && walkHereEntry?.swapPinned) delete walkHereEntry.swapPinned;
@@ -1018,7 +1064,7 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                         option: "Examine",
                         targetId: interactId,
                         targetType: MenuTargetType.LOC,
-                        targetName: resolvedLocType.name,
+                        targetName,
                         targetLevel: -1,
                         mapX: localX,
                         mapY: localY,
@@ -1032,11 +1078,11 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
 
                     // Ground items stay indexed by the raw client plane; bridge promotion is render-only.
                     const plane = resolveGroundItemStackPlane(host.getPlayerRawPlane() | 0);
-                    const stacks = host.osrsClient.groundItems.getStacksAt(
-                        worldTileX,
-                        worldTileY,
-                        plane,
-                    );
+                    // Entries added later sit higher, so the pile is walked from its back: the
+                    // most valuable item ends on top and takes the left click.
+                    const stacks = host.osrsClient.groundItems
+                        .getPileAt(worldTileX, worldTileY, plane)
+                        .reverse();
                     if (!stacks || stacks.length === 0) continue;
                     const plugins = host.osrsClient.clientPlugins;
 
@@ -1147,7 +1193,9 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                         const actions = objType.groundActions ?? [];
                         for (let actionIdx = 4; actionIdx >= 0; actionIdx--) {
                             if (!isGroundItemOperationEnabled(stack, actionIdx)) continue;
-                            const option = actions[actionIdx];
+                            const option = objType.entityOps
+                                ? objType.entityOps.opName(actionIdx, actions[actionIdx], host.osrsClient.varManager)
+                                : actions[actionIdx];
                             if (option) {
                                 const capturedStack = stack;
                                 menuEntries.push({
@@ -1202,6 +1250,9 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                     if (hit.playerEcsIndex != null) {
                         const ecsIndex = hit.playerEcsIndex;
                         if (ecsIndex == null) continue;
+                        // One pass per actor under the cursor, however many of its faces the ray met.
+                        if (playerIds.has(ecsIndex | 0)) continue;
+                        playerIds.add(ecsIndex | 0);
                         const firstNpcs: number[] = [];
 
                         const playerSubX = playerEcs.getX(ecsIndex) | 0;
@@ -1254,7 +1305,14 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                             }
                         }
 
-                        addPlayerMenuEntries(ecsIndex, worldTileX, worldTileY);
+                        // The player you are fighting is added after everything else, so their
+                        // options are on top of a stack.
+                        const combatTarget = ClientState.combatTargetPlayerIndex | 0;
+                        if (combatTarget !== -1 && ((playerEcs.getServerIdForIndex?.(ecsIndex | 0) ?? -2) | 0) === combatTarget) {
+                            deferredCombatTarget = { ecsIndex: ecsIndex | 0, worldTileX, worldTileY };
+                        } else {
+                            addPlayerMenuEntries(ecsIndex, worldTileX, worldTileY);
+                        }
                         // Later entries win the menu order, including when the ray hit the player first.
                         for (const npc of firstNpcs) {
                             addNpcMenuEntries(
@@ -1269,6 +1327,9 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                         const npcServerId = hit.npcServerId;
                         const npcEcsId = hit.npcEcsId;
                         if (npcServerId == null || npcEcsId == null) continue;
+                        if (npcIds.has(npcServerId | 0)) continue;
+                        npcIds.add(npcServerId | 0);
+                        let selfAdded = false;
 
                         const worldTileX = (hit.tileX ?? 0) | 0;
                         const worldTileY = (hit.tileY ?? 0) | 0;
@@ -1306,6 +1367,7 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                             const npcType = host.getEffectiveNpcType(interactId);
                             if (npcType?.drawPriority !== NpcDrawPriority.DRAW_PRIORITY_FIRST) {
                                 addNpcMenuEntries(interactId, npcServerId, npcEcsId, worldTileX, worldTileY);
+                                selfAdded = true;
                             }
                             // Players on the same coords
                             const hitMapId = hit.mapId | 0;
@@ -1322,28 +1384,39 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
                             }
                         }
 
-                        addNpcMenuEntries(
-                            interactId | 0,
-                            npcServerId | 0,
-                            npcEcsId | 0,
-                            worldTileX,
-                            worldTileY,
-                        );
+                        if (!selfAdded) {
+                            addNpcMenuEntries(
+                                interactId | 0,
+                                npcServerId | 0,
+                                npcEcsId | 0,
+                                worldTileX,
+                                worldTileY,
+                            );
+                        }
                     }
                 }
+            }
+
+            if (deferredCombatTarget) {
+                addPlayerMenuEntries(
+                    deferredCombatTarget.ecsIndex,
+                    deferredCombatTarget.worldTileX,
+                    deferredCombatTarget.worldTileY,
+                );
             }
 
             // Wrap NPC/LOC/PLAYER/OBJ entries to spawn a red cross when selected
             try {
                 const tileForMenu = host.osrsClient.menuTile ?? hoveredTile;
                 for (const e of menuEntries) {
-                    if (
-                        (e.targetType === MenuTargetType.NPC ||
-                            e.targetType === MenuTargetType.LOC ||
-                            e.targetType === MenuTargetType.PLAYER ||
-                            e.targetType === MenuTargetType.OBJ) &&
-                        e.option !== "Examine"
-                    ) {
+                    const onEntity =
+                        e.targetType === MenuTargetType.NPC ||
+                        e.targetType === MenuTargetType.LOC ||
+                        e.targetType === MenuTargetType.PLAYER ||
+                        e.targetType === MenuTargetType.OBJ;
+                    if (onEntity && e.option === "Examine") {
+                        wrapExamineWithClickCross(host, e, tileForMenu);
+                    } else if (onEntity) {
                         const orig = e.onClick;
                         e.onClick = (entry, evt?: MouseEvent, ctx?: unknown) =>
                             host.performWorldEntryAction(
@@ -1394,14 +1467,19 @@ export function checkInteractions(host: WebGLOsrsRendererHost, ): void {
             shouldLeftClickOpenMenu(simpleEntries, !!host.osrsClient.settings?.leftClickOpensMenu)
         );
         if (leftClickMenuToggle) {
+            const leftClickX = inputManager.leftClickX;
+            const leftClickY = inputManager.leftClickY;
+            // The press that opens the menu is spent, as a right click's is. Left in place, the
+            // Choose Option overlay reads it this same frame as a click at the menu's corner
+            // (its header) and closes the menu again.
+            inputManager.clickMode3 = ClickMode.NONE;
+            inputManager.saveClickX = -1;
+            inputManager.saveClickY = -1;
             host.osrsClient.menuOpen = true;
             host.osrsClient.menuOpenedFrame = frameCount;
-            host.osrsClient.menuX = inputManager.leftClickX;
-            host.osrsClient.menuY = inputManager.leftClickY;
-            const clickedFromLeft = host.computeTileAt(
-                inputManager.leftClickX,
-                inputManager.leftClickY,
-            );
+            host.osrsClient.menuX = leftClickX;
+            host.osrsClient.menuY = leftClickY;
+            const clickedFromLeft = host.computeTileAt(leftClickX, leftClickY);
             if (clickedFromLeft) {
                 host.osrsClient.menuTile = clickedFromLeft;
                 host.hoverTileX = clickedFromLeft.tileX;

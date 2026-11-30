@@ -43,10 +43,15 @@ export abstract class PrivateArea extends Area {
     }
 
     add(entity: Entity) {
-        if (!this.entities.includes(entity)) {
+        const entered = !this.entities.includes(entity);
+        if (entered) {
             this.entities.push(entity);
         }
         entity.setArea(this);
+        // "private-area:entered" { player, area }: a player has just joined this instance.
+        if (entered && (entity as any)?.isPlayer?.() === true) {
+            require("../../../../plugins/PluginManager").PluginManager.emitCustomEvent("private-area:entered", { player: entity, area: this });
+        }
     }
 
     public destroy() {
@@ -117,6 +122,14 @@ export abstract class PrivateArea extends Area {
     /** Template-map scenery at a tile; ordinary private areas use the regular map instead. */
     public getTemplateObjects(_location: Location): GameObject[] {
         return [];
+    }
+
+    /** A deregistered template loc leaves the scene's lookups; ordinary private areas have none. */
+    public removeTemplateObject(_object: GameObject): void {
+    }
+
+    /** Puts a template loc removed with removeTemplateObject back when the same object is registered. */
+    public restoreTemplateObject(_object: GameObject): void {
     }
 
     /** Allows an instance to validate client-only dynamic locs on demand. */

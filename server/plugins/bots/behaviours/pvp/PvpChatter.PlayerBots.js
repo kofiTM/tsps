@@ -85,6 +85,9 @@ function getRandomLine(category, data = {}) {
 }
 
 function chatterLinesFor(player) {
+  // A bot may carry its own lines (an event's chatter, e.g. the Deadman Tournament's; kofi).
+  const own = player.getAttribute?.("player-bots:chatter-lines");
+  if (Array.isArray(own) && own.length > 0) return own;
   const opponents = fights.get(player).opponents;
   const combat = player.getCombat();
   const opponent = [combat.getTarget(), combat.getAttacker(), ...opponents.keys()].find(candidate => {
@@ -95,6 +98,11 @@ function chatterLinesFor(player) {
   return CHATTER_LINES.filter(line =>
     (!MELEE_QUESTIONS.includes(line) || type === core.CombatType.MELEE) &&
     (!RANGED_QUESTIONS.includes(line) || type === core.CombatType.RANGED));
+}
+
+/** A bot with "player-bots:no-prayer-lines" never moans about an opponent's overheads (Deadman: everyone prays; kofi). */
+function prayerLinesOff(player) {
+  return player?.getAttribute?.("player-bots:no-prayer-lines") === true;
 }
 
 function chanceLine(category) {
@@ -173,7 +181,7 @@ function beginFight(player, opponent, nowMs) {
   };
   state.opponents.set(opponent, fight);
   const greeting = sayReaction(player, "start", { opponent });
-  const prayer = hasProtectionPrayer(opponent) ? chanceLine("prayer") : null;
+  const prayer = hasProtectionPrayer(opponent) && !prayerLinesOff(player) ? chanceLine("prayer") : null;
   // A second forced-chat update in the same tick would hide the greeting.
   if (prayer && greeting) fight.openingPrayer = { line: prayer, greeting };
   else if (prayer) sendMessage(player, prayer, { opponent, protection: true });
@@ -205,6 +213,7 @@ function fightingBots(player) {
 function onPrayer({ player, prayerId }) {
   if (!core.PrayerHandler.PROTECTION_PRAYERS.includes(prayerId) || player.getPrayerActive()[prayerId] !== true) return;
   for (const bot of fightingBots(player)) {
+    if (prayerLinesOff(bot)) continue;
     if (sayReaction(bot, "prayer", { opponent: player, protection: true })) fights.get(bot).opponents.get(player).openingPrayer = null;
   }
 }

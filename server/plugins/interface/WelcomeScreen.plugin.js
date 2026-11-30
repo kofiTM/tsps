@@ -1,8 +1,27 @@
 const WELCOME_SCREEN_GROUP_ID = 378;
 const PLAY_BUTTON_UID = (WELCOME_SCREEN_GROUP_ID << 16) | 72;
 const FIRST_OPTION_FLAG = 1 << 1;
+// Server custom: logins go straight into the game; ::welcome turns the screen back on for a player.
+const SHOW_ATTRIBUTE = "welcome-screen:show";
 // welcome_screen:motw (378:6) is empty in the cache; live sends its text every login (226/01637).
 const MOTW_UID = (WELCOME_SCREEN_GROUP_ID << 16) | 6;
+const ESC_KEY_COMPONENT = "welcome_screen:esckey";
+/**
+ * welcome_screen:banner (378:76), the large box at the top. welcome_screen_init puts a loading
+ * spinner in it (script1188 with struct 781). Live then runs clientscript 1189, which asks Jagex's
+ * content service and, when that has nothing, falls back to script1207 with graphic 1104 and op
+ * "Play" (rsprox_transcripts/232/03212.txt, the same call in 223-242). script1207 hides the spinner,
+ * shows the graphic in banner_artcanvas and gives the banner op1; clicking live's fallback enters the
+ * game as Play does. The rsps.app banner and its link are tsps's own: tsps runs script1207 straight
+ * away with sprite 30000 (data/sprites, see CustomSprites) and "Visit rsps.app", and answers a click
+ * with url_open, which live never sends here.
+ */
+const BANNER_UID = (WELCOME_SCREEN_GROUP_ID << 16) | 76;
+const BANNER_STRUCT = 781;
+const BANNER_FALLBACK_SCRIPT = 1207;
+const BANNER_SPRITE = 30000;
+const BANNER_OPTION = "Visit rsps.app";
+const BANNER_URL = "https://rsps.app";
 /** world.json pluginConfig: the scroll's text; league worlds replace it with their own. */
 const MOTW_CONFIG = "WelcomeScreen:messageOfTheWeek";
 const pending = new WeakSet();
@@ -32,6 +51,7 @@ function login({ player, isNewAccount }) {
   // Mobile, new accounts and Wilderness logins enter the world directly.
   if (isNewAccount || player.isPlayerBot?.() === true || inWilderness(player)
       || player.getAttribute(api.core.MOBILE_CLIENT_ATTRIBUTE) === true) return;
+  if (player.getAttribute(SHOW_ATTRIBUTE) !== true) return;
   pending.add(player);
   // The synchronous login bootstrap initializes camera, chat and account varcs first.
   queueMicrotask(() => showWelcomeScreen(player));
@@ -44,7 +64,15 @@ function showWelcomeScreen(player) {
   sender.sendRootInterface(WELCOME_SCREEN_GROUP_ID);
   sender.sendInterfaceFlags(PLAY_BUTTON_UID, FIRST_OPTION_FLAG);
   sender.sendString(String(api.getPluginConfig(MOTW_CONFIG, `Welcome to ${api.core.WorldDefinition.getWorldDefinition().name}!`)), MOTW_UID);
+  // script1207(struct, graphic, op1, coord, coord): struct 781 has no close button, so the coords go unused.
+  sender.sendInterfaceFlags(BANNER_UID, FIRST_OPTION_FLAG);
+  sender.sendClientScript(BANNER_FALLBACK_SCRIPT, BANNER_STRUCT, BANNER_SPRITE, BANNER_OPTION, 0, 0);
   api.emitCustomEvent("welcome-screen:shown", { player });
+}
+
+function openBanner({ player }) {
+  if (!visible.has(player)) return false;
+  player.getPacketSender().sendUrlOpen(BANNER_URL);
 }
 
 function play({ player }) {
@@ -60,6 +88,27 @@ function play({ player }) {
   return false;
 }
 
+function toggle({ player }) {
+  const show = player.getAttribute(SHOW_ATTRIBUTE) !== true;
+  player.setAttribute(SHOW_ATTRIBUTE, show);
+  player.sendMessage(show ? "The welcome screen will show when you log in." : "You'll go straight into the game when you log in.");
+  return true;
+}
+
+/**
+ * "player:widget-action": Esc on the welcome screen (welcome_screen_init binds it to esckey's op1,
+ * "Close") enters the game as Play does: live answers it exactly as it answers Play
+ * (rsprox_transcripts/233/00747.txt, 235/03353.txt). It goes on as a Play click, so every
+ * plugin waiting for Play (music, emotes, settings, Barrows, quests) sees it too.
+ */
+function escape(event) {
+  const { player, packet } = event;
+  if (event.handled || !visible.has(player) || packet.buttonNum !== 1) return;
+  if (packet.widgetId !== api.core.CacheDefinitions.getComponentId(ESC_KEY_COMPONENT)) return;
+  packet.widgetId = PLAY_BUTTON_UID;
+  packet.childId = PLAY_BUTTON_UID & 0xffff;
+}
+
 function clear({ player }) {
   pending.delete(player);
   visible.delete(player);
@@ -67,7 +116,7 @@ function clear({ player }) {
 
 module.exports = {
   name: "WelcomeScreen",
-  description: "Welcome screen at login with the message of the week and a Play button, with the text set by the world's plugin config.",
+  description: "Welcome screen at login with the message of the week, an rsps.app banner and a Play button, with the text set by the world's plugin config.",
   config: {
     "WelcomeScreen:messageOfTheWeek": {
       type: "string", label: "Message of the week", defaultText: "Welcome to <world name>!",
@@ -77,8 +126,12 @@ module.exports = {
   dependsOn: ["Wilderness"],
   register(pluginApi) {
     api = pluginApi;
+    api.persistAttribute(SHOW_ATTRIBUTE, false);
+    api.registerCommand("welcome", toggle, api.core.PlayerRights.NONE, "Toggle the welcome screen at login (off by default)");
     api.onPlayerLogin(login);
     api.onInterfaceActionButton(PLAY_BUTTON_UID, play);
+    api.onInterfaceActionButton(BANNER_UID, openBanner);
+    api.onCustomEvent("player:widget-action", escape);
     api.onPlayerDisconnect(clear);
     api.onPlayerLogout(clear);
     api.log("registered");

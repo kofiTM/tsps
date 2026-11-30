@@ -1,12 +1,13 @@
 const { GameConstants } = require("../../../src/main/typescript/elvarg/game/GameConstants");
 const { Misc } = require("../../../src/main/typescript/elvarg/util/Misc");
 const { createTraversalAssist } = require("../lib/TraversalAssist.PlayerBots");
+const { limitObjectSearch } = require("../brain/AreaLimit.PlayerBots");
 const { randomInRange, peekMovementRequest } = require("../behaviours/navigation/Navigation.PlayerBots");
 const {
   createSpawnOffsets,
   spawnLocationForIndex,
 } = require("../behaviours/spawn/SpawnLayout.PlayerBots");
-const { createBotPlayer } = require("../behaviours/spawn/PlayerFactory.PlayerBots");
+const { botActivityAllowed, createBotPlayer } = require("../behaviours/spawn/PlayerFactory.PlayerBots");
 const {
   clearFollowState,
   createInitialState,
@@ -68,6 +69,7 @@ function bootPlayerBotsRuntime(options = {}) {
   const traversalAssist = createTraversalAssist(botApi, {
     objectIds: [config.wildernessDitchObjectId],
     cachePath: config.objectIndexCachePath,
+    seedPath: config.objectIndexSeedPath,
   });
 
   const faceTarget = (event) => {
@@ -88,7 +90,8 @@ function bootPlayerBotsRuntime(options = {}) {
   const brainWorld = {
     core: botApi.core,
     refreshEquipment: (player) => botApi.getBonusManager().update(player),
-    objectSearch: traversalAssist,
+    // Server custom (kofi, 2026-11-22): bots with an area limit (progressive bots) only find objects inside it.
+    objectSearch: limitObjectSearch(traversalAssist),
     regionManager: botApi.getRegionManager(),
     areaManager: botApi.getAreaManager(),
     getPlayerByName: (name) => World.getPlayerByName(name),
@@ -120,6 +123,8 @@ function bootPlayerBotsRuntime(options = {}) {
       Firemaking.isFiremakingActive?.(player) === true ||
       Smithing.isSmeltingActive?.(player) === true,
     log: (message, extra) => botApi.log(message, extra),
+    // Server custom (kofi, 2026-11-22): brain actions can report events (SellItems' "bots:ge-sale").
+    emitCustomEvent: (name, payload) => api.emitCustomEvent?.(name, payload),
   };
 
   // One pvp engine for the brain activities and reactive overlays.
@@ -133,12 +138,45 @@ function bootPlayerBotsRuntime(options = {}) {
     pvpController.tickSupport({ player, state, nowMs });
   // Every bot runs on the brain, so a broken bot-activities.json must fail boot
   // loudly rather than leave the whole population standing still.
-  const brainRegistry = createBotActivityRegistry({ api: botApi, world: brainWorld });
+  const brainRegistry = createBotActivityRegistry({ api: botApi, world: brainWorld, deferCodeDefinitions: true });
 
   traversalAssist.trackObjectIds([
     config.wildernessDitchObjectId,
     ...listCatalogObjectIds(),
     ...BANK_BOOTH_IDS,
+    // Server custom (kofi, 2026-11-23): agility obstacles, so the first lap doesn't rebuild the index mid-game.
+    ...require("../brain/actions/Rooftop.PlayerBots").rooftopObjectIds(),
+    // Server custom (kofi, 2026-11-23): the declared ladders (quest walks into the underground climb them).
+    ...(() => {
+      try {
+        return (require("../../objects/data/climb-links.json").pairs ?? []).flatMap((pair) => [pair?.up?.id, pair?.down?.id]).filter(Number.isInteger);
+      } catch {
+        return [];
+      }
+    })(),
+    // Server custom (kofi, 2026-11-23): runecrafting ruins, altars, portals and the essence mine.
+    ...require("../brain/actions/Runecraft.PlayerBots").runecraftObjectIds(),
+    // Server custom (kofi, 2026-11-23): the quest scripts' objects (the Witch's Potion cauldron rebuilt the index after every restart).
+    ...(() => {
+      try {
+        return require("../progressive/Quests.PlayerBots").questObjectIds(botApi.core ?? api.core);
+      } catch {
+        return [];
+      }
+    })(),
+    // Server custom (kofi, 2026-11-25): objects first tracked mid-game after restarts (logs/server.log
+    // "object_index_rebuild": 2693 x19, 2024 x7, 4483 x2, 2147 x2): each made a whole-world index rebuild in one tick that
+    // froze the server for ~13 s (kofi was disconnected). Tracked from boot now.
+    2693, 2024, 4483, 2147,
+    // And every id tracked mid-game since (TraversalAssist remembers them in data/saves/bot-object-ids.json).
+    ...(() => {
+      try {
+        const ids = JSON.parse(require("fs").readFileSync(require("path").join(process.cwd(), "data", "saves", "bot-object-ids.json"), "utf8"));
+        return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
+      } catch {
+        return [];
+      }
+    })(),
   ]);
   // A valid dump loads here, before regions load; a missing/stale one is scanned and
   // rewritten once core startup has initialized regions.
@@ -226,6 +264,7 @@ function bootPlayerBotsRuntime(options = {}) {
     applyInitialPvpLoadout: (player, state) =>
       applyGeneratedPvpLoadout(player, state, {
         api: botApi,
+        initial: true,
       }),
     ensureBehaviorTaskStarted,
     // ::botme drives a real player through the roam brain.
@@ -267,6 +306,8 @@ function bootPlayerBotsRuntime(options = {}) {
     world: brainWorld,
     resetMovementState,
   });
+  // CUSTOM(population): the brain's runtime, for a plugin that logs bots of its own in.
+  api?.emitCustomEvent?.("player-bots:brain-configured", { runtime, registry: brainRegistry, world: brainWorld, resetMovementState });
 
   const botStatusReporter = new BotStatusReporter({
     api: botApi,
@@ -278,7 +319,8 @@ function bootPlayerBotsRuntime(options = {}) {
     peekMovementRequest,
   });
 
-  runtime.scheduleInitialSpawn();
+  // A world whose "PlayerBots:allowedActivities" leaves out "world" has no population of its own.
+  if (botActivityAllowed("world")) runtime.scheduleInitialSpawn();
 
   return {
     runtime,

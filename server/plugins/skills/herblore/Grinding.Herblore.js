@@ -44,9 +44,17 @@ function grindOne(player, grind, requested = 1, toolId = null, withFeedback = tr
   if (grind.amount[0] === grind.amount[1]) made = used * amount(player, grind);
   else for (let n = 0; n < used; n++) made += amount(player, grind);
   const product = new Common.core.Item(grind.productId, made);
-  const freesSlot = !stack || used === held;
-  if (inventory.getAddableAmount(product) < made
-      && !(freesSlot && inventory.getAmount(grind.productId) === 0 && made <= MAX_ITEM_AMOUNT)) {
+  // A grind trades what it consumes for its product, so the slot the take frees is room for it: one
+  // per copy of a non-stackable item, or one when a whole stack goes. A stackable product occupies a
+  // single slot, so a freed slot is worth at most one stack and only when none is held: with one
+  // held the stack caps the surplus, and with a free slot getAddableAmount has already counted it.
+  const freedSlots = stack ? (used === held ? 1 : 0) : used;
+  const productStacks = Common.core.ItemDefinition.forId(grind.productId).isStackable();
+  const productHeld = inventory.getAmount(grind.productId) > 0;
+  const room = productStacks
+    ? (productHeld || freedSlots === 0 ? inventory.getAddableAmount(product) : MAX_ITEM_AMOUNT)
+    : inventory.getAddableAmount(product) + freedSlots;
+  if (room < made) {
     inventory.full();
     return false;
   }
@@ -58,6 +66,12 @@ function grindOne(player, grind, requested = 1, toolId = null, withFeedback = tr
     Common.sound(player, Common.MIX_SOUND);
     Common.spam(player, (used < held && grind.partialMessage ? grind.partialMessage : grind.message).replace("{count}", String(made)));
   }
+  // CUSTOM(autoskill): grinding says what it made, as mixing and cleaning do (skills:produced). It pays no
+  // experience -- a pestle and mortar never has -- but what came out of it is still a Herblore product, and
+  // anything counting what a player makes reads it here: the contract pass, and auto-skill's own count of a
+  // run, which reported 0 ground because this was the one Herblore action that told the game nothing.
+  Common.api.emitCustomEvent("skills:produced",
+    { player, skill: Common.core.Skill.HERBLORE, itemId: grind.productId, amount: made, xp: 0, kind: "grind" });
   return true;
 }
 
@@ -86,12 +100,6 @@ function grind(event) {
     player.sendMessage(Common.PRESET_REFUSAL);
     return;
   }
-  if (alternateTool !== null) {
-    // Wiki: knife use can repeat, but its timing and feedback are not yet captured.
-    // Convert one bar without applying the pestle's animation, sound or cadence.
-    grindOne(player, found, 1, alternateTool, false);
-    return;
-  }
   if (found.quantityPrompt) {
     const held = Common.plainAmount(player.getInventory(), found.itemId);
     player.setEnteredAmountAction({
@@ -103,13 +111,16 @@ function grind(event) {
     player.getPacketSender().sendEnterAmountPrompt(found.quantityPrompt.replace("{count}", String(held)));
     return;
   }
-  if (!grindOne(player, found)) return;
+  // Wiki (Chocolate dust, under both the knife and the pestle): auto-crushing is 0, then 2, then 3 ticks. The knife's
+  // animation, sound and message are not captured, so it converts without the pestle's feedback.
+  const withFeedback = alternateTool === null;
+  if (!grindOne(player, found, 1, alternateTool, withFeedback)) return;
   // Common.run's first step is the tick after the click: the second grind is 2 ticks on.
   let wait = 2;
   Common.run(player, () => {
     if (--wait > 0) return true;
     wait = 3;
-    return grindOne(player, found);
+    return grindOne(player, found, 1, alternateTool, withFeedback);
   });
 }
 

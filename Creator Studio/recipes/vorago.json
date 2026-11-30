@@ -1,0 +1,172 @@
+{
+  "name": "vorago",
+  "about": "Vorago (RS3 NPC 17182, model 86771, skeleton 3855) as game NPC 17015. Ids are from the build-950 cache and from the open-source 950 server's own table (Ataraxia950/resources/native950/bosses/vorago/fx.properties), not guessed from how an animation looks.",
+  "npc": 17015,
+  "animations": {
+    "skeleton": 3855,
+    "baseRow": 65000,
+    "template": 7018,
+    "step": 2,
+    "port": [
+      {
+        "rs3": 20355,
+        "id": 60239,
+        "name": "vorago melee swipe"
+      },
+      {
+        "rs3": 20356,
+        "id": 60240,
+        "name": "vorago blue bomb throw"
+      },
+      {
+        "rs3": 20371,
+        "id": 60255,
+        "name": "vorago red bomb throw"
+      },
+      {
+        "rs3": 20365,
+        "id": 60249,
+        "name": "vorago jump"
+      },
+      {
+        "rs3": 20367,
+        "id": 60251,
+        "name": "vorago land"
+      }
+    ],
+    "rename": {
+      "60203": "vorago target link",
+      "60207": "vorago blast",
+      "60212": "vorago summon vitalii",
+      "60247": "vorago destroy tank"
+    }
+  },
+  "model": {
+    "rs3": 86771,
+    "file": "vorago/osrs.dat",
+    "tris": 4150,
+    "limit": 1.3,
+    "plates": true,
+    "pin": [
+      844,
+      1396,
+      380,
+      1738
+    ],
+    "tone": {
+      "1520": {
+        "gain": 0.72,
+        "sat": 1.3
+      },
+      "3544": {
+        "gain": 2.5,
+        "sat": 1.0,
+        "lineGain": 1.0
+      },
+      "1396": {
+        "gain": 1.6,
+        "sat": 1.0
+      }
+    },
+    "lineShare": 0.2
+  },
+  "show": [
+    60239,
+    60240,
+    60255,
+    60251
+  ],
+  "props": [
+    {
+      "rs3": 86780,
+      "file": "vorago/blue-bomb.dat",
+      "tris": 200,
+      "scale": 0.36,
+      "orb": {
+        "radius": 58,
+        "shell": [
+          60,
+          190,
+          255
+        ],
+        "shellSeeThrough": 110,
+        "core": [
+          225,
+          250,
+          255
+        ],
+        "coreRadius": 34
+      },
+      "skip": [
+        775
+      ]
+    },
+    {
+      "rs3": 86775,
+      "file": "vorago/red-bomb.dat",
+      "tris": 200,
+      "scale": 0.36,
+      "orb": {
+        "radius": 66,
+        "shell": [
+          230,
+          45,
+          30
+        ],
+        "shellSeeThrough": 105,
+        "core": [
+          255,
+          200,
+          150
+        ],
+        "coreRadius": 36,
+        "coreSeeThrough": 60
+      }
+    }
+  ],
+  "edits": [
+    {
+      "file": "plugins/bosses/Vorago.plugin.js",
+      "replace": [
+        [
+          "// His real RS3 animations (roles read from how each moves; preview any with ::ragoanim <id>).",
+          "// His real RS3 animations. Each role is the one the 950 cache's own boss guide gives it (Creator Studio\n// recipes/vorago.json), not a guess from how it looks. Preview any with ::ragoanim <id>."
+        ],
+        [
+          "  rise: seqOf(20323),          // climbs out of the ground (4 ticks): his entrance",
+          "  rise: seqOf(20367),          // RS3 \"land\": he drops into the arena and lands (20323, used before, is the \"blast\")"
+        ],
+        [
+          "  slam: seqOf(20363),          // crouches and smashes the ground",
+          "  slam: seqOf(20363),          // RS3 \"Destroy Tank\": crouches and smashes the ground"
+        ],
+        [
+          "  swipe: seqOf(20328),         // two-handed swipe",
+          "  swipe: seqOf(20355),         // RS3 \"Melee Swipe\" (20328, used before, is \"Summon Vitalii\")"
+        ],
+        [
+          "  punch: seqOf(20356),         // quick right-hand strike",
+          "  punch: seqOf(20355),         // he has one melee animation (20356, used before, is the blue bomb throw)"
+        ],
+        [
+          "  throwBlue: seqOf(20319),     // left arm raised: blue bomb",
+          "  throwBlue: seqOf(20356),     // RS3 \"Magic Bomb\": the blue bomb throw (20319, used before, is \"Target Link\")"
+        ],
+        [
+          "  throwRed: seqOf(20355),      // right arm high overhead: red bomb",
+          "  throwRed: seqOf(20371),      // RS3 \"Explosive bomb\": the red bomb throw (20355, used before, is the melee swipe)"
+        ],
+        [
+          "both: ANIM.swipe, blue: ANIM.throwBlue",
+          "both: ANIM.throwBlue, blue: ANIM.throwBlue"
+        ]
+      ]
+    }
+  ],
+  "notes": [
+    "Animations: skeleton row 65000 is set to rotationDivisor 16. The frames store turns in 1/4096 of a circle; with the old 64 every turn played at a quarter size.",
+    "The script's animation roles were guessed by eye in the first port and were wrong for five of them; 'edits' puts the proven ids in.",
+    "Bombs: RS3 draws a bomb's glow with particles and its model is only a few rock chips. The ball ('orb') stands in for the particles; the real rock is inside. Change radius or colours here and run again.",
+    "Tone was set by comparing the picture (--out) with a real RS3 recording: body slate blue, rock dark brown."
+  ]
+}

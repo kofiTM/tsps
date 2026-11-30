@@ -86,6 +86,9 @@ export class LocUpdates {
             if ((id | 0) <= 0) continue;
             const type = loader.load(id | 0);
             if (!type) return "full";
+            // An animated loc is drawn outside the loc group a loc-only build replaces: changing
+            // one that way left the old model standing (the ToB vault's chests stayed shut).
+            if (type.seqId !== -1 || type.transforms) return "full";
             if (isDoorLoc(type, this.r.osrsClient.varManager, loader)) doors++;
             else locs++;
         }
@@ -339,7 +342,10 @@ export class LocUpdates {
             terrainData: Int8Array.from(payload.terrainData),
             objectData: payload.objectData?.length ? Int8Array.from(payload.objectData) : undefined,
         });
-        if (payload.allowReload) this.scheduleReload(regionId >> 8, regionId & 0xff);
+        const mapX = regionId >> 8;
+        const mapY = regionId & 0xff;
+        this.r.mapManager.invalidMapIds.delete(getMapSquareId(mapX, mapY));
+        if (payload.allowReload) this.scheduleReload(mapX, mapY);
     }
 
     /**

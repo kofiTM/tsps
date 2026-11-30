@@ -14,6 +14,8 @@ export class SpriteLoader {
     static width: number = 0;
     static height: number = 0;
     static palette?: Int32Array;
+    /** Virtual sprite ids: a cache sprite with a recolour applied (custom/sprites/SpriteTints). */
+    static readonly tints = new Map<number, { base: number; apply: (sprite: IndexedSprite) => IndexedSprite }>();
 
     static load(data: Int8Array): void {
         const buffer = new ByteBuffer(data);
@@ -205,6 +207,11 @@ export class SpriteLoader {
     }
 
     static loadIntoIndexedSprite(spriteIndex: CacheIndex, id: number): IndexedSprite | undefined {
+        const tint = SpriteLoader.tints.get(id);
+        if (tint) {
+            const base = SpriteLoader.loadIntoIndexedSprite(spriteIndex, tint.base);
+            return base ? tint.apply(base) : undefined;
+        }
         if (
             SpriteLoader.loadFromIndex(spriteIndex, id) &&
             SpriteLoader.xOffsets &&

@@ -27,6 +27,12 @@ const { sendBossKillCount } = require("../../interface/BossKillCount.plugin");
 const { examineItem } = require("../../../src/main/typescript/elvarg/game/content/ExaminePrice");
 
 const DAMAGE_CAP = 50;
+/**
+ * rsprox 1161/3276/1157 (24 kills): "Fight duration" reads 3 ticks less than Zulrah's rise to its
+ * death animation, and this hook runs 6 ticks after that animation starts (its death ticks).
+ */
+const KILL_TIMER_LAG_TICKS = 3 + 6;
+const ZUL_ANDRA_SCROLL = "Zul-andra teleport";
 const BOSS_NAME = "Zulrah";
 const HALBERD_REACH = 2;
 const CAPPED_DAMAGE = [45, 50];
@@ -138,11 +144,36 @@ function readTeleport(event) {
   Shared.options(player, "Leave Zulrah's shrine?", "Yes.", () => toZulAndra(player), "No.", () => {});
 }
 
-/** The Zul-andra teleport scrolls in Zulrah's loot (Wiki: teleport to Zul-Andra). */
+/**
+ * A Zul-andra teleport scroll read (Wiki: teleport to Zul-Andra), from the inventory or stored in
+ * the Master scroll book: asked first where a warning applies (the boat at sea), spent on the yes.
+ */
+function readFrom(player, source) {
+  const { TeleportHandler } = Shared.core();
+  const destination = Shared.loc(Shared.ZUL_ANDRA);
+  if (!source.has() || !TeleportHandler.checkReqs(player, destination)) return;
+  TeleportHandler.confirm(player, destination, () => {
+    if (!source.spend()) return;
+    TeleportHandler.teleport(player, destination, scrollType(), false);
+  }, 20, { item: source.item });
+}
+
+/** The Zul-andra teleport scrolls in Zulrah's loot. */
 function readScroll({ player, itemId }) {
-  if (!player.getInventory().contains(itemId)) return true;
-  if (toZulAndra(player)) player.getInventory().delete(itemId, 1);
+  const inventory = player.getInventory();
+  readFrom(player, {
+    item: itemId,
+    has: () => inventory.contains(itemId),
+    spend: () => inventory.contains(itemId) && (inventory.delete(itemId, 1), true),
+  });
   return true;
+}
+
+/** "teleport-scroll:read": a stored Zul-andra teleport (the Master scroll book) reads like the inventory one. */
+function readStoredScroll(request) {
+  if (request.handled || Shared.core().ItemDefinition.forId(request.itemId)?.getName?.() !== ZUL_ANDRA_SCROLL) return;
+  request.handled = true;
+  readFrom(request.player, request.source);
 }
 
 /** On a free tile beside the player, north-east first; under them if none is free. */
@@ -178,7 +209,7 @@ function onZulrahDeath({ npc }) {
   fight.onZulrahDeath();
   const kills = (Number(player.getAttribute(Shared.ATTR.KILLS)) || 0) + 1;
   player.setAttribute(Shared.ATTR.KILLS, kills);
-  const ticks = fight.duration();
+  const ticks = Math.max(0, fight.duration() - KILL_TIMER_LAG_TICKS);
   CombatAchievements.killed(player, fight, kills, ticks);
   const best = Number(player.getAttribute(Shared.ATTR.BEST_TIME)) || 0;
   sendBossKillCount(player, `Your Zulrah kill count is: <col=ff0000>${kills}</col>.`);
@@ -232,8 +263,8 @@ function onlyWhenSurfaced(event) {
   if (!fight.attackable) {
     event.allow = false;
   } else if (outOfMeleeReach(event)) {
-    event.attacker.sendMessage?.("I can't reach that!");
     event.allow = false;
+    event.message = "I can't reach that!";
   }
 }
 
@@ -267,9 +298,22 @@ function holdForPriestess(event) {
   event.handled = true;
 }
 
+/** Whether what she holds came from the death being handled now (its items were taken this cycle). */
+function heldFromThisDeath(player) {
+  return heldItems(player) != null && heldDeathCycle.get(player) === Shared.core().World.getProcessCycle();
+}
+
+/**
+ * Any unsafe death that gave her nothing new loses what she held: one with nothing to drop never reaches
+ * holdForPriestess, which only sees items. "player:died" reaches every observer, after the drops.
+ */
+function loseUnclaimed({ player, itemsLost }) {
+  if (itemsLost && heldItems(player) && !heldFromThisDeath(player)) player.setAttribute(Shared.ATTR.RETRIEVAL, null);
+}
+
 function announceHeld({ player }) {
   if (!Shared.inShrine(player.getLocation()) && !Fight.fightOf(player)) return;
-  if (heldItems(player)) player.sendMessage("Priestess Zul-Gwenwynig has retrieved some of your items. You can collect them from her at the pier in Zul-Andra.");
+  if (heldFromThisDeath(player)) player.sendMessage("Priestess Zul-Gwenwynig has retrieved some of your items. You can collect them from her at the pier in Zul-Andra.");
 }
 
 /** The fee: free for the first 50 kills, then 100,000 coins once per death (Wiki). */
@@ -440,6 +484,18 @@ function collectionLogCount(request) {
   if (request.category === "Zulrah") request.count = Number(request.player.getAttribute(Shared.ATTR.KILLS)) || 0;
 }
 
+/**
+ * "group-ironman:wipe-tradeables" { player, lost(id, amount) }: a leaver who stays a ranked Group
+ * Ironman loses what Priestess Zul-Gwenwynig holds that they lose (Wiki, Group Ironman Mode: "Items in an Item
+ * Retrieval Service").
+ */
+function wipeForGroupIronman({ player, lost }) {
+  const held = heldItems(player);
+  if (!held || typeof lost !== "function") return;
+  const left = held.items.filter(([id, amount]) => !lost(id, amount));
+  if (left.length !== held.items.length) player.setAttribute(Shared.ATTR.RETRIEVAL, left.length > 0 ? { ...held, items: left } : null);
+}
+
 module.exports = function registerZulrahShrine(api) {
   Shared.bind(api);
   const { CacheDefinitions } = Shared.core();
@@ -451,6 +507,7 @@ module.exports = function registerZulrahShrine(api) {
   RETRIEVAL_VARP.if2 = CacheDefinitions.getVarpId("if2");
   api.onCustomEvent("collection-log:category-count", collectionLogCount);
   api.onCustomEvent("item-retrieval:items", retrievalItems);
+  api.onCustomEvent("group-ironman:wipe-tradeables", wipeForGroupIronman);
   for (const key of Object.values(Shared.ATTR)) api.persistAttribute(key);
   api.registerNpcCombatMethodProvider([...Shared.FORM_IDS], Fight.idleMethod(), { singleton: false });
   api.registerNpcCombatMethodProvider([Shared.NPC.SNAKELING_MELEE], MeleeSnakeling(), { singleton: false });
@@ -459,7 +516,8 @@ module.exports = function registerZulrahShrine(api) {
   api.onPlayerLogin(returnFromShrine);
   api.onObjectInteraction(Shared.OBJECT.BOAT, { Board: board, "Quick-Board": quickBoard });
   api.onObjectInteraction(readTeleport);
-  api.onItemAction("Zul-andra teleport", { Teleport: readScroll });
+  api.onItemAction(ZUL_ANDRA_SCROLL, { Teleport: readScroll });
+  api.onCustomEvent("teleport-scroll:read", readStoredScroll);
   api.onNpcInteraction("Priestess Zul-Gwenwynig", { "Talk-to": talkTo, Collect: collect });
   api.onInterfaceActionButton?.(RETRIEVAL_COMPONENT.button, retrievalButton);
   api.onInterfaceActionButton?.(RETRIEVAL_COMPONENT.items, retrievalItemAction);
@@ -469,6 +527,7 @@ module.exports = function registerZulrahShrine(api) {
   api.onCanAttack(onlyWhenSurfaced);
   api.onPlayerDeathItemDrop(holdForPriestess);
   api.onPlayerDeath(announceHeld);
+  api.onCustomEvent("player:died", loseUnclaimed);
 };
 
 module.exports.board = board;
@@ -478,6 +537,7 @@ module.exports.talkTo = talkTo;
 module.exports.returnFromShrine = returnFromShrine;
 module.exports.capDamage = capDamage;
 module.exports.holdForPriestess = holdForPriestess;
+module.exports.loseUnclaimed = loseUnclaimed;
 module.exports.onZulrahDeath = onZulrahDeath;
 module.exports.lootUnderPlayer = lootUnderPlayer;
 module.exports.onlyWhenSurfaced = onlyWhenSurfaced;
@@ -485,3 +545,4 @@ module.exports.readTeleport = readTeleport;
 module.exports.readScroll = readScroll;
 module.exports.formatTicks = formatTicks;
 module.exports.retrievalItems = retrievalItems;
+module.exports.wipeForGroupIronman = wipeForGroupIronman;

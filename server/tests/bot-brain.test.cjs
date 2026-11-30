@@ -50,6 +50,21 @@ function fakeRegistry(next = []) {
 const action = (id, results) => ({ id, update: () => results.shift() ?? 'running' });
 const tickN = (brain, n) => { for (let i = 0; i < n; i++) brain.tick(i); };
 
+test('one-shot graph completion leaves the bot idle instead of reassignment loops', () => {
+  let picks = 0;
+  const registry = fakeRegistry();
+  registry.pickActivity = () => { picks++; return null; };
+  const brain = new BotBrain({ player: fakePlayer(), state: {}, registry, world: {}, nowMs: 0,
+    activity: { id: 'custom_single', oneShot: true, repeat: false, actions: [{ id: 'done', update: () => 'success', madeProgress: () => true }] },
+  });
+  brain.tick(1); brain.tick(2); brain.tick(3);
+  assert.equal(brain.stopped, true);
+  assert.equal(brain.frames.length, 0);
+  assert.equal(picks, 0);
+  brain.tick(4);
+  assert.equal(picks, 0);
+});
+
 test('unmet setup pushes a resolver; the parent resumes once it succeeds', () => {
   let hasAxe = false;
   const resolver = {
@@ -133,7 +148,7 @@ test('a bot without a rotation returns to its own activity, never a random one (
 
 test('cooking: food goes on a fire nearby; with no range or fire about, the bot lights one', () => {
   const Cooking = require('../plugins/skills/Cooking.plugin');
-  Cooking._test.setApi({ core: require('../dist/plugins/PluginManager').PluginManager.getCoreApi() });
+  Cooking._test.setApi({ core: require('../dist/plugins/PluginManager').PluginManager.getCoreApi(), emitCustomEvent() {} });
   const Firemaking = require('../plugins/skills/Firemaking.plugin');
   const { createCookAction } = require('../plugins/bots/brain/actions/Cook.PlayerBots');
   const { Skill } = require('../dist/game/model/Skill');
@@ -183,6 +198,48 @@ test('cooking: food goes on a fire nearby; with no range or fire about, the bot 
   } finally {
     Object.assign(Cooking, { isCookingActive: real.cooking });
     Object.assign(Firemaking, { isFiremakingActive: real.firemaking, startBotInventoryFiremaking: real.light, canPlayerBurnLog: real.canBurn, LIGHTABLE_LOGS: real.logs });
+  }
+});
+
+test("cooking: a bot leaves Hunter meat its Hunters' Rumours do not unlock", () => {
+  const Cooking = require('../plugins/skills/Cooking.plugin');
+  const core = require('../dist/plugins/PluginManager').PluginManager.getCoreApi();
+  let rumours = 0;
+  const api = { core, emitCustomEvent: (name, request) => { if (name === 'hunter:rumours-completed') request.completed = rumours; } };
+  Cooking._test.setApi(api);
+  const { createCookAction } = require('../plugins/bots/brain/actions/Cook.PlayerBots');
+  const { Skill } = require('../dist/game/model/Skill');
+  const { Location: Loc } = require('../dist/game/model/Location');
+  const { WorldDefinition } = core;
+  const KYATT = core.CacheDefinitions.getObjId('hunting_kyatt_meat');
+  assert.equal(Cooking.COOKABLE_BY_RAW.get(KYATT)?.rumours, 25, "Wiki (Hunters' Rumours): kyatt cooks after 25 rumours");
+  const real = { cooking: Cooking.isCookingActive, members: WorldDefinition.isMembersWorld };
+  const used = [];
+  const fire = { getId: () => 26185, getLocation: () => new Loc(3230, 3220, 0), getDefinition: () => ({ getName: () => 'Fire' }) };
+  try {
+    Cooking.isCookingActive = () => false;
+    WorldDefinition.isMembersWorld = () => true;
+    const world = {
+      core: { Skill, World: { getObjects: () => [fire] } },
+      objectSearch: { findCandidatesByIds: () => [] },
+      emitItemOnObject: (event) => used.push(event.itemId),
+    };
+    const a = createCookAction({}, world);
+    const player = {
+      ...fakePlayer('hunter-cook', 3225, 3220),
+      getSkillManager: () => ({ getCurrentLevel: () => 99 }),
+      getInventory: () => ({ getItems: () => [{ getId: () => KYATT }], getAmount: (id) => (id === KYATT ? 1 : 0) }),
+      getMovementQueue: () => ({ size: () => 0, walkToObject: (object, { execute }) => execute() }),
+    };
+    assert.equal(a.update({ player, nowMs: 1000 }), 'success', 'no rumours: nothing it may cook');
+    assert.deepEqual(used, []);
+    rumours = 25;
+    a.update({ player, nowMs: 5000 });
+    assert.deepEqual(used, [KYATT], '25 rumours: the kyatt goes on the fire');
+  } finally {
+    Cooking.isCookingActive = real.cooking;
+    WorldDefinition.isMembersWorld = real.members;
+    Cooking._test.setApi({ core, emitCustomEvent() {} });
   }
 });
 
@@ -953,6 +1010,7 @@ test('a requested PvP profile and archetype reach the first kit before the bot j
   const { createBotRegistry } = require('../plugins/bots/runtime/Registry.PlayerBots');
   const { assignPvpMetadata } = require('../plugins/bots/behaviours/pvp/PvpAssignment.PlayerBots');
   let equipped, joined = false;
+  const activities = [];
   const metadata = { profileId: 'elite', loadoutId: 'deep_wild_nh', generatedArchetypeId: 'elite_nh_ags',
     combatLevelRange: { min: 121, max: 126 } };
   const registry = createBotRegistry({
@@ -961,19 +1019,25 @@ test('a requested PvP profile and archetype reach the first kit before the bot j
       World: { getPlayers: () => [], getAddPlayerQueue: () => [] },
     } }, botCount: 0, spawn: new Location(3423, 4120),
     behaviorMode: { PVP: 'pvp' }, worldGetPlayerByName: () => null,
-    createBotPlayer: (name, location) => ({ ...fakePlayer(name), getLocation: () => location }),
+    createBotPlayer: (name, location, options) => {
+      activities.push(options.activity);
+      return { ...fakePlayer(name), getLocation: () => location };
+    },
     createInitialState: () => ({ pvp: {} }), assignPvpMetadata,
     buildRoamingPvpMetadata: () => { throw new Error('an explicit kit must not be replaced by a random one'); },
     applyInitialPvpLoadout: (_, state) => { assert.equal(joined, false); equipped = state.pvp; return true; },
     emitPlayerLogin: () => { joined = true; }, ensureBehaviorTaskStarted() {},
   });
-  assert.ok(registry.spawnPvpBot(new Location(3423, 4120), { username: 'BhProfile', pvpMetadata: metadata }));
+  assert.ok(registry.spawnPvpBot(new Location(3423, 4120), { username: 'BhProfile', activity: 'bounty-hunter', pvpMetadata: metadata }));
   for (const key of ['profileId', 'loadoutId', 'generatedArchetypeId', 'combatLevelRange']) {
     assert.deepEqual(equipped[key], metadata[key], key);
   }
   assert.equal(joined, true);
   assignPvpMetadata({ pvp: equipped }, { metadata: { profileId: 'elite', loadoutId: 'deep_wild_nh' } });
   assert.equal(equipped.generatedArchetypeId, 'elite_nh_ags', 'ordinary reassignment preserves its chosen archetype');
+  joined = false;
+  assert.ok(registry.spawnPvpBot(new Location(3423, 4120), { username: 'Unnamed', pvpMetadata: metadata }));
+  assert.deepEqual(activities, ['bounty-hunter', 'world'], 'the activity reaches the factory; unset, it is the world population');
 });
 
 test('regional PvP bots use varied catalogue gear and favour towns over the levelled Wilderness', (t) => {
@@ -1101,6 +1165,73 @@ test('the PvP action and controller retaliate against bot attacks without a play
   pursue(); incoming = attacker; permitted = false; tick();
   assert.equal(state.pvp.targetPlayer, quarry, 'retaliation respects combat permissions');
   assert.equal(attacks.length, 0);
+});
+
+/** A real Wilderness actor: level 26 at (3100, 3720), with no stored level (the tile decides). */
+function wildernessActor(name, combatLevel, isBot, at = new Location(3100, 3720, 0)) {
+  return {
+    ...fakePlayer(name, at.getX(), at.getY()),
+    getLocation: () => at,
+    getSkillManager: () => ({ getCombatLevel: () => combatLevel }),
+    isPlayer: () => true,
+    isPlayerBot: () => isBot,
+    isRegistered: () => true,
+    getHitpoints: () => 99,
+    getPrivateArea: () => null,
+    getCombat: () => ({ getTarget: () => null, getAttacker: () => null }),
+  };
+}
+
+test('a PvP bot rejects a real player outside the Wilderness combat-level range', () => {
+  const controller = Object.create(PvpController.prototype);
+  const bot = wildernessActor('level70', 70, true);
+  assert.equal(controller.isValidTarget(bot, wildernessActor('main', 126, false)), false,
+    'a level 70 bot cannot hold a level 126 player at level 26 Wilderness');
+  assert.equal(controller.isValidTarget(bot, wildernessActor('pker', 90, false)), true,
+    'a player within 26 combat levels is still a valid target');
+});
+
+test('jump-on-kill only assigns bystander bots that can attack the player at this depth', () => {
+  const { PvpJumpOnKillPolicy } = require('../plugins/bots/behaviours/policies/PvpJumpOnKillPolicy.PlayerBots');
+  const at = new Location(3100, 3720, 0);
+  const low = wildernessActor('LowBot', 70, true, at);
+  const inRange = wildernessActor('MidBot', 100, true, at);
+  const target = wildernessActor('Main', 126, false, at);
+  const victim = wildernessActor('VictimBot', 100, true, at);
+  const state = (profileId) => ({
+    mode: 'pvp', autonomy: { allowedAutonomousModes: ['pvp'] },
+    pvp: { profileId, targetUsername: null, targetPlayer: null },
+  });
+  const lowState = state('elite'), midState = state('elite');
+  const policy = new PvpJumpOnKillPolicy({
+    botStatesByName: new Map([[low.getUsername(), lowState], [inRange.getUsername(), midState]]),
+    api: { getWorld: () => ({ getNearbyPlayersForUpdate: () => [low, inRange] }) },
+    behaviorMode: { PVP: 'pvp' },
+    config: { pjUseChanceByProfile: { elite: 1 }, pjObserveDistanceTiles: 12, pjMaxResponders: 3 },
+  });
+  assert.deepEqual(
+    policy.resolveNearbyJumpBots(victim, target, 12, 3).map(({ bot }) => bot.getUsername()),
+    ['MidBot'],
+    'the level 70 bystander is out of range and stays out of the response',
+  );
+  assert.equal(policy.signalJump(low, lowState, target, 1000), false);
+  assert.equal(lowState.pvp.pjTargetUsername ?? null, null);
+  assert.equal(policy.signalJump(inRange, midState, target, 1000), true);
+  assert.equal(midState.pvp.pjTargetUsername, 'Main');
+});
+
+test('an attack click from outside the Wilderness range does not trigger a bot reaction', () => {
+  const { handlePlayerAttackReaction } = require('../plugins/bots/brain/PlayerAttackReaction.PlayerBots');
+  const at = new Location(3100, 3720, 0);
+  const bot = wildernessActor('ReactiveBot', 70, true, at);
+  const player = wildernessActor('Main', 126, false, at);
+  const state = { mode: 'pvp', pvp: { targetUsername: null, targetPlayer: null } };
+  const reacted = handlePlayerAttackReaction({
+    bot, state, attacker: player, attackerIsPlayerBot: false, nowMs: 1000,
+    playerAttackFleeChance: 0, api: {},
+  });
+  assert.equal(reacted, false, 'the refused click must not seed a PvP reaction');
+  assert.equal(state.pvp.targetUsername, null);
 });
 
 test('PvP brains retaliate before eating consumes the turn, including an assigned attacker', () => {
@@ -1742,6 +1873,23 @@ test('the long route planner finds detours past walls and through gates, and giv
   assert.equal(planRoute({ from: { x: 250, y: 300, z: 0 }, to: { x: 300, y: 300 }, getFlag: island }), null);
 });
 
+test('the long route planner goes through a closed door that blocks its whole tile (a diagonal door)', () => {
+  const { planRoute } = require('../plugins/bots/behaviours/navigation/LongRoutePlanner.PlayerBots');
+  const LOC = 0x100, BLOCK_WALK = 0x200000;
+  // A one-tile corridor north-south at x=158, y=120..160, blocked floor all round; a closed
+  // diagonal door stands on (158, 140), the only way from the north half to the south half.
+  const corridor = (door) => (x, y) => (x !== 158 || y < 120 || y > 160 ? BLOCK_WALK : y === 140 && door ? LOC : 0);
+  const isDoor = (x, y) => x === 158 && y === 140;
+  const route = planRoute({ from: { x: 158, y: 152, z: 0 }, to: { x: 158, y: 125 }, getFlag: corridor(true), isDoor, exactOnly: true });
+  assert.ok(route, 'a route through the door');
+  // The walk stops before the door, and the door's own tile is the crossing the bot must stand on.
+  const at = route.waypoints.findIndex((point) => point.door);
+  assert.deepEqual(route.waypoints[at], { x: 158, y: 140, z: 0, door: true });
+  assert.deepEqual(route.waypoints[at - 1], { x: 158, y: 141, z: 0 });
+  // Any other loc blocking the tile still blocks it.
+  assert.equal(planRoute({ from: { x: 158, y: 152, z: 0 }, to: { x: 158, y: 125 }, getFlag: corridor(true), exactOnly: true }), null);
+});
+
 test('a planned walk never skips the far side of a gate it has not crossed', () => {
   const { nextWaypoint } = require('../plugins/bots/behaviours/navigation/LongRoutes.PlayerBots');
   const { Location: Loc } = require('../dist/game/model/Location');
@@ -1788,11 +1936,38 @@ test('bots are given tools, never resources: inputs come from gathering or the b
   assert.ok(followOns(raw.templates.mine_rocks).includes('smelt'), 'miners can smelt their ore');
 });
 
-test('combat-training activity compiles against the real plugin core API', () => {
+test('old local activity files are not loaded or rewritten by the real registry', () => {
   const { PluginManager } = require('../dist/plugins/PluginManager');
   const { createBotActivityRegistry } = require('../plugins/bots/brain/ActivityRegistry.PlayerBots');
-  const registry = createBotActivityRegistry({ world: { core: PluginManager.getCoreApi() } });
+  const os = require('node:os');
+  const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bot-editor-registry-'));
+  try {
+    const editorPath = path.join(dir, 'activities.json');
+    const source = JSON.stringify([
+      { id: 'custom_walk', repeat: false, actions: [{ type: 'walkTo', x: 3222, y: 3218, z: 0, radius: 3 }] },
+      { id: 'custom_graph', repeat: false, graph: { nodes: [], edges: [] } },
+    ]);
+    fs.writeFileSync(editorPath, source);
+    const registry = createBotActivityRegistry({ editorPath, world: { core: PluginManager.getCoreApi() } });
+    assert.equal(registry.byId.has('custom_walk'), false);
+    assert.equal(registry.byId.has('custom_graph'), false);
+    assert.equal(fs.readFileSync(editorPath, 'utf8'), source);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('combat-training preset and a plugin variant compile against the real core API', () => {
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const { createBotActivityRegistry } = require('../plugins/bots/brain/ActivityRegistry.PlayerBots');
+  const core = PluginManager.getCoreApi();
+  const api = { emitCustomEvent(_, { registerRoutine }) {
+    registerRoutine({ id: 'magic_training', name: 'Magic training', createActions: ({ action }) => [
+      action({ type: 'trainCombat', preset: 'default', styles: ['magic'], durationSeconds: { min: 30, max: 90 }, food: 'LOBSTER', foodAmount: 12, maxFailedTargets: 9, spreadDistance: 240 }),
+    ] });
+  } };
+  const registry = createBotActivityRegistry({ world: { core }, api });
   assert.equal(registry.byId.get('combat_training').actions[0].id, 'trainCombat');
+  assert.equal(registry.byId.get('magic_training').actions[0].id, 'trainCombat');
 });
 
 test('a rotation switches activity after its time, never mid-fight or under an overlay', () => {
@@ -2742,6 +2917,17 @@ function nativeFollowCombatPlayer(t, name, location) {
   return player;
 }
 
+test('wait begins a fresh interval after an interrupted action resumes', (t) => {
+  const { createWaitAction } = require('../plugins/bots/brain/actions/Wait.PlayerBots');
+  const player = nativeFollowCombatPlayer(t, 'wait-resume', new Location(3200, 3200));
+  const wait = createWaitAction({ seconds: 5 });
+  assert.equal(wait.update({ player, nowMs: 1000 }), 'running');
+  wait.stop({ player, nowMs: 2000 });
+  assert.equal(wait.update({ player, nowMs: 5000 }), 'running', 'time spent in recovery does not count toward the wait');
+  assert.equal(wait.update({ player, nowMs: 9999 }), 'running');
+  assert.equal(wait.update({ player, nowMs: 10000 }), 'success');
+});
+
 test('a teleblocked recruit walks a segmented route after a distant owner teleport', (t) => {
   const { createFollowOwnerAction } = require('../plugins/bots/brain/actions/FollowOwner.PlayerBots');
   const { ATTR_RECRUIT_OWNER_USERNAME } = require('../plugins/bots/runtime/RecruitConstants.PlayerBots');
@@ -3029,6 +3215,124 @@ test('manual control preserves both characters and restores the bot on return or
   assert.deepEqual(bootstraps, [owner, bot, owner, bot, owner]);
 });
 
+test('watch control is released when either side is removed and never restores a removed owner', async (t) => {
+  const { Readable } = require('node:stream');
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const { World } = require('../dist/game/World');
+  const { ClientConnection } = require('../dist/net/NetworkBuilder');
+  const { HeadlessBinaryChannel } = require('../dist/net/BinaryChannel');
+  const { BotPlayerSession } = require('../dist/net/BotPlayerSession');
+  const { botRoutes } = require('../plugins/tools/worldadmin/Bots.WorldAdmin');
+  const { setActiveBotRuntime } = require('../plugins/bots/runtime/RuntimeRegistry.PlayerBots');
+  const { registerBotControlCommands } = require('../plugins/bots/runtime/Control.PlayerBots');
+  const core = PluginManager.createApi('BotWatchRemovalTest').core;
+  const online = new Map();
+  t.mock.method(World, 'getPlayerByName', username => online.get(String(username).toLowerCase()) ?? null);
+  t.mock.method(World, 'refreshActiveRegions', () => {});
+
+  const runtime = { entriesByUsername: new Map() };
+  let onLogout, onDisconnect;
+  registerBotControlCommands({
+    api: {
+      core,
+      registerCommand() {},
+      onPlayerLogout(handler) { onLogout = handler; },
+      onPlayerDisconnect(handler) { onDisconnect = handler; },
+    },
+    runtime,
+    resetMovementState() {},
+  });
+  assert.equal(typeof onLogout, 'function');
+  assert.equal(typeof onDisconnect, 'function');
+  setActiveBotRuntime(runtime, {}, { activities: [] });
+
+  const players = [], connections = [];
+  t.after(() => {
+    for (const connection of connections) connection.cleanup('watch-removal-test-cleanup');
+    const removeQueue = World.getRemovePlayerQueue();
+    for (let index = removeQueue.length - 1; index >= 0; index--) {
+      if (players.includes(removeQueue[index])) removeQueue.splice(index, 1);
+    }
+    setActiveBotRuntime(null, null, null);
+  });
+  const pair = (ownerName, botName) => {
+    const owner = nativeFollowCombatPlayer(t, ownerName, new Location(3200, 3200));
+    owner.setPlayerBot(false);
+    const bot = nativeFollowCombatPlayer(t, botName, new Location(3100, 3500));
+    const botSession = new BotPlayerSession();
+    bot.setSession(botSession);
+    const entry = { player: bot, manuallyControlled: false, spectating: false, spectatorOwner: null };
+    runtime.entriesByUsername.set(botName, entry);
+    online.set(ownerName.toLowerCase(), owner);
+    const connection = new ClientConnection(new HeadlessBinaryChannel());
+    t.mock.method(connection, 'sendPlayerBootstrap', () => {});
+    connection.bindControlledPlayer(owner);
+    owner.setNeedsPlacement(false);
+    bot.setNeedsPlacement(false);
+    players.push(owner, bot);
+    connections.push(connection);
+    return { owner, bot, botSession, entry, connection };
+  };
+  const post = async (pathname, body) => {
+    const request = Readable.from([Buffer.from(JSON.stringify(body))]);
+    request.method = 'POST';
+    request.headers = { 'content-type': 'application/json' };
+    const response = { status: null, body: null, writeHead(status) { this.status = status; }, end(value) { this.body = JSON.parse(value); } };
+    const ok = await botRoutes(request, response, new URL(`http://localhost${pathname}`), { core });
+    return { ok, response };
+  };
+
+  const ownerRemoved = pair('WatchOwnerLogout', 'WatchedBotLogout');
+  const ownerWatch = await post('/api/bots/watch', { bot: ownerRemoved.bot.getUsername(), viewer: ownerRemoved.owner.getUsername() });
+  assert.equal(ownerWatch.response.status, 200);
+  assert.equal(ownerRemoved.connection.player, ownerRemoved.bot);
+  online.delete(ownerRemoved.owner.getUsername().toLowerCase());
+  onLogout({ player: ownerRemoved.owner });
+  assert.equal(ownerRemoved.connection.player, undefined, 'a removed parked owner closes its borrowed client');
+  assert.equal(ownerRemoved.bot.getSession(), ownerRemoved.botSession, 'the bot regains its own session');
+  assert.equal(ownerRemoved.entry.spectating, false);
+  assert.equal(ownerRemoved.entry.spectatorOwner, null);
+  await assert.rejects(post('/api/bots/unwatch', { viewer: ownerRemoved.owner.getUsername() }), error => error.status === 404);
+  assert.equal(ownerRemoved.connection.player, undefined, 'unwatch cannot resurrect an owner removed from the world');
+
+  const targetRemoved = pair('WatchOwnerDisconnect', 'WatchedBotDisconnect');
+  const targetWatch = await post('/api/bots/watch', { bot: targetRemoved.bot.getUsername(), viewer: targetRemoved.owner.getUsername() });
+  assert.equal(targetWatch.response.status, 200);
+  assert.equal(targetRemoved.connection.player, targetRemoved.bot);
+  onDisconnect({ player: targetRemoved.bot });
+  assert.equal(targetRemoved.connection.player, targetRemoved.owner, 'a removed target returns the client to its online owner');
+  assert.equal(targetRemoved.bot.getSession(), targetRemoved.botSession);
+  assert.equal(targetRemoved.entry.spectating, false);
+  assert.equal(targetRemoved.entry.spectatorOwner, null);
+  await assert.rejects(post('/api/bots/unwatch', { viewer: targetRemoved.owner.getUsername() }), error => error.status === 409);
+  assert.equal(targetRemoved.connection.player, targetRemoved.owner, 'a later unwatch does not rebind a cleared session');
+});
+
+test('read-only spectator control receives bot updates but ignores game-changing client input', async (t) => {
+  const { ClientConnection, controlPlayer, dispatchClientMessages } = require('../dist/net/NetworkBuilder');
+  const { HeadlessBinaryChannel } = require('../dist/net/BinaryChannel');
+  const { BotPlayerSession } = require('../dist/net/BotPlayerSession');
+  const { World } = require('../dist/game/World');
+  const owner = nativeFollowCombatPlayer(t, 'spectator-owner', new Location(3089, 3524));
+  owner.setPlayerBot(false);
+  const bot = nativeFollowCombatPlayer(t, 'spectated-bot', new Location(3100, 3524));
+  bot.setSession(new BotPlayerSession());
+  const connection = new ClientConnection(new HeadlessBinaryChannel());
+  t.mock.method(connection, 'sendPlayerBootstrap', () => {});
+  t.mock.method(World, 'refreshActiveRegions', () => {});
+  connection.bindControlledPlayer(owner);
+  owner.setNeedsPlacement(false);
+  bot.setNeedsPlacement(false);
+  assert.equal(controlPlayer(owner, bot, () => {}, { readOnly: true }), true);
+  assert.equal(dispatchClientMessages(bot, [{ type: 'move', worldX: 3096, worldY: 3524, modifierFlags: 0 }]), true);
+  await new Promise(setImmediate);
+  bot.process();
+  assert.equal(bot.getLocation().getX(), 3100, 'spectator movement input must not move the bot');
+  assert.equal(bot.getFollowing() ?? null, null, 'spectator interactions must not issue game actions');
+  assert.equal(connection.releasePlayerControl(), true);
+  assert.equal(connection.player, owner);
+});
+
 test('manually controlled bots skip recovery, re-gearing and brain decisions', () => {
   const { BotBehaviorTask } = require('../plugins/bots/behaviours/task/BehaviorTask.PlayerBots');
   const entry = { player: fakePlayer(), state: { mode: 'pvp' }, manuallyControlled: true,
@@ -3114,6 +3418,7 @@ test('bh manual stops AI and movement without logging out; another bh assignment
       controlPlayer(_owner, _bot, released) { releaseControl = released; return true; },
       releasePlayerControl() { releaseControl(); return true; },
     }, registerCommand: (name, handler) => commands.set(name, handler),
+      registerCustomInterface() {}, onInterfaceActionButton() {}, onCustomEvent() {},
       onPlayerProcess() {}, onPlayerLogout() {}, onPlayerDisconnect() {} },
     runtime, brainRegistry, resetMovementState, botApi: { log() {} },
     taskManager: { submit() {} }, flashHintArrowTaskFactory() {},
@@ -3542,6 +3847,61 @@ test('a bot fighting away from players eats every cycle while its activity stays
   assert.ok(activityTicks < 10, `its activity is still downsampled (${activityTicks} of 60 cycles)`);
 });
 
+test('a bot retreating on foot away from players walks every cycle; its activity stays downsampled', (t) => {
+  const { Player } = require('../dist/game/entity/impl/player/Player');
+  const { BotPlayerSession } = require('../dist/net/BotPlayerSession');
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const { BotBehaviorTask } = require('../plugins/bots/behaviours/task/BehaviorTask.PlayerBots');
+  const { createInitialState } = require('../plugins/bots/behaviours/state/State.PlayerBots');
+  const core = PluginManager.getCoreApi();
+  const bot = (name, y) => {
+    const player = new Player(null, new core.Location(3093, y, 0));
+    player.setUsername(name);
+    player.setPlayerBot(true);
+    player.setSession(new BotPlayerSession());
+    player.setRegistered(true);
+    player.sendMessage = () => {};
+    t.after(() => player.setRegistered(false));
+    return player;
+  };
+  const behaviorMode = { PVP: 'pvp', ROAMING: 'roaming' };
+  const run = (retreating) => {
+    const player = bot(retreating ? 'far-retreat' : 'far-fight', 3700);
+    const opponent = bot(retreating ? 'far-chaser' : 'far-foe', 3701);
+    opponent.getCombat().attack(player);
+    player.getCombat().setUnderAttack(opponent);
+    const state = createInitialState({ x: 3093, y: 3700, z: 0 }, behaviorMode);
+    state.mode = 'pvp';
+    if (retreating) state.pvp.retreat = { startedAtMs: 0, runUntilMs: 0 };
+    let activityTicks = 0, supportTicks = 0, walks = 0;
+    const registry = { byId: new Map(), acquire: () => true, release() {}, pickNext: () => null, isBlocked: () => false };
+    const brain = new BotBrain({
+      player, state, registry,
+      world: { supportTick: () => { supportTicks++; return null; } },
+      activity: { id: 'pvp', repeat: true, actions: [{ id: 'fight', update: () => { activityTicks++; return 'running'; } }] },
+    });
+    t.mock.method(brain, 'dispatchMovement', () => { walks++; });
+    const entry = { player, state, brain };
+    const task = new BotBehaviorTask([entry], 1, {
+      timingDesyncMs: 0, behaviorMode,
+      lodConfig: { enabled: true, farStride: 4, mediumStride: 2, nearStride: 1 },
+      api: {
+        getWorld: () => ({ getPlayers: () => [], isPlayerSessionConnected: () => false }),
+        getRegionManager: () => ({ blocked: () => false, isWater: () => false }),
+        getCombatFactory: () => ({}), getAreaManager: () => ({}),
+        getServerPerf: () => ({ measurePhase: (_, fn) => fn() }),
+      },
+    });
+    for (let cycle = 0; cycle < 60; cycle++) task.processEntry(entry, 0, 1000 + cycle * 600);
+    return { activityTicks, supportTicks, walks };
+  };
+  const retreat = run(true), fight = run(false);
+  assert.equal(retreat.supportTicks, 60, 'support still runs every cycle');
+  assert.equal(retreat.walks, 60, `the retreat's route goes out every cycle (${retreat.walks} of 60)`);
+  assert.ok(retreat.activityTicks < 10, `its activity is still downsampled (${retreat.activityTicks} of 60 cycles)`);
+  assert.ok(fight.walks < 10, `a bot that isn't retreating keeps its walk on the brain tick (${fight.walks} of 60)`);
+});
+
 test('rare cosmetic swaps replace armour with stat-identical variants in the same slot', () => {
   const { ItemIdentifiers } = require('../dist/util/ItemIdentifiers');
   const { Item } = require('../dist/game/model/Item');
@@ -3564,4 +3924,83 @@ test('rare cosmetic swaps replace armour with stat-identical variants in the sam
       assert.equal(variant.getRequirements?.()?.toString(), def.getRequirements?.()?.toString(), key);
     }
   }
+});
+
+test('a name only a league character is saved under is taken for a new AI bot', () => {
+  const { nameHeld } = require('../plugins/bots/ai/RegisterAiBots.PlayerBots');
+  const { PluginManager } = require('../dist/plugins/PluginManager');
+  const real = PluginManager.getCoreApi();
+  const saves = new Set(['main:mainonly', 'league:leagueonly']);
+  const core = {
+    PLAYER_PROFILES: real.PLAYER_PROFILES,
+    GameConstants: { PLAYER_PERSISTENCE: { exists: (name, profile = real.MAIN_PROFILE) => saves.has(`${profile}:${name}`) } },
+    World: { getPlayerByName: (name) => (name === 'online' ? {} : undefined) },
+  };
+  const roster = { has: (name) => name === 'rostered' };
+  assert.ok(real.PLAYER_PROFILES.includes(real.LEAGUE_PROFILE), 'PRE: the league profile is one of the profiles');
+  for (const name of ['mainonly', 'leagueonly', 'online', 'rostered']) assert.equal(nameHeld(core, roster, name), true, name);
+  assert.equal(nameHeld(core, roster, 'free'), false);
+});
+
+
+test('admin bot deployment works without registering or calling the standalone bots UI',t=>{
+  const {registerBotCommands}=require('../plugins/bots/runtime/RegisterBotCommands.PlayerBots');
+  const {configureBrainActivities}=require('../plugins/bots/brain/BrainActivities.PlayerBots');
+  const {collectActivityLaunchers}=require('../plugins/bots/runtime/LauncherCatalog.PlayerBots');
+  const core=require('../dist/plugins/PluginManager').PluginManager.getCoreApi();
+  const owner=nativeFollowCombatPlayer(t,'launch-owner',new Location(3200,3200));
+  owner.setPlayerBot(false);owner.setRights(core.PlayerRights.DEVELOPER);
+  const runtime={entriesByUsername:new Map(),botStatesByName:new Map(),playerBotUsernames:new Set(),hasControllerForPlayer:()=>false};
+  runtime.hasControllerForUsername=name=>runtime.entriesByUsername.has(name);
+  runtime.resolveControlledPlayer=name=>runtime.entriesByUsername.get(name)?.player;
+  runtime.spawnPvpBot=location=>{
+    const name=`launcher${runtime.entriesByUsername.size}`;
+    const player=nativeFollowCombatPlayer(t,name,location.clone());
+    const state={mode:'pvp',autonomy:{},home:{x:location.getX(),y:location.getY(),z:location.getZ()}};
+    runtime.entriesByUsername.set(name,{player,state});runtime.botStatesByName.set(name,state);runtime.playerBotUsernames.add(name);
+    return player;
+  };
+  const activities=[{id:'pvp',mode:'pvp',actions:[]},{id:'follow_owner',mode:'follow_owner',actions:[]},{id:'roam',mode:'roaming',actions:[]}];
+  const brainRegistry={activities,byId:new Map(activities.map(a=>[a.id,a]))};
+  configureBrainActivities({runtime,registry:brainRegistry,world:{},resetMovementState(){}});
+  const hooks=new Map();let interfaceRegistrations=0;
+  const api={core,registerCommand(){},registerCustomInterface(){interfaceRegistrations++;},onInterfaceActionButton(){},onPlayerProcess(){},onPlayerLogout(){},onPlayerDisconnect(){},
+    onCustomEvent(name,handler){hooks.set(name,handler);},emitCustomEvent(name,event){hooks.get(name)?.(event);}};
+  registerBotCommands({api,runtime,brainRegistry,behaviorMode:{PVP:'pvp'},botApi:{log(){}},resetMovementState(){},taskManager:{submit(){}},flashHintArrowTaskFactory(){}});
+  assert.equal(interfaceRegistrations,0,'runtime does not register either standalone interface');
+  assert.equal(hooks.has('bots:open-standalone'),false,'no standalone UI handler is installed');
+  const Bots=require('../plugins/tools/adminpanel/Bots.AdminPanel');
+  const adminState={};
+  assert.ok(Bots.rows(api,owner,adminState).some(row=>row.name==='Autonomous bot'));
+  const launchers=collectActivityLaunchers(api);
+  assert.ok(launchers.some(l=>l.name==='Autonomous bot'));
+  for(const [id,brain] of [['player-bot.pvp','pvp'],['player-bot.recruit','follow_owner']]){
+    const launcher=launchers.find(l=>l.id===id);assert.ok(launcher);
+    owner.moveTo(new Location(2884,9798,2));
+    Bots.act(api,owner,adminState,launcher.key);
+    const before=runtime.entriesByUsername.size;
+    assert.match(Bots.act(api,owner,adminState,'deploy'),/Spawned 1\/1/);
+    const entry=runtime.entriesByUsername.get(`launcher${before}`);
+    assert.ok(entry.brain.isRunningActivity(brain));
+    assert.equal(entry.player.getLocation().getZ(),2);
+    if(brain==='follow_owner')assert.equal(entry.player.getAttribute(require('../plugins/bots/runtime/RecruitConstants.PlayerBots').ATTR_RECRUIT_OWNER_USERNAME),owner.getUsername());
+  }
+  const bot=runtime.entriesByUsername.values().next().value.player;
+  const request={actor:owner,action:'apply',operation:'behavior',mode:'manual',username:bot.getUsername()};
+  hooks.get('admin:bot-controls')(request);assert.equal(request.error,undefined);assert.equal(runtime.entriesByUsername.get(bot.getUsername()).behaviorPaused,true);
+});
+
+test('expired object claims are swept without waiting for the claim map to fill', () => {
+  const { CLAIMS, claim } = require('../plugins/bots/brain/actions/InteractObject.PlayerBots');
+  CLAIMS.clear();
+  const t0 = Date.now() + 1e7; // past any sweep earlier tests scheduled on the real clock
+  const loggedOut = { isRegistered: () => false };
+  const miner = { isRegistered: () => true };
+  claim('rock:1', loggedOut, t0);
+  claim('rock:2', miner, t0);
+  claim('rock:3', miner, t0 + 29_000); // well past the first claims' lifetime
+  assert.equal(CLAIMS.has('rock:1'), false, 'the expired claim no longer holds its logged-out bot');
+  assert.equal(CLAIMS.has('rock:2'), false, 'an expired claim is swept even while its bot is online');
+  assert.equal(CLAIMS.has('rock:3'), true);
+  CLAIMS.clear();
 });

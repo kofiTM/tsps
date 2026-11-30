@@ -419,6 +419,15 @@ export function packPlayerActorData(
     return index;
 }
 
+/** The height-map plane a player's model is grounded on, as packPlayerActorData packs it. */
+export function playerHeightPlane(client: OsrsClient, map: WebGPUMapSquare, pid: number): number {
+    const pe = client.playerEcs;
+    const span = Math.max(1, map.getLocalTileSpan());
+    const tx = clamp((((pe.getX(pid) | 0) / 128) | 0) - map.getRenderBaseTileX(), 0, span - 1);
+    const ty = clamp((((pe.getY(pid) | 0) / 128) | 0) - map.getRenderBaseTileY(), 0, span - 1);
+    return resolveHeightSamplePlaneForLocal(mapAsTileFlags(map), pe.getLevel(pid) | 0, tx, ty);
+}
+
 /** Port of render/render/draw.ts addProjectileRenderData packing. */
 export function packProjectileActorData(
     client: OsrsClient,

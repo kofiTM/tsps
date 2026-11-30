@@ -19,11 +19,14 @@ const tasks = [];
 /** Categories by name: the captures' keys come from live OSRS's newer cache (57 boss categories, ours has 55). */
 const named = (tab, name) => Data.tabs()[tab].categories.find((category) => category.name === name);
 const customEvents = new Map();
+/** The plugin's onItemAction hooks, by item name. */
+const itemActions = new Map();
 const sounds = [];
 Sounds.sendSound = (_player, sound) => sounds.push(sound.getId?.() ?? sound.id);
 const fakeApi = new Proxy({
   getTaskManager: () => ({ submit: (task) => { task.setRunning(true); tasks.push(task); } }),
   onCustomEvent: (name, handler) => customEvents.set(name, [...(customEvents.get(name) ?? []), handler]),
+  onItemAction: (name, handlers) => itemActions.set(name, { ...itemActions.get(name), ...handlers }),
   emitCustomEvent: (name, request) => (customEvents.get(name) ?? []).forEach((handler) => handler(request)),
   core: {
     Task: require("../dist/game/task/Task").Task,
@@ -46,11 +49,13 @@ before(async () => {
 
 const { CacheDefinitions } = require("../dist/game/cache/CacheDefinitions");
 
-function createPlayer() {
+function createPlayer(inventory = []) {
   const log = [];
   const attributes = new Map();
   const varps = new Map();
+  const open = new Set();
   const sender = {
+    isSubInterfaceOpen: (group) => open.has(group),
     sendConfig: (id, value) => { varps.set(id, value | 0); log.push(`varp ${id}=${value}`); return sender; },
     sendVarbit: (id, value) => {
       const { baseVar, startBit, endBit } = CacheDefinitions.getVarbit(id);
@@ -65,9 +70,9 @@ function createPlayer() {
       return (sender.getVarp(baseVar) >> startBit) & ((1 << (endBit - startBit + 1)) - 1);
     },
     sendInterfaceRemoval: () => sender,
-    sendSubInterface: (target, group, type) => { log.push(`open ${target >>> 16}:${target & 0xffff} ${group} ${type}`); return sender; },
+    sendSubInterface: (target, group, type) => { open.add(group); log.push(`open ${target >>> 16}:${target & 0xffff} ${group} ${type}`); return sender; },
     closeSubInterface: (target) => { log.push(`close ${target >>> 16}:${target & 0xffff}`); return sender; },
-    closeInterface: (group) => { log.push(`close ${group}`); return sender; },
+    closeInterface: (group) => { open.delete(group); log.push(`close ${group}`); return sender; },
     sendInterfaceScript: (id, args = [], _varps, _varbits, inventories) => {
       // An inventory carried on the script packet: its filled slots.
       const inv = inventories?.[620];
@@ -81,6 +86,7 @@ function createPlayer() {
   return {
     log,
     getPacketSender: () => sender,
+    getInventory: () => ({ get: (slot) => inventory[slot] ?? null }),
     getAttribute: (key) => attributes.get(key),
     setAttribute: (key, value) => attributes.set(key, value),
     sendMessage: (message) => log.push(message),
@@ -203,6 +209,33 @@ test("raid categories send each cache mode counter before drawing and clear unus
   }
 });
 
+test("Guardians of the Rift shows its rifts closed (varp 2048) and searches (varp 2941) from the minigame's records", () => {
+  const Records = require("../plugins/minigames/guardiansoftherift/Records.GuardiansOfTheRift");
+  const saved = customEvents.get("collection-log:category-count");
+  customEvents.delete("collection-log:category-count");
+  Records.attach(fakeApi);
+  try {
+    const player = createPlayer();
+    const counts = () => player.log.filter((line) => /^varp (2048|2941|2942)=/.test(line));
+    Interface.open(player, "Guardians of the Rift");
+    assert.deepEqual(counts(), ["varp 2048=0", "varp 2941=0", "varp 2942=0"]);
+    player.setAttribute(Records.RIFTS_CLOSED_ATTRIBUTE, 12);
+    player.setAttribute(Records.SEARCHES_ATTRIBUTE, 40);
+    player.log.length = 0;
+    Interface.open(player, "Guardians of the Rift");
+    assert.deepEqual(counts(), ["varp 2048=12", "varp 2941=40", "varp 2942=0"]);
+    assert.ok(player.log.indexOf("varp 2942=0") < player.log.findIndex((line) => line.startsWith("script 7797")),
+      "both counts reach the cache before it draws");
+    const query = { player, category: "Guardians of the Rift" };
+    Clog._test.onCount({ player, category: "Guardians of the Rift" });
+    fakeApi.emitCustomEvent("collection-log:kill-count", query);
+    assert.equal(query.count, 12, "the kept count wins over the log's own tally");
+  } finally {
+    if (saved) customEvents.set("collection-log:category-count", saved);
+    else customEvents.delete("collection-log:category-count");
+  }
+});
+
 test("empty latest items are -1 (the overview's script skips them; 0 would be Dwarf remains)", () => {
   const player = createPlayer();
   Progress.restore({ player });
@@ -239,21 +272,110 @@ test("opening: the last category's items, the floater, its flags and the draw; t
   assert.equal(player.log.at(-1).startsWith("script 7797 [0,"), true);
   player.log.length = 0;
   Interface.click({ player, buttonId: (621 << 16) | 73, slot: 12 });
-  assert.deepEqual(player.log.slice(0, 3), ["close 621", "script 2158 []", "open 161:18 908 1"]);
+  assert.deepEqual(player.log.slice(0, 4), [`varbit 9535=${Progress.today()}`, "close 621", "script 2158 []", "open 161:18 908 1"]);
   player.log.length = 0;
   Interface.click({ player, buttonId: (908 << 16) | 22, slot: 4 });
   assert.deepEqual(player.log.slice(0, 3), ["varbit 6905=4", "close 908", "script 2158 []"]);
   assert.ok(player.log.includes("open 161:18 621 1"));
-  // The overview's own burger "View Log" (slot 12) and its close button (908:9).
+  // The overview's own burger "View Log" (slot 10; its slot 12 is "Overview") and its close button (908:9).
   Interface.click({ player, buttonId: (621 << 16) | 73, slot: 12 });
   player.log.length = 0;
-  Interface.click({ player, buttonId: (908 << 16) | 7, slot: 12 });
+  const unhandled = { player, buttonId: (908 << 16) | 7, slot: 12 };
+  Interface.click(unhandled);
+  assert.equal(unhandled.handled, undefined, "slot 12 is the overview itself");
+  Interface.click({ player, buttonId: (908 << 16) | 7, slot: 10 });
   assert.deepEqual(player.log.slice(0, 2), ["close 908", "script 2158 []"]);
   assert.ok(player.log.includes("open 161:18 621 1"));
   Interface.click({ player, buttonId: (621 << 16) | 73, slot: 12 });
   player.log.length = 0;
   Interface.click({ player, buttonId: (908 << 16) | 9 });
   assert.deepEqual(player.log, ["close 908", "script 2158 []"]);
+});
+
+test("as captured: a search result shows its category, switching tab when it is on another", () => {
+  const player = createPlayer();
+  Progress.obtain(player, CARPENTERS_BOOTS, 1, { silent: true });
+  const boots = Data.categoriesOf(CARPENTERS_BOOTS)[0];
+  Interface.open(player);
+  player.log.length = 0;
+  const event = { player, buttonId: (621 << 16) | 84, slot: Data.globalIndex(boots) };
+  Interface.click(event);
+  assert.equal(event.handled, true);
+  const parts = Interface.TAB_COMPONENTS[boots.tab.index];
+  assert.deepEqual(player.log.slice(0, 6), [
+    "varp 2048=0", "varp 2941=0", "varp 2942=0", `varbit 6906=${boots.key}`, `varbit 6905=${boots.tab.index}`, "flags 621:42 -1--1",
+  ]);
+  assert.ok(player.log.includes("flags 621:75 -1--1") && player.log.includes("flags 621:76 -1--1"));
+  assert.ok(player.log.includes(`flags 621:${parts.background} 0-${boots.tab.maxKey}`));
+  assert.ok(player.log.includes(`inv [[0,${CARPENTERS_BOOTS},1]] of ${Data.load().maxCategorySize}`), "its items packed from slot 0");
+  assert.equal(player.log.at(-1), `script 7797 [${boots.tab.index},${(621 << 16) | parts.container},${(621 << 16) | parts.background},${(621 << 16) | parts.text},${(621 << 16) | parts.scrollbar},${boots.tab.struct},${boots.key}]`);
+  assert.equal(player.getAttribute(Interface.TAB_ATTRIBUTE), boots.tab.index);
+  assert.equal(player.getAttribute(Interface.CATEGORY_ATTRIBUTE), boots.key);
+
+  // Same tab: no tab varbit and no row flags.
+  const sibling = boots.tab.categories.find((category) => category.key !== boots.key);
+  player.log.length = 0;
+  Interface.click({ player, buttonId: (621 << 16) | 84, slot: Data.globalIndex(sibling) });
+  assert.ok(player.log.includes(`varbit 6906=${sibling.key}`));
+  assert.ok(!player.log.some((line) => line.startsWith("varbit 6905") || line.startsWith(`flags 621:${parts.background} `)));
+  assert.ok(player.log.at(-1).endsWith(`,${sibling.key}]`));
+
+  // Every global number maps back to its own category.
+  for (const tab of Data.tabs()) for (const category of tab.categories) assert.equal(Data.categoryByGlobal(Data.globalIndex(category)), category);
+  player.log.length = 0;
+  Interface.click({ player, buttonId: (621 << 16) | 84, slot: Data.load().categoryTotal });
+  assert.deepEqual(player.log, [], "past the last category: nothing");
+});
+
+test("as captured: opening the overview sends today's day number once, for Check-obtained", () => {
+  const player = createPlayer();
+  Interface.open(player);
+  player.log.length = 0;
+  const before = Progress.today();
+  Interface.click({ player, buttonId: (621 << 16) | 73, slot: 12 });
+  const sent = player.log[0].match(/^varbit 9535=(\d+)$/);
+  assert.ok(sent && [before, Progress.today()].includes(Number(sent[1])), player.log[0]);
+  assert.equal(player.log[1], "close 621");
+  Interface.click({ player, buttonId: (908 << 16) | 7, slot: 10 });
+  player.log.length = 0;
+  Interface.click({ player, buttonId: (621 << 16) | 73, slot: 12 });
+  assert.ok(!player.log.some((line) => line.startsWith("varbit 9535")), "the client already has it");
+});
+
+test("as captured: the book's Read opens the log a tick later, Collections overview opens the overview at once", () => {
+  const book = { getId: () => 22711 };
+  const hooks = itemActions.get("Collection log");
+  assert.ok(hooks?.Read && hooks["Collections overview"], "the book's cache options are hooked");
+  const player = createPlayer([null, book]);
+
+  assert.equal(hooks.Read({ player, item: book, itemId: 22711, slot: 1, option: "Read" }), true);
+  assert.ok(!player.log.includes("open 161:18 621 1"), "not on the click's tick");
+  runTicks(1);
+  assert.ok(player.log.includes("open 161:18 621 1"));
+  assert.equal(player.log.at(-1).startsWith("script 7797 [0,"), true);
+
+  // The overview from the book: no log to close, so no close or restore-input script before it.
+  const other = createPlayer([book]);
+  assert.equal(hooks["Collections overview"]({ player: other, item: book, itemId: 22711, slot: 0, option: "Collections overview" }), true);
+  assert.deepEqual(other.log.filter((line) => !line.startsWith("varbit 9535")).slice(0, 1), ["open 161:18 908 1"]);
+  assert.ok(!other.log.includes("close 621") && !other.log.includes("script 2158 []"));
+
+  // With the log already open, the overview replaces it as the burger's does.
+  other.log.length = 0;
+  Interface.open(other);
+  other.log.length = 0;
+  hooks["Collections overview"]({ player: other, item: book, itemId: 22711, slot: 0, option: "Collections overview" });
+  assert.deepEqual(other.log.slice(0, 3), ["close 621", "script 2158 []", "open 161:18 908 1"]);
+});
+
+test("the book's options do nothing once it has left that slot", () => {
+  const book = { getId: () => 22711 };
+  const hooks = itemActions.get("Collection log");
+  const player = createPlayer([]);
+  assert.equal(hooks.Read({ player, item: book, itemId: 22711, slot: 0, option: "Read" }), true);
+  hooks["Collections overview"]({ player, item: book, itemId: 22711, slot: 0, option: "Collections overview" });
+  runTicks(2);
+  assert.ok(!player.log.some((line) => line.startsWith("open ")), player.log.join("\n"));
 });
 
 test("loot counts once every roll handler is done, and kills tally their category", async () => {
@@ -464,7 +586,7 @@ test("Barrows logs its chest rewards once, including overflow, and uses its pers
   const delivered = [];
   player.getInventory = () => ({ forceAdd: (_player, item) => { delivered.push(item); return false; } });
   const sender = player.getPacketSender();
-  sender.sendObject = sender.sendObjectRemoval = () => sender;
+  sender.sendObject = sender.sendObjectRemoval = sender.sendJingle = () => sender;
   sender.sendMessage = player.sendMessage;
   const run = { tunnel: 0, killed: [0, 1, 2, 3, 4, 5], points: 1000, kills: 6, chests: 8, chestOpen: true, looted: false };
   player.setAttribute("barrows", run);

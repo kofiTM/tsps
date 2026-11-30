@@ -26,6 +26,7 @@ const { NpcDialogue } = require('../dist/game/model/dialogues/entries/impl/NpcDi
 const { PlayerDialogue } = require('../dist/game/model/dialogues/entries/impl/PlayerDialogue');
 const { StatementDialogue } = require('../dist/game/model/dialogues/entries/impl/StatementDialogue');
 const { ItemStatementDialogue } = require('../dist/game/model/dialogues/entries/impl/ItemStatementDialogue');
+const { Dialogue } = require('../dist/game/model/dialogues/entries/Dialogue');
 const { EndDialogue } = require('../dist/game/model/dialogues/entries/impl/EndDialogue');
 const { ActionDialogue } = require('../dist/game/model/dialogues/entries/impl/ActionDialogue');
 
@@ -114,6 +115,8 @@ function harness(t, members = true) {
         location: new Location(definition.x, definition.y, definition.z),
         getOwner() { return this.owner; }, getId() { return definition.id; }, isOwnerOnly() { return !!this.ownerOnly; },
         getDefinition() { return { getId: () => definition.id }; }, getLocation() { return this.location; },
+        moveTo(location) { this.location = location; this.moves = (this.moves ?? 0) + 1; this.interaction = null; },
+        getFollowing() { return this.following; },
         setFollowing(p) { this.following = p; }, setMobileInteraction(p) { this.interaction = p; },
         setFace(face) { this.face = face; }, getFace() { return this.face; },
         forceChat(text) { this.chat = text; }, performAnimation(animation) { this.animation = animation.getId(); },
@@ -177,6 +180,7 @@ function harness(t, members = true) {
       getAttribute: key => p.attributes.get(key), setAttribute(key, value) {
         if (value == null) p.attributes.delete(key); else p.attributes.set(key, value);
       }, getNpcTransformationId: () => p.transformation ?? -1,
+      getTeleportSerial: () => p.teleportSerial ?? 0,
       getLocation: () => p.location, getUsername: () => 'Player', getDisplayName: () => 'Player', busy: () => !!p.isBusy,
       getCombat: () => ({ getTarget: () => p.target, getAttacker: () => p.attacker }),
       getCombatFollowing: () => p.combatFollowing,
@@ -186,13 +190,18 @@ function harness(t, members = true) {
       getInterfaceId: () => p.interfaceId, setInterfaceId(id) { p.interfaceId = id; },
       sendMessage: text => messages.push(text), forceChat(text) { p.chat = text; },
       setNpcTransformationId(id) { p.transformation = id; },
-      performAnimation(animation) { p.animation = animation.getId(); },
+      performAnimation(animation) { p.animation = animation.getId(); p.animationDelay = animation.getDelay(); },
       setPositionToFace(location) { p.face = location; },
       moveTo(location) { p.location = location; }, setLocation(location) { p.location = location; },
       getEquipment: () => ({ containsNumber: () => false }),
       getBank: () => ({ containsNumber: () => false }),
       getDialogueManager: () => ({
-        startDialogues(builder) { p.dialogue = builder; },
+        startDialogues(builder) {
+          p.dialogue = builder;
+          // The box logs its own chat line as it opens, as the real one does.
+          const first = builder.getDialogues?.().get(0);
+          if (first instanceof StatementDialogue || first instanceof ItemStatementDialogue) Dialogue.sendBoxChatLine(p, first.getText());
+        },
         isActive: () => !!p.dialogue,
       }),
       getInventory: () => ({ get: slot => slots[slot], getItems: () => slots, getFreeSlots: () => p.free,
@@ -653,7 +662,7 @@ test('every event delivers real inventory items and refreshes the container exac
     [23, 'Strange plant', [[I.STRANGE_FRUIT, 1]]]]) {
     const p = h.player(), inventory = new Inventory(p), sender = p.getPacketSender();
     let refreshes = 0;
-    sender.sendItemContainer = container => { assert.equal(container, inventory); refreshes++; };
+    sender.sendItemContainer = container => { assert.equal(container, inventory); refreshes++; }; sender.sendRunEnergy = () => {};
     p.getPacketSender = () => sender;
     p.getInventory = () => inventory;
     const npc = h.spawn(p, index, 0);
@@ -674,7 +683,7 @@ test('every event delivers real inventory items and refreshes the container exac
   // reuse the exact consumed herb slot for a full-inventory exchange.
   for (const index of [3, 6]) {
     const p = h.player(), inventory = new Inventory(p), sender = p.getPacketSender();
-    sender.sendItemContainer = () => {};
+    sender.sendItemContainer = () => {}; sender.sendRunEnergy = () => {};
     p.getPacketSender = () => sender; p.getInventory = () => inventory;
     for (let slot = 0; slot < 28; slot++) inventory.getItems()[slot] = new Item(I.SHARK, 1);
     inventory.getItems()[5] = new Item(index === 3 ? I.COINS : I.TORSTOL, index === 3 ? 10 : 1);
@@ -706,14 +715,18 @@ test('Sandwich tray validates owner, selection and open interface, with a wrong 
   h.random(0); trayClick(h, p, 10726); trayClick(h, p, 10726);
   assert.deepEqual(p.rewards, [I.STALE_BAGUETTE]); assert.equal(p.interfaceId, -1);
   assert.deepEqual(npcLines(p), ['Hope that fills you up!']);
+  const cross = [];
+  h.api.onCustomEvent('random-events:sandwich-lady-cross', (event) => cross.push(event.player));
   const normal = h.player(), npc2 = h.spawn(normal, 1, 0);
   h.hooks['Sandwich lady']['Talk-to']({ player: normal, npc: npc2 }); openOptions(h, normal);
   h.random(1 / 64); trayClick(h, normal, 10726);
   assert.deepEqual(normal.rewards, [I.BAGUETTE]);
+  assert.deepEqual(cross, [], "the right food makes her no cross");
   // The Wiki transcript's line for the wrong food; no reward and she leaves.
   const greedy = h.player(), npc4 = h.spawn(greedy, 1, 0);
   h.hooks['Sandwich lady']['Talk-to']({ player: greedy, npc: npc4 }); openOptions(h, greedy);
   trayClick(h, greedy, 10730); assert.deepEqual(greedy.rewards, []); assert.equal(greedy.interfaceId, -1);
+  assert.deepEqual(cross, [greedy], "random-events:sandwich-lady-cross, for the wrong food only (a league's task)");
   assert.deepEqual(npcLines(greedy), ["Hey, I didn't say you could have that!"]);
   leaves(h, greedy); assert.equal(npc4.removed, true);
   // Live: a pie that doesn't fit is placed on the ground for three hours.
@@ -724,23 +737,116 @@ test('Sandwich tray validates owner, selection and open interface, with a wrong 
   assert.deepEqual(full.messages, [PLACED(1, 'Meat pie')]);
 });
 
-test('dismissal, expiry, distance, plane, instances, logout, death and shutdown clean owned NPCs', t => {
+test('dismissal, expiry, instances, logout, death and shutdown clean owned NPCs', t => {
   const h = harness(t);
-  for (const reason of ['dismiss', 'expiry', 'distance', 'plane', 'instance', 'PlayerLogout', 'PlayerDisconnect', 'PlayerDeath', 'ServerShutdown']) {
+  for (const reason of ['dismiss', 'expiry', 'instance', 'PlayerLogout', 'PlayerDisconnect', 'PlayerDeath', 'ServerShutdown']) {
     const p = h.player(), npc = h.spawn(p);
     if (reason === 'dismiss') h.hooks.Genie.Dismiss({ player: p, npc });
     else if (reason.startsWith('Player')) h.emit(reason, { player: p });
     else if (reason === 'ServerShutdown') h.emit(reason);
     else {
       if (reason === 'expiry') { h.advance(60_000); h.disable(); }
-      if (reason === 'distance') p.location = new Location(3300, 3300, 0);
-      if (reason === 'plane') p.location = new Location(3222, 3222, 1);
       if (reason === 'instance') p.privateArea = {};
       h.emit('PlayerProcess', { player: p });
       if (reason === 'expiry') { assert.equal(npc.chat, 'Maybe later.'); assert.equal(npc.removed, undefined); h.advance(1_800); h.emit('PlayerProcess', { player: p }); }
     }
     assert.equal(npc.removed, true, reason); assert.deepEqual(p.rewards, []);
   }
+});
+
+test('a follower whose owner ran off or changed plane is teleported beside them on its next beat, and never leaves for the distance', t => {
+  const h = harness(t), p = h.player(), npc = h.spawn(p);
+  h.advance(5_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, undefined, 'a follower beside its owner stays put');
+  p.location = new Location(3300, 3300, 0);
+  h.advance(600); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.removed, undefined, 'running far away does not end the event');
+  assert.equal(npc.moves, undefined, 'it jumps on the 10-tick beat, not the moment the owner leaves');
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 1); assert.equal(npc.location.getDistance(p.location), 1);
+  assert.equal(npc.location.getZ(), 0); assert.equal(npc.removed, undefined);
+  p.location = new Location(3222, 3222, 1);
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 2, 'a different plane also catches up'); assert.equal(npc.location.getZ(), 1);
+  npc.location = new Location(3222, 3222, 1);
+  p.location = new Location(3222, 3225, 1);
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 2, 'closer than the capture-backed distance is left to walk');
+  p.location = new Location(3222, 3227, 1);
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 2, 'exactly 5 tiles away is left to walk (live never jumped there)');
+  p.location = new Location(3222, 3228, 1);
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 3, '6 tiles away jumps'); assert.equal(npc.following, p); assert.equal(npc.interaction, p);
+  p.location = new Location(3222, 3240, 1);
+  h.collision(() => true, () => false);
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 3, 'with no walkable square beside the owner it waits for the next beat');
+  h.collision(() => false, () => true);
+  h.advance(6_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 4);
+  h.advance(60_000); h.disable(); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.chat, 'Maybe later.', 'the timeout still applies');
+  h.advance(1_800); h.emit('PlayerProcess', { player: p }); assert.equal(npc.removed, true);
+});
+
+test('after a jump the follow is restored, and cleared follows are set again once the owner is in reach', t => {
+  const h = harness(t), p = h.player(), npc = h.spawn(p);
+  p.location = new Location(3300, 3300, 0);
+  npc.following = null; npc.interaction = null; // what MovementQueue.processFollowing does to a far owner
+  h.advance(11_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 1); assert.equal(npc.following, p); assert.equal(npc.interaction, p);
+  npc.following = null; npc.interaction = null;
+  h.advance(600); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.following, p, 'a follow cleared on a later tick is set again'); assert.equal(npc.moves, 1);
+});
+
+test('an owner who teleports has the follower re-placed the tick after arrival, not on the next beat', t => {
+  const h = harness(t), p = h.player(), npc = h.spawn(p);
+  h.advance(600); h.emit('PlayerProcess', { player: p });
+  p.location = new Location(2900, 3500, 0); p.teleportSerial = 1;
+  h.advance(600); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, undefined, 'not on the arrival tick');
+  h.advance(600); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 1); assert.equal(npc.location.getDistance(p.location), 1);
+  p.location = new Location(2900, 3560, 0);
+  h.advance(600); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 1, 'running far away still waits for the beat');
+  h.api.emitCustomEvent('agent:advance-time', { player: p, ms: 6_000, handledBy: [] });
+  h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.moves, 2, 'advance-time moves the catch-up beat with the rest');
+});
+
+test('a follower is not teleported into an instance, and a stationary event is never moved', t => {
+  const h = harness(t), p = h.player(), npc = h.spawn(p);
+  p.location = new Location(3300, 3300, 0); p.privateArea = {};
+  h.advance(11_000); h.emit('PlayerProcess', { player: p });
+  assert.equal(npc.removed, true); assert.equal(npc.moves, undefined);
+  const q = h.player(), plant = h.spawn(q, 23);
+  q.location = new Location(3300, 3300, 0);
+  h.advance(11_000); h.emit('PlayerProcess', { player: q });
+  assert.equal(plant.moves, undefined); assert.equal(plant.removed, true);
+});
+
+// No, Wave, Yawn, Angry and Ya boo sucks.
+const DISMISS_EMOTES = [856, 863, 2111, 859, 2110];
+
+test('Dismiss makes the owner play one of the five dismissive emotes, chosen at random', t => {
+  const h = harness(t), random = Math.random, seen = new Set();
+  t.after(() => { Math.random = random; });
+  DISMISS_EMOTES.forEach((emote, index) => {
+    const p = h.player(), npc = h.spawn(p, 1);
+    Math.random = () => (index + 0.5) / DISMISS_EMOTES.length;
+    h.hooks['Sandwich lady'].Dismiss({ player: p, npc });
+    Math.random = random;
+    assert.equal(p.animation, emote); assert.equal(p.animationDelay, 10); assert.equal(npc.removed, true);
+    seen.add(p.animation);
+  });
+  assert.equal(seen.size, DISMISS_EMOTES.length);
+  const owner = h.player(), stranger = h.player(), npc = h.spawn(owner);
+  h.hooks.Genie.Dismiss({ player: stranger, npc });
+  assert.equal(stranger.animation, undefined, 'only the owner can dismiss the event');
+  assert.equal(npc.removed, undefined);
 });
 
 function rub(h, p, slot = 3) {
@@ -759,6 +865,20 @@ test('real Rub event reaches every skill, uses base level XP, exact slot and one
     assert.equal(confirm(h, skill), `Your wish has been granted!<br>You have been awarded 370 ${skill.getName()} XP!`);
     assert.equal(confirm(h, skill), null, 'once');
     assert.equal(p.xp.get(skill), 370, skill.getName()); assert.equal(p.slots[3], undefined);
+  }
+});
+
+test('the lamp leaves the chat line to the xpreward interface; the book has its own lines at 15 x level', t => {
+  const h = harness(t), skill = Skill.values()[0];
+  const lamp = h.player(); lamp.levels.set(skill, 37); rub(h, lamp);
+  confirm(h, skill);
+  assert.equal((lamp.typed ?? []).some(([type]) => type === 115), false, 'no second chat copy');
+  for (const [level, amount] of [[49, '735'], [85, '1,275']]) {
+    const p = h.player(); p.levels.set(skill, level);
+    const item = new Item(I.BOOK_OF_KNOWLEDGE, 1); p.slots[2] = item;
+    assert.equal(h.hooks['Book of Knowledge'].Read({ player: p, item, itemId: I.BOOK_OF_KNOWLEDGE, slot: 2, clickType: 1, handled: false }), true);
+    assert.equal(confirm(h, skill), `Your brain power serves you well!<br>You have been awarded ${amount} ${skill.getName()} experience!`);
+    assert.equal(p.slots[2], undefined);
   }
 });
 
@@ -885,9 +1005,12 @@ test('Jekyll selects the highest clean herb and all fourteen exchanges work with
     assert.equal(h.prompts.at(-1).title, 'Select an option');
     assert.deepEqual(h.prompts.at(-1).options.map(option => option.label), ['Here you are.', 'No, I need it myself.']);
     const yes = h.prompts.at(-1).options[0].cb;
+    const traded = [];
+    h.api.onCustomEvent('random-events:jekyll-traded', (event) => { if (event.player === p) traded.push(event.herbId); });
     yes(); assert.deepEqual(npcLines(p), ['Here you are.']); assert.deepEqual(p.rewards, []);
     openOptions(h, p);
     assert.deepEqual(p.rewards, [potionId]);
+    assert.deepEqual(traded, [herbId], "random-events:jekyll-traded with the potion (rsprox 560)");
     assert.deepEqual(npcLines(p), ['Thank you so much! Here, take this potion in return.']);
     yes(); openOptions(h, p); assert.deepEqual(p.rewards, [potionId], 'only once');
     leaves(h, p); assert.equal(npc.removed, true);
@@ -1085,6 +1208,10 @@ test('Count Check gives his lamp to a player with a Bank PIN and fails one witho
   h.hooks['Count Check']['Talk-to']({ player: p, npc, handled: false });
   assert.deepEqual(p.rewards, [I.LAMP]); assert.deepEqual(p.messages, [REWARD(1, 'Lamp')]);
   assert.match(npcLines(p)[0], /so you pass my checks! Enjoy your prize\.$/);
+  assert.match(npcLines(p)[0], /You have set a Bank PIN/,
+    'the pass line names the check that really passed');
+  assert.doesNotMatch(npcLines(p)[0], /Jagex Account/,
+    'the server must not claim a Jagex Account upgrade the player never made');
   assert.equal(npc.animation, 858, 'he bows as he leaves');
   h.hooks['Count Check']['Talk-to']({ player: p, npc, handled: false });
   assert.deepEqual(npcLines(p), ['I must be leaving now.']); assert.deepEqual(p.rewards, [I.LAMP]);
@@ -1093,7 +1220,15 @@ test('Count Check gives his lamp to a player with a Bank PIN and fails one witho
   const q = h.player(), failed = h.spawn(q, 7);
   h.hooks['Count Check']['Talk-to']({ player: q, npc: failed, handled: false });
   assert.deepEqual(q.rewards, []); assert.match(npcLines(q)[0], /You do not have a Bank PIN, so you fail my checks!/);
+  assert.doesNotMatch(npcLines(q)[0], /Jagex Account/);
   leaves(h, q); assert.equal(failed.removed, true);
+  // An Ultimate Ironman passes without a PIN; his line names the real reason too.
+  h.api.onCustomEvent('ironman:mode', query => { query.mode = 'ultimate'; });
+  const uim = h.player(), uimNpc = h.spawn(uim, 7);
+  h.hooks['Count Check']['Talk-to']({ player: uim, npc: uimNpc, handled: false });
+  assert.deepEqual(uim.rewards, [I.LAMP]);
+  assert.match(npcLines(uim)[0], /You do not use banks, so you pass my checks!/);
+  assert.doesNotMatch(npcLines(uim)[0], /Jagex Account/);
 });
 
 test('gift events follow the captured overhead timeline, smoke and refusal lines', t => {
@@ -1118,16 +1253,22 @@ test('gift events follow the captured overhead timeline, smoke and refusal lines
   // The spoken line is copied to the chatbox as a type 114 message when the page opens.
   h.hooks['Rick Turpentine']['Talk-to']({ player: r, npc: rick });
   assert.deepEqual(npcLines(r), ['Today is your lucky day, madam!<br>I am donating to the victims of crime to atone for my<br>past actions!']);
-  const [line] = r.dialogue.getDialogues().values();
-  try { line.send(r); } catch { /* the fake sender has no chathead packets */ }
-  assert.deepEqual(r.typed.at(-1), [114, 'Today is your lucky day, madam! I am donating to the victims of crime to atone for my past actions!', 'Rick Turpentine']);
+  // The exact wire echo is checked on real Player/PacketSender in dialogue-chat-history.test.cjs.
 });
 
 const FROG_TOUCH = ["Very well, if a touch is all you need, I'll do it.", "Yes, I will touch you.",
   "Sure, I'll touch you.", "A touch? Yes, I'll do that."];
 const FROG_KISS = ["How about if we kiss?", "May I kiss you instead?", "Would a kiss be acceptable?"];
-const FROG_POLITE = ["I would prefer not to, sorry.", "I'm sorry, I'd prefer not to do that."];
-const FROG_BECOME = ["I'd rather become a frog too!", "What if I want to be a frog like you?"];
+const FROG_POLITE = ["I would prefer not to, sorry.", "I'm sorry, I'd prefer not to do that.",
+  "This really isn't a good time for me, sorry."];
+const FROG_BECOME = ["I'd rather become a frog too!", "What if I want to be a frog like you?",
+  "It looks better to be a frog. Make me one!"];
+
+// The chathead animation of each open dialogue page.
+function pageHeads(p) {
+  return [...p.dialogue.getDialogues().values()].filter(entry => entry.getText?.())
+    .map(entry => typeof entry.expression === 'number' ? entry.expression : entry.expression?.getExpression?.());
+}
 
 function frogEvent(t) {
   const h = harness(t), p = eventPlayer(h), before = h.npcs.length;
@@ -1162,6 +1303,43 @@ test('Kiss the frog: the kiss turns the frog back, pays the token and the royal 
   assert.notEqual(npc.removed, true);
   h.ticks(3);
   assert.ok(frogs.every(entry => entry.removed), 'the whole group leaves together');
+});
+
+// 1702 ticks 2008-2035 and the user's capture gotr/20261020T153228 ticks 1513-1556.
+test("Kiss the frog: every recorded line carries live's chathead", t => {
+  const { h, p, npc, frogs } = frogEvent(t);
+  h.hooks.Frog['Talk-to']({ player: p, npc, handled: false });
+  assert.deepEqual(pageTexts(p), ['Please help me. I was transformed into a frog by a well-meaning but sadly frog-obsessed old wizard. Only your touch can turn me back. Will you help me?']);
+  assert.deepEqual(pageHeads(p), [612], 'chatsad3');
+  const kiss = openOptions(h, p).options.findIndex(entry => FROG_KISS.includes(entry.label));
+  choose(h, p, kiss);
+  assert.deepEqual(pageHeads(p), [567], 'the kiss is chathap1');
+  endChat(p);
+  assert.deepEqual(pageTexts(p), ['Yes!']);
+  assert.deepEqual(pageHeads(p), [567], "the frog's Yes! is chathap1");
+  endChat(p);
+  h.ticks(4);
+  assert.match(pageTexts(p)[0], /^Thank you so much, Player\./);
+  assert.deepEqual(pageHeads(p), [570], 'the four-line thanks is chathap4 (1702 tick 2035)');
+  const speaker = frogs.find(entry => entry.definition.id === N.FROG_5);
+  const other = frogs.find(entry => entry.definition.id === N.FROG_6);
+  for (const frog of [speaker, other]) {
+    h.hooks.Frog['Talk-to']({ player: p, npc: frog, handled: false });
+    assert.deepEqual(pageHeads(p), [588], 'the other frogs are chatneu1');
+  }
+});
+
+test('Kiss the frog: the touch line is chatquiz1, and the menu holds the captured wordings', t => {
+  const { h, p, npc } = frogEvent(t);
+  // pick() takes the last wording of each list at a high roll.
+  const random = t.mock.method(Math, 'random', () => 0.99);
+  h.hooks.Frog['Talk-to']({ player: p, npc, handled: false });
+  const labels = openOptions(h, p).options.map(entry => entry.label);
+  random.mock.restore();
+  assert.ok(labels.includes("This really isn't a good time for me, sorry."));
+  assert.ok(labels.includes('It looks better to be a frog. Make me one!'));
+  choose(h, p, labels.findIndex(label => FROG_TOUCH.includes(label)));
+  assert.deepEqual(pageHeads(p), [554]);
 });
 
 test('Kiss the frog: a touch turns the frog back without the kiss animation', t => {
@@ -1216,6 +1394,27 @@ test('Kiss the frog: the other frogs give the live lines, by owner', t => {
   const q = h.player();
   h.hooks.Frog['Talk-to']({ player: q, npc: other, handled: false });
   assert.deepEqual(pageTexts(q), ['The frogs do not need your help right now.']);
+});
+
+test('Kiss the frog: Dismiss on the crier or another chorus frog sends the whole event away', t => {
+  for (const id of [N.FROG_5, N.FROG_6]) {
+    const { h, p, npc, frogs } = frogEvent(t);
+    const frog = frogs.find(entry => entry.definition.id === id), q = h.player();
+    h.hooks.Frog.Dismiss({ player: q, npc: frog });
+    assert.equal(q.animation, undefined); assert.ok(frogs.every(entry => !entry.removed), 'only the owner can dismiss it');
+    h.hooks.Frog.Dismiss({ player: p, npc: frog });
+    assert.ok(DISMISS_EMOTES.includes(p.animation));
+    assert.equal(npc.removed, true); assert.ok(frogs.every(entry => entry.removed), 'the whole group leaves together');
+    assert.equal(Events.activeFor(p), null);
+  }
+  const { h, p, npc, frogs, prompt } = frogEvent(t);
+  choose(h, p, prompt.options.findIndex(entry => FROG_KISS.includes(entry.label)));
+  endChat(p); endChat(p);
+  h.hooks.Frog.Dismiss({ player: p, npc: frogs.find(entry => entry.definition.id === N.FROG_6) });
+  assert.equal(npc.removed, undefined, 'the turning-back scene carries on');
+  assert.equal(Events.activeFor(p)?.npc, npc);
+  h.ticks(4); endChat(p);
+  assert.deepEqual(p.rewards, [I.FROG_TOKEN], 'and still pays the token');
 });
 
 test('Thessalia exchanges a frog token for costume pieces, keeping the rest', t => {
@@ -1520,12 +1719,31 @@ test('Quiz Master wrong answers only reset the streak and ask again', t => {
   answerQuiz(h, p, session.data.models.indexOf(session.data.odd));
   h.ticks(QUIZ_REPLY_TICKS);
   assert.equal(session.data.streak, 1);
+  assert.ok(sentWith(p, 'sendSound', 2309), 'a right answer plays its sound');
+  assert.ok(sentWith(p, 'sendInterfaceAnimation', (231 << 16) | 2, 569), 'chathap3 for a right answer');
+  p.sent.length = 0;
   answerQuiz(h, p, session.data.models.findIndex(model => model !== session.data.odd));
   assert.equal(session.data.streak, 0);
-  assert.match(p.strings.get((231 << 16) | 6), /<br>Okay, next question!$/);
+  const text = p.strings.get((231 << 16) | 6);
+  assert.match(text, /<br>Okay, next question!$/);
+  // User capture randomevents/quizmaster tick 626: sound 2277 and the sad head, by line count.
+  assert.ok(sentWith(p, 'sendSound', 2277), 'a wrong answer plays 2277');
+  assert.ok(!sentWith(p, 'sendSound', 2309), 'and not the right-answer sound');
+  const lines = text.split('<br>').length;
+  assert.ok(sentWith(p, 'sendInterfaceAnimation', (231 << 16) | 2, 610 + lines - 1), `chatsad${lines} for a wrong answer`);
   assert.equal(session.data.phase, 'reply');
   h.ticks(QUIZ_REPLY_TICKS);
   assert.equal(session.data.phase, 'question');
+});
+
+test("Quiz Master's recorded wrong reply keeps live's three lines", t => {
+  const h = harness(t), p = eventPlayer(h), npc = h.spawn(p, 11);
+  const session = startQuiz(h, p, npc);
+  t.mock.method(Math, 'random', () => 0);
+  answerQuiz(h, p, session.data.models.findIndex(model => model !== session.data.odd));
+  assert.equal(p.strings.get((231 << 16) | 6), "WRONG!<br>That's just WRONG!<br>Okay, next question!");
+  assert.ok(sentWith(p, 'sendClientScript', 600, 1, 1, 20, (231 << 16) | 6));
+  assert.ok(sentWith(p, 'sendInterfaceAnimation', (231 << 16) | 2, 612), 'chatsad3');
 });
 
 test('Quiz Master holds the player: tabs closed, seated, and a closed chatbox comes back', t => {
@@ -2769,7 +2987,7 @@ test('Book of Knowledge grants 15 times the level and keeps itself when XP is bl
   const event = { player: p, item: p.slots[slot], itemId: I.BOOK_OF_KNOWLEDGE, slot, handled: false };
   assert.equal(h.hooks['Book of Knowledge'].Read(event), true);
   const request = h.xpRewards.at(-1);
-  assert.equal(request.onConfirm(Skill.values()[0]), 'You have been awarded 150 Attack XP!');
+  assert.equal(request.onConfirm(Skill.values()[0]), 'Your brain power serves you well!<br>You have been awarded 150 Attack experience!');
   assert.equal(p.xp.get(Skill.values()[0]), 150);
   assert.equal(p.slots[slot], undefined);
 });
@@ -2860,10 +3078,15 @@ test('native random-event followers and Count Check use real movement, account m
       assert.deepEqual(tile, { x: npc.getLocation().getX(), y: npc.getLocation().getY(), level: 0 }, 'native NPC_INFO encoded the walked tile');
       const dismiss = npc.getCurrentDefinition(f.p).getActions().indexOf('Dismiss') + 1;
       assert.ok(dismiss > 0, 'the cache supplies the Dismiss option');
+      const played = [], perform = f.p.performAnimation.bind(f.p);
+      f.p.performAnimation = animation => { played.push([animation.getId(), animation.getDelay()]); return perform(animation); };
       await f.connection.dispatch([{ type: 'npc_option', index: npc.getIndex(), clickType: dismiss }]);
       f.connection.processTurnPackets();
       for (let tick = 0; tick < 5; tick++) turn();
       assert.equal(npc.isRegistered(), false, 'dismissal removes the actual invitation from world scheduling');
+      assert.equal(played.length, 1, 'the owner plays one dismissive emote');
+      assert.ok(DISMISS_EMOTES.includes(played[0][0]), `emote ${played[0][0]} is No, Wave, Yawn, Angry or Ya boo sucks`);
+      assert.equal(played[0][1], 10);
       const retiredTile = npc.getLocation().clone();
       f.p.getMovementQueue().requestWalk(new Location(3222, 3218, 0));
       for (let tick = 0; tick < 8; tick++) turn();
@@ -2953,10 +3176,12 @@ test('native random-event followers and Count Check use real movement, account m
   });
 });
 
-test('spoken dialogue preserves text for native wrapping and spacing', () => {
-  // Cache 241 chat_left:6 and chat_right:6 both use a 16-pixel line height.
+test('spoken dialogue preserves text for native wrapping and spaces its lines as live does', () => {
+  // The line height follows the drawn lines (message-box-chat-line.test.cjs checks the values).
+  const { Dialogue } = require('../dist/game/model/dialogues/entries/Dialogue');
   const strings = [], scripts = [], flags = [];
   const sender = {
+    sendTypedMessage() { return this; },
     sendChatboxInterface() { return this; }, sendNpcHeadOnInterface() { return this; },
     sendPlayerHeadOnInterface() { return this; }, sendInterfaceAnimation() { return this; },
     sendString(...args) { strings.push(args); return this; },
@@ -2976,9 +3201,22 @@ test('spoken dialogue preserves text for native wrapping and spacing', () => {
     for (const text of texts) {
       strings.length = scripts.length = flags.length = 0;
       make(text).send(player);
-      assert.deepEqual(scripts, [[600, 1, 1, 16, (group << 16) | 6]]);
+      assert.deepEqual(scripts, [[600, 1, 1, Dialogue.chatLineHeight(text), (group << 16) | 6]], text);
       assert.equal(strings.find(([, uid]) => uid === ((group << 16) | 6))?.[0], text);
       assert.deepEqual(flags, [[(group << 16) | 5, -1, -1, 1]]);
     }
   }
+});
+
+test('a Rotten potato start skips the duel check only for the player who asked (forCommand)', t => {
+  const h = harness(t), p = h.player();
+  h.emit('PlayerLogin', { player: p });
+  p.duel = true;
+  const other = { player: p, index: 0, forCommand: false, result: null };
+  Events.startEvent(other);
+  assert.equal(other.result, 'busy', 'another player in a duel gets none');
+  assert.equal(h.npcs.length, 0);
+  const own = { player: p, index: 0, result: null };
+  Events.startEvent(own);
+  assert.equal(own.result, 'started', 'the user still can');
 });

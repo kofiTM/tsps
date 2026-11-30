@@ -13,11 +13,25 @@ const CAVE_EXIT_POSITION = { x: 2479, y: 5176, z: 0 };
 const VOLCANO_DUNGEON_LANDING = [2862, 9572, 0];
 
 const ACCESS_ATTRIBUTE = "mor-ul-rek:access";
+/** The Inferno's completion count (Run.Inferno's ATTR_COMPLETIONS): TzKal-Zuk beaten at least once. */
+const INFERNO_COMPLETIONS_ATTRIBUTE = "inferno:completions";
+/**
+ * The Wiki transcripts' blank for the player's TzHaar name ("Can I help you [TzHaar caste]-[player
+ * name]?"), sometimes written after "JalYt-" or before "-Xo" too. Live fills it with the whole name
+ * ("You need help JalYt-Mej-Z-Kris?", rsprox_transcripts/227/00073.txt; "JalYt-Mej-Xo-..." once into
+ * the inner core, 227/01749.txt). A Fight Pit champion's caste is not the player's: left alone. Some pages
+ * spell it "[Tzhaar caste]" (TzHaar-Mej-Jal's greeting), so case is ignored, and TzHaar-Ket-Keh's write
+ * "JalYt-[caste]-Xo-[player name]".
+ */
+const CASTE_PLACEHOLDER = /(?:JalYt-(?:Hur-)?)?\[(?:TzHaar )?caste\](?:-(?:Xo|Kal))?(?!-\[champion's name\])/gi;
+const hasCasteBlank = (text) => /\[(?:TzHaar )?caste\]/i.test(String(text ?? ""));
+const CASTE_CONDITION = /^if the player's caste is jalyt-(mej|ket|xil|hur):?$/;
 const CAPE_SHOWN_STEP = "2-PLAV";
 const CAPE_BRANCH_ID = "qovHJi";
 const GUARD_PAGE = "TzHaar-Ket";
 const GUARD_VARIANT = "standard-dialogue";
 const { startTranscript } = require("../quests/QuestRuntime");
+const Names = require("./moruirek/Names.MorUiRek");
 const SHOW_CAPE_MESSAGE = "You hold out your fire cape and show it to TzHaar-Ket.";
 
 // The side facing the outer city: north on the three horizontal crossings, west on the other two.
@@ -39,6 +53,40 @@ function hasAccess(player) {
   return player.getAttribute(ACCESS_ATTRIBUTE) === true;
 }
 
+/** "JalYt-Mej", "JalYt-Mej-Xo" or "JalYt-Mej-Kal" (Names.MorUiRek). */
+function tzhaarTitle(player) {
+  return Names.title(player, core.Skill, {
+    innerCore: hasAccess(player),
+    beatenZuk: (Number(player.getAttribute(INFERNO_COMPLETIONS_ATTRIBUTE)) || 0) > 0,
+  });
+}
+
+function fillTzhaarTitle(request) {
+  if (typeof request.text !== "string" || !hasCasteBlank(request.text)) return;
+  const title = tzhaarTitle(request.player);
+  request.text = request.text.replace(CASTE_PLACEHOLDER, title);
+}
+
+/**
+ * The same blank in menu option labels ("What's a '[TzHaar caste]'?"), which go straight to the menu and never pass
+ * through npc-dialogue:line. Options are copied with the filled text, as LostTribe fills its "[NPC]".
+ */
+function fillTzhaarMenu(notice) {
+  const options = Array.isArray(notice?.options) ? notice.options : [];
+  if (!options.some((option) => hasCasteBlank(option?.text))) return;
+  const title = tzhaarTitle(notice.player);
+  notice.options = options.map((option) => (hasCasteBlank(option?.text)
+    ? { ...option, text: option.text.replace(CASTE_PLACEHOLDER, title) }
+    : option));
+}
+
+/** "If the player's caste is JalYt-Ket:": the TzHaar dialogues' branch for each caste. */
+function casteCondition({ player, text }) {
+  const match = CASTE_CONDITION.exec(String(text).trim().toLowerCase());
+  if (!match) return null;
+  return Names.caste(player, core.Skill).toLowerCase() === match[1];
+}
+
 function grantAccess({ player }) {
   player.setAttribute(ACCESS_ATTRIBUTE, true);
 }
@@ -53,9 +101,17 @@ function fireCapes() {
   return [FIRE_CAPE, FIRE_MAX_CAPE, FIRE_CAPE_L_, FIRE_MAX_CAPE_L_];
 }
 
-function hasFireCape(player) {
+/** The fire cape the player holds, else the one worn; null without one. */
+function heldFireCape(player) {
+  const capes = fireCapes();
+  const held = capes.find((id) => player.getInventory().contains(id));
+  if (held !== undefined) return held;
   const worn = player.getEquipment().get(core.Equipment.CAPE_SLOT)?.getId();
-  return fireCapes().some((id) => id === worn || player.getInventory().contains(id));
+  return capes.includes(worn) ? worn : null;
+}
+
+function hasFireCape(player) {
+  return heldFireCape(player) !== null;
 }
 
 function guardCondition({ player, npcId, definition, text }) {
@@ -69,10 +125,13 @@ function guardCondition({ player, npcId, definition, text }) {
 
 function showCapeInDialogue(event) {
   if (event.kind !== "message" || event.stepId !== CAPE_SHOWN_STEP || !isGuard(event.npcId)) return;
-  if (!hasFireCape(event.player)) {
+  const cape = heldFireCape(event.player);
+  if (cape === null) {
     event.end = true;
     return;
   }
+  // Live shows the line in an item box with the cape (objectbox 193, rsprox 234/03276 tick 25555).
+  event.box = { items: [cape] };
   grantAccess(event);
 }
 
@@ -165,11 +224,17 @@ module.exports = {
   description: "Mor Ul Rek (the TzHaar city): its cave exit back to the Karamja volcano and its hot vent doors.",
   members: true,
   passVentDoor,
+  fillTzhaarTitle,
+  fillTzhaarMenu,
+  casteCondition,
   register(api) {
     core = api.core;
     pluginApi = api;
     api.persistAttribute(ACCESS_ATTRIBUTE, false);
     api.onNpcDialogueCondition(guardCondition);
+    api.onNpcDialogueCondition(casteCondition);
+    api.onCustomEvent("npc-dialogue:line", fillTzhaarTitle);
+    api.onCustomEvent("npc-dialogue:menu", fillTzhaarMenu);
     api.onItemOnNpc(useCapeOnGuard);
     api.onCustomEvent("npc-dialogue:action", showCapeInDialogue);
     api.onCustomEvent("mor-ul-rek:grant-access", grantAccess);

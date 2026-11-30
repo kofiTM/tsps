@@ -25,6 +25,11 @@ const Dialogue = require("./pets/Dialogue.Pets");
 const RiftGuardian = require("./pets/RiftGuardian.Pets");
 const TombsOfAmascut = require("./pets/TombsOfAmascut.Pets");
 const Beaver = require("./pets/Beaver.Pets");
+const GiantSquirrel = require("./pets/GiantSquirrel.Pets");
+const Rocky = require("./pets/Rocky.Pets");
+const RockGolem = require("./pets/RockGolem.Pets");
+const Phoenix = require("./pets/Phoenix.Pets");
+const CatInteract = require("./pets/CatInteract.Pets");
 
 const CURRENT_PET_ATTRIBUTE = "pets:current";
 /** The item of the follower the player logged out with; re-summoned on login. */
@@ -51,6 +56,11 @@ const MAX_XP = 200000000;
 // RSProx229/2783 and239/4288: locked Lil' Zik Metamorphosis, on arrival.
 const SANGUINE_DUST_UNLOCK = {permanent: true, name: "sanguine dust",
   message: "You need to earn sanguine dust from the Theatre of Blood Challenge Mode to do that."};
+// Pets whose cached options include "Emote" cycle through their boss's own animations (Wiki:
+// Butch, Wisp, Yami, Orion, Gull). The cycle and cooldown live on the follower NPC instance,
+// so re-summoning resets them the way OSRS's re-summoned follower does.
+const PET_EMOTE_COOLDOWN_TICKS = 8; // "several seconds" (0.6s a tick); no exact figure captured.
+const PET_EMOTE_WAIT_MESSAGE = "You must wait a moment before your pet can do another emote.";
 let pluginApi = null;
 /** world.json pluginConfig: how many times likelier every skilling pet roll is (1, the default, is OSRS). */
 const SKILLING_PET_MULTIPLIER_CONFIG = "Pets:skillingPetMultiplier";
@@ -62,8 +72,14 @@ let ItemDefinitionClass = null;
 const CAT_TASK_KEY = new WeakMap();
 
 const PETS = [
-  { enumName: "WISP", petId: NpcIdentifiers.WISP_2, houseNpcId: NpcIdentifiers.WISP, morphId: 0, itemId: 28246, dialogue: -1 },
-  { enumName: "BUTCH", petId: NpcIdentifiers.BUTCH_2, houseNpcId: NpcIdentifiers.BUTCH, morphId: 0, itemId: 28248, dialogue: -1 },
+  { enumName: "WISP", petId: NpcIdentifiers.WISP_2, houseNpcId: NpcIdentifiers.WISP, morphId: 0, itemId: 28246, dialogue: -1,
+    // Whisperer: melee, bind (summon leeches), special (screech, pet form) and death (pet form).
+    // No awakened completion is recorded yet; keep the earned death step locked until one is available.
+    emote: [10234, 10254, 10253, { anim: 10262, unlock: { attribute: "whisperer:awakened-kills", min: 1 } }] },
+  { enumName: "BUTCH", petId: NpcIdentifiers.BUTCH_2, houseNpcId: NpcIdentifiers.BUTCH, morphId: 0, itemId: 28248, dialogue: -1,
+    // Vardorvis: melee, spawn, entangle (start then end; the loop between is skipped), dash, then
+    // the death emote after an awakened kill.
+    emote: [10340, 10345, { anim: 10342, then: { anim: 10344, delay: 2 } }, 10341, { anim: 10347, unlock: { attribute: "vardorvis:awakened-kills", min: 1 } }] },
   { enumName: "BARON", petId: NpcIdentifiers.BARON_2, houseNpcId: NpcIdentifiers.BARON, morphId: 0, itemId: 28250, dialogue: -1 },
   { enumName: "LILVIATHAN", petId: NpcIdentifiers.LILVIATHAN_2, houseNpcId: NpcIdentifiers.LILVIATHAN, morphId: 0, itemId: 28252, dialogue: -1 },
   // Araxxor: coagulated venom metamorphoses Nid into Rax (Wiki).
@@ -89,10 +105,17 @@ const PETS = [
   { enumName: "TUMEKENS_DAMAGED_GUARDIAN", petId: 11850, morphId: 0, itemId: 27352, dialogue: -1 },
   { enumName: "ELIDINIS_DAMAGED_GUARDIAN", petId: 11851, morphId: 0, itemId: 27352, dialogue: -1 },
   // The Fractured Archive: Orion and Orion (robed) share one family and collection log slot.
-  { enumName: "ORION", petId: NpcIdentifiers.ORION, houseNpcId: NpcIdentifiers.ORION_3, morphId: NpcIdentifiers.ORION_2, itemId: ItemIdentifiers.ORION, familyItemId: ItemIdentifiers.ORION, dialogue: -1 },
-  { enumName: "ORION_ROBED", petId: NpcIdentifiers.ORION_2, houseNpcId: NpcIdentifiers.ORION_4, morphId: NpcIdentifiers.ORION, itemId: ItemIdentifiers.ORION_3, familyItemId: ItemIdentifiers.ORION, dialogue: -1 },
+  { enumName: "ORION", petId: NpcIdentifiers.ORION, houseNpcId: NpcIdentifiers.ORION_3, morphId: NpcIdentifiers.ORION_2, itemId: ItemIdentifiers.ORION, familyItemId: ItemIdentifiers.ORION, dialogue: -1,
+    // Ocellus: melee, smoke (the noloop projectile; _start loops forever) and untether, whose
+    // unleash_in rise must be followed by unleash_out or the pet snaps back to the ground.
+    emote: [14842, 14853, { anim: 14857, then: { anim: 14861, delay: 2 } }] },
+  { enumName: "ORION_ROBED", petId: NpcIdentifiers.ORION_2, houseNpcId: NpcIdentifiers.ORION_4, morphId: NpcIdentifiers.ORION, itemId: ItemIdentifiers.ORION_3, familyItemId: ItemIdentifiers.ORION, dialogue: -1,
+    emote: [14842, 14853, { anim: 14857, then: { anim: 14861, delay: 2 } }] },
   { enumName: "SMOL_HEREDIT", petId: NpcIdentifiers.SMOL_HEREDIT_2, morphId: 0, itemId: 28960, dialogue: -1, mainDrop: true },
   { enumName: "NEXLING", petId: NpcIdentifiers.NEXLING_2, houseNpcId: NpcIdentifiers.NEXLING, morphId: 0, itemId: 26348, dialogue: -1 },
+  // Nex: Angel of Death's pet (npc 17005 / item 50331: plugins/bosses/NexAod.plugin.js, custom-items.json).
+  { enumName: "LIL_ANGEL", petId: 17005, morphId: 0, itemId: 50331, dialogue: -1 },
+  { enumName: "REEVES", petId: 17006, morphId: 0, itemId: 50332, dialogue: -1 },
   { enumName: "VORKI", petId: NpcIdentifiers.VORKI_2, houseNpcId: NpcIdentifiers.VORKI, morphId: 0, itemId: 21992, dialogue: -1 },
   // Phantom Muspah: each form change uses charged ice (Wiki, Metamorphosis).
   { enumName: "MUPHIN", petId: 12014, morphId: 12015, itemId: 27590, dialogue: -1,
@@ -214,12 +237,16 @@ const PETS = [
   { enumName: "MOXI", petId: NpcIdentifiers.MOXI_2, morphId: 0, itemId: 30154, dialogue: -1 },
   { enumName: "BRAN", petId: NpcIdentifiers.BRAN_2, morphId: 12595, itemId: 30622, dialogue: -1 },
   { enumName: "RIC", petId: 12595, morphId: NpcIdentifiers.BRAN_2, itemId: 30622, dialogue: -1 },
-  { enumName: "YAMI", petId: NpcIdentifiers.YAMI_2, morphId: 0, itemId: 30888, dialogue: -1 },
+  { enumName: "YAMI", petId: NpcIdentifiers.YAMI_2, morphId: 0, itemId: 30888, dialogue: -1,
+    // Yama: stomp, melee, ranged/magic, axe-spin (the cache's portal swing) and the standing idle.
+    emote: [12148, 12146, 12144, 12147, 12153] },
   { enumName: "DOM", petId: NpcIdentifiers.DOM_2, morphId: 0, itemId: 31130, dialogue: -1 },
   // The follower Gulldamar look: 14931 carries the Metamorph option live.
-  { enumName: "GULL", petId: NpcIdentifiers.GULL_7, morphId: 14932, itemId: 31285, dialogue: -1 },
+  { enumName: "GULL", petId: NpcIdentifiers.GULL_7, morphId: 14932, itemId: 31285, dialogue: -1,
+    emote: [12588] }, // The gryphon chick's own attack (Wiki: a single emote).
   { enumName: "GULLIVER", petId: 14932, morphId: NpcIdentifiers.GULL_7, itemId: 31285, dialogue: -1,
-    morphUnlock: { attribute: "pets:gull-fed", path: [], min: 50, name: "to feed Gull 50 raw or cooked fish" } },
+    morphUnlock: { attribute: "pets:gull-fed", path: [], min: 50, name: "to feed Gull 50 raw or cooked fish" },
+    emote: [12552] }, // The gryphon boss's melee attack (Wiki: a single emote).
   // Beef, Maggot marquess, Mr McGroot and Aggy: the base NPC is the world follower (`isFollower`)
   // and the `_2` id is the menagerie copy, the reverse of the older pet pairs (cache 241).
   { enumName: "BEEF", petId: NpcIdentifiers.BEEF, houseNpcId: NpcIdentifiers.BEEF_2, morphId: 0, itemId: ItemIdentifiers.BEEF, dialogue: -1 },
@@ -231,17 +258,9 @@ const PETS = [
     requiredDiaryReward: { diary: "western", tier: "elite" } },
   { enumName: "BLOODHOUND", petId: NpcIdentifiers.BLOODHOUND_2, morphId: 0, itemId: 19730, dialogue: -1 },
 
-  // Wintertodt's reward cart (followers are 7370, as in live captures). The four colour
-  // forms (3081-3084) each need their firelighter; the Wiki colour order is used.
-  { enumName: "PHOENIX", petId: NpcIdentifiers.PHOENIX_2, morphId: NpcIdentifiers.PHOENIX_7, itemId: 20693, dialogue: -1 },
-  { enumName: "PHOENIX_BLUE", petId: NpcIdentifiers.PHOENIX_7, morphId: NpcIdentifiers.PHOENIX_8, itemId: 20693, dialogue: -1,
-    morphUnlock: { itemId: ItemIdentifiers.BLUE_FIRELIGHTER, consume: true, name: "a blue firelighter" } },
-  { enumName: "PHOENIX_GREEN", petId: NpcIdentifiers.PHOENIX_8, morphId: NpcIdentifiers.PHOENIX_9, itemId: 20693, dialogue: -1,
-    morphUnlock: { itemId: ItemIdentifiers.GREEN_FIRELIGHTER, consume: true, name: "a green firelighter" } },
-  { enumName: "PHOENIX_PURPLE", petId: NpcIdentifiers.PHOENIX_9, morphId: NpcIdentifiers.PHOENIX_10, itemId: 20693, dialogue: -1,
-    morphUnlock: { itemId: ItemIdentifiers.PURPLE_FIRELIGHTER, consume: true, name: "a purple firelighter" } },
-  { enumName: "PHOENIX_WHITE", petId: NpcIdentifiers.PHOENIX_10, morphId: NpcIdentifiers.PHOENIX_2, itemId: 20693, dialogue: -1,
-    morphUnlock: { itemId: ItemIdentifiers.WHITE_FIRELIGHTER, consume: true, name: "a white firelighter" } },
+  // Wintertodt's reward cart (followers are 7370, as in live captures). Each colour is its own item
+  // and follower, unlocked with 250 firelighters (pets/Phoenix.Pets.js adds them).
+  { enumName: "PHOENIX", petId: NpcIdentifiers.PHOENIX_2, houseNpcId: NpcIdentifiers.PHOENIX, morphId: 0, itemId: 20693, familyItemId: 20693, dialogue: -1 },
   { enumName: "HERON", petId: 6722, morphId: 10636, itemId: 13320, dialogue: -1, skill: Skill.FISHING, chance: 5000 },
   { enumName: "GREAT_BLUE_HERON", petId: 10636, morphId: 6722, itemId: 13320, dialogue: -1, skill: Skill.FISHING, chance: 5000, morphUnlock: { itemId: ItemIdentifiers.SPIRIT_FLAKES, permanent: true, name: "spirit flakes" } },
   {
@@ -294,6 +313,7 @@ const PETS = [
   },
   {
     enumName: "ROCK_GOLEM",
+    itemDefinesVariant: true,
     petId: NpcIdentifiers.ROCK_GOLEM_20,
     houseNpcId: NpcIdentifiers.ROCK_GOLEM_8,
     dialogueVariant: "standard-dialogue-normal-variant",
@@ -327,8 +347,11 @@ const PETS = [
   },
   {
     enumName: "ROCKY",
-    petId: 7336,
+    // skillpet_thieving follows the player (rsprox_transcripts/236/03963.txt); poh_skillpet_thieving is the house's.
+    petId: NpcIdentifiers.ROCKY_2,
+    houseNpcId: NpcIdentifiers.ROCKY,
     // Transcript:Rocky also has tanuki (Ziggy) and red panda (Red) sections; this follower is Rocky.
+    // Berries change him into those forms (pets/Rocky.Pets.js).
     dialogueVariant: "standard-dialogue",
     morphId: 0,
     itemId: 20663,
@@ -729,6 +752,22 @@ function awardPetRequest(request) {
   request.awarded = awardPet(request.player, request.itemId);
 }
 
+/**
+ * `pets:summon` { player, itemId, following }: content that hands a pet over in person (Gertrude's first
+ * kitten) drops it as the player's follower, with no award, insurance or "followed" lines. With a
+ * follower already out it goes into the inventory (or under the player when that is full), as a
+ * reward drop does; `summoned` says the pet system took it, `following` whether it now follows.
+ */
+function summonPetRequest(request) {
+  const player = request?.player;
+  if (!player || !Number.isInteger(request.itemId) || !getPetForItemId(request.itemId)) return;
+  request.summoned = true;
+  drop(player, request.itemId, true, { silent: true });
+  const current = player.getAttribute?.(CURRENT_PET_ATTRIBUTE);
+  request.following = current?.isRegistered?.() === true && getPetByNpcId(current.getId())?.itemId === request.itemId;
+  request.pet = request.following ? current : null;
+}
+
 /** Does the player hold this pet item anywhere (follower, inventory, bank)? */
 function holdsPetItem(player, itemId) {
   if (holdsPetItemOutsideHouse(player, itemId)) return true;
@@ -743,6 +782,15 @@ function holdsPetItem(player, itemId) {
  * "pets:current" { player, pet }: answers with the player's follower in the world, if any
  * (Temple Trekking's followers won't leave while one wanders).
  */
+/**
+ * "pets:summon" { player, itemId, summoned }: the pet that item is follows the player now, as if dropped
+ * from their bag (a raid's own bot keeps its pet out: King of TOB's Lil' Zik). Nothing if one already follows.
+ */
+function summonPet(request) {
+  if (!request?.player) return;
+  request.summoned = drop(request.player, request.itemId, true, { silent: true });
+}
+
 function answerCurrentPet(request) {
   const pet = request?.player?.getAttribute?.(CURRENT_PET_ATTRIBUTE);
   if (pet?.isRegistered?.()) request.pet = pet;
@@ -894,6 +942,8 @@ function getVariantMap(player) {
 
 /** The stored npc id of the chosen metamorphosis form for this pet's family. */
 function getStoredVariant(player, pet) {
+  // Physical forms are authoritative, including old saves with a stale family preference.
+  if (pet.itemDefinesVariant) return pet.petId;
   const variant = getVariantMap(player)[petFamily(pet)];
   // Older saves used the house definition as the follower. Resolve that legacy
   // form without registering actual menagerie NPCs as owned world pets.
@@ -984,11 +1034,12 @@ const CAT_WOOL_MS = 51 * 60 * 1000;
 const CAT_STROKE_MS = 18 * 60 * 1000;
 const CAT_STROKE_SATIATED_MS = 25 * 60 * 1000;
 // Wiki "Wily cat" / "Lazy cat": a 50% and about 33% base success rate. Their extra
-// activity-level roll is not modelled.
+// activity-level roll is not modelled. Wiki "Overgrown cat": it "will lose its ability to
+// catch vermin", so its chase never succeeds.
 const CAT_RAT_CHANCE = {
   kitten: 0.1, hellkitten: 0.1,
   cat: 0.5, hellcat: 0.5,
-  overgrown: 0.75, overgrown_hellcat: 0.75,
+  overgrown: 0, overgrown_hellcat: 0,
   wily: 0.5, wily_hellcat: 0.5,
   lazy: 1 / 3, lazy_hellcat: 1 / 3,
 };
@@ -1401,7 +1452,6 @@ function shooCat(player, npc) {
   clearCatState(player);
   stopCatTask(player);
   syncFollowerIndex(player, null);
-  player.sendMessage("You shoo your pet away.");
 }
 
 /** The Wiki's kitten food: any raw or cooked fish except the eel family. */
@@ -1473,37 +1523,19 @@ function handleGullFeed(event) {
     : `Gull eats the fish. (${fed}/50)`);
 }
 
+/** The stroke's attention clock (Wiki); CatInteract plays what the player sees. False with no cat record. */
 function strokeCat(player, npc) {
   const pet = getPetByNpcId(npc?.getId?.());
   const info = catInfoOf(pet);
   const state = getCatState(player);
-  if (!info || !state || state.stage !== info.stage) return;
+  if (!info || !state || state.stage !== info.stage) return false;
   const now = Date.now();
   const satiated = state.lastStrokeAt && now - state.lastStrokeAt < 60_000;
   state.lastStrokeAt = now;
   state.attentionAt = now + (satiated ? CAT_STROKE_SATIATED_MS : CAT_STROKE_MS);
   state.attentionStage = 0;
   setCatState(player, state);
-  player.sendMessage(`You stroke the ${catNoun(info)}.`);
-}
-
-function guessCatAge(player) {
-  const state = getCatState(player);
-  if (!state) {
-    player.sendMessage("You don't have a kitten.");
-    return;
-  }
-  if (state.stage === "cat" || state.stage === "hellcat") {
-    const remaining = Math.max(0, CAT_ADULT_GROWTH - (Number(state.growth) || 0));
-    player.sendMessage(`Your cat will become overgrown in about ${Math.ceil(remaining * 1.5)} minutes.`);
-    return;
-  }
-  if (state.stage === "kitten" || state.stage === "hellkitten") {
-    const remaining = Math.max(0, CAT_KITTEN_GROWTH - (Number(state.growth) || 0));
-    player.sendMessage(`Your kitten will grow into a cat in about ${Math.ceil(remaining * 1.5)} minutes.`);
-    return;
-  }
-  player.sendMessage("Your cat is fully grown.");
+  return true;
 }
 
 function findVermin(npc) {
@@ -1568,31 +1600,6 @@ function chaseVermin(player, npc, pet) {
   }
   player.sendMessage(`Your ${catNoun(info)} catches the ${name.toLowerCase()}.`);
   return true;
-}
-
-function openCatInteract(player, npc, pet) {
-  if (!catInfoOf(pet)) return false;
-  if (typeof pluginApi?.sendMultiChatboxPrompt !== "function") return true;
-  // Recall and growth replace the NPC while this non-interrupting prompt stays
-  // open. Keep the logical cat session, then resolve its live follower per choice.
-  const state = getCatState(player);
-  const withCurrentCat = (action) => () => {
-    const current = player.getAttribute?.(CURRENT_PET_ATTRIBUTE);
-    const entry = getPetByNpcId(current?.getId?.());
-    if (!current?.isRegistered?.() || !current.isPet?.() || current.getOwner?.() !== player
-        || World.getRemoveNPCQueue().includes(current) || !catInfoOf(entry)
-        || getCatState(player) !== state || (!state && current !== npc)) return;
-    action(current, entry);
-  };
-  const opened = pluginApi.sendMultiChatboxPrompt(
-    player,
-    "Interact",
-    "Stroke", withCurrentCat(current => strokeCat(player, current)),
-    "Chase vermin", withCurrentCat((current, entry) => chaseVermin(player, current, entry)),
-    "Guess age", withCurrentCat(() => guessCatAge(player)),
-    "Shoo away", withCurrentCat(current => shooCat(player, current))
-  );
-  return opened !== false;
 }
 
 /** Cats are generic pets: they run off on death rather than waiting to catch up. */
@@ -1694,6 +1701,11 @@ function spawnPetNpc(npc) {
     alreadyQueued,
     addNpcQueueSize: addQueue.length,
   };
+}
+
+/** The NPC is queued to leave the world this tick. */
+function isBeingRemoved(npc) {
+  return World.getRemoveNPCQueue().includes(npc);
 }
 
 function despawnPetNpc(npc) {
@@ -1989,13 +2001,58 @@ function interact(player, npc, action = "Interact") {
   pluginApi?.emitCustomEvent?.("pets:interact", request);
   if (request.handled) return true;
 
-  // Cats get the OSRS Interact menu (Stroke / Chase vermin / Guess age / Shoo away).
+  // Cats get the OSRS Interact menu (Stroke / Chase Vermin / Guess age / Shoo away).
   if (catInfoOf(pet)) {
-    return openCatInteract(player, npc, pet);
+    return CatInteract.open(player, npc, pet);
   }
 
   // Missing or ambiguous source variants remain a no-op; never guess a quest,
   // item-use or Menagerie overhead branch from an NPC-index candidate.
+  return true;
+}
+
+/** The animation for one pet emote step, or null when its unlock (an awakened-kill death emote) is not met. */
+function petEmoteStep(player, pet, index) {
+  const step = pet.emote[index % pet.emote.length];
+  if (typeof step === "number") return step;
+  if (!step.unlock) return step.anim;
+  const value = Number(player.getAttribute(step.unlock.attribute)) || 0;
+  return value >= (step.unlock.min ?? 1) ? step.anim : null;
+}
+
+/** Plays a two-part emote's second half (Orion's unleash_out after the unleash_in rise). */
+function schedulePetEmoteFollowUp(npc, then) {
+  if (!TaskClass || typeof TaskManagerRef?.submit !== "function") return;
+  TaskManagerRef.submit(new (class extends TaskClass {
+    constructor() { super(then.delay, npc, false); }
+    execute() {
+      this.stop();
+      if (npc.isRegistered?.() !== false) npc.performAnimation(new Animation(then.anim));
+    }
+  })());
+}
+
+/** The follower's "Emote" option: play the next boss animation in the pet's cycle, on a cooldown. */
+function handlePetEmote(player, npc, pet) {
+  const sequence = pet?.emote;
+  if (!Array.isArray(sequence) || sequence.length === 0) return false;
+  const state = npc.__petEmote || (npc.__petEmote = { tick: -PET_EMOTE_COOLDOWN_TICKS, index: 0 });
+  const now = World.getProcessCycle();
+  if (now - state.tick < PET_EMOTE_COOLDOWN_TICKS) {
+    player.sendMessage(PET_EMOTE_WAIT_MESSAGE);
+    return true;
+  }
+  // Advance past steps the player has not unlocked yet (the awakened-kill death emote).
+  for (let i = 0; i < sequence.length; i++) {
+    const anim = petEmoteStep(player, pet, state.index);
+    state.index = (state.index + 1) % sequence.length;
+    if (anim == null) continue;
+    npc.performAnimation(new Animation(anim));
+    const then = sequence[(state.index + sequence.length - 1) % sequence.length]?.then;
+    if (then) schedulePetEmoteFollowUp(npc, then);
+    state.tick = now;
+    break;
+  }
   return true;
 }
 
@@ -2021,6 +2078,9 @@ function handlePetClick(event) {
   if (lower === "chase") {
     const pet = getPetByNpcId(event.npcId);
     return catInfoOf(pet) ? chaseVermin(event.player, event.npc, pet) : false;
+  }
+  if (lower === "emote") {
+    return handlePetEmote(event.player, event.npc, getPetByNpcId(event.npcId));
   }
   if (action) return false;
   // The client injects Talk-to/Metamorphosis/Pick-up on pet definitions that predate them.
@@ -2205,6 +2265,43 @@ function addBeaverForms({ CacheDefinitions }) {
   }
 }
 
+/** The giant squirrel's other forms, each its own item and follower (pets/GiantSquirrel.Pets.js). */
+function addGiantSquirrelForms({ CacheDefinitions }) {
+  const base = PET_BY_NAME.get("GIANT_SQUIRREL");
+  for (const pet of GiantSquirrel.rows(base, CacheDefinitions)) {
+    if (PET_BY_ID.has(pet.petId) || PET_BY_ITEM_ID.has(pet.itemId)) continue;
+    PETS.push(pet); PET_BY_ID.set(pet.petId, pet); PET_BY_NAME.set(pet.enumName, pet); PET_BY_ITEM_ID.set(pet.itemId, pet);
+    if (Number.isInteger(pet.houseNpcId)) PET_BY_HOUSE_ID.set(pet.houseNpcId, pet);
+  }
+}
+
+/** Rocky's berry forms, Red and Ziggy, each its own item and follower (pets/Rocky.Pets.js). */
+function addRockyForms({ CacheDefinitions }) {
+  for (const pet of Rocky.rows(PET_BY_NAME.get("ROCKY"), CacheDefinitions)) {
+    if (PET_BY_ID.has(pet.petId) || PET_BY_ITEM_ID.has(pet.itemId)) continue;
+    PETS.push(pet); PET_BY_ID.set(pet.petId, pet); PET_BY_NAME.set(pet.enumName, pet); PET_BY_ITEM_ID.set(pet.itemId, pet);
+    if (Number.isInteger(pet.houseNpcId)) PET_BY_HOUSE_ID.set(pet.houseNpcId, pet);
+  }
+}
+
+/** Rock golem ore colours, each its own physical item and follower. */
+function addRockGolemForms({ CacheDefinitions }) {
+  for (const pet of RockGolem.rows(PET_BY_NAME.get("ROCK_GOLEM"), CacheDefinitions)) {
+    if (PET_BY_ID.has(pet.petId) || PET_BY_ITEM_ID.has(pet.itemId)) continue;
+    PETS.push(pet); PET_BY_ID.set(pet.petId, pet); PET_BY_NAME.set(pet.enumName, pet); PET_BY_ITEM_ID.set(pet.itemId, pet);
+    if (Number.isInteger(pet.houseNpcId)) PET_BY_HOUSE_ID.set(pet.houseNpcId, pet);
+  }
+}
+
+/** The phoenix's colours, each its own item and follower (pets/Phoenix.Pets.js). */
+function addPhoenixForms({ CacheDefinitions }) {
+  for (const pet of Phoenix.rows(PET_BY_NAME.get("PHOENIX"), CacheDefinitions)) {
+    if (PET_BY_ID.has(pet.petId) || PET_BY_ITEM_ID.has(pet.itemId)) continue;
+    PETS.push(pet); PET_BY_ID.set(pet.petId, pet); PET_BY_NAME.set(pet.enumName, pet); PET_BY_ITEM_ID.set(pet.itemId, pet);
+    if (Number.isInteger(pet.houseNpcId)) PET_BY_HOUSE_ID.set(pet.houseNpcId, pet);
+  }
+}
+
 /** The player's own active follower, free to change form now. */
 function isOwnFollower(player, npc) {
   return player?.getAttribute?.(CURRENT_PET_ATTRIBUTE) === npc && npc?.getOwner?.() === player
@@ -2246,12 +2343,17 @@ module.exports = {
     Call.attach(api, {currentAttribute: CURRENT_PET_ATTRIBUTE, getPetByNpcId, canSummonPetHere, replaceFollowerNpc});
     CatchUp.attach(api, {currentAttribute: CURRENT_PET_ATTRIBUTE, getPetByNpcId, canSummonPetHere});
     Dialogue.attach(api, {currentAttribute: CURRENT_PET_ATTRIBUTE, catInfoOf, getPetByNpcId});
+    CatInteract.attach(api, {currentAttribute: CURRENT_PET_ATTRIBUTE, catInfoOf, getPetByNpcId, getCatState, strokeCat, chaseVermin, shooCat, removing: isBeingRemoved, kittenGrowth: CAT_KITTEN_GROWTH});
     TaskClass = api.core?.Task ?? null;
     TaskManagerRef = api.core?.TaskManager ?? null;
     NPCRespawnTaskRef = api.core?.NPCRespawnTask ?? null;
     ItemDefinitionClass = api.core?.ItemDefinition ?? null;
     fillSkillPetVariants(api.core);
     addBeaverForms(api.core);
+    addGiantSquirrelForms(api.core);
+    addRockyForms(api.core);
+    addRockGolemForms(api.core);
+    addPhoenixForms(api.core);
     addExtensionPets(api);
     api.persistAttribute(OWNED_ATTRIBUTE);
     api.persistAttribute(LAST_PET_ATTRIBUTE);
@@ -2268,11 +2370,13 @@ module.exports = {
     api.onCustomEvent("pets:skilling-roll", rollSkillingPet);
     api.onCustomEvent("npc-dialogue:action", reclaimPets);
     api.onCustomEvent("pets:current", answerCurrentPet);
+    api.onCustomEvent("pets:summon", summonPet);
     api.onCustomEvent("pets:owns", answerOwnsPet);
     api.onCustomEvent("pets:definitions", answerPetDefinitions);
     api.onCustomEvent("pets:eligible", answerPetEligibility);
     api.onCustomEvent("pets:release", releasePet);
     api.onCustomEvent("pets:award", awardPetRequest);
+    api.onCustomEvent("pets:summon", summonPetRequest);
     api.onCustomEvent("pets:wily-cat-status", answerWilyCatStatus);
     api.onCustomEvent("pets:naming-candidate", answerNamingCandidate);
     api.onCustomEvent("pets:train-wily-cat", trainWilyCat);
@@ -2293,6 +2397,10 @@ module.exports = {
     RiftGuardian.attach(api, {pets: PETS, skill: Skill.RUNECRAFTING, world: World, currentAttribute: CURRENT_PET_ATTRIBUTE,
       activeAttribute: ACTIVE_PET_ATTRIBUTE, lastAttribute: LAST_PET_ATTRIBUTE, getPetByNpcId, setStoredVariant, recordOwnership, syncFollowerIndex});
     Beaver.attach(api, {getPetForItemId, recordOwnership, setStoredVariant, transformFollower, isOwnFollower});
+    GiantSquirrel.attach(api, {getPetForItemId, recordOwnership, setStoredVariant, transformFollower, isOwnFollower});
+    Rocky.attach(api, {transformFollower, isOwnFollower});
+    RockGolem.attach(api, {recordOwnership, setStoredVariant, transformFollower, isOwnFollower});
+    Phoenix.attach(api, {getPetForItemId, recordOwnership, setStoredVariant, transformFollower, isOwnFollower});
     TombsOfAmascut.attach(api, {world: World, currentAttribute: CURRENT_PET_ATTRIBUTE, activeAttribute: ACTIVE_PET_ATTRIBUTE,
       lastAttribute: LAST_PET_ATTRIBUTE, getPetByNpcId, setStoredVariant});
 
@@ -2319,6 +2427,8 @@ module.exports = {
     pickup,
     drop,
     handlePetClick,
+    handlePetEmote,
+    petEmoteStep,
     awardPet,
     getOwnedPetItems,
     catInfoOf,
@@ -2329,7 +2439,6 @@ module.exports = {
     handleItemOnCat,
     handleGullFeed,
     strokeCat,
-    guessCatAge,
     chaseVermin,
     shooCat,
     runAwayCat,

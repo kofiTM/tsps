@@ -45,6 +45,7 @@ const SAFE_ZONE_NOTICE_TICKS = 5;
 const savedSkulls = new WeakMap();
 const lastSafeZoneNotice = new WeakMap();
 let meteorTick = 0;
+let arena = null;
 
 /** Ours (not captured); attack checks repeat while pursuing, so at most every 3 seconds. */
 function tellSafeZone(player) {
@@ -81,6 +82,8 @@ function defineArena() {
       player.setAttribute(IN_FFA_ATTRIBUTE, false);
       showOverlays(player, false);
       Ferox.restore(player, { prayersOff: false });
+      // "free-for-all-portal:used" { player }: through the free-for-all (white) portal (the imbued heart's reset).
+      Ferox.api?.emitCustomEvent?.("free-for-all-portal:used", { player });
     }
 
     /** Any two players past the line, at any level; no other rules apply here. */
@@ -108,6 +111,7 @@ function firstPlayerInside() {
 function enter({ player }) {
   Ferox.later(player, 1, () => {
     Ferox.restore(player, { prayersOff: false });
+    Ferox.api?.emitCustomEvent?.("free-for-all-portal:used", { player });
     player.moveTo(LANDING.clone());
   });
 }
@@ -130,25 +134,25 @@ function statement(player, text) {
   const { DialogueChainBuilder, StatementDialogue, ActionDialogue } = Ferox.core;
   player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(
     new StatementDialogue(0, text),
-    new ActionDialogue(1, { execute: () => player.getPacketSender().sendVarbit(Ferox.BUSY_VARBIT, 0) }),
+    new ActionDialogue(1, { execute: () => Ferox.clearBusy(player) }),
   ));
 }
 
 /** "Disable-XP": a Yes/No question, then the setting and a message (as captured). */
 function toggleXp({ player }) {
   const disabled = player.getAttribute(XP_DISABLE_ATTRIBUTE) === true;
-  player.getPacketSender().sendVarbit(Ferox.BUSY_VARBIT, 1);
+  Ferox.holdBusy(player);
   Ferox.api.sendMultiChatboxPrompt(player, disabled ? "Enable XP gains in Clan Wars?" : "Disable XP gains in Clan Wars?",
     "Yes.", () => {
       player.setAttribute(XP_DISABLE_ATTRIBUTE, !disabled);
       player.getPacketSender().sendVarbit(XP_DISABLE_VARBIT, disabled ? 0 : 1);
       statement(player, disabled ? "You will now gain XP in Clan Wars." : "You will no longer gain XP in Clan Wars.");
     },
-    "No.", () => player.getPacketSender().sendVarbit(Ferox.BUSY_VARBIT, 0));
+    "No.", () => Ferox.clearBusy(player));
 }
 
 function mysteriousPortal({ player }) {
-  player.getPacketSender().sendVarbit(Ferox.BUSY_VARBIT, 1);
+  Ferox.holdBusy(player);
   statement(player, "This portal is unavailable on this world.");
   return true;
 }
@@ -164,6 +168,13 @@ function allowBountyHunterWeapons(event) {
     && inFightingArea(event.attacker.getLocation()) && inFightingArea(event.target.getLocation())) {
     event.allowed = true;
   }
+}
+
+function describeSafePvp(event) {
+  const { attacker, target } = event;
+  if (arena && attacker?.getArea?.() === arena && target?.getArea?.() === arena
+    && !attacker.getPrivateArea() && !target.getPrivateArea()
+    && inFightingArea(attacker.getLocation()) && inFightingArea(target.getLocation())) event.safe = true;
 }
 
 /** Safe: nothing is dropped; the skull is kept through the death reset (Wiki). */
@@ -223,12 +234,14 @@ module.exports = function attachFreeForAll(api) {
   const FreeForAllArena = defineArena();
   api.persistAttribute(IN_FFA_ATTRIBUTE);
   api.persistAttribute(XP_DISABLE_ATTRIBUTE);
-  api.registerArea(new FreeForAllArena([new api.core.Boundary(AREA.minX, AREA.maxX, AREA.minY, AREA.maxY, 0)]));
+  arena = new FreeForAllArena([new api.core.Boundary(AREA.minX, AREA.maxX, AREA.minY, AREA.maxY, 0)]);
+  api.registerArea(arena);
   api.onObjectInteraction("Free-for-all portal", { Enter: enter, "Disable-XP": toggleXp });
   api.onObjectInteraction("Portal", { Exit: exit });
   api.onObjectFirstClick([MYSTERIOUS_PORTAL], mysteriousPortal);
   api.onCanGainExperience(blockXp);
   api.onCustomEvent("bounty-hunter:weapon-area", allowBountyHunterWeapons);
+  api.onCustomEvent("combat:safe-pvp", describeSafePvp);
   api.onShouldDropItemsOnDeath(keepItems);
   api.onPlayerDeath(respawn);
   api.onPlayerLogin(sendXpSetting);

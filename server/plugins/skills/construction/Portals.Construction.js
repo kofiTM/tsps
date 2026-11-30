@@ -6,7 +6,7 @@ const Instance = require("./Instance.Construction");
 const aliases = { moonclan: "LUNAR_ISLE", "ape atoll": "MARIM", "kourend castle": "KOUREND", "fenkenstrain's castle": "FENKENSTRAINS_CASTLE", waterbirth: "WATERBIRTH_ISLAND", watchtower: "YANILLE_WATCHTOWER", barbarian: "BARBARIAN_OUTPOST", khazard: "PORT_KHAZARD" };
 function houseDestinations() {
   // Reuse the spell system's costs and destinations; home/house spells cannot be directed.
-  return [...SpellTeleports.getTeleportDestinations(), ...LunarSpells.getTeleportDestinations().map(data => ({ ...data, spellbook: MagicSpellbook.LUNAR })), ...ArceuusSpells.getTeleportDestinations().map(data => ({ ...data, name: data.name === "ape atoll teleport" ? "ape atoll dungeon teleport" : data.name }))]
+  return [...SpellTeleports.getTeleportDestinations(), ...LunarSpells.getTeleportDestinations().map(data => ({ ...data, spellbook: MagicSpellbook.LUNAR })), ...ArceuusSpells.getTeleportDestinations().map(data => ({ ...data, arceuus: true, name: data.name === "ape atoll teleport" ? "ape atoll dungeon teleport" : data.name }))]
     .filter(data => data.runes.length && data.name !== "teleport to house")
     .map(data => {
       const name = data.name.replace(/ teleport$/, "");
@@ -20,17 +20,43 @@ function houseDestinations() {
     });
 }
 
-// Marim accepts the noted form of its 100 bananas; quantities stay unchanged.
+// Wiki (Portal chamber): bank notes are accepted for Marim's 100 bananas, so any mix of noted and unnoted bananas pays
+// (`ids`, the notes first); quantities stay unchanged.
 function directingCost(destination, nexus) {
   const multiplier = nexus ? 1000 : 100;
   return destination.runes.map(rune => {
-    let id = rune.getId();
+    const id = rune.getId();
+    const ids = [id];
     if (!nexus && destination.name === "ape atoll teleport" && id === ItemIdentifiers.BANANA) {
       const noteId = ItemDefinition.forId(id).getNoteId();
-      if (noteId >= 0) id = noteId;
+      if (noteId >= 0) ids.unshift(noteId);
     }
-    return { id, amount: rune.getAmount() * multiplier };
+    return { id: ids[0], ids, amount: rune.getAmount() * multiplier };
   });
+}
+
+function heldFor(inventory, { ids }) {
+  return ids.reduce((sum, id) => sum + inventory.getAmount(id), 0);
+}
+
+/** Takes one cost line, from its first id onward (noted bananas before unnoted ones). */
+function payCost(inventory, { ids, amount }) {
+  let left = amount;
+  for (const id of ids) {
+    const take = Math.min(left, inventory.getAmount(id));
+    if (take > 0) inventory.delete(id, take);
+    left -= take;
+  }
+}
+
+/**
+ * Where a portal to the spell `name` lands: like the spell, anywhere in its landing square (SpellTeleports), or its
+ * alternate's square with `alternate`; else on `fallback`.
+ */
+function landingTile(name, fallback, alternate = false) {
+  const request = { name, alternate, tile: fallback };
+  api.emitCustomEvent("spell:landing-tile", request);
+  return request.tile ? request.tile.clone() : request.tile;
 }
 
 function current(player, house, furniture) {
@@ -59,8 +85,26 @@ function questLockRefusal(player, name) {
   return lock.refusal;
 }
 
+/** "barrows teleport" as the refusal names it: "Barrows". */
+function destinationTitle(name) {
+  return name.replace(/ teleport$/, "").replace(/(^| )([a-z])/g, (match, space, letter) => space + letter.toUpperCase());
+}
+
+/**
+ * An Arceuus destination before speaking to Tyss (core SpellbookLocks): recorded as two game messages,
+ * rsprox_transcripts/227/910262.txt tick 12262 ("to get to get to" as live has it), then the Tyss line.
+ */
+function arceuusPortalRefused(player, name) {
+  const destination = houseDestinations().find(data => data.name === name);
+  if (!destination?.arceuus || !SpellbookLocks.arceuusLocked(player, MagicSpellbook.ARCEUUS)) return false;
+  player.sendMessage(`You can't create this portal to get to get to ${destinationTitle(name)}`);
+  player.sendMessage(SpellbookLocks.ARCEUUS_LOCKED_MESSAGE);
+  return true;
+}
+
 // The ordinary Ape Atoll destination requires its RFD rescue, including on older completed saves.
 function mayConfigureHouseDestination(player, name) {
+  if (arceuusPortalRefused(player, name)) return false;
   const refusal = questLockRefusal(player, name);
   if (refusal) { player.sendMessage(refusal); return false; }
   if (name !== "ape atoll teleport") return true;
@@ -97,8 +141,8 @@ function configureHouseDestination(player, house, furniture, name) {
   if (!mayConfigureHouseDestination(player, destination.name)) return false;
   const cost = directingCost(destination, nexus);
   const inventory = player.getInventory();
-  if (cost.some(({ id, amount }) => inventory.getAmount(id) < amount)) { player.sendMessage("You do not have all the required runes in your inventory."); return false; }
-  for (const { id, amount } of cost) inventory.delete(id, amount);
+  if (cost.some(entry => heldFor(inventory, entry) < entry.amount)) { player.sendMessage("You do not have all the required runes in your inventory."); return false; }
+  for (const entry of cost) payCost(inventory, entry);
   furniture.destinations = nexus ? [...known, name] : [name];
   if (!nexus) {
     const tier = furniture.buildableKey.startsWith("TEAK") ? 0 : furniture.buildableKey.startsWith("MAHOGANY") ? 1 : 2;
@@ -122,7 +166,7 @@ function chooseDestination(player, house, furniture, mode, page = 0) {
     if (mode === "teleport") {
       const travel = () => {
         if (current(player, house, furniture) && furniture.destinations?.includes(destination.name) && TeleportHandler.checkReqs(player, destination.destination)) {
-          TeleportHandler.teleport(player, destination.destination.clone(), TeleportType.NORMAL, false);
+          TeleportHandler.teleport(player, landingTile(destination.name, destination.destination), TeleportType.NORMAL, false);
           api.emitCustomEvent("construction:portal", { player, destination: destination.name });
         }
       };
@@ -130,6 +174,8 @@ function chooseDestination(player, house, furniture, mode, page = 0) {
       else travel();
     } else if (house.owner === player) {
       if (mode === "add") {
+        // Live refuses a locked Arceuus destination as soon as it is picked, before any rune list (910262.txt tick 12262).
+        if (arceuusPortalRefused(player, destination.name)) return;
         for (const { id, amount } of directingCost(destination, nexus)) player.sendMessage(`${amount} x ${ItemDefinition.forId(id).getName()}`);
         api.sendMultiChatboxPrompt(player, "Consume these runes to direct the teleport?", "Yes", () => { configureHouseDestination(player, house, furniture, destination.name); }, "No", () => {});
       } else api.sendMultiChatboxPrompt(player, "Remove this teleport without refunding runes?", "Yes", () => {
@@ -168,4 +214,4 @@ function useHousePortal(event) {
   return true;
 }
 
-Object.assign(module.exports, { houseDestinations, configureHouseDestination, mayConfigureHouseDestination, current, useHousePortal });
+Object.assign(module.exports, { houseDestinations, configureHouseDestination, mayConfigureHouseDestination, current, landingTile, useHousePortal });

@@ -423,6 +423,33 @@ function createRideTask(Task) {
   };
 }
 
+/**
+ * Server custom (kofi, 2026-11-25, Luka's Auto-skill travel port): "travel:transport-options" { player, type, options }
+ * for type "magic_carpets": every ride this player can take now, as a route edge Auto-skill's travel plans with and
+ * rides by the ordinary Travel click and menu (autoskill/transport-actions.js). Only destinations the player can see
+ * (their quest), only when the fare is in the inventory; `to` is the captured walk-off tile.
+ */
+const CARPET_MENU = "Travel Rug Merchant";
+function transportOptions(request) {
+  if (request?.type !== "magic_carpets" || !request.player || !Array.isArray(request.options)) return;
+  const { player } = request;
+  if (riding(player)) return;
+  const fare = fareFor(player);
+  if (fare > 0 && player.getInventory().getAmount(core.ItemIdentifiers.COINS) < fare) return;
+  for (const station of STATIONS.values()) {
+    for (const to of destinations(player, station)) {
+      const route = ROUTES.get(`${station.key}>${to}`);
+      if (!route?.walkOff) continue;
+      const label = STATIONS.get(to).label;
+      request.options.push({
+        type: "magic_carpets", from: [station.takeoff[0], station.takeoff[1], 0], to: [route.walkOff[0], route.walkOff[1], 0],
+        menu: CARPET_MENU, info: label, ticks: route.land + 4,
+        action: { provider: "magic_carpets", key: `${station.key}>${to}`, fare, label },
+      });
+    }
+  }
+}
+
 function init(api) {
   pluginApi = api;
   core = api.core;
@@ -437,6 +464,7 @@ module.exports = {
     init(api);
     api.onNpcInteraction(RUG_MERCHANT, { Travel: openTravelMenu });
     api.onNpcDialogueCondition(answerCondition);
+    api.onCustomEvent("travel:transport-options", transportOptions);
     api.onCustomEvent("npc-dialogue:line", travelLine);
     api.onCanTeleport(blockTeleport);
     api.onPlayerLogout(finishOnLogout);

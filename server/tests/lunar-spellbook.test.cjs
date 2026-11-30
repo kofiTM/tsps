@@ -108,14 +108,15 @@ test("the potion shares are cast on a potion, not on a player", () => {
 });
 
 /** A player for the player-target spells: `hp` of 99, full special bar and run energy unless given. */
-function fighter({ hp = 99, special = 100, run = 100, dueling = false } = {}) {
+function fighter({ hp = 99, special = 100, run = 100, dueling = false, at = [3200, 3200] } = {}) {
   const state = { hp, special, run, messages: [] };
   const sink = { updateSpecialAttackOrb: () => sink, sendRunEnergy: () => sink };
   return Object.assign(state, {
     getIndex: () => 2, isRegistered: () => true, performAnimation() {}, performGraphic() {}, getPrivateArea: () => null,
     getAttribute: () => null,
     getDueling: () => ({ inDuel: () => dueling }),
-    getLocation: () => ({ isWithinDistance: () => true }),
+    getLocation: () => Object.assign(new (require("../dist/game/model/Location").Location)(at[0], at[1], 0), { isWithinDistance: () => true }),
+    getArea: () => null,
     getSkillManager: () => ({ getMaxLevel: () => 99, getCurrentLevel: () => 99, addExperiences() {} }),
     getHitpoints: () => state.hp, setHitpoints(next) { state.hp = next; },
     heal(amount) { state.hp = Math.min(99, state.hp + amount); },
@@ -144,6 +145,24 @@ test("Energy Transfer costs 10 Hitpoints and gives a full special bar and full r
   const weak = fighter({ hp: 10 });
   castable(() => LunarSpells.handlePlayerTarget(weak, fighter(), "Energy Transfer"));
   assert.deepEqual(weak.messages, ["You need more hitpoints to cast this spell."]);
+});
+
+// Wiki (Energy Transfer): "players cannot cast this spell in single-way combat PvP areas"; and (24 September 2015)
+// not from multi-combat Wilderness onto a player standing in single-way Wilderness.
+test("Energy Transfer is refused in single-way Wilderness, for the caster or the target, and works in multi", () => {
+  // Real zone data, no stubbed multi flag: 3100,3600 is single-way Wilderness, 3020,3630 multi-combat
+  // Wilderness (level 14) in the world's multi-combat boundaries.
+  const SINGLE_WILDERNESS = [3100, 3600], MULTI_WILDERNESS = [3020, 3630];
+  const refused = (player, target) => {
+    assert.equal(castable(() => LunarSpells.handlePlayerTarget(player, target, "Energy Transfer")), false);
+    assert.deepEqual([player.hp, player.special, target.special], [99, 100, 0], "nothing paid or given");
+  };
+  refused(fighter({ at: SINGLE_WILDERNESS }), fighter({ special: 0, at: SINGLE_WILDERNESS }));
+  refused(fighter({ at: MULTI_WILDERNESS }), fighter({ special: 0, at: SINGLE_WILDERNESS }));
+  refused(fighter({ at: SINGLE_WILDERNESS }), fighter({ special: 0 }));
+  const player = fighter({ at: MULTI_WILDERNESS }), target = fighter({ special: 0, at: MULTI_WILDERNESS });
+  castable(() => LunarSpells.handlePlayerTarget(player, target, "Energy Transfer"));
+  assert.deepEqual([player.hp, target.special], [89, 100], "both in multi: it works");
 });
 
 test("aid spells don't reach a duelist, and a duelist aids no one (the duel is the two duelists' alone)", () => {
@@ -247,5 +266,20 @@ test("Lunar teleport arrival identifies only the caster after a successful landi
     TeleportHandler.checkReqs = original.check; TeleportHandler.teleport = original.teleport;
     LunarSpells.forNearbyPlayers = original.nearby; PluginManager.emitCustomEvent = original.emit;
     spells.forEach((spell, i) => { spell.pay = pay[i]; spell.castable = castable[i]; });
+  }
+});
+
+test("the read-only destination accessor opts into all seven named group spells without changing portal callers", t => {
+  t.mock.method(Math, "random", () => { throw new Error("cataloguing Lunar spells must not roll a landing"); });
+  const self = LunarSpells.getTeleportDestinations();
+  const all = LunarSpells.getTeleportDestinations(true);
+  assert.equal(all.length, self.length + 7);
+  assert.deepEqual(all.slice(0, self.length), self);
+  for (const [name, spell] of LunarSpells.GROUP_TELEPORTS) {
+    const entry = all.find(value => value.name === name);
+    assert.ok(entry, name);
+    assert.equal(entry.destination, spell.teleport.destination);
+    assert.equal(entry.level, CacheDefinitions.getSpellRequirements(name).level);
+    assert.ok(!self.some(value => value.name === name), "existing portal list stays self-only");
   }
 });

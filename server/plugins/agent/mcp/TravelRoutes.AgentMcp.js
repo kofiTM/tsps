@@ -38,10 +38,19 @@ const MAX_EXPANSIONS = 600000;
 const DOOR_COST = 4;
 // The goal tile may itself be blocked (a rock, a counter): this close counts.
 const GOAL_REACH = 1;
+// CUSTOM(autoskill-routes): how far north of the ground above it an underground map lies, for the heuristic below.
+const UNDERGROUND_Y = 6400;
+// Split a long auto-skill search across event-loop turns so game ticks and stop clicks keep running.
+const SEARCH_SLICE_EXPANSIONS = 2048;
+const SEARCH_SLICE_MS = 8;
 
-const key = (x, y, z) => z * 268435456 + x * 16384 + y;
-const unkey = (k) => ({ z: Math.floor(k / 268435456), x: Math.floor(k / 16384) % 16384, y: k % 16384 });
-const chebyshev = (a, b) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
+const MAP_SIZE = 16384;
+const PLANE_SIZE = MAP_SIZE * MAP_SIZE;
+const key = (x, y, z) => z * PLANE_SIZE + x * MAP_SIZE + y;
+const unkey = (k) => ({ z: Math.floor(k / PLANE_SIZE), x: Math.floor(k / MAP_SIZE) % MAP_SIZE, y: k % MAP_SIZE });
+const onMap = (x, y, z) => x >= 0 && x < MAP_SIZE && y >= 0 && y < MAP_SIZE && z >= 0;
+const above = (y) => (y >= UNDERGROUND_Y ? y - UNDERGROUND_Y : y);
+const transportSpan = (x, y, tx, ty) => Math.max(Math.abs(x - tx), Math.abs(above(y) - above(ty)));
 
 /** Binary min-heap of keys by f-score. */
 class Heap {
@@ -88,6 +97,9 @@ class Heap {
   get size() {
     return this.items.length;
   }
+  get bestScore() {
+    return this.scores[0] ?? Infinity;
+  }
 }
 
 /** Transport rows indexed by the tile they are clicked from. */
@@ -113,63 +125,175 @@ function indexTransports(data) {
  * @param to {x, y, z}
  * @param getFlag (x, y, z) => collision flags; a tile outside the map should report BLOCKED
  * @param transportsAt (x, y, z) => transports clicked from that tile
- * @param doorAt (x, y, z) => a closed door/gate on that tile as a transport-like
+ * @param doorAt (x, y, z, otherX, otherY) => a closed door/gate on that edge as a transport-like
  *   { menu, id, object }, or null; used where no transport row crosses the wall
  * @param usable (transport) => true when the route may take it
  * @param goalReach how close to `to` counts as there (0: the exact tile)
  * @returns {{ steps: {x, y, z, via?}[], cost, expansions } | null} where `via` is the transport
  *   that reached that step (walks have none)
  */
-function planTravel({ from, to, getFlag, transportsAt, doorAt = () => null, usable = () => true, goalReach = GOAL_REACH, maxExpansions = MAX_EXPANSIONS }) {
-  const g = new Map();
-  const parent = new Map();
+function searchToTile({ from, to, goalReach = GOAL_REACH, ...options }) {
+  // Estimating in the space above ground points the search towards a dungeon's entrance.
+  const goalY = above(to.y);
+  const heuristic = (x, y) => Math.max(0, Math.abs(x - to.x) - goalReach, Math.abs(above(y) - goalY) - goalReach);
+  const atGoal = (x, y, z) => z === to.z && Math.max(Math.abs(x - to.x), Math.abs(y - to.y)) <= goalReach;
+  return searchTravel({ ...options, from, atGoal, heuristic });
+}
+
+function planTravel(options) {
+  return searchToTile(options).next().value;
+}
+
+async function finishInSlices(search, stopped = () => false) {
+  while (!stopped()) {
+    const { done, value } = search.next();
+    if (done) return value;
+    await new Promise(setImmediate);
+  }
+  return null;
+}
+
+function planTravelAsync({ stopped, ...options }) {
+  return finishInSlices(searchToTile({ ...options, slice: SEARCH_SLICE_EXPANSIONS }), stopped);
+}
+
+/** Search once for the reachable destination with the lowest route cost plus its optional preference penalty. */
+async function planTravelToAny({ destinations, goalReach = GOAL_REACH, stopped, allowGoal, ...options }) {
+  if (destinations.length === 0) return null;
+  const goals = new Map();
+  const projected = [];
+  for (const destination of destinations) {
+    const { x, y, z } = destination;
+    const reach = destination.reach ?? goalReach;
+    const extent = Math.max(1, destination.size ?? 1) - 1;
+    const penalty = Number.isSafeInteger(destination.routePenalty) ? Math.max(0, destination.routePenalty) : 0;
+    let hasGoal = false;
+    for (let dx = -reach; dx <= reach + extent; dx++) {
+      for (let dy = -reach; dy <= reach + extent; dy++) {
+        const tx = x + dx, ty = y + dy;
+        if (!onMap(tx, ty, z) || (allowGoal && !allowGoal(tx, ty, z))) continue;
+        const tile = key(tx, ty, z);
+        const other = goals.get(tile);
+        if (!other || penalty < other.penalty) goals.set(tile, { destination, penalty });
+        hasGoal = true;
+      }
+    }
+    if (hasGoal) projected.push({ minX: x - reach, maxX: x + extent + reach, minY: above(y) - reach,
+      maxY: above(y) + extent + reach, penalty });
+  }
+  if (goals.size === 0) return null;
+  const heuristic = (x, y) => {
+    const surfaceY = above(y);
+    let nearest = Infinity;
+    for (const bounds of projected) {
+      const distance = Math.max(0, bounds.minX - x, x - bounds.maxX, bounds.minY - surfaceY, surfaceY - bounds.maxY) + bounds.penalty;
+      if (distance < nearest) nearest = distance;
+      if (nearest === 0) break;
+    }
+    return nearest;
+  };
+  const goal = (x, y, z) => goals.get(key(x, y, z));
+  const search = searchTravel({
+    ...options, atGoal: (x, y, z) => goal(x, y, z) !== undefined, penaltyAtGoal: (x, y, z) => goal(x, y, z).penalty,
+    heuristic, costOfTransport: walkingTransportCost, slice: SEARCH_SLICE_EXPANSIONS,
+  });
+  const route = await finishInSlices(search, stopped);
+  if (!route) return null;
+  const end = route.steps.at(-1);
+  return { ...route, destination: goal(end.x, end.y, end.z).destination };
+}
+
+function defaultTransportCost(x, y, tx, ty, transport) {
+  const span = transportSpan(x, y, tx, ty);
+  return Math.max(1, transport.ticks ?? span, span <= 1 ? DOOR_COST : 0);
+}
+
+// CUSTOM(mapwalk): use this cost for automated walking instead of pricing long portal rides by their animation time.
+function walkingTransportCost(x, y, tx, ty, transport) {
+  // Charge at least the distance in the heuristic's coordinate space. An instant ride
+  // across the map should not turn an ordinary walk into a chain of minigame portals.
+  const span = transportSpan(x, y, tx, ty);
+  return Math.max(1, span, transport.ticks ?? 0, span <= 1 ? DOOR_COST : 0);
+}
+
+function* searchTravel({
+  from, atGoal, heuristic, getFlag, transportsAt, doorAt = () => null, usable = () => true,
+  maxExpansions = MAX_EXPANSIONS, costOfTransport = defaultTransportCost, slice = 0, allowStep, penaltyAtGoal,
+}) {
+  if (!onMap(from.x, from.y, from.z)) return null;
+  // One compact page per visited map square and floor. A world-spanning search can run
+  // to completion without keeping several hash-table entries for every visited tile.
+  const pages = new Map();
+  const pageKey = (x, y, z) => z * 65536 + (x >> 6) * 256 + (y >> 6);
+  const tileIndex = (x, y) => (x & 63) * 64 + (y & 63);
   const via = new Map();
-  const closed = new Set();
   const open = new Heap();
-  const start = key(from.x, from.y, from.z);
-  const heuristic = (x, y) => Math.max(Math.abs(x - to.x), Math.abs(y - to.y));
-  g.set(start, 0);
-  open.push(start, heuristic(from.x, from.y));
   let expansions = 0;
   let found = null;
+  let bestGoalScore = Infinity;
+  let sliceStartedAt = slice ? performance.now() : 0;
 
-  const relax = (current, next, cost, transport) => {
-    if (closed.has(next)) return;
-    const tentative = g.get(current) + cost;
-    const known = g.get(next);
-    if (known !== undefined && tentative >= known) return;
-    g.set(next, tentative);
-    parent.set(next, current);
+  function enqueue(x, y, z, cost, previous, transport) {
+    const region = pageKey(x, y, z);
+    let page = pages.get(region);
+    if (!page) {
+      page = { costs: new Int32Array(4096), parents: new Float64Array(4096) };
+      pages.set(region, page);
+    }
+    const index = tileIndex(x, y);
+    const stored = page.costs[index];
+    // Zero is unseen and a negative value marks a closed tile.
+    if (stored < 0 || (stored > 0 && cost + 1 >= stored)) return;
+    const next = key(x, y, z);
+    page.costs[index] = cost + 1;
+    page.parents[index] = previous + 1;
     if (transport) via.set(next, transport);
     else via.delete(next);
-    const at = unkey(next);
-    open.push(next, tentative + heuristic(at.x, at.y));
-  };
+    open.push(next, cost + heuristic(x, y));
+  }
 
-  while (open.size > 0 && expansions < maxExpansions) {
+  enqueue(from.x, from.y, from.z, 0, -1);
+
+  while (open.bestScore < bestGoalScore && expansions < maxExpansions) {
     const current = open.pop();
-    if (closed.has(current)) continue;
-    closed.add(current);
-    expansions += 1;
     const { x, y, z } = unkey(current);
-    if (z === to.z && heuristic(x, y) <= goalReach) {
-      found = current;
-      break;
+    const page = pages.get(pageKey(x, y, z));
+    const index = tileIndex(x, y);
+    const stored = page.costs[index];
+    if (stored < 0) continue;
+    page.costs[index] = -stored;
+    expansions += 1;
+    if (atGoal(x, y, z)) {
+      const penalty = penaltyAtGoal?.(x, y, z) ?? 0;
+      const score = stored - 1 + penalty;
+      if (score < bestGoalScore) {
+        found = current;
+        bestGoalScore = score;
+      }
+      // A zero-penalty goal has no remaining cost. Otherwise keep exploring cheaper alternatives.
+      if (!penalty) break;
     }
+    const relax = (nx, ny, nz, stepCost, transport) => {
+      if (!onMap(nx, ny, nz) || (allowStep && !allowStep(x, y, z, nx, ny, nz))) return;
+      enqueue(nx, ny, nz, stored - 1 + stepCost, current, transport);
+    };
     for (const move of STRAIGHT) {
       const nx = x + move.dx;
       const ny = y + move.dy;
       const flag = getFlag(nx, ny, z);
-      if (flag & BLOCKED) continue;
-      if (flag & move.wall) {
+      if (flag & FLOOR_BLOCKED) continue;
+      // A closed door blocking its whole tile (a diagonal door, a gate loc) is opened like one in a wall.
+      const onTile = (flag & LOC) !== 0;
+      if (onTile || flag & move.wall) {
         // Through a wall only by a closed door with no transport row of its own.
         if (transportsAt(x, y, z).some(({ to: [tx, ty, tz] }) => tx === nx && ty === ny && tz === z)) continue;
-        const found = doorAt(nx, ny, z) ?? doorAt(x, y, z);
+        const found = onTile ? doorAt(nx, ny, z, x, y) : doorAt(nx, ny, z, x, y) ?? doorAt(x, y, z, nx, ny);
         const door = found && { ...found, from: [x, y, z], to: [nx, ny, z] };
-        if (door && usable(door)) relax(current, key(nx, ny, z), DOOR_COST, door);
+        // CUSTOM(mapwalk): include unmet tolls when comparing diagnostic routes through native doors.
+        if (door && usable(door)) relax(nx, ny, z, costOfTransport(x, y, nx, ny, door), door);
         continue;
       }
-      relax(current, key(nx, ny, z), 1, null);
+      relax(nx, ny, z, 1, null);
     }
     for (const move of DIAGONAL) {
       const nx = x + move.dx;
@@ -177,22 +301,31 @@ function planTravel({ from, to, getFlag, transportsAt, doorAt = () => null, usab
       if (getFlag(nx, ny, z) & (BLOCKED | move.corner)) continue;
       if (getFlag(nx, y, z) & (BLOCKED | move.x)) continue;
       if (getFlag(x, ny, z) & (BLOCKED | move.y)) continue;
-      relax(current, key(nx, ny, z), 1, null);
+      relax(nx, ny, z, 1, null);
     }
     for (const transport of transportsAt(x, y, z)) {
       if (!usable(transport)) continue;
       const [tx, ty, tz] = transport.to;
-      const span = chebyshev({ x, y }, { x: tx, y: ty });
-      relax(current, key(tx, ty, tz), Math.max(1, transport.ticks ?? span, span <= 1 ? DOOR_COST : 0), transport);
+      if (onMap(tx, ty, tz)) relax(tx, ty, tz, costOfTransport(x, y, tx, ty, transport), transport);
+    }
+    if (slice && (expansions % slice === 0 || (expansions % 32 === 0 && performance.now() - sliceStartedAt >= SEARCH_SLICE_MS))) {
+      yield;
+      sliceStartedAt = performance.now();
     }
   }
   if (found === null) return null;
   const steps = [];
-  for (let at = found; at !== undefined; at = parent.get(at)) {
-    steps.push({ ...unkey(at), ...(via.has(at) ? { via: via.get(at) } : {}) });
+  for (let at = found; at >= 0;) {
+    const tile = unkey(at);
+    const page = pages.get(pageKey(tile.x, tile.y, tile.z));
+    const transport = via.get(at);
+    steps.push(transport ? { ...tile, via: transport } : tile);
+    at = page.parents[tileIndex(tile.x, tile.y)] - 1;
   }
   steps.reverse();
-  return { steps, cost: g.get(found), expansions };
+  const end = steps[steps.length - 1];
+  const cost = -pages.get(pageKey(end.x, end.y, end.z)).costs[tileIndex(end.x, end.y)] - 1;
+  return { steps, cost, expansions };
 }
 
 /**
@@ -205,7 +338,7 @@ function planTravel({ from, to, getFlag, transportsAt, doorAt = () => null, usab
  * count(item ids), unlocked(name without UNLOCK_; false when the server doesn't track it),
  * questComplete(name), varbit(id), varp(id).
  */
-function unmetRequirements(transport, itemGroups, player) {
+function unmetRequirements(transport, itemGroups, player, emit) {
   const reasons = [];
   const list = (text) => String(text ?? "").split(";").map((entry) => entry.trim()).filter(Boolean);
   for (const entry of list(transport.skills)) {
@@ -225,7 +358,10 @@ function unmetRequirements(transport, itemGroups, player) {
     });
     if (!met) reasons.push(`items ${all}`);
   }
-  for (const name of list(transport.quests)) {
+  const quests = list(transport.quests);
+  // A native quest can declare the requirement of the transport it owns.
+  emit?.("travel:quest-requirements", { transport, quests });
+  for (const name of new Set(quests)) {
     if (!player.questComplete(name)) reasons.push(`quest ${name}`);
   }
   for (const [field, read, label] of [["varbits", player.varbit, "varbit"], ["varps", player.varp, "varp"]]) {
@@ -292,4 +428,4 @@ function skipPlan(tiles, { areaAt, unsafe = () => false, margin = SKIP_MARGIN, m
   return steps;
 }
 
-module.exports = { planTravel, toLegs, indexTransports, unmetRequirements, skipPlan, key, BLOCKED };
+module.exports = { planTravel, planTravelAsync, planTravelToAny, walkingTransportCost, toLegs, indexTransports, unmetRequirements, skipPlan, key, BLOCKED };

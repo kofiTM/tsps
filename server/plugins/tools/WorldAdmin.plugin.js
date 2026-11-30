@@ -1,13 +1,16 @@
 const crypto = require("crypto");
-const http = require("http");
 const path = require("path");
 const { resolveAccess } = require("./worldadmin/Access.WorldAdmin");
+const { createPageServer, reloadCertificate, watchCertificate } = require("./worldadmin/Tls.WorldAdmin");
 const { createRequestHandler, HttpError, send } = require("./worldadmin/Http.WorldAdmin");
 const { playerRoutes } = require("./worldadmin/Players.WorldAdmin");
+const { PLAYER_TOOLS_CONFIG } = require("./worldadmin/PlayerTools.WorldAdmin");
+const { botRoutes } = require("./worldadmin/Bots.WorldAdmin");
 const { readPluginZip, downloadPluginRelease, savePluginZip, deletePluginZip } = require("./worldadmin/PluginZip.WorldAdmin");
 
 // The world config page's own HTTP listener (spec "Saving", "Restart", "Access").
 //   WORLD_ADMIN_PORT (default 49600), WORLD_ADMIN_TOKEN (fixed token), WORLD_ADMIN_BIND (only with a 24+ character token)
+//   WORLD_ADMIN_TLS_CERT and WORLD_ADMIN_TLS_KEY (PEM files: https instead of http, reloaded when renewed)
 // Without WORLD_ADMIN_TOKEN the generated token is kept in data/definitions/world-admin.token
 // (gitignored) so the page stays signed in across the restarts it triggers.
 // The startup log prints the page URL and where the token is (never the token itself); open
@@ -33,6 +36,7 @@ let pluginApi = null;
 let httpServer = null;
 let access = null;
 let boundPort = null;
+let stopCertificateWatch = null;
 // The accepted Apply waiting for its restart: { id, kind: "countdown" | "now", seconds? }.
 let pendingApply = null;
 // Why the last accepted Apply did not happen: { at, message }. Cleared when a new one is accepted.
@@ -104,6 +108,30 @@ function layerSummary(layers) {
   return summary;
 }
 
+function clientToolUrl(flag) {
+  const port = Number(process.env.PORT || 3000);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
+  return `http://localhost:${port}/?${flag}=1`;
+}
+
+/** Plugins contribute query parameters; this host owns the local client origin. */
+function pluginTools() {
+  const event = { tools: [] };
+  pluginApi.emitCustomEvent("WorldAdmin:tools", event);
+  const seen = new Set();
+  return (Array.isArray(event.tools) ? event.tools : []).filter(tool => tool && /^[a-z][a-z0-9-]{0,63}$/.test(tool.id) &&
+    typeof tool.label === "string" && tool.label.trim().length > 0 && tool.label.length <= 60 &&
+    tool.params && typeof tool.params === "object" && !Array.isArray(tool.params) &&
+    Object.entries(tool.params).every(([key, value]) => /^[a-z][a-z0-9-]{0,39}$/.test(key) && typeof value === "string" && value.length <= 100) &&
+    !seen.has(tool.id) && seen.add(tool.id)).slice(0, 20).flatMap(tool => {
+      const base = clientToolUrl("cache");
+      if (!base) return [];
+      const url = new URL(base);
+      for (const [key, value] of Object.entries(tool.params)) url.searchParams.set(key, value);
+      return [{ id: tool.id, label: tool.label, url: url.href }];
+    });
+}
+
 function catalogAction() {
   const layers = readLayers();
   const status = gameUpdateStatus();
@@ -115,6 +143,9 @@ function catalogAction() {
     body: {
       catalog: pluginApi.core.WorldConfigCatalog.build(PLUGIN_DIRECTORY, layers),
       layers: layerSummary(layers),
+      cacheEditorUrl: clientToolUrl("cache"),
+      mapEditorUrl: clientToolUrl("edit"),
+      toolLinks: pluginTools(),
       mode: restartMode(),
       onlinePlayers: onlinePlayers(),
       playerCount: players.length - bots,
@@ -303,6 +334,12 @@ const actions = {
       send(response, 202, { stopping: true });
       return true;
     }
+    if (url.pathname === "/bot-editor" || url.pathname === "/bot-graph") {
+      if (request.method !== "GET") throw new HttpError(405, "Method not allowed");
+      send(response, 302, "", { Location: "/?view=bots&edit=1" });
+      return true;
+    }
+    if (await botRoutes(request, response, url, pluginApi)) return true;
     return playerRoutes(request, response, url, pluginApi);
   },
   importPlugin: (body) => installRelease(readPluginZip(body)),
@@ -322,12 +359,15 @@ async function startWorldAdmin() {
   const tokenFile = path.join(DEFINITIONS_DIRECTORY(), TOKEN_FILE_NAME);
   access = resolveAccess(process.env, { tokenFile });
   for (const note of access.notes) console.warn(`[world-admin] ${note}`);
-  const server = http.createServer(createRequestHandler(
+  // Behind the local panel (TSPS_WORLD_ADMIN_SOCKET) the panel serves https; its pipe stays http.
+  const socket = process.env.TSPS_WORLD_ADMIN_SOCKET;
+  const page = createPageServer(socket ? null : access.tls, createRequestHandler(
     { token: access.token, loopback: access.loopback, port: () => boundPort },
     actions,
     pluginApi.core.WorldConfigStore.worldSettingKeys(),
   ));
-  const socket = process.env.TSPS_WORLD_ADMIN_SOCKET;
+  if (page.error) return console.error(`[world-admin] ${page.error}`);
+  const { server } = page;
   if (socket && process.platform !== "win32") require("fs").rmSync(socket, { force: true });
   const listening = await new Promise((resolve) => {
     server.on("error", (error) => {
@@ -341,14 +381,16 @@ async function startWorldAdmin() {
   server.unref();
   httpServer = server;
   boundPort = socket ? 0 : server.address().port;
+  if (page.secure) stopCertificateWatch = watchCertificate(server, access.tls);
   if (socket) return;
-  console.info(`[world-admin] listening on ${access.host}:${boundPort}`);
-  console.info(`[world-admin] world config page: ${startupLinkMessage(boundPort, access.tokenSource, tokenFile)}`);
+  console.info(`[world-admin] listening on ${access.host}:${boundPort}${page.secure ? " (https)" : ""}`);
+  // Loopback mode only answers to localhost; beyond it, the link names the certificate's host.
+  const origin = page.secure ? `https://${access.loopback ? "localhost" : page.host}` : "http://localhost";
+  console.info(`[world-admin] world config page: ${startupLinkMessage(`${origin}:${boundPort}/`, access.tokenSource, tokenFile)}`);
 }
 
 /** The startup line. It never contains the token: logs end up in server.log and journald. */
-function startupLinkMessage(port, tokenSource, tokenFile) {
-  const url = `http://localhost:${port}/`;
+function startupLinkMessage(url, tokenSource, tokenFile) {
   if (tokenSource === "env") return `${url}?token=<WORLD_ADMIN_TOKEN> (the configured WORLD_ADMIN_TOKEN)`;
   if (tokenSource === "file") {
     const shown = path.relative(process.cwd(), tokenFile).split(path.sep).join("/");
@@ -363,6 +405,8 @@ function stopWorldAdmin() {
   httpServer = null;
   pendingApply = null;
   lastFailure = null;
+  stopCertificateWatch?.();
+  stopCertificateWatch = null;
   if (!server) return Promise.resolve();
   return new Promise((resolve) => {
     server.close(() => resolve());
@@ -373,9 +417,15 @@ function stopWorldAdmin() {
 module.exports = {
   name: PLUGIN_NAME,
   description: "Local web page for editing world.json settings and plugin switches.",
+  config: {
+    [PLAYER_TOOLS_CONFIG]: {
+      type: "boolean", label: "Player tools", default: true,
+      help: "Show live teleport, item, skill and quest controls in the Players panel. The panel token grants owner access.",
+    },
+  },
   register(api) {
     pluginApi = api;
     api.onServerStartup(startWorldAdmin);
   },
-  _test: { stop: stopWorldAdmin },
+  _test: { stop: stopWorldAdmin, reloadCertificate: () => reloadCertificate(httpServer, access.tls) },
 };

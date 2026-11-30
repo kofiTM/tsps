@@ -64,13 +64,16 @@ function createPlayer({ freeSlots = 28, levels = {} } = {}) {
   const inventory = [];
   let availableSlots = freeSlots;
   let interfaceId = -1;
+  let busyModal = false;
   const sender = {
+    // As PacketSender.setBusyModal: varbit 12393 on a change, and every close ends it.
+    setBusyModal: (open) => { if (busyModal !== open) log.push(`varbit 12393=${open ? 1 : 0}`); busyModal = open; return sender; },
     sendVarbit: (id, value) => { log.push(`varbit ${id}=${value}`); return sender; },
     sendConfig: (id, value) => { log.push(`varp ${id}=${value}`); return sender; },
     sendInterfaceScript: (id, args = []) => { log.push(`script ${id} [${args}]`); return sender; },
     sendString: (text, uid) => { log.push(`text ${uid >> 16}:${uid & 0xffff} ${text}`); return sender; },
     sendSubInterface: (_target, group) => { log.push(`open ${group}`); return sender; },
-    sendInterfaceRemoval: () => { log.push(`close ${interfaceId}`); return sender; },
+    sendInterfaceRemoval: () => { sender.setBusyModal(false); log.push(`close ${interfaceId}`); return sender; },
   };
   return {
     log,
@@ -90,10 +93,11 @@ function createPlayer({ freeSlots = 28, levels = {} } = {}) {
       getFreeSlots: () => availableSlots,
       adds: (id) => inventory.push(id),
       contains: (id) => inventory.includes(id),
+      getAmount: (id) => inventory.filter((held) => held === id).length,
       get: (slot) => inventory[slot],
       deleteAtSlot: (slot) => inventory.splice(slot, 1),
     }),
-    getEquipment: () => ({ contains: () => false }),
+    getEquipment: () => ({ contains: () => false, getAmount: () => 0 }),
     getBanks: () => [],
     getSkillManager: () => {
       const xp = new Map();
@@ -386,8 +390,7 @@ test("as captured: clicking a diary opens its list in the journal scroll; closin
   assert.deepEqual(player.log.slice(-3), ["script 2524 [-1,-1]", "open 741", `script 6845 [1,${lines.length}]`]);
   player.log.length = 0;
   Journal.click({ player, buttonId: (741 << 16) | 205, opId: 1 });
-  Journal.closed({ player, interfaceId: 741 });
-  assert.deepEqual(player.log, ["close 741", "varbit 12393=0"]);
+  assert.deepEqual(player.log, ["varbit 12393=0", "close 741"]);
 });
 
 test("as captured (Two-pints): the claim conversation, the cloak and lamp after \"Yes please!\", then the reward varbit", () => {
@@ -466,8 +469,8 @@ test("claiming rechecks space at the reward step and reclaims another highest-ti
   const tiered = createPlayer();
   Progress.claimTier(tiered, ARDOUGNE, "easy");
   Progress.claimTier(tiered, ARDOUGNE, "medium");
-  tiered.getEquipment = () => ({ contains: (id) => id === 13122 });
-  tiered.getBanks = () => [{ contains: (id) => id === 13122 }];
+  tiered.getEquipment = () => ({ contains: (id) => id === 13122, getAmount: (id) => (id === 13122 ? 1 : 0) });
+  tiered.getBanks = () => [{ contains: (id) => id === 13122, getAmount: (id) => (id === 13122 ? 1 : 0) }];
   Rewards.reclaim({ ...action, player: tiered });
   assert.deepEqual(tiered.inventory, [], "worn and banked copies block reclaim");
 });
@@ -483,7 +486,7 @@ test("lamps: the xpreward interface, offering skills at the lamp's level, and th
   assert.equal(request.onConfirm(attack, "Attack"), null, "and the server refuses them too");
   assert.deepEqual(player.inventory, [13145], "kept");
   Lamps.rub({ player, item: 13145, itemId: 13145, slot: 0 });
-  assert.equal(xpRewards.at(-1).onConfirm(smithing, "Smithing"), "You have been awarded 2,500 Smithing XP!");
+  assert.equal(xpRewards.at(-1).onConfirm(smithing, "Smithing"), "<col=0000ff>Your wish has been granted!</col><br>You have been awarded 2,500 Smithing experience!");
   assert.equal(player.log.at(-1), "xp Smithing 2500");
   assert.deepEqual(player.inventory, []);
 });

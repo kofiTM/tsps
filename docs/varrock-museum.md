@@ -1,5 +1,31 @@
 # Varrock Museum: Historian Minas's reports
 
+## Cleaning-area entrance
+
+`server/plugins/areas/MuseumEntrance.plugin.js` guards the cleaning-area gate at
+(3261,3446). A members-world player who has completed The Dig Site receives the
+canonical Museum guard Welcome and Yes/No choice on their first admission after
+login. Yes opens the gate and walks them through; subsequent entries in that login
+are direct. Leaving is free. The guard remains loaded on free worlds to refuse entry
+even when the members-only Museum activity is filtered out.
+
+The words and first-login distinction come from the [Museum guard
+transcript](https://oldschool.runescape.wiki/w/Transcript:Museum_guard), already imported
+without generated-data changes. RSProx recordings [1702](https://rsprox.net/download/1702)
+(revision 226, normal world, ticks 4066–4069) and [1704](https://rsprox.net/download/1704)
+(revision 227, Leagues, ticks 450–453) show the shared world swap: closed gate
+24536 at (3261,3446), shape 0/face 1, becomes actionless barrier 24564 there and
+the same gate at (3261,3447), shape 0/face 0, then restores three ticks later.
+The active revision-242 cache gamevals are `vm_barrier_guard_gate` and `vm_invisbarrier`.
+
+Those recordings observe someone else's gate opening from a distance: they establish
+the scenery and restore time, not the opener's dialogue, crossing, or audio. Crossing
+uses the existing checked-player-only pass-through gate movement and default gate
+sound; its exact retail movement/audio timing remains unverified.
+`server/tests/museum-entrance-native.test.cjs` exercises real map clipping, native
+object/dialogue packets and World turns for entry, No, repeat entry, logout reset,
+incomplete/free-world refusals, free exit, stale choices and a blocked bystander.
+
 Historian Minas pays Kudos for completed quests. Choose "I have some information which might be
 of use in your displays." and he hears every unreported quest in one conversation: 5 Kudos each,
 10 for Curse of the Empty Lord, and an antique lamp for five of them.
@@ -63,3 +89,176 @@ and Kudos agree across the three and with the Wiki's Kudos page.
 - A full bag on a lamp report says "You need at least 1 free inventory space to receive the
   lamp." and ends the conversation there; the report stays open for the next talk.
 - A player still holding a report's lamp gets no second one and no lamp line.
+
+# Dig Site display cases
+
+The five finds (old and ancient symbol, old and ancient coin, pottery) go in cases 36, 37, 45,
+44 and 22. Each is accepted only by its own case.
+
+## From rsprox captures (1723, 1757, 1843; revision 227)
+
+- Every placement recorded follows the player showing that find to an archaeologist, who names
+  its case.
+- Used on its case before that (1843 tick 7894), the find stays in the backpack and the player
+  says "Perhaps I should talk to the archaeologists before updating their displays." (animation
+  555). After showing it (ticks 7906-7912) the same click places it (tick 7926).
+
+## Ours
+
+- The check is per find. Only one refusal is recorded, for the old coin.
+- A find used on an archaeologist is assessed itself, whatever else is carried. Talk-to's "I found
+  something interesting." keeps the transcript's order.
+
+# Curator Haig Halen: Sailing salvaging relics
+
+Code: `server/plugins/world/museum/SalvagingRelics.Museum.js`; test:
+`server/tests/salvaging-relics.test.cjs`.
+
+## From rsprox captures (revision 235: 908, 958, 960, 968, 3848, 3911, 4292)
+
+- **Inspect** (op3) on the compass, mirror, coin and doll opens objectbox (193) with the relic
+  at zoom 400, the examine sentence then "You get the feeling that an item this old belongs in a
+  museum." with live's line breaks (the chatbox layout reproduces all four), and the same text as
+  a `mesbox` chat line.
+- **Hand-in** (the relic used on `curator`, 960 and 3848): the player's "I found a strange relic
+  while salvaging...", an objectbox with the relic "You show the <relic> to Curator Haig Halen.",
+  Haig's offer, then `chatbox_multi_init` "Trade the <relic> in for a lamp?" "Yes.|No." The
+  mirror's prompt names the mirror (the Wiki transcript says "broken compass" there).
+- On "Yes.", one tick: `salvaging_rare_<relic>_claimed` 0 -> 1 (a bit of
+  `salvaging_rare_all_claimed`, varp 5208 bits 0-7), `vm_kudos` +1, the Kudos spam line, the
+  objectbox (the relic) "You hand Curator Haig Halen the <relic> and he gives you the promised
+  lamp in return.", the relic out and the lamp into the first free slot, sound 3653. Then the
+  inscription line and "Anyway, thank you for bringing it to us...".
+- Lamps: mirror and doll the large lamp, coin and compass the medium one.
+
+## From the Wiki (Transcript:Curator Haig Halen, Antique lamp (salvaging))
+
+- The inscriptions of the locket, mouldy block, dull knife and sextant, the repeat offer (5,000
+  coins, "The museum thanks you for your generosity.") and "No." ("Actually, I think I'll keep
+  it." / "Oh... very well.").
+- Lamps: small (5,000 xp, level 30) for the locket, block and knife; medium (10,000 xp, level 40)
+  for the compass, coin and sextant; large (15,000 xp, level 50) for the mirror and doll. A lamp
+  only for the first of each relic; 1 Kudos each.
+- Talk-to offers "I found a strange relic while salvaging..." only while a relic is carried.
+
+## Ours
+
+- With several relics carried, Talk-to shows the first in item order.
+- The repeat hand-in's box shows the relic, as the first-time one does (not captured).
+- A relic gone from the inventory by the time "Yes." is picked ends the conversation unpaid.
+- Not played: the lines after all eight are handed in (their trigger is not documented).
+- Talk-to: the option is hooked (shown only with a relic, then the same hand-in), but the parsed
+  standard dialogue puts Fossil Island's sub-options in Haig's first menu, so his real menu,
+  where the option sits, is reached only through "Talk about Fossil Island." after Bone Voyage.
+
+# Storage crate: common finds for a reward
+
+`server/plugins/world/museum/StorageCrate.Museum.js`, table in
+`server/plugins/world/data/museum-storage-crate.json`.
+
+## From rsprox captures (local 1000153, revision 227, Leagues V)
+
+Arrowheads used on the crate (`vm_crate`, 24534):
+
+- On arrival: chatmenu 219 via script 58, titled "Finds placed in this crate cannot be
+  retrieved.", options "Place all your finds in the crate.", "Place that item in the crate:
+  Arrowheads", "Place all your finds, and don't ask this again.", "Keep your items.".
+- Choosing "Place all your finds in the crate." with only the arrowheads carried (tick 1317): spam line "You place the find into the crate with all
+  the others and pick up your reward from the crate.", `human_pickupfloor` (827), the reward
+  (coal) in the find's own inventory slot, synth sound 2739 with delay 15, then Tinse Torpe
+  (`vm_archaeologist6_npc_dummy`, 1908, `chathap1`): "Thanks for helping us out; we really do
+  appreciate it."
+- "Don't ask this again" is the cache's varbit `vm_crate_warningdisabled` (11466). With it set the
+  finds go in without the menu.
+
+## From the Wiki (Storage crate, Specimen cleaning, Antique lamp (Varrock Museum))
+
+- Pottery, jewellery, arrowheads and old chipped vases go in; each gives one item from a
+  195-weight table (coins 19-69, bowl, pot, iron bolts 1-10, iron dagger, bronze limbs, wooden
+  stock, ores, iron knife, iron darts 1-50, iron arrowtips 1-49, uncut jade/opal, big bones, and
+  the antique lamp at 2/195).
+- That lamp (11189) is 500 XP in a skill of at least level 10.
+- The crate's left-click "Add finds" option came with the 14 March 2019 update.
+
+## Ours
+
+- "Add finds" opens the same menu without the single-item line (only use-on-crate was recorded).
+- "Place that item in the crate" is not recorded: it places just the used find, with the same
+  feedback.
+- With no finds carried, "Add finds" says "You don't have any finds to put in the crate.".
+- Several finds at once give one spam line and one thanks; only one find was recorded.
+- The thanks always comes from Tinse Torpe, the recorded speaker.
+- A stackable reward goes onto a stack already carried; otherwise it takes the find's slot.
+
+# Fossil displays
+
+The 36 displays on the museum's lowest floor (around 1606-1654, 4950-4984), filled with cleaned
+Fossil Island fossils. `server/plugins/world/museum/FossilDisplays.Museum.js`, data in
+`server/plugins/world/data/fossil-displays.json`.
+
+## From rsprox captures (local 1000338, local 1000342, 1843; revision 227)
+
+- Each display is a multiloc on its own varbit `fossil_vm_display_<n>_state` (5876-5911), states
+  0-5. Its unfinished states are named Small/Medium/Large/Plant Fossil Display (or Large Fossil
+  Support) with the one option "Add to"; state 5 is the finished creature with no options.
+  Displays 27-30 are clicked on their `b` half; 25 has two halves on one varbit.
+- Add to with the next piece carried: `human_pickuptable` (832) and synth sound 2739 on the
+  click tick, then on the next tick the fossil leaves the pack and the state rises by one
+  (local 1000338 ticks 6623-6632, display 6). Each click adds one piece.
+- The pieces go in a fixed order: state 0 limbs (plant: roots), 1 spine, 2 ribs, 3 pelvis,
+  4 skull, which is the cache's `fossil_<size>_1`-`_5` order. Without the next piece the
+  game message is "You're missing part of the display:  Small fossilised ribs." (two spaces
+  after the colon, on every recording) and nothing changes (local 1000338 tick 4940,
+  display 10 at state 2; 1843 tick 7310, display 3 at state 1).
+- The fifth piece: `vm_kudos` +2, spam "You have earned Kudos with the Museum!", the lamp in the
+  pack, sound 3653, and an objectbox with the lamp and "Congratulations, you have completed this
+  display!" (local 1000338 tick 4916, display 34; tick 6632, display 6). A small display gives
+  `fossil_display_reward_lamp_small`, a plant display (34) the large lamp.
+- The Kudos HUD stays up in the hall and is re-opened at each completion.
+- Rub on a display lamp: xpreward titled "Choose the stat you wish to be advanced!", then
+  "Your wish has been granted! You have been awarded 5,000 Runecraft experience!" (local
+  1000338 tick 4971).
+
+## From the Wiki (Kudos, Antique lamp (fossil display))
+
+- 14 small, 12 medium, 5 large and 5 plant displays, 2 Kudos each.
+- Lamps: small 2,000 XP (level 20), medium 3,500 XP (level 30), large/plant 5,000 XP (level 35),
+  any skill.
+
+## Ours
+
+- The plant order past the roots follows the same `fossil_plant_1`-`_5` numbering; only the
+  roots were recorded as missing.
+- Using a fossil on a display does nothing special; no recording uses one.
+- The busy varbit (12393) set around the completion box is not sent.
+
+# Museum wall maps
+
+The three wall maps (`vm_museum_wallmounted_map_01`-`_03`, "Map") open the museum map,
+`vm_museum_map` (527), on Look-at. Code: `server/plugins/world/museum/Map.Museum.js`.
+
+## From rsprox captures (1757, 1723, local 1000153, local 1000808; revision 227-228)
+
+- **Open** (the tick the player arrives, 1757 tick 10075): busy (12393) 1, sequence
+  `vm_display_case_ponder` (6383), the floor layers basement hidden, Dig Site shown, first and
+  second floor hidden (the Dig Site floor even when read upstairs, 1000153 tick 1995), then
+  `Empty<br>display` on each exhibit not yet filled, `toplevel_mainmodal_open` (2524)
+  `[12632226, 150]` and the modal.
+- **Empty exhibits:** in all four recordings an exhibit is marked empty exactly when its display
+  varbit is 0: the Saranthium and Senntisten coins, both Saradomin symbols, the Zaros tablet,
+  the ancient talisman (`vm_digsite_*`), the staff of Armadyl, the seven knights' helms
+  (`vm_salveknights`), the observatory, Robert the Strong, Surok's tomb and Excalibur. The
+  terracotta statue is empty while The Golem's statuette is out of its case
+  (`golem_retrieved_statuette` 1, 1000808). Pottery, the Shield of Arrav, Silverlight, the
+  runes, the glider, the Ardougne map and the king's painting were never marked, even at 0.
+- **Stairs:** a stairs button shows its floor on the next tick (1757 tick 10085 -> 10086,
+  1000153 tick 2005), hiding Dig Site, first floor, second floor, basement in that order.
+- **Close** (1757 tick 10082): busy 0, sequence -1, the modal closed, and the Kudos HUD
+  (`vm_kudos`) opened again. The Close button closes it the tick after the click (1723 tick
+  14968).
+
+## Ours
+
+- The basement stairs (to the Natural History floor) were never clicked; they follow the same
+  pattern. Its exhibits (the Natural History displays) were never marked empty, so none are.
+- The Museum map item's Look-at and the wall map's Take were not recorded and aren't handled.

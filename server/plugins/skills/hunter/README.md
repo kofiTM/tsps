@@ -26,6 +26,18 @@ nets, rumours, pursuit charges) is persisted and restored on login.
   moths with barehand and net curves, twelve impling species with rebuilt Wiki loot tables,
   released-butterfly boosts, and Lucky jars resolved through `hunter:lucky-loot` or the local
   reward-casket tables.
+- **Hunter's mixes** (`Catching.registerMixes`): Drink on the six two-dose butterfly and moth mixes,
+  registered with the Potions plugin (`potions:register`) so they share its doses and 3-tick delay,
+  without its eating delay (`eatingDelay: false`; Wiki: no eating or attack delay), and kept out of
+  the chugging barrel (`chuggable: false`; Wiki: Chugging barrel).
+  Each dose gives the jar's own bonus (`bonus`) to the drinker and, in a multicombat area, to up to
+  three other players within two tiles who accept aid (Wiki "Hunter's mix" and each mix's page).
+  The last dose leaves a butterfly jar. A moonlight moth mix drink sends "You drink some of your
+  potion." before the doses-left line (rev 241 rsprox_transcripts/241/900128.txt ticks 12 and 15,
+  `data/potion-drink-lines.json`); the other five have no recorded drink, so they send only the
+  doses-left line. Making the
+  mixes (jar + raw hunter meat with a pestle and mortar) and their Empty option (no source says what it
+  leaves) are not implemented.
 - **Birdhouses** (`Birdhouses.Hunter.js`): nine tiers, crafting, seeding (hop/herb/allotment/flower/
   bush), 50-minute wall-clock growth, nest/ring/egg/clue-nest/scroll-box rewards, reset.
 - **Aerial fishing** (`Aerial.Hunter.js`): cormorant hire, king worms/fish offcuts/whole-fish feeding,
@@ -38,11 +50,16 @@ nets, rumours, pursuit charges) is persisted and restored on login.
   bank-for-5-numulite, 44 Hunter/47 Fishing level-gated.
 - **Crab traps** (`Crabs.Hunter.js`): red/blue/rainbow traps built with Construction, baiting,
   auto-rebait, crab meat/paste cutting.
-- **Dungeon** (`Dungeon.Hunter.js`): seven Chambers of Xeric bats and the Neypotzli moss-lizard rope trap.
+- **Dungeon** (`Dungeon.Hunter.js`): seven Chambers of Xeric bats and the Neypotzli moss-lizard rope traps (docs/moons-of-peril.md).
 - **Rumours** (`Rumours.Hunter.js`): six guild hunters, eligibility and consecutive-rumour settings,
   rare-part pity/outfit rates, four loot sacks, quetzal-whistle blueprints and guild armour.
 - **Broavs** (`Broavs.Hunter.js`): While Guthix Sleeps pit trapping, wild broav capture, hunting-expert
   training, release and pick-up.
+- **Free bird snare** (`Supplies.Hunter.js`): Take on the Isle of Souls bird snare loc
+  (`hunting_bird_snare_for_taking`, 2167,2981) plays human_pickupfloor and gives one bird snare with
+  sound 2582 a tick later; holding three it says "You already have plenty of those." (rsprox.net
+  recording 70, rev 227 Leagues V, ticks 2603-2627). Only the inventory counts, and the cap of three is
+  the one recorded boundary (refused at 3, taken at 2); the full-inventory reply is not recorded.
 - **Pets**: baby chinchompas, Herbi and Quetzin roll from `hunter:success`; spawns for the
   Varlamore creatures/moths, guild NPCs and tecu salamanders live in `npc-spawns.json`.
 
@@ -57,8 +74,9 @@ interpolation in `Context.probability`. Where the Wiki publishes no numbers, the
   amounts, aerial pearl and clue rates, and rumour rare-part rates are estimates.
 - Drift-net shoals are scared into swimming to the nearest non-full net and caught on arrival;
   they cannot get stuck on rocks, each other or the player.
-- Pitfall prey follows the player and attacks on contact; leap graphics are validated against
-  rev237 (`dump:spotanim`). Sunlight/moonlight antelopes use the Wiki's flat 255/255 chart.
+- Pitfall prey follows the player (the engine's NPC follow) and attacks on contact, for about 100 ticks
+  (larupia capture: teased at 252, gave up at 355). Ours: the 16-tile range. Sunlight/moonlight antelopes
+  use the Wiki's flat 255/255 chart.
 - Lucky jars only give one clue-table roll; another plugin may answer `hunter:lucky-loot`.
 - Wyrmscraig goats, Letvek and Stymphalak have no usable rev237 assets and are excluded. Aerial
   fishing uses king worms/fish offcuts because fish chunks and javelin heads are absent.
@@ -88,19 +106,64 @@ butterflies and moths 95, 1634, 3279, 4051; herbiboar 127, 552, 554, 1858; bird 
 - A catch shows the creature's trapping loc (the cache's `_full_` loc renamed `_trapping_`, or
   `_catching_` for saplings; box traps add the side the creature came from) and a miss the failing
   loc, with the trap's sound; the full or failed loc follows two ticks later. No message is sent.
+  Since the 7 October 2026 update a missed net trap then stands as the cache's `hunting_sapling_up_reset_<colour>`
+  and `hunting_sapling_net_reset_<colour>` locs (Dismantle, Reset) for the usual 100 ticks before it collapses
+  (rsprox 241/911545, 242/911710, 242/912180). Dismantle returns the rope and net; Reset sets the trap again.
 - Check and Dismantle: the trap's own animation (5212, or 5207 for snares and nets), then two ticks
   later sound 2632, `You dismantle the trap.` and `You've caught a <creature>.` (spam). Pitfalls
   send the dismantle line at once and `You've caught a <creature>!` a tick later. Collapses:
   `The box trap that you laid has collapsed.`, `The net trap that you set has collapsed.` (spam),
-  `The bird snare that you laid has fallen over.` (game).
+  `The bird snare that you laid has fallen over.` (game), `The deadfall trap that you constructed has
+  collapsed.` (game; 1108 tick 19220).
+- Setting a deadfall without logs or a knife says `You need some logs and a knife to set a deadfall
+  trap.` (the user's rev 242 recording 20261112T001359 tick 36; 1108 ticks 17710, 18947).
 - Barehanded butterflies and moths resolve on arrival: `hunting_impling_catch`, the creature's
   `_out_spot_anim` graphic and sound 7870 (45 cycles late), `You catch and release the <name>.`
+- Netted butterflies and moths resolve on arrival too, as impling net throws do (95, 1757, 1858: swing,
+  sound and XP on one tick). A miss says nothing, plays `flapping_1` (1999), then follows the creature
+  and tries again 4 ticks later until it is caught, the creature is gone or the player does something
+  else; sound and timing are as reported for captures 1001961 and 1001959 (rev 242). No capture in the
+  public index shows a missed throw. Ours: barehanded misses do the same (none is captured), and
+  clicking again throws no sooner than 2 ticks after the last throw. A catch without a jar releases the
+  creature as the barehanded catch does — its `_out_spot_anim` graphic, sound 7870 and the spam line
+  `You catch and release the <name>.` — and it is gone a tick later; a jarred catch takes it off the
+  map the same way without the release graphic. Ours: `You catch the creature in a jar.` (no capture
+  covers it).
 - Herbiboar trails: the bush-search animation, then the object's line two ticks later; the harvest is
   `pruning_high` with the herbiboar waking, then sound 1641, the herbs and two game messages.
 
-Not in yet: live pitfalls are one varbit-driven loc per spot (`hunt_pitfall_state<n>`) with a coord
-timer, and the creature falls in about 8 ticks after the jump; here the pit is replaced by spawned
-locs and the catch lands on the jump.
+## Pitfalls
+
+From rsprox captures (spined larupia: a main-game capture, rev 242, `hunter/larupia`; graahk 1108, 1858;
+kyatt 1757; sunlight antelope 1108, 4046, 4051, Leagues worlds) and the Wiki ([Pitfall trapping](https://oldschool.runescape.wiki/w/Pitfall_trapping)):
+
+- Each pit is the map's 2x2 multiloc (`hunting_pitfall_1..18`) on its own varbit
+  (`hunt_pitfall_state<n>`): 0 Pit, 1 Spiked pit, 2 collapsing, 3 or 4 full. The loc never changes,
+  so Trap, Jump and Dismantle route to the pit from either side.
+- Every state change sends script 6678 at the pit's coord; a set pit then gets the yellow
+  `add_overlaytimer_coord` timer (301 ticks) and a full one the green (141; 143 on Leagues worlds). An untouched set pit
+  collapses after 300 ticks: varbit 0 and `The pitfall trap that you constructed has collapsed.`
+- Tease: `hunting_teasing_animal` with sound 2524, no message. Without a teasing stick or spear:
+  `I don't want to lose a finger by poking it. Maybe I should get a professional teasing implement instead.`
+- The player lands three tiles from where they jumped, on the far side of the pit.
+- Catch, in ticks after the jump: the creature steps one tile at a time onto the loc's coord, along its
+  row or column: from 2 tiles at +5 and +6, from 3 at +3, +5, +6, from 4 at +3, +5, +7, +8 (larupia
+  tick 506). Two ticks after the last step the varbit goes to 2 and it plays its fall (5234, antelopes
+  10928) with graphic 933 or 935 and pit sound 2638. Three ticks later the pit shows full, with the
+  creature's sound (larupia and graahk 667, kyatt 836, sunlight antelope 7890): 3 when the jump runs
+  the loc's own way ((rotation + 2) % 4, north = 0), with graphic 933; 4 the other way, with 935. The
+  creature goes then and is back at its spawn a tick later. The same pit catches the next creature at
+  once (1757, ticks 19124 and 19143; larupia ticks 201 and 229).
+- Miss (1108, tick 21487; larupia, tick 422): a step towards the pit at +3; at +5
+  `hunter_bigcat_leap_npc` (5231), sound 2619 and the creature's two `leaptrap` projectiles; at +7 the
+  creature is beyond the pit, knocks a player standing there back two tiles (5206, sound 513) and
+  follows on. That creature won't use that pit again, even teased afresh, until it is caught: the player
+  still jumps, and three ticks later gets `The larupia won't jump the same pit twice in a row.` (larupia
+  ticks 438 and 471). Ours: antelopes use the cache's `unicorn_rework_leap_npc` (10929); no antelope
+  miss is captured.
+- A full pit left alone collapses with the same message about 140 ticks after it filled, the catch lost
+  (larupia ticks 519 and 659). Not copied: on Leagues worlds live also sent it after the pit was
+  dismantled.
 
 ## Impling catching
 

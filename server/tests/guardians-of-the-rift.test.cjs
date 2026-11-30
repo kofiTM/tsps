@@ -641,6 +641,28 @@ test('a pearl roll puts the pearls in the inventory', () => {
   assert.ok(player.messages.includes('You found some loot: 16 x Abyssal pearls'));
 });
 
+test('the loot line goes out before the inventory update that adds the reward (RuneLite loot tracker)', () => {
+  const player = fakePlayer();
+  Records.setPoints(player, 1, 1);
+  const pearl = Shared.obj(Shared.ITEM.PEARL);
+  const sent = [];
+  const refresh = player.inventory.refreshItems;
+  player.inventory.refreshItems = () => { sent.push(`inventory: ${player.inventory.getAmount(pearl)} pearls`); return refresh(); };
+  const push = player.messages.push.bind(player.messages);
+  player.messages.push = (message) => { sent.push(message); return push(message); };
+  const random = Math.random;
+  Math.random = () => 0.85; // the main table's pearl entry
+  try {
+    rift(player, 'Search');
+    ticks(4);
+  } finally {
+    Math.random = random;
+  }
+  const loot = sent.indexOf('You found some loot: 16 x Abyssal pearls');
+  assert.ok(loot >= 0, 'the loot line is sent');
+  assert.equal(sent.indexOf('inventory: 16 pearls'), loot + 1, 'the inventory update follows it');
+});
+
 test('energy stops at 1,000 of a type and 1,200 in all', () => {
   const player = fakePlayer();
   openGame(player);
@@ -1508,6 +1530,24 @@ test('a new rift guardian rises for 4 ticks, then its first step ends the spawn 
   assert.deepEqual(guardian.routes.at(-1), [3611, 9517], 'then goes for the leech');
 });
 
+test('a rift guardian killed while rising keeps its death: no reset animation or walk out', () => {
+  const player = fakePlayer();
+  openGame(player);
+  Game._game.phase = Game.PHASE.ATTACK;
+  player.inventory.add(Shared.obj('chisel'), 1);
+  player.inventory.add(CELL(1), 1);
+  hooks.objects['Essence pile (elemental)'].Assemble({ player, objectId: Shared.loc('gotr_guardian_spawn_east') });
+  ticks(5);
+  const guardian = hooks.npcsSpawned.findLast((npc) => npc.id === Shared.npc('gotr_guardian_air'));
+  assert.ok(guardian, 'the guardian comes to life');
+  ticks(2);
+  Game.setPower(100);
+  assert.equal(guardian.getHitpoints(), 0, 'full power kills the rising guardian');
+  ticks(2);
+  assert.deepEqual(guardian.animations, [Shared.seq('rift_guardian_spawn')]);
+  assert.deepEqual(guardian.routes, []);
+});
+
 test('full power kills every creature', () => {
   const player = fakePlayer();
   openGame(player);
@@ -1808,8 +1848,9 @@ test('the Great Guardian sleeps after the close and wakes as the rift opens', ()
   openGame(player);
   const guardian = fakeNpc({ id: Shared.npc(Shared.NPC.GREAT_GUARDIAN), x: 3613, y: 9501 });
   const { World } = Shared.core();
-  const getNpcs = World.getNpcs;
-  World.getNpcs = () => [guardian];
+  const getNpcsNear = World.getNpcsNear;
+  World.getNpcsNear = (at, radius) => [guardian].filter((npc) =>
+    Math.max(Math.abs(npc.x - at.getX()), Math.abs(npc.y - at.getY())) <= radius);
   try {
     Game.setPower(100);
     const closedRift = () => player.messages.some((m) => m.includes('successfully closed the rift'));
@@ -1833,7 +1874,7 @@ test('the Great Guardian sleeps after the close and wakes as the rift opens', ()
     ticks(1);
     assert.ok(guardian.animations.includes(Shared.seq('portal_guardian_wakeup')));
   } finally {
-    World.getNpcs = getNpcs;
+    World.getNpcsNear = getNpcsNear;
   }
 });
 
@@ -1940,8 +1981,9 @@ test('a loss: the captured lines, then the Great Guardian sleeps a tick later', 
   openGame(player);
   const guardian = fakeNpc({ id: Shared.npc(Shared.NPC.GREAT_GUARDIAN), x: 3613, y: 9501 });
   const { World } = Shared.core();
-  const getNpcs = World.getNpcs;
-  World.getNpcs = () => [guardian];
+  const getNpcsNear = World.getNpcsNear;
+  World.getNpcsNear = (at, radius) => [guardian].filter((npc) =>
+    Math.max(Math.abs(npc.x - at.getX()), Math.abs(npc.y - at.getY())) <= radius);
   try {
     Game._game.phase = Game.PHASE.ATTACK;
     Game.addPower(-Game._game.power);
@@ -1953,7 +1995,7 @@ test('a loss: the captured lines, then the Great Guardian sleeps a tick later', 
     ticks(1);
     assert.equal(guardian.animations.at(-1), Shared.seq('portal_guardian_sleep'), 'no death animation, just sleep');
   } finally {
-    World.getNpcs = getNpcs;
+    World.getNpcsNear = getNpcsNear;
   }
 });
 
@@ -1964,8 +2006,9 @@ test('a creature hitting the Great Guardian shows splat 17 without a health bar'
   const shown = [];
   guardian.showHitsplat = (damage, splat, health) => shown.push({ damage, splat, health });
   const { World } = Shared.core();
-  const getNpcs = World.getNpcs;
-  World.getNpcs = () => [guardian];
+  const getNpcsNear = World.getNpcsNear;
+  World.getNpcsNear = (at, radius) => [guardian].filter((npc) =>
+    Math.max(Math.abs(npc.x - at.getX()), Math.abs(npc.y - at.getY())) <= radius);
   try {
     Game._game.phase = Game.PHASE.ATTACK;
     Game._game.power = 100;
@@ -1977,7 +2020,7 @@ test('a creature hitting the Great Guardian shows splat 17 without a health bar'
     assert.deepEqual(shown.at(-1).splat, { mine: 17, others: 17 });
     assert.equal(shown.at(-1).health, false);
   } finally {
-    World.getNpcs = getNpcs;
+    World.getNpcsNear = getNpcsNear;
     Creatures.clear();
   }
 });
@@ -2042,4 +2085,29 @@ test('the Amulet of the Eye teleport made during a game leaves the game on arriv
     TeleportHandler.teleport = teleport;
     resetGame();
   }
+});
+
+/** Runs fn with World.getNpcsNear answering from `npcs` (radius and plane honoured) and World.getNpcs() refused. */
+function withNpcsNear(World, npcs, fn) {
+  const { getNpcs, getNpcsNear } = World;
+  World.getNpcs = () => { throw new Error('walked every NPC slot'); };
+  World.getNpcsNear = (at, radius) => npcs.filter((npc) => npc.getLocation().getZ() === at.getZ()
+    && Math.max(Math.abs(npc.getLocation().getX() - at.getX()), Math.abs(npc.getLocation().getY() - at.getY())) <= radius);
+  try {
+    return fn();
+  } finally {
+    World.getNpcs = getNpcs;
+    World.getNpcsNear = getNpcsNear;
+  }
+}
+
+test("the temple's NPCs are found by a region query over the temple, not by walking every NPC slot", () => {
+  const id = Shared.npc(Shared.NPC.GREAT_GUARDIAN);
+  const inside = Object.assign(fakeNpc({ id, x: 3613, y: 9501 }), { getIndex: () => 9 });
+  const outside = Object.assign(fakeNpc({ id, x: 3222, y: 3218 }), { getIndex: () => 2 });
+  withNpcsNear(Shared.core().World, [outside, inside], () => {
+    assert.equal(Game.greatGuardian(), inside);
+    assert.equal(Shared.templeNpc(Shared.npc('gotr_tamara_parent')), null);
+  });
+  withNpcsNear(Shared.core().World, [outside], () => assert.equal(Game.greatGuardian(), null, 'none in the temple'));
 });

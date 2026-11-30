@@ -23,12 +23,25 @@
  *   - The natural history quiz (museum/NaturalHistoryQuiz.Museum.js): 2 Kudos per
  *     display case, through AWARD_KUDOS_EVENT.
  *
- * Not implemented: fossil displays, ancient relics and salvaging. They are
- * separate Kudos routes and are not needed for 100.
+ *   - The storage crate (museum/StorageCrate.Museum.js): common finds for a random reward,
+ *     including the 500 XP antique lamp.
+ *
+ *   - The Sailing salvaging relics (museum/SalvagingRelics.Museum.js): Inspect, and handing each
+ *     to Curator Haig Halen for 1 Kudos and an antique lamp, or 5,000 coins once claimed.
+ *
+ *   - The fossil displays (museum/FossilDisplays.Museum.js): Add to, one fossil piece a click,
+ *     2 Kudos and an antique lamp for each of the 36 completed displays.
+ *
+ *   - The wall maps (museum/Map.Museum.js): Look-at opens the museum map, its stairs buttons
+ *     switch floors, and exhibits not yet filled read "Empty display".
+ *
+ * Not implemented: ancient relics. They are a separate Kudos route and not needed for 100.
  */
 "use strict";
 
 const runtime = require("../quests/QuestRuntime");
+const FossilDisplays = require("./museum/FossilDisplays.Museum");
+const MuseumMap = require("./museum/Map.Museum");
 
 const KUDOS_ATTRIBUTE = "museum:kudos";
 const STATE_ATTRIBUTE = "museum:state";
@@ -41,6 +54,9 @@ const KUDOS_CHANGED_EVENT = "museum:kudos-changed";
 // salvaging finds) comes with this spam message and synth sound 3653 on the same tick.
 const KUDOS_MESSAGE = "You have earned Kudos with the Museum!";
 const SOUND_KUDOS = 3653;
+// rsprox 1843 tick 7894: the player's own line, and its chathead animation.
+const SHOW_FIRST_LINE = "Perhaps I should talk to the archaeologists before updating their displays.";
+const SHOW_FIRST_ANIMATION = 555;
 
 const DIG_SITE_KEY = "the_dig_site";
 const WHAT_LIES_BELOW_KEY = "what_lies_below";
@@ -73,6 +89,9 @@ const MUSEUM_BOUNDS = [
   { minX: 3253, maxX: 3267, minY: 3442, maxY: 3455, z: 2 },
   { minX: 3265, maxX: 3267, minY: 3456, maxY: 3459, z: 2 },
   { minX: 1735, maxX: 1785, minY: 4935, maxY: 4980, z: 0 },
+  // The fossil display hall's map square (displays at 1606-1654, 4950-4984): the HUD stays up
+  // there and comes back with each completed display (rsprox local 1000338 ticks 4117-4916).
+  { minX: 1600, maxX: 1663, minY: 4928, maxY: 4991, z: 0 },
 ];
 
 const NPC = Object.freeze({
@@ -279,6 +298,21 @@ const REPORT_DISPLAY_VARBITS = new Map([
 const LAMP_MESSAGE = "You receive an old lamp.";
 const GHOSTLY_ROBES = ["GHOSTLY_ROBE", "GHOSTLY_ROBE_2", "GHOSTLY_BOOTS", "GHOSTLY_HOOD", "GHOSTLY_GLOVES", "GHOSTLY_CLOAK"]; // top, bottom, boots, hood, gloves, cloak
 const LAMP_BY_QUEST = new Map([...LAMPS].map(([itemId, lamp]) => [lamp.quest, { itemId, ...lamp }]));
+/**
+ * Curator Haig Halen's lamps for salvaged relics (Wiki: Antique lamp (salvaging)): small, medium
+ * and large, for any skill at or above the lamp's level.
+ */
+const SALVAGE_LAMPS = new Map([
+  [32871, { xp: 5000, minLevel: 30 }], // salvaging_rare_lamp_small
+  [32872, { xp: 10000, minLevel: 40 }], // salvaging_rare_lamp_med
+  [32873, { xp: 15000, minLevel: 50 }], // salvaging_rare_lamp_large
+]);
+
+/** The storage crate's lamp (Wiki: Antique lamp (Varrock Museum), the uncleaned finds version). */
+const CRATE_LAMP = require("./data/museum-storage-crate.json").lamp;
+const CRATE_LAMPS = new Map([[CRATE_LAMP.item, { xp: CRATE_LAMP.xp, minLevel: CRATE_LAMP.minLevel }]]);
+/** The fossil displays' lamps (museum/FossilDisplays.Museum.js), read from the cache at the first Rub. */
+let fossilLamps = null;
 
 const TOOL_ITEMS = [
   [ITEM.TROWEL, "trowel"],
@@ -511,12 +545,24 @@ function selectInteresting(steps) {
   return null;
 }
 
+/**
+ * The assessment of the find used on the archaeologist: its own branch only. The Talk-to menu
+ * judges the first find carried (ASSESSMENT_ORDER), which may not be the one used.
+ */
+function selectAssessment(itemId) {
+  return (steps) => {
+    const interesting = selectInteresting(steps);
+    const branch = interesting?.find((step) => step.type === "condition" && outerItem(step.text) === itemId);
+    return branch ? [...interesting.filter((step) => step.type !== "condition"), ...branch.steps] : null;
+  };
+}
+
 function showArtefact(event) {
   const { player, itemId, npcId } = event;
   const page = ARCHAEOLOGIST_PAGES.get(npcId);
   if (!page || !ARTEFACTS.has(itemId)) return;
   event.handled = true;
-  runtime.startTranscript(api, player, npcId, page, "standard-dialogue", selectInteresting);
+  runtime.startTranscript(api, player, npcId, page, "standard-dialogue", selectAssessment(itemId));
 }
 
 function outerItem(text) {
@@ -569,6 +615,13 @@ function recordArtefactCondition({ player, npcId, text }) {
   if (itemId !== null && ARTEFACTS.has(itemId)) updateDig(player, "shown", itemId);
 }
 
+/** A find no archaeologist has assessed stays in the bag (rsprox 1843 tick 7894). */
+function refuseUnassessed(player) {
+  const chain = new api.core.DialogueChainBuilder();
+  chain.add(new api.core.PlayerDialogue(0, SHOW_FIRST_LINE, SHOW_FIRST_ANIMATION));
+  player.getDialogueManager().startDialogues(chain);
+}
+
 function placeArtefact(event) {
   const { player, itemId, objectId, location } = event;
   const artefact = ARTEFACTS.get(itemId);
@@ -578,6 +631,10 @@ function placeArtefact(event) {
   if (!has(player, itemId)) return;
   if (isDisplayed(player, itemId)) {
     player.sendMessage("You've already shown one of those. You can pop this one in the finds crate over in the corner.");
+    return;
+  }
+  if (!isShown(player, itemId)) {
+    refuseUnassessed(player);
     return;
   }
   const inventory = player.getInventory();
@@ -759,7 +816,9 @@ function showMinasMessage(message) {
 }
 
 function rubLamp(event) {
-  const lamp = LAMPS.get(event.itemId);
+  fossilLamps ??= FossilDisplays.lampRewards(api.core);
+  const lamp = LAMPS.get(event.itemId) ?? SALVAGE_LAMPS.get(event.itemId) ?? CRATE_LAMPS.get(event.itemId)
+    ?? fossilLamps.get(event.itemId);
   if (!lamp) return false;
   const { player, item, slot } = event;
   if (player.getInventory().get(slot) !== item) return true;
@@ -792,7 +851,7 @@ function grantLampExperience(player, request, skill, name = skill.getName()) {
     return null;
   }
   inventory.deleteAtSlot(request.slot, 1);
-  return `<col=0000ff>Your wish has been granted!</col> You have been awarded ${request.lamp.xp.toLocaleString("en-GB")} ${name} experience!`;
+  return `<col=0000ff>Your wish has been granted!</col><br>You have been awarded ${request.lamp.xp.toLocaleString("en-GB")} ${name} experience!`;
 }
 
 function answerGetKudos(request) {
@@ -917,9 +976,14 @@ function handleBootstrap({ player }) {
   sendKudosVarbit(player);
 }
 
+/** After the museum map closes, the kudos HUD comes back for a player who had it up. */
+function reshowKudosHud(player) {
+  if (kudosHudShown.has(player)) showKudosHud(player);
+}
+
 module.exports = {
   name: "Museum",
-  description: "Varrock Museum Kudos: the Dig Site cleaning activity, display cases and Historian Minas's quest timeline reports for the Bone Voyage requirement.",
+  description: "Varrock Museum Kudos: the Dig Site cleaning activity, the finds storage crate, display cases, Historian Minas's quest timeline reports, Curator Haig Halen's salvaging relics, the fossil displays and the wall maps.",
   members: true,
   register(pluginApi) {
     api = pluginApi;
@@ -948,5 +1012,9 @@ module.exports = {
     pluginApi.onPlayerLogin(handleLogin);
     pluginApi.onCustomEvent("player:bootstrap-complete", handleBootstrap);
     require("./museum/NaturalHistoryQuiz.Museum")(pluginApi);
+    require("./museum/SalvagingRelics.Museum")(pluginApi);
+    require("./museum/StorageCrate.Museum")(pluginApi);
+    FossilDisplays(pluginApi);
+    MuseumMap(pluginApi, reshowKudosHud);
   },
 };

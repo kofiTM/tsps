@@ -1,0 +1,1490 @@
+{
+ "_about": "Achievement diary requirements per area and tier (server custom, kofi, 2026-11-25), from the OSRS Wiki's diary pages (each tier's skills, quests, quest points, combat and total level). Progressive bots do diary tiers in the Living World background once they meet them (living/World.Living.js). blockers: a boss, raid, minigame or other unlock bots can't do yet: that tier waits (bossing comes next). Partial/started quests are asked for completed. Construction isn't trained by bots yet, so tiers needing it wait too.",
+ "diaries": {
+  "karamja": {
+   "easy": {
+    "skills": {
+     "mining": 40,
+     "agility": 15
+    },
+    "quests": [],
+    "qp": 0,
+    "combat": 0,
+    "total": 85,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "mining": 40,
+     "agility": 32,
+     "herblore": 3,
+     "fishing": 65,
+     "cooking": 16,
+     "crafting": 20,
+     "woodcutting": 50,
+     "farming": 27,
+     "hunter": 41
+    },
+    "quests": [
+     "The Grand Tree",
+     "Shilo Village",
+     "Dragon Slayer I",
+     "Tai Bwo Wannai Trio"
+    ],
+    "qp": 32,
+    "combat": 0,
+    "total": 318,
+    "blockers": [
+     "Tai Bwo Wannai Cleanup favour"
+    ]
+   },
+   "hard": {
+    "skills": {
+     "mining": 52,
+     "strength": 50,
+     "agility": 53,
+     "smithing": 40,
+     "herblore": 25,
+     "fishing": 65,
+     "ranged": 42,
+     "thieving": 50,
+     "cooking": 53,
+     "crafting": 50,
+     "magic": 59,
+     "fletching": 1,
+     "woodcutting": 50,
+     "runecrafting": 44,
+     "slayer": 50,
+     "farming": 27,
+     "hunter": 41
+    },
+    "quests": [
+     "The Grand Tree",
+     "Tai Bwo Wannai Trio",
+     "Legends' Quest"
+    ],
+    "qp": 107,
+    "combat": 100,
+    "total": 767,
+    "blockers": [
+     "TzHaar Fight Cave (Ket-Zek)",
+     "Tai Bwo Wannai Cleanup favour"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "mining": 52,
+     "strength": 50,
+     "agility": 53,
+     "smithing": 40,
+     "herblore": 87,
+     "fishing": 65,
+     "ranged": 42,
+     "thieving": 50,
+     "cooking": 53,
+     "crafting": 50,
+     "magic": 59,
+     "fletching": 1,
+     "woodcutting": 50,
+     "runecrafting": 91,
+     "slayer": 50,
+     "farming": 72,
+     "hunter": 41
+    },
+    "quests": [
+     "The Grand Tree",
+     "Tai Bwo Wannai Trio",
+     "Legends' Quest"
+    ],
+    "qp": 107,
+    "combat": 100,
+    "total": 921,
+    "blockers": [
+     "TzHaar Fight Cave",
+     "Tai Bwo Wannai Cleanup favour"
+    ]
+   }
+  },
+  "ardougne": {
+   "easy": {
+    "skills": {
+     "thieving": 5
+    },
+    "quests": [
+     "Biohazard",
+     "Rune Mysteries"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 36,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "strength": 38,
+     "agility": 39,
+     "ranged": 25,
+     "thieving": 38,
+     "crafting": 49,
+     "magic": 51,
+     "firemaking": 50,
+     "woodcutting": 36,
+     "farming": 31,
+     "construction": 10,
+     "smithing": 1,
+     "fletching": 1
+    },
+    "quests": [
+     "Enlightened Journey",
+     "The Hand in the Sand",
+     "Rune Mysteries",
+     "Tower of Life",
+     "Underground Pass",
+     "Fairytale II - Cure a Queen",
+     "Sea Slug",
+     "Watchtower"
+    ],
+    "qp": 20,
+    "combat": 0,
+    "total": 391,
+    "blockers": []
+   },
+   "hard": {
+    "skills": {
+     "mining": 52,
+     "strength": 50,
+     "agility": 56,
+     "smithing": 68,
+     "herblore": 45,
+     "fishing": 53,
+     "ranged": 60,
+     "thieving": 72,
+     "cooking": 53,
+     "prayer": 42,
+     "crafting": 50,
+     "firemaking": 50,
+     "magic": 66,
+     "fletching": 5,
+     "woodcutting": 50,
+     "runecrafting": 65,
+     "farming": 70,
+     "construction": 50,
+     "hunter": 59
+    },
+    "quests": [
+     "Enlightened Journey",
+     "The Hand in the Sand",
+     "Legends' Quest",
+     "Monkey Madness I",
+     "Mourning's End Part II",
+     "Rune Mysteries",
+     "Tower of Life",
+     "Watchtower",
+     "Fairytale II - Cure a Queen",
+     "Sea Slug"
+    ],
+    "qp": 107,
+    "combat": 0,
+    "total": 1029,
+    "blockers": []
+   },
+   "elite": {
+    "skills": {
+     "mining": 52,
+     "strength": 50,
+     "agility": 90,
+     "smithing": 91,
+     "herblore": 45,
+     "fishing": 81,
+     "ranged": 60,
+     "thieving": 82,
+     "cooking": 91,
+     "prayer": 42,
+     "crafting": 50,
+     "firemaking": 50,
+     "magic": 94,
+     "fletching": 69,
+     "woodcutting": 50,
+     "runecrafting": 65,
+     "farming": 85,
+     "construction": 50,
+     "hunter": 59
+    },
+    "quests": [
+     "Desert Treasure I",
+     "Enlightened Journey",
+     "The Hand in the Sand",
+     "Haunted Mine",
+     "Legends' Quest",
+     "Monkey Madness I",
+     "Mourning's End Part II",
+     "Rune Mysteries",
+     "Tower of Life",
+     "Watchtower",
+     "Fairytale II - Cure a Queen",
+     "Sea Slug"
+    ],
+    "qp": 107,
+    "combat": 0,
+    "total": 1269,
+    "blockers": [
+     "800,000 Nightmare Zone points"
+    ]
+   }
+  },
+  "falador": {
+   "easy": {
+    "skills": {
+     "mining": 10,
+     "agility": 5,
+     "smithing": 13,
+     "construction": 16
+    },
+    "quests": [
+     "Doric's Quest",
+     "The Knight's Sword"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 72,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "strength": 37,
+     "agility": 42,
+     "defence": 20,
+     "ranged": 19,
+     "prayer": 10,
+     "magic": 37,
+     "mining": 40,
+     "crafting": 40,
+     "firemaking": 49,
+     "thieving": 40,
+     "cooking": 20,
+     "fletching": 1,
+     "woodcutting": 30,
+     "slayer": 32,
+     "farming": 23,
+     "smithing": 13,
+     "construction": 16
+    },
+    "quests": [
+     "Doric's Quest",
+     "The Knight's Sword",
+     "Recruitment Drive",
+     "Skippy and the Mogres",
+     "Ratcatchers"
+    ],
+    "qp": 12,
+    "combat": 0,
+    "total": 484,
+    "blockers": []
+   },
+   "hard": {
+    "skills": {
+     "attack": 1,
+     "strength": 37,
+     "agility": 59,
+     "mining": 60,
+     "smithing": 13,
+     "defence": 50,
+     "herblore": 52,
+     "fishing": 53,
+     "ranged": 19,
+     "thieving": 58,
+     "cooking": 53,
+     "prayer": 70,
+     "crafting": 40,
+     "firemaking": 49,
+     "magic": 37,
+     "fletching": 1,
+     "woodcutting": 71,
+     "slayer": 72,
+     "farming": 45,
+     "construction": 16,
+     "runecrafting": 56
+    },
+    "quests": [
+     "Doric's Quest",
+     "Grim Tales",
+     "Heroes' Quest",
+     "The Knight's Sword",
+     "Skippy and the Mogres",
+     "The Slug Menace",
+     "Ratcatchers"
+    ],
+    "qp": 55,
+    "combat": 0,
+    "total": 971,
+    "blockers": [
+     "Giant Mole",
+     "Warriors' Guild access",
+     "Motherlode Mine prospector helmet"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "attack": 1,
+     "strength": 37,
+     "agility": 80,
+     "mining": 60,
+     "smithing": 13,
+     "defence": 50,
+     "herblore": 81,
+     "fishing": 53,
+     "ranged": 19,
+     "thieving": 58,
+     "cooking": 53,
+     "prayer": 70,
+     "crafting": 40,
+     "firemaking": 49,
+     "magic": 37,
+     "fletching": 1,
+     "woodcutting": 75,
+     "slayer": 72,
+     "farming": 91,
+     "construction": 16,
+     "runecrafting": 88
+    },
+    "quests": [
+     "Doric's Quest",
+     "Grim Tales",
+     "Heroes' Quest",
+     "The Knight's Sword",
+     "Skippy and the Mogres",
+     "The Slug Menace",
+     "Ratcatchers"
+    ],
+    "qp": 55,
+    "combat": 0,
+    "total": 1080,
+    "blockers": [
+     "Giant Mole",
+     "White Knight Master rank",
+     "all quests, all music or a 99"
+    ]
+   }
+  },
+  "fremennik": {
+   "easy": {
+    "skills": {
+     "mining": 20,
+     "smithing": 20,
+     "crafting": 23,
+     "firemaking": 15,
+     "woodcutting": 15,
+     "thieving": 5,
+     "hunter": 11
+    },
+    "quests": [
+     "The Fremennik Trials",
+     "The Giant Dwarf",
+     "Troll Stronghold"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 134,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "mining": 40,
+     "agility": 35,
+     "smithing": 50,
+     "defence": 30,
+     "thieving": 42,
+     "crafting": 31,
+     "firemaking": 40,
+     "woodcutting": 50,
+     "slayer": 47,
+     "construction": 37,
+     "hunter": 35
+    },
+    "quests": [
+     "Between a Rock...",
+     "Eagles' Peak",
+     "Horror from the Deep",
+     "Fairytale II - Cure a Queen",
+     "The Giant Dwarf",
+     "Troll Stronghold",
+     "Olaf's Quest"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 458,
+    "blockers": []
+   },
+   "hard": {
+    "skills": {
+     "mining": 70,
+     "agility": 35,
+     "smithing": 60,
+     "defence": 40,
+     "herblore": 66,
+     "fishing": 53,
+     "thieving": 75,
+     "cooking": 53,
+     "crafting": 61,
+     "firemaking": 49,
+     "magic": 72,
+     "woodcutting": 56,
+     "slayer": 47,
+     "construction": 37,
+     "hunter": 55
+    },
+    "quests": [
+     "Between a Rock...",
+     "Eadgar's Ruse",
+     "Eagles' Peak",
+     "Horror from the Deep",
+     "Lunar Diplomacy",
+     "Throne of Miscellania",
+     "Fairytale II - Cure a Queen",
+     "The Giant Dwarf",
+     "The Fremennik Isles",
+     "Olaf's Quest"
+    ],
+    "qp": 55,
+    "combat": 0,
+    "total": 846,
+    "blockers": []
+   },
+   "elite": {
+    "skills": {
+     "hitpoints": 70,
+     "mining": 70,
+     "strength": 70,
+     "agility": 80,
+     "smithing": 60,
+     "defence": 40,
+     "herblore": 66,
+     "fishing": 53,
+     "ranged": 70,
+     "thieving": 75,
+     "cooking": 53,
+     "crafting": 80,
+     "firemaking": 49,
+     "magic": 72,
+     "woodcutting": 56,
+     "runecrafting": 82,
+     "slayer": 83,
+     "construction": 37,
+     "hunter": 55
+    },
+    "quests": [
+     "Between a Rock...",
+     "Eadgar's Ruse",
+     "Eagles' Peak",
+     "Horror from the Deep",
+     "Lunar Diplomacy",
+     "Throne of Miscellania",
+     "Fairytale II - Cure a Queen",
+     "The Giant Dwarf",
+     "Olaf's Quest"
+    ],
+    "qp": 55,
+    "combat": 0,
+    "total": 1225,
+    "blockers": [
+     "Dagannoth Kings",
+     "God Wars Dungeon generals"
+    ]
+   }
+  },
+  "kandarin": {
+   "easy": {
+    "skills": {
+     "agility": 20,
+     "fishing": 16,
+     "farming": 13,
+     "crafting": 1,
+     "slayer": 1
+    },
+    "quests": [
+     "Elemental Workshop I"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 78,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "mining": 30,
+     "strength": 22,
+     "agility": 36,
+     "smithing": 30,
+     "herblore": 48,
+     "fishing": 46,
+     "ranged": 40,
+     "thieving": 47,
+     "cooking": 43,
+     "crafting": 31,
+     "magic": 45,
+     "fletching": 50,
+     "woodcutting": 36,
+     "farming": 26,
+     "slayer": 1
+    },
+    "quests": [
+     "Alfred Grimhand's Barcrawl",
+     "Waterfall Quest",
+     "Fairytale II - Cure a Queen",
+     "Elemental Workshop II"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 577,
+    "blockers": []
+   },
+   "hard": {
+    "skills": {
+     "attack": 20,
+     "mining": 30,
+     "strength": 50,
+     "agility": 60,
+     "smithing": 75,
+     "defence": 70,
+     "herblore": 48,
+     "fishing": 70,
+     "ranged": 40,
+     "thieving": 53,
+     "cooking": 43,
+     "prayer": 70,
+     "crafting": 31,
+     "firemaking": 65,
+     "magic": 56,
+     "fletching": 70,
+     "woodcutting": 60,
+     "farming": 26,
+     "construction": 50
+    },
+    "quests": [
+     "Alfred Grimhand's Barcrawl",
+     "Desert Treasure I",
+     "Fairytale II - Cure a Queen",
+     "Elemental Workshop II"
+    ],
+    "qp": 12,
+    "combat": 0,
+    "total": 1000,
+    "blockers": [
+     "Knight Waves Training Grounds",
+     "Penance Queen",
+     "Barbarian Assault",
+     "Barbarian Training"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "attack": 20,
+     "strength": 50,
+     "agility": 60,
+     "smithing": 90,
+     "defence": 70,
+     "herblore": 86,
+     "fishing": 76,
+     "ranged": 40,
+     "thieving": 53,
+     "cooking": 80,
+     "prayer": 70,
+     "crafting": 85,
+     "firemaking": 85,
+     "magic": 87,
+     "fletching": 70,
+     "woodcutting": 60,
+     "farming": 79,
+     "mining": 60,
+     "construction": 50
+    },
+    "quests": [
+     "Alfred Grimhand's Barcrawl",
+     "Family Crest",
+     "Lunar Diplomacy",
+     "Desert Treasure I",
+     "Fairytale II - Cure a Queen",
+     "Elemental Workshop II"
+    ],
+    "qp": 12,
+    "combat": 0,
+    "total": 1284,
+    "blockers": [
+     "Knight Waves Training Grounds",
+     "Penance Queen",
+     "Barbarian Assault",
+     "Barbarian Training"
+    ]
+   }
+  },
+  "desert": {
+   "easy": {
+    "skills": {
+     "thieving": 21,
+     "hunter": 5
+    },
+    "quests": [
+     "Icthlarin's Little Helper"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 56,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "agility": 30,
+     "slayer": 22,
+     "construction": 20,
+     "woodcutting": 35,
+     "herblore": 36,
+     "mining": 37,
+     "ranged": 37,
+     "thieving": 37,
+     "magic": 39,
+     "prayer": 43,
+     "firemaking": 45,
+     "hunter": 47,
+     "crafting": 50
+    },
+    "quests": [
+     "Eagles' Peak",
+     "Enakhra's Lament",
+     "The Golem",
+     "Spirits of the Elid",
+     "Icthlarin's Little Helper"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 497,
+    "blockers": []
+   },
+   "hard": {
+    "skills": {
+     "fletching": 10,
+     "construction": 20,
+     "herblore": 36,
+     "hunter": 47,
+     "defence": 40,
+     "ranged": 40,
+     "attack": 50,
+     "prayer": 43,
+     "crafting": 61,
+     "thieving": 65,
+     "slayer": 65,
+     "firemaking": 60,
+     "mining": 60,
+     "smithing": 68,
+     "magic": 68,
+     "agility": 70,
+     "woodcutting": 55
+    },
+    "quests": [
+     "Contact!",
+     "Desert Treasure I",
+     "Dream Mentor",
+     "Eagles' Peak",
+     "Enakhra's Lament",
+     "The Feud",
+     "The Golem",
+     "Spirits of the Elid"
+    ],
+    "qp": 0,
+    "combat": 85,
+    "total": 873,
+    "blockers": [
+     "Kalphite Queen"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "herblore": 36,
+     "construction": 78,
+     "hunter": 47,
+     "defence": 40,
+     "ranged": 40,
+     "attack": 50,
+     "woodcutting": 55,
+     "crafting": 61,
+     "firemaking": 60,
+     "slayer": 65,
+     "agility": 70,
+     "smithing": 68,
+     "mining": 60,
+     "cooking": 85,
+     "prayer": 85,
+     "thieving": 91,
+     "magic": 94,
+     "fletching": 95
+    },
+    "quests": [
+     "Contact!",
+     "Desert Treasure I",
+     "Dream Mentor",
+     "Eagles' Peak",
+     "Enakhra's Lament",
+     "The Feud",
+     "The Golem",
+     "Spirits of the Elid"
+    ],
+    "qp": 0,
+    "combat": 85,
+    "total": 1194,
+    "blockers": [
+     "Kalphite Queen",
+     "Pyramid Plunder grand gold chest"
+    ]
+   }
+  },
+  "lumbridge": {
+   "easy": {
+    "skills": {
+     "mining": 15,
+     "fishing": 15,
+     "firemaking": 15,
+     "woodcutting": 15,
+     "runecrafting": 5,
+     "slayer": 7
+    },
+    "quests": [
+     "Cook's Assistant",
+     "Rune Mysteries"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 0,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "strength": 19,
+     "agility": 20,
+     "mining": 15,
+     "smithing": 1,
+     "fishing": 30,
+     "ranged": 50,
+     "thieving": 38,
+     "prayer": 1,
+     "crafting": 38,
+     "firemaking": 15,
+     "magic": 31,
+     "fletching": 1,
+     "woodcutting": 30,
+     "runecrafting": 23,
+     "slayer": 18,
+     "hunter": 42
+    },
+    "quests": [
+     "Animal Magnetism",
+     "Cook's Assistant",
+     "Rune Mysteries",
+     "Lost City",
+     "Fairytale II - Cure a Queen"
+    ],
+    "qp": 0,
+    "combat": 70,
+    "total": 0,
+    "blockers": []
+   },
+   "hard": {
+    "skills": {
+     "mining": 50,
+     "strength": 19,
+     "agility": 46,
+     "smithing": 40,
+     "herblore": 25,
+     "fishing": 53,
+     "ranged": 50,
+     "thieving": 53,
+     "cooking": 70,
+     "prayer": 52,
+     "crafting": 70,
+     "firemaking": 65,
+     "magic": 60,
+     "fletching": 10,
+     "woodcutting": 57,
+     "runecrafting": 59,
+     "slayer": 18,
+     "farming": 63,
+     "hunter": 42
+    },
+    "quests": [
+     "Animal Magnetism",
+     "Another Slice of H.A.M.",
+     "Recipe for Disaster",
+     "Rune Mysteries",
+     "Tears of Guthix",
+     "Fairytale II - Cure a Queen",
+     "Lost City"
+    ],
+    "qp": 175,
+    "combat": 70,
+    "total": 0,
+    "blockers": [
+     "Tears of Guthix minigame",
+     "Mage Training Arena (Bones to Peaches)"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "attack": 50,
+     "hitpoints": 50,
+     "mining": 72,
+     "strength": 70,
+     "agility": 70,
+     "smithing": 88,
+     "defence": 65,
+     "herblore": 70,
+     "fishing": 62,
+     "ranged": 70,
+     "thieving": 78,
+     "cooking": 72,
+     "prayer": 52,
+     "crafting": 70,
+     "firemaking": 75,
+     "magic": 75,
+     "fletching": 70,
+     "woodcutting": 75,
+     "runecrafting": 76,
+     "slayer": 74,
+     "farming": 70,
+     "construction": 70,
+     "hunter": 70
+    },
+    "quests": [],
+    "qp": 354,
+    "combat": 85,
+    "total": 1571,
+    "blockers": [
+     "every quest",
+     "Sailing 62",
+     "Mage Training Arena (Bones to Peaches)"
+    ]
+   }
+  },
+  "morytania": {
+   "easy": {
+    "skills": {
+     "crafting": 15,
+     "cooking": 12,
+     "slayer": 15,
+     "farming": 23
+    },
+    "quests": [
+     "Priest in Peril",
+     "Nature Spirit"
+    ],
+    "qp": 0,
+    "combat": 20,
+    "total": 93,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "mining": 15,
+     "agility": 42,
+     "smithing": 50,
+     "herblore": 22,
+     "fishing": 50,
+     "ranged": 40,
+     "cooking": 40,
+     "prayer": 47,
+     "crafting": 45,
+     "magic": 7,
+     "fletching": 5,
+     "woodcutting": 45,
+     "slayer": 42,
+     "farming": 40,
+     "hunter": 29
+    },
+    "quests": [
+     "Priest in Peril",
+     "Cabin Fever",
+     "Dwarf Cannon",
+     "Ghosts Ahoy",
+     "Lair of Tarn Razorlor",
+     "Nature Spirit",
+     "In Aid of the Myreque",
+     "Rum Deal"
+    ],
+    "qp": 0,
+    "combat": 20,
+    "total": 536,
+    "blockers": [
+     "Trouble Brewing"
+    ]
+   },
+   "hard": {
+    "skills": {
+     "attack": 20,
+     "mining": 55,
+     "agility": 71,
+     "smithing": 50,
+     "defence": 70,
+     "herblore": 22,
+     "fishing": 50,
+     "ranged": 40,
+     "thieving": 53,
+     "cooking": 40,
+     "prayer": 70,
+     "crafting": 45,
+     "firemaking": 50,
+     "magic": 66,
+     "fletching": 10,
+     "woodcutting": 50,
+     "slayer": 58,
+     "farming": 53,
+     "construction": 50,
+     "hunter": 29
+    },
+    "quests": [
+     "Priest in Peril",
+     "Desert Treasure I",
+     "Dwarf Cannon",
+     "Ghosts Ahoy",
+     "In Aid of the Myreque",
+     "Lair of Tarn Razorlor",
+     "The Great Brain Robbery",
+     "Cabin Fever",
+     "Nature Spirit",
+     "Haunted Mine"
+    ],
+    "qp": 12,
+    "combat": 20,
+    "total": 964,
+    "blockers": [
+     "Knight Waves Training Grounds",
+     "Temple Trek"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "attack": 20,
+     "mining": 60,
+     "strength": 76,
+     "agility": 71,
+     "smithing": 50,
+     "defence": 70,
+     "herblore": 22,
+     "fishing": 96,
+     "ranged": 40,
+     "thieving": 53,
+     "cooking": 40,
+     "prayer": 70,
+     "crafting": 84,
+     "firemaking": 80,
+     "magic": 83,
+     "fletching": 10,
+     "woodcutting": 55,
+     "slayer": 85,
+     "farming": 53,
+     "construction": 50,
+     "hunter": 29
+    },
+    "quests": [
+     "Priest in Peril",
+     "Desert Treasure I",
+     "Dwarf Cannon",
+     "Ghosts Ahoy",
+     "In Aid of the Myreque",
+     "Lair of Tarn Razorlor",
+     "Lunar Diplomacy",
+     "Shades of Mort'ton",
+     "The Great Brain Robbery"
+    ],
+    "qp": 12,
+    "combat": 20,
+    "total": 1238,
+    "blockers": [
+     "Knight Waves Training Grounds",
+     "Barrows (full set)",
+     "Barbarian Fishing"
+    ]
+   }
+  },
+  "varrock": {
+   "easy": {
+    "skills": {
+     "mining": 15,
+     "agility": 13,
+     "crafting": 8,
+     "runecrafting": 9,
+     "fishing": 20,
+     "thieving": 5
+    },
+    "quests": [
+     "Rune Mysteries"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 0,
+    "blockers": [
+     "Varrock Museum kudos"
+    ]
+   },
+   "medium": {
+    "skills": {
+     "mining": 15,
+     "herblore": 10,
+     "agility": 30,
+     "fishing": 20,
+     "thieving": 25,
+     "crafting": 36,
+     "firemaking": 40,
+     "magic": 25,
+     "runecrafting": 9,
+     "farming": 30
+    },
+    "quests": [
+     "Rune Mysteries",
+     "The Dig Site",
+     "Enlightened Journey",
+     "Gertrude's Cat",
+     "Tree Gnome Village",
+     "A Soul's Bane",
+     "Garden of Tranquillity"
+    ],
+    "qp": 32,
+    "combat": 40,
+    "total": 262,
+    "blockers": [
+     "Varrock Museum kudos"
+    ]
+   },
+   "hard": {
+    "skills": {
+     "mining": 15,
+     "agility": 51,
+     "smithing": 20,
+     "herblore": 10,
+     "fishing": 20,
+     "ranged": 40,
+     "thieving": 53,
+     "prayer": 52,
+     "crafting": 36,
+     "firemaking": 60,
+     "magic": 54,
+     "fletching": 10,
+     "woodcutting": 60,
+     "runecrafting": 9,
+     "farming": 68,
+     "construction": 50,
+     "hunter": 66
+    },
+    "quests": [
+     "Desert Treasure I",
+     "Enlightened Journey",
+     "Garden of Tranquillity",
+     "Gertrude's Cat",
+     "Rune Mysteries",
+     "A Soul's Bane",
+     "Tree Gnome Village"
+    ],
+    "qp": 32,
+    "combat": 40,
+    "total": 689,
+    "blockers": [
+     "Varrock Museum kudos"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "mining": 60,
+     "agility": 51,
+     "smithing": 89,
+     "defence": 40,
+     "herblore": 90,
+     "fishing": 20,
+     "ranged": 40,
+     "thieving": 53,
+     "cooking": 95,
+     "prayer": 52,
+     "crafting": 61,
+     "firemaking": 60,
+     "magic": 86,
+     "fletching": 81,
+     "woodcutting": 60,
+     "runecrafting": 78,
+     "farming": 68,
+     "construction": 50,
+     "hunter": 66
+    },
+    "quests": [
+     "Desert Treasure I",
+     "Dream Mentor",
+     "Enlightened Journey",
+     "Garden of Tranquillity",
+     "Gertrude's Cat",
+     "A Soul's Bane",
+     "Tree Gnome Village"
+    ],
+    "qp": 32,
+    "combat": 40,
+    "total": 1187,
+    "blockers": [
+     "Varrock Museum kudos"
+    ]
+   }
+  },
+  "wilderness": {
+   "easy": {
+    "skills": {
+     "mining": 15,
+     "agility": 15,
+     "magic": 21
+    },
+    "quests": [
+     "Enter the Abyss"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 80,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "mining": 55,
+     "smithing": 50,
+     "magic": 60,
+     "slayer": 50,
+     "agility": 60,
+     "woodcutting": 61
+    },
+    "quests": [
+     "Enter the Abyss",
+     "Between a Rock..."
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 362,
+    "blockers": [
+     "Wilderness God Wars Dungeon"
+    ]
+   },
+   "hard": {
+    "skills": {
+     "magic": 66,
+     "hunter": 67,
+     "smithing": 75,
+     "slayer": 68,
+     "agility": 64,
+     "fishing": 53,
+     "herblore": 25,
+     "mining": 55,
+     "woodcutting": 61
+    },
+    "quests": [
+     "Enter the Abyss",
+     "Death Plateau",
+     "Mage Arena I",
+     "Between a Rock...",
+     "Troll Stronghold"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 533,
+    "blockers": [
+     "Wilderness bosses (Chaos Elemental, Scorpia...)",
+     "Wilderness God Wars Dungeon"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "magic": 96,
+     "smithing": 90,
+     "cooking": 90,
+     "mining": 85,
+     "fishing": 85,
+     "thieving": 84,
+     "slayer": 83,
+     "woodcutting": 75,
+     "firemaking": 75,
+     "agility": 64,
+     "hunter": 67,
+     "ranged": 40,
+     "herblore": 10,
+     "fletching": 10
+    },
+    "quests": [
+     "Enter the Abyss",
+     "Death Plateau",
+     "Desert Treasure I",
+     "Mage Arena I",
+     "Between a Rock..."
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 972,
+    "blockers": [
+     "Wilderness bosses (Callisto, Venenatis, Vet'ion...)",
+     "Wilderness God Wars Dungeon"
+    ]
+   }
+  },
+  "western": {
+   "easy": {
+    "skills": {
+     "mining": 15,
+     "ranged": 30,
+     "cooking": 30,
+     "fletching": 20,
+     "hunter": 9
+    },
+    "quests": [
+     "Big Chompy Bird Hunting",
+     "Rune Mysteries"
+    ],
+    "qp": 0,
+    "combat": 40,
+    "total": 0,
+    "blockers": [
+     "Pest Control",
+     "chompy bird kills"
+    ]
+   },
+   "medium": {
+    "skills": {
+     "mining": 40,
+     "agility": 37,
+     "smithing": 30,
+     "herblore": 18,
+     "fishing": 46,
+     "ranged": 30,
+     "cooking": 42,
+     "crafting": 25,
+     "firemaking": 35,
+     "magic": 46,
+     "fletching": 20,
+     "woodcutting": 35,
+     "construction": 5,
+     "hunter": 31
+    },
+    "quests": [
+     "Big Chompy Bird Hunting",
+     "Eagles' Peak",
+     "The Eyes of Glouphrie",
+     "Monkey Madness I",
+     "One Small Favour"
+    ],
+    "qp": 0,
+    "combat": 70,
+    "total": 0,
+    "blockers": [
+     "Pest Control",
+     "chompy bird kills"
+    ]
+   },
+   "hard": {
+    "skills": {
+     "mining": 70,
+     "agility": 56,
+     "smithing": 45,
+     "herblore": 18,
+     "fishing": 62,
+     "ranged": 70,
+     "thieving": 75,
+     "cooking": 70,
+     "crafting": 40,
+     "firemaking": 50,
+     "magic": 66,
+     "fletching": 20,
+     "woodcutting": 50,
+     "farming": 68,
+     "construction": 65,
+     "hunter": 69
+    },
+    "quests": [
+     "Eagles' Peak",
+     "The Eyes of Glouphrie",
+     "Recipe for Disaster",
+     "Swan Song",
+     "Mourning's End Part I",
+     "Roving Elves",
+     "Big Chompy Bird Hunting",
+     "Monkey Madness I",
+     "Regicide"
+    ],
+    "qp": 100,
+    "combat": 100,
+    "total": 910,
+    "blockers": [
+     "Zulrah",
+     "Pest Control",
+     "chompy bird kills"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "attack": 42,
+     "hitpoints": 42,
+     "mining": 70,
+     "strength": 42,
+     "agility": 85,
+     "smithing": 45,
+     "defence": 42,
+     "herblore": 18,
+     "fishing": 62,
+     "ranged": 70,
+     "thieving": 85,
+     "cooking": 70,
+     "prayer": 22,
+     "crafting": 40,
+     "firemaking": 50,
+     "magic": 66,
+     "fletching": 85,
+     "woodcutting": 50,
+     "slayer": 93,
+     "farming": 75,
+     "construction": 65,
+     "hunter": 69
+    },
+    "quests": [
+     "Eagles' Peak",
+     "The Eyes of Glouphrie",
+     "Recipe for Disaster",
+     "Swan Song",
+     "Mourning's End Part I"
+    ],
+    "qp": 100,
+    "combat": 100,
+    "total": 1289,
+    "blockers": [
+     "Zulrah",
+     "Thermonuclear smoke devil",
+     "Pest Control (void)",
+     "chompy bird kills"
+    ]
+   }
+  },
+  "kourend": {
+   "easy": {
+    "skills": {
+     "mining": 15,
+     "herblore": 12,
+     "fishing": 20,
+     "thieving": 25,
+     "construction": 25
+    },
+    "quests": [
+     "Druidic Ritual"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 124,
+    "blockers": []
+   },
+   "medium": {
+    "skills": {
+     "mining": 42,
+     "strength": 16,
+     "agility": 49,
+     "herblore": 12,
+     "fishing": 43,
+     "thieving": 25,
+     "crafting": 31,
+     "construction": 30,
+     "firemaking": 50,
+     "woodcutting": 50,
+     "farming": 45,
+     "hunter": 53
+    },
+    "quests": [
+     "The Ascent of Arceuus",
+     "The Depths of Despair",
+     "The Forsaken Tower",
+     "The Queen of Thieves",
+     "Tale of the Righteous",
+     "Fairytale II - Cure a Queen",
+     "Eagles' Peak"
+    ],
+    "qp": 0,
+    "combat": 0,
+    "total": 0,
+    "blockers": [
+     "Wintertodt"
+    ]
+   },
+   "hard": {
+    "skills": {
+     "mining": 65,
+     "strength": 16,
+     "agility": 49,
+     "smithing": 70,
+     "defence": 40,
+     "herblore": 31,
+     "fishing": 43,
+     "thieving": 49,
+     "crafting": 61,
+     "firemaking": 50,
+     "magic": 66,
+     "fletching": 25,
+     "woodcutting": 60,
+     "slayer": 62,
+     "farming": 74,
+     "construction": 30,
+     "hunter": 53
+    },
+    "quests": [
+     "The Ascent of Arceuus",
+     "The Depths of Despair",
+     "The Forsaken Tower",
+     "The Queen of Thieves",
+     "Tale of the Righteous",
+     "Dream Mentor",
+     "Fairytale II - Cure a Queen",
+     "Eagles' Peak"
+    ],
+    "qp": 0,
+    "combat": 85,
+    "total": 859,
+    "blockers": [
+     "Wintertodt",
+     "Lizardman Shaman"
+    ]
+   },
+   "elite": {
+    "skills": {
+     "mining": 65,
+     "strength": 16,
+     "agility": 49,
+     "smithing": 70,
+     "defence": 40,
+     "herblore": 31,
+     "fishing": 82,
+     "thieving": 49,
+     "cooking": 84,
+     "crafting": 61,
+     "firemaking": 50,
+     "magic": 90,
+     "fletching": 40,
+     "woodcutting": 90,
+     "runecrafting": 77,
+     "slayer": 95,
+     "farming": 85,
+     "construction": 30,
+     "hunter": 53
+    },
+    "quests": [
+     "The Ascent of Arceuus",
+     "The Depths of Despair",
+     "The Forsaken Tower",
+     "The Queen of Thieves",
+     "Tale of the Righteous",
+     "Dream Mentor",
+     "Fairytale II - Cure a Queen",
+     "Eagles' Peak"
+    ],
+    "qp": 0,
+    "combat": 85,
+    "total": 1170,
+    "blockers": [
+     "Wintertodt",
+     "Chambers of Xeric",
+     "Alchemical Hydra",
+     "Skotizo",
+     "Lizardman Shaman"
+    ]
+   }
+  }
+ }
+}

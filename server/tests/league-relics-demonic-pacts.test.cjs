@@ -53,6 +53,7 @@ let Unlock;
 const hooks = {};
 const custom = {};
 const itemActions = new Map();
+const npcActions = new Map();
 /** Chatbox menus sent: { player, title, entries: [[label, action], ...] }. */
 const prompts = [];
 const realRandom = Math.random;
@@ -87,6 +88,7 @@ before(async () => {
     registerRestingLevelModifier: (modifier) => require("../dist/game/content/skill/SkillManager").SkillManager.registerRestingLevelModifier(modifier),
     registerRangedAmmoHandler() {},
     onItemAction: (name, actions) => itemActions.set(name, { ...itemActions.get(name), ...actions }),
+    onNpcInteraction: (name, actions) => npcActions.set(name, { ...npcActions.get(name), ...actions }),
     sendMultiChatboxPrompt: (player, title, ...flat) => {
       const entries = [];
       for (let index = 0; index < flat.length; index += 2) entries.push([flat[index], flat[index + 1]]);
@@ -105,6 +107,11 @@ before(async () => {
   require("../plugins/modes/Relics.LeagueMode").register(api);
   Common = require("../plugins/modes/leaguerelics/Common.LeagueRelics");
   Unlock = require("../plugins/modes/leaguerelics/Unlock.LeagueRelics");
+  // The storage containers (the Knapsack): the Tutor asks storage:owned whether a closed one is owned.
+  require("../plugins/items/StorageItems.plugin").register(api);
+  // The fairy mushroom opens the real fairy ring dials and spirit tree menu.
+  require("../plugins/world/FairyRings.plugin").register(api);
+  require("../plugins/world/SpiritTrees.plugin").register(api);
   require("../plugins/skills/smithing/Data.Smithing").load(core);
   custom["smithing:bar-for-ore"] = [require("../plugins/skills/smithing/Smelting.Smithing").answerBarForOre];
   custom["cooking:cooked"] = [(request) => { if (request.rawId === I.RAW_SHRIMPS) Object.assign(request, { cookedId: I.SHRIMPS, xp: 30 }); }];
@@ -137,7 +144,8 @@ function character(name, profile, picks = {}, leagueType = DP) {
     sendInterfaceFlagsRange: (uid, from, to, flags) => sent.flags.push({ uid, from, to, flags }),
   };
   const sender = new Proxy({}, {
-    get: (target, key) => (key in record ? (...args) => (record[key](...args), sender) : () => sender),
+    get: (target, key) => (key === "getVarbit" ? (id) => sent.varbits.get(id) ?? 0
+      : key in record ? (...args) => (record[key](...args), sender) : () => sender),
   });
   player.getPacketSender = () => sender;
   player.sendMessage = (text) => sent.messages.push(text);
@@ -148,6 +156,56 @@ function character(name, profile, picks = {}, leagueType = DP) {
   hooks.onPlayerLogin({ player, username: name, isNewAccount: false, profile });
   return Object.assign(player, { sent });
 }
+
+test("Leagues Tutor hands out missing starter supplies and relics through either claim option", () => {
+  const player = character("supplies", "league", FRIENDLY_FORAGER);
+  const inventory = player.getInventory();
+  const manager = player.getDialogueManager();
+  const cache = core.CacheDefinitions;
+  const npcId = cache.getNpcId("league_6_tutor");
+  const beginner = cache.getObjId("beginner_device");
+  const master = cache.getObjId("master_device");
+  assert.equal(new Set([I.DRAMEN_STAFF, I.SPADE, I.IMPLING_JAR, beginner, master]).size, 5);
+  assert.ok(Number.isInteger(beginner) && Number.isInteger(master));
+  const [relic] = Unlock.grantedItems(Common.relic(DP, 1, 2));
+  const collect = npcActions.get("Leagues Tutor")["Collect-items"];
+  const clickAndContinue = () => {
+    assert.equal(collect({ player, npcId }), true);
+    manager.advance();
+    return manager.getCurrent().getText();
+  };
+
+  player.getBank(0).adds(I.DRAMEN_STAFF, 1);
+  inventory.adds(I.BUCKET, 28);
+  assert.match(clickAndContinue(), /enough inventory space/);
+  inventory.delete(I.BUCKET, 2);
+  assert.match(clickAndContinue(), /receive some items/);
+  assert.deepEqual([I.SPADE, I.IMPLING_JAR, beginner, master, relic].map((id) => inventory.getAmount(id)), [1, 1, 0, 0, 0]);
+  inventory.delete(I.BUCKET, 3);
+  const claim = emit("npc-dialogue:action", { player, npcId, text: "Player receives missing items" });
+  assert.equal(claim.handled, true);
+  assert.deepEqual([I.DRAMEN_STAFF, I.SPADE, I.IMPLING_JAR, beginner, master, relic].map((id) => inventory.getAmount(id)), [0, 1, 1, 1, 1, 1]);
+  assert.match(clickAndContinue(), /no League items/);
+  assert.equal(collect({ player: character("normal", "main"), npcId }), false);
+  assert.equal(collect({ player, npcId: core.NpcIdentifiers.LEAGUES_TUTOR_2 }), false);
+});
+
+test("Leagues Tutor: a closed Knapsack is the Knapsack, so none is owed; a lost one comes back", () => {
+  const player = character("knapsack", "league", BARBARIAN_GATHERING);
+  const npcId = core.CacheDefinitions.getNpcId("league_6_tutor");
+  const open = core.CacheDefinitions.getObjId("barbarian_knapsack");
+  const closed = core.CacheDefinitions.getObjId("barbarian_knapsack_closed");
+  assert.deepEqual(Unlock.grantedItems(Common.relic(DP, 0, 2)), [open]);
+  const { owed } = require("../plugins/modes/leaguerelics/Collect.LeagueRelics");
+  const owedKnapsacks = () => owed(player, DP).filter((id) => id === open || id === closed);
+
+  assert.deepEqual(owedKnapsacks(), [open], "lost: the Tutor gives it back");
+  player.getBank(0).adds(closed, 1);
+  assert.deepEqual(owedKnapsacks(), [], "banked closed: already owned");
+  player.getBank(0).delete(closed, 1);
+  player.getInventory().adds(closed, 1);
+  assert.deepEqual(owedKnapsacks(), [], "carried closed: already owned");
+});
 
 /** The owner, a Demonic Pacts character without it, a Raging Echoes character with the same slots, a main character. */
 function cases(picks) {
@@ -488,6 +546,11 @@ test("Bank Heist, Grimoire, Reloaded and Nature's Fairy mushroom answer for Demo
   assert.equal(Common.hasRelic(echoes, "grimoire"), true);
   assert.equal(bypass(echoes), false, "Raging Echoes' Grimoire leaves the prayers alone");
   for (const player of others(grimoire)) assert.equal(bypass(player), false);
+  // The cache proc arceuus_spellbook_unlocked counts Demonic Pacts' Grimoire (struct 1132) as speaking to Tyss.
+  const arceuus = (player) => emit(core.SpellbookLocks.ARCEUUS_UNLOCK_QUERY_EVENT, { player, unlocked: false }).unlocked;
+  assert.equal(arceuus(grimoire.relic), true, "the Arceuus book without Tyss");
+  assert.equal(arceuus(echoes), false, "only Demonic Pacts' Grimoire is named by the cache");
+  for (const player of others(grimoire)) assert.equal(arceuus(player), false);
 
   const accord = cases(NATURES_ACCORD);
   assert.equal(Common.effectActive(accord.relic, effects.fairysFlight), true, "the Fairy mushroom");
@@ -562,8 +625,7 @@ test("Larcenist: sure pickpockets, ten times the pouches, loot noted and tenfold
   assert.deepEqual(loot.loot, [{ id: Common.noted(I.LOGS), amount: 10 }]);
   assert.equal(emit("thieving:done", { player: who.relic, kind: "stall", again: false }).again, true);
   assert.equal(emit("thieving:deplete-stall", { player: who.relic, handled: false }).handled, true);
-  who.relic.getInventory().adds(I.LOGS, 1);
-  emit("thieving:success", { player: who.relic, method: "stall", itemId: I.LOGS });
+  assert.equal(emit("thieving:stall-reward", { player: who.relic, stall: "Crafting stall", itemId: I.LOGS, amount: 1, handled: false }).handled, true);
   assert.deepEqual([who.relic.getInventory().getAmount(I.LOGS), who.relic.getInventory().getAmount(Common.noted(I.LOGS))], [0, 10]);
   for (const player of others(who)) {
     assert.equal(emit("thieving:pickpocket-target", { player, target: {}, alwaysSucceeds: false, pouchLimit: 28 }).pouchLimit, 28);
@@ -571,23 +633,142 @@ test("Larcenist: sure pickpockets, ten times the pouches, loot noted and tenfold
   }
 });
 
-test("Larcenist: a stolen item is noted from its plain copy, never from a preset copy held earlier", () => {
+test("Larcenist: newly delivered notes leave older plain and preset copies untouched", () => {
   const who = cases(LARCENIST);
   const inventory = who.relic.getInventory();
   const preset = new core.Item(I.STEEL_SCIMITAR, 1);
   for (const meta of [core.Item.UNTRADEABLE_META, core.Item.UNBANKABLE_META, core.Item.PRESET_META]) preset.setMetaValue(meta, true);
   inventory.setItem(0, preset);
   inventory.setItem(1, new core.Item(I.STEEL_SCIMITAR, 1));
-  emit("thieving:success", { player: who.relic, method: "stall", itemId: I.STEEL_SCIMITAR });
+  emit("thieving:stall-reward", { player: who.relic, stall: "Crafting stall", itemId: I.STEEL_SCIMITAR, amount: 1, handled: false });
   assert.equal(inventory.getItems()[0]?.isPresetItem(), true, "the preset scimitar stays");
-  assert.equal(inventory.getAmount(I.STEEL_SCIMITAR), 1, "only the stolen plain one was noted");
+  assert.equal(inventory.getAmount(I.STEEL_SCIMITAR), 2, "older plain and preset scimitars stay");
   assert.equal(inventory.getAmount(Common.noted(I.STEEL_SCIMITAR)), 10);
+});
+
+test("Larcenist: losing stall chart rolls succeed only for the active relic", () => {
+  const who = cases(LARCENIST);
+  assert.equal(emit("thieving:stall-roll", { player: who.relic, object: {}, success: false }).success, true);
+  for (const player of others(who)) {
+    assert.equal(emit("thieving:stall-roll", { player, object: {}, success: false }).success, false);
+    assert.equal(emit("thieving:stall-roll", { player, object: {}, success: true }).success, true);
+  }
+});
+
+// The real stall producer and real relic listener share this fixture's event bus.
+for (const config of [
+  {label:'three stackable bolts', item:'BRONZE_BOLTS', roll:0, expected:30},
+  {label:'automatic repeat produces two complete bundles', item:'BRONZE_BOLTS', roll:0, expected:60, repeat:true},
+  {label:'stackable exact headroom', item:'BRONZE_BOLTS', roll:0, expected:30, stackRoom:30},
+  {label:'stackable partial headroom retains base', item:'BRONZE_BOLTS', roll:0, expected:3, stackRoom:29},
+  {label:'stackable zero headroom leaves old stack alone', item:'BRONZE_BOLTS', roll:0, expected:0, stackRoom:0},
+  {label:'three limbs become thirty notes', item:'BRONZE_LIMBS', roll:0.6, expected:30},
+  {label:'single-item stall control', item:'SILK', roll:0, expected:10, silk:true},
+  {label:'without relic keeps the ordinary bundle', item:'BRONZE_LIMBS', roll:0.6, expected:3, ordinary:true},
+  {label:'one free slot receives all thirty noted limbs', item:'BRONZE_LIMBS', roll:0.6, expected:30, slots:1},
+  {label:'older preset and metadata-bearing copies stay', item:'BRONZE_LIMBS', roll:0.6, expected:30, metadata:true},
+  {label:'noted stack exact headroom', item:'BRONZE_LIMBS', roll:0.6, expected:30, room:30},
+  {label:'noted stack partial headroom retains plain bundle', item:'BRONZE_LIMBS', roll:0.6, expected:0, room:29},
+  {label:'noted stack zero headroom retains plain bundle', item:'BRONZE_LIMBS', roll:0.6, expected:0, room:0},
+]) test(`Larcenist stall producer: ${config.label}`, t=>{
+  core.RegionManager.init(); core.RegionManager.loadMapFiles(3200,3200);
+  const player=character('stall-bundle','league',config.ordinary?{}:LARCENIST);
+  player.setIndex(1620); player.setAttribute('bot-skip-persistence',true);
+  player.getSkillManager().setCurrentLevel(Skill.THIEVING,99);
+  const inventory=player.getInventory(),id=I[config.item],noted=Common.noted(id),MAX=2147483647;
+  const older=[];
+  if(config.metadata) {
+    const preset=new core.Item(id);for(const key of [core.Item.PRESET_META,core.Item.UNTRADEABLE_META,core.Item.UNBANKABLE_META])preset.setMetaValue(key,true);
+    const tagged=new core.Item(id).setMetaValue('test:older',{count:7});
+    inventory.add(preset,false);inventory.add(tagged,false);older.push(...inventory.getItems().filter(item=>item.getId()===id));
+  }
+  if(config.stackRoom!==undefined)inventory.add(new core.Item(id,MAX-config.stackRoom),false);
+  if(config.room!==undefined)inventory.add(new core.Item(noted,MAX-config.room),false);
+  if(config.slots!==undefined)while(inventory.getFreeSlots()>config.slots)inventory.add(new core.Item(I.RAKE),false);
+  const before=inventory.getCopiedItems(),refreshes=[];
+  const sender=player.getPacketSender();
+  t.mock.method(player,'getPacketSender',()=>new Proxy(sender,{get(target,key){
+    if(key==='sendItemContainer')return(container)=>{if(container===inventory)refreshes.push(container.getCopiedItems());return target;};
+    return target[key];
+  }}));
+  const seen=[],api=skillApi({'thieving:success':event=>seen.push({...event})}),interactions=new Map();
+  api.onObjectInteraction=(name,actions)=>interactions.set(name,actions);
+  const Stalls=require('../plugins/skills/thieving/Stalls.Thieving');Stalls(api);
+  const object=new core.GameObject(config.silk?core.ObjectIdentifiers.SILK_STALL:core.ObjectIdentifiers.CROSSBOW_STALL,new Location(3200,3201),10,0,null);
+  const gains=[],skills=player.getSkillManager(),add=skills.addExperiences.bind(skills);
+  t.mock.method(skills,'addExperiences',(skill,amount)=>{if(skill===Skill.THIEVING)gains.push(amount);return add(skill,amount);});
+  t.mock.method(Math,'random',()=>config.roll);
+  t.after(()=>{
+    Stalls._test.logout({player});for(const task of api.tasks)task.stop();
+    for(const oid of [object.getId(),Stalls._test.emptyStallId(object)]) {
+      const current=core.MapObjects.get(oid,object.getLocation(),null);if(current)core.ObjectManager.deregister(current,false);
+    }
+  });
+  const name=config.silk?'Silk stall':'Crossbow stall';
+  const event={player,object,definition:{getName:()=>name}};
+  interactions.get(name)['Steal-from'](event);
+  assert.equal(event.handled,true);assert.equal(api.tasks.length,1,'actual attempt queues its completion');
+  api.tasks[0].execute();
+  if(config.repeat){api.tasks.at(-1).execute();api.tasks.at(-1).execute();}
+  const delivered=config.stackRoom!==undefined?Math.min(3,config.stackRoom):config.silk?1:3;
+  assert.equal(seen.length,config.repeat?2:1);
+  assert.deepEqual(gains,config.repeat?[52,52]:[config.silk?24:52],'one base theft XP award, independent of loot multiplier');
+  const retained=config.room!==undefined&&config.room<30;
+  if(config.ordinary)assert.equal(inventory.getAmount(id),3);
+  else if(noted===id)assert.equal(inventory.getAmount(id),(config.stackRoom===undefined?0:MAX-config.stackRoom)+config.expected);
+  else {
+    assert.equal(inventory.getAmount(noted),(config.room===undefined?0:MAX-config.room)+config.expected);
+    assert.equal(inventory.getAmount(id),older.length+(retained?delivered:0));
+  }
+  for(let slot=0;slot<older.length;slot++) {
+    assert.equal(inventory.get(slot),older[slot],'older copy identity retained');
+    assert.deepEqual(inventory.get(slot).getMeta(),before[slot].getMeta(),'older metadata retained');
+  }
+  if(retained) {
+    assert.ok(player.sent.messages.includes('Not enough space in your inventory.'));
+    assert.equal(refreshes.length,1,'refused preview emits no phantom inventory refresh');
+    assert.equal(refreshes[0].filter(item=>item.getId()===id).length,3,'client retains all plain inputs');
+  }
+  assert.ok(seen.every(event=>event.amount===delivered),'producer reports what the real inventory add delivers');
+  assert.equal(Stalls._test.depleted.has(object),!!config.ordinary,'relic retains its existing depletion behavior');
 });
 
 test("Larcenist: guards never catch the relic's owner at a stall (thieving:stall-watch)", () => {
   const who = cases(LARCENIST);
   assert.equal(emit("thieving:stall-watch", { player: who.relic, object: {}, unseen: false }).unseen, true);
   for (const player of others(who)) assert.equal(emit("thieving:stall-watch", { player, object: {}, unseen: false }).unseen, false);
+});
+
+for (const name of ["Magic Stall", "Scimitar Stall"]) test(`Larcenist stall exception: ${name}`, t => {
+  core.RegionManager.init(); core.RegionManager.loadMapFiles(3200, 3200);
+  const player = character("stall-exception", "league", LARCENIST);
+  player.setIndex(1621); player.setAttribute("bot-skip-persistence", true);
+  player.getSkillManager().setCurrentLevel(Skill.THIEVING, 99);
+  const interactions = new Map(), rolls = [], api = skillApi({ "thieving:stall-roll": request => rolls.push(request) }), gains = [];
+  api.onObjectInteraction = (label, actions) => interactions.set(label, actions);
+  const Stalls = require("../plugins/skills/thieving/Stalls.Thieving"); Stalls(api);
+  const object = new core.GameObject(name === "Magic Stall" ? core.ObjectIdentifiers.MAGIC_STALL : core.ObjectIdentifiers.SCIMITAR_STALL,
+    new Location(3200, 3201), 10, 0, null);
+  const skills = player.getSkillManager(), add = skills.addExperiences.bind(skills);
+  t.mock.method(skills, "addExperiences", (skill, amount) => { if (skill === Skill.THIEVING) gains.push(amount); return add(skill, amount); });
+  let randoms = 0;
+  t.mock.method(Math, "random", () => randoms++ === 0 ? 0.99 : 0);
+  t.after(() => {
+    Stalls._test.logout({ player }); for (const task of api.tasks) task.stop();
+    for (const id of [object.getId(), Stalls._test.emptyStallId(object)]) {
+      const current = core.MapObjects.get(id, object.getLocation(), null); if (current) core.ObjectManager.deregister(current, false);
+    }
+  });
+  const event = { player, object, definition: object.getDefinition() };
+  interactions.get(name)["Steal from"](event);
+  assert.equal(event.handled, true);
+  api.tasks[0].execute();
+  assert.equal(rolls.length, 1, "one chart request before the complete reward");
+  const id = name === "Magic Stall" ? I.AIR_RUNE : I.IRON_SCIMITAR;
+  assert.equal(player.getInventory().getAmount(id), 1, "excluded stall reward is neither multiplied nor noted");
+  if (name === "Scimitar Stall") assert.equal(player.getInventory().getAmount(Common.noted(id)), 0);
+  assert.deepEqual(gains, [name === "Magic Stall" ? 90 : 210]);
+  assert.equal(api.tasks.length, name === "Magic Stall" ? 2 : 1, "only Magic Stall retains automatic repeat");
 });
 
 test("Soul Harvest: dropped bones and ashes become soul shards in the inventory (while toggled), crops come as shards", () => {
@@ -734,6 +915,28 @@ test("Eternal Sustenance: the food eaten is back in its slot", () => {
   }
   assert.equal(who.relic.getInventory().getItems()[3]?.getId(), I.SHARK);
   for (const player of others(who)) assert.notEqual(player.getInventory().getItems()[3]?.getId(), I.SHARK);
+});
+
+test("Eternal Sustenance: a cocktail's glass left in an earlier free slot is undone with the drink", () => {
+  const who = cases(ETERNAL_SUSTENANCE);
+  for (const player of [who.relic, ...others(who)]) {
+    const inventory = player.getInventory();
+    inventory.setItem(0, new core.Item(I.COINS, 1));
+    inventory.setItem(6, new core.Item(I.FRUIT_BLAST, 1));
+    const snapshot = inventory.getItems().map((item) => item?.getId?.() ?? -1);
+    hooks.onCanEat({ player, itemId: I.FRUIT_BLAST, allow: null });
+    // Food: the drink leaves slot 6 and its glass takes slot 1, the first free one (leavesInFreeSlot).
+    inventory.deleteAtSlot(6, 1, false);
+    inventory.setItem(1, new core.Item(I.COCKTAIL_GLASS, 1));
+    emit("food:eaten", { player, itemId: I.FRUIT_BLAST, heal: 9 });
+    player.snapshot = snapshot;
+  }
+  const ids = (player) => player.getInventory().getItems().map((item) => item?.getId?.() ?? -1);
+  assert.deepEqual(ids(who.relic), who.relic.snapshot, "the drink is back and no glass is left");
+  for (const player of others(who)) {
+    assert.equal(ids(player)[1], I.COCKTAIL_GLASS, "without the relic the glass stays");
+    assert.equal(ids(player)[6], -1);
+  }
 });
 
 test("Eternal Sustenance: a preset food eaten comes back as a preset copy, not a plain one", () => {
@@ -913,8 +1116,11 @@ test("Flow State: Fletching's knife on logs asks for its pace: shafts every 2 ti
   };
   assert.deepEqual(cut(who.relic, I.KNIFE), [2, 4, 6]);
   for (const player of others(who)) assert.deepEqual(cut(player, I.KNIFE), [2, 5, 8], "the logs group's own 3 ticks");
-  assert.deepEqual(cut(who.relic, I.FLETCHING_KNIFE), [2, 3, 4], "the knife's tick off the relic's 2");
-  for (const player of others(who)) assert.deepEqual(cut(player, I.FLETCHING_KNIFE), [2, 4, 6], "the knife's own 2 ticks");
+  // Wiki (Fletching knife): the knife's tick comes off every item but the first, and on arrow shafts "both the first
+  // and second logs are fletched at the normal speed" (82930572c, #3571). Wiki (Flow State): it stacks with the knife,
+  // "lowered to 1 tick". So the second log keeps the relic's 2 and the third takes 1.
+  assert.deepEqual(cut(who.relic, I.FLETCHING_KNIFE), [2, 4, 5], "the knife's tick off the relic's 2, from the third log");
+  for (const player of others(who)) assert.deepEqual(cut(player, I.FLETCHING_KNIFE), [2, 5, 7], "the knife's own 2 ticks, from the third log");
 });
 
 test("Flow State: bones offered on an altar repeat every 2 ticks (4 without)", () => {
@@ -1042,7 +1248,12 @@ test("Flask of Fervour: three explosions 1, 3 and 5 ticks on, with the recording
   const rival = victim("rival", new Location(here.getX(), here.getY() - 2, 0), true);
   const bystander = victim("bystander", new Location(here.getX(), here.getY() + 1, 0), true);
   wilderness.add(rival);
-  who.relic.getLocalNpcs = () => [goblin, far, yama];
+  const immune = ["Blood Moon", "Blue Moon", "Eclipse Moon", "Enraged Blood Moon", "Fragment of Seren"].map((name) => {
+    const npc = victim("null", new Location(here.getX() + 1, here.getY() + 1, 0));
+    npc.getCurrentDefinition = () => ({ isAttackable: () => true, getName: () => name });
+    return npc;
+  });
+  who.relic.getLocalNpcs = () => [goblin, far, yama, ...immune];
   who.relic.getLocalPlayers = () => [who.relic, rival, bystander];
   const graphics = [];
   const sender = who.relic.getPacketSender();
@@ -1056,6 +1267,7 @@ test("Flask of Fervour: three explosions 1, 3 and 5 ticks on, with the recording
   for (const task of explosions) task.execute();
   assert.deepEqual([goblin.pending, rival.pending], [[59, 59, 59], [29, 29, 29]]);
   assert.deepEqual([far.pending, yama.pending, bystander.pending], [[], [], []], "out of reach, spared, not in PvP");
+  assert.deepEqual(immune.map((npc) => npc.pending), [[], [], [], [], []], "the Moons of Peril and the Fragment of Seren are spared too");
   const impact = core.CacheDefinitions.getSpotanimId("leagues_6_sigil_of_life_impact");
   assert.equal(graphics.length, 72, "8 lines of 3, three times");
   const first = graphics.slice(0, 24);
@@ -1066,9 +1278,106 @@ test("Flask of Fervour: three explosions 1, 3 and 5 ticks on, with the recording
   who.relic.getPacketSender = () => sender;
 });
 
+test("Flask of Fervour: a level boosted above its maximum is kept, not lowered", () => {
+  const who = cases(FLASK_OF_FERVOUR);
+  const skills = who.relic.getSkillManager();
+  skills.setMaxLevels(Skill.HITPOINTS, 99, false);
+  skills.setMaxLevels(Skill.PRAYER, 70, false);
+  who.relic.setHitpoints(188);
+  skills.setCurrentLevel(Skill.PRAYER, 80, false);
+  itemActions.get("Flask of fervour").Activate({ player: who.relic, handled: false });
+  assert.equal(who.relic.getHitpoints(), 188);
+  assert.equal(skills.getCurrentLevel(Skill.PRAYER), 80);
+  const low = cases(FLASK_OF_FERVOUR).relic;
+  low.getSkillManager().setMaxLevels(Skill.HITPOINTS, 99, false);
+  low.getSkillManager().setMaxLevels(Skill.PRAYER, 70, false);
+  low.setHitpoints(5);
+  low.getSkillManager().setCurrentLevel(Skill.PRAYER, 1, false);
+  itemActions.get("Flask of fervour").Activate({ player: low, handled: false });
+  assert.equal(low.getHitpoints(), 99);
+  assert.equal(low.getSkillManager().getCurrentLevel(Skill.PRAYER), 70);
+});
+
+test("Flask of Fervour: the shield lasts exactly four game ticks, whatever the wall clock says", (t) => {
+  const who = cases(FLASK_OF_FERVOUR);
+  let cycle = 1000;
+  t.mock.method(core.World, "getProcessCycle", () => cycle);
+  t.mock.method(core.TaskManager, "submit", () => {});
+  itemActions.get("Flask of fervour").Activate({ player: who.relic, handled: false });
+  const zeroed = (at) => {
+    cycle = at;
+    const hit = new core.HitDamage(25, core.HitMask.RED);
+    emit("combat:damage-apply", { target: who.relic, hit });
+    return hit.getDamage() === 0;
+  };
+  assert.deepEqual([1000, 1001, 1002, 1003].map(zeroed), [true, true, true, true]);
+  assert.equal(zeroed(1004), false, "over after four ticks");
+});
+
+test("Flask of Fervour: a large NPC is hit when any tile of it is within three tiles", (t) => {
+  const who = cases(FLASK_OF_FERVOUR);
+  const flask = itemActions.get("Flask of fervour");
+  const tasks = [];
+  t.mock.method(core.TaskManager, "submit", (task) => tasks.push(task));
+  t.mock.method(core.CombatFactory, "validTarget", () => true);
+  t.mock.method(core.CombatFactory, "canAttackByPolicy", () => core.CanAttackResponse.CAN_ATTACK);
+  const here = who.relic.getLocation();
+  const giant = (size, dx) => {
+    const pending = [];
+    return {
+      pending, isPlayer: () => false, getHitpoints: () => 50, getSize: () => size,
+      getLocation: () => new Location(here.getX() - dx, here.getY(), 0),
+      getDefinition: () => ({ getName: () => "Araxxor" }), getCurrentDefinition: () => ({ isAttackable: () => true }),
+      getTimers: () => ({ has: () => false }),
+      getCombat: () => ({ getHitQueue: () => ({ addPendingDamage: (hits) => pending.push(...hits.map((hit) => hit.getDamage())) }) }),
+    };
+  };
+  // A 5x5 NPC whose south-west tile is 6 west spans 6..2 tiles west of the player: its far edge is 2 away.
+  const big = giant(5, 6);
+  const farBig = giant(5, 8);
+  const small = giant(1, 6);
+  who.relic.getLocalNpcs = () => [big, farBig, small];
+  who.relic.getSkillManager().setMaxLevels(Skill.PRAYER, 99, false);
+  flask.Activate({ player: who.relic, handled: false });
+  for (const task of tasks.filter((task) => task.getDelay() < 10)) task.execute();
+  assert.deepEqual(big.pending, [59, 59, 59]);
+  assert.deepEqual([farBig.pending, small.pending], [[], []], "5x5 with its edge 4 away, and a 1x1 6 away");
+});
+
+test("Flask of Fervour: a real Moon of Peril (nameless parent id 13016, named only by its variant) and the Nightmare Husk, Parasite and Sleepwalker are spared; a Goblin is not", (t) => {
+  const { NPC } = require("../dist/game/entity/impl/npc/NPC");
+  const who = cases(FLASK_OF_FERVOUR);
+  const tasks = [];
+  t.mock.method(core.TaskManager, "submit", (task) => tasks.push(task));
+  t.mock.method(core.CombatFactory, "validTarget", () => true);
+  t.mock.method(core.CombatFactory, "canAttackByPolicy", () => core.CanAttackResponse.CAN_ATTACK);
+  const here = who.relic.getLocation();
+  const at = new Location(here.getX() + 1, here.getY(), here.getZ());
+  const moon = new NPC(13016, at);
+  const goblin = new NPC(core.NpcIdentifiers.GOBLIN, at);
+  const nightmare = [9454, 9452, 9446, 9468].map((id) => new NPC(id, at));
+  assert.notEqual(moon.getDefinition().getName(), "Blood Moon", "the parent itself carries no Moon name");
+  for (const npc of [moon, goblin, ...nightmare]) {
+    npc.setHitpoints(50);
+    npc.getCombat().getHitQueue().addPendingDamage = (hits) => (npc.taken = (npc.taken ?? []).concat(hits.map((hit) => hit.getDamage())));
+  }
+  who.relic.getLocalNpcs = () => [moon, goblin, ...nightmare];
+  who.relic.getSkillManager().setMaxLevels(Skill.PRAYER, 99, false);
+  itemActions.get("Flask of fervour").Activate({ player: who.relic, handled: false });
+  const sender = who.relic.getPacketSender();
+  // The transform reads the player's varbits through the packet sender: a fresh player has them all at 0.
+  who.relic.getPacketSender = () => new Proxy(sender, { get: (target, key) => (key === "getVarbit" || key === "getVarp" ? () => 0 : target[key]) });
+  for (const task of tasks.filter((task) => task.getDelay() < 10)) task.execute();
+  who.relic.getPacketSender = () => sender;
+  assert.equal(moon.taken, undefined);
+  assert.deepEqual(nightmare.map((npc) => npc.taken), [undefined, undefined, undefined, undefined], "the Nightmare Husk, Parasite and Sleepwalker (and Phosani Parasite)");
+  assert.ok(goblin.taken?.length > 0, "an ordinary NPC is struck");
+});
+
 /** The Agility plugin, attached to a test api: its ground-item taken hook and the marks it lays kept for the test. */
 function agility() {
   const taken = [];
+  const found = [];
   const laid = [];
   const floor = {
     inventoryCapacity: (player, item) => player.getInventory().getAddableAmount(item),
@@ -1079,7 +1388,10 @@ function agility() {
     core,
     getTaskManager: () => ({ submit() {} }),
     getItemOnGroundManager: () => floor,
-    onCustomEvent: (name, handler) => { if (name === "ground-items:taken") taken.push(handler); },
+    onCustomEvent: (name, handler) => {
+      if (name === "ground-items:taken") taken.push(handler);
+      if (name === "agility:course-find-taken") found.push(handler);
+    },
     emitCustomEvent: (name, payload) => {
       for (const handler of custom[name] ?? []) handler(payload);
     },
@@ -1093,7 +1405,7 @@ function agility() {
     };
     for (const handler of taken) handler({ player, groundItem, source: "pickup", itemId: I.MARK_OF_GRACE, amount: 1 });
   };
-  return { pickUp, laid };
+  return { pickUp, laid, found };
 }
 
 test("Hotfoot: a rooftop lap's mark is a 33% chance (agility:mark-chance), not on other courses", () => {
@@ -1139,6 +1451,44 @@ test("Hotfoot: a picked-up course mark finishes a lap, counted twice and paid, w
   const elsewhere = character("elsewhere", "league", HOTFOOT);
   pickUp(elsewhere, [3200, 3200, 0]);
   assert.equal(laps(elsewhere), 0, "a mark off every course's mark tiles finishes nothing");
+});
+
+test("Hotfoot: Colossal Wyrm termites come twofold and scooping them finishes the lap with 10,000 coins; bone shards stay as they are", () => {
+  const { found } = agility();
+  const Wyrm = require("../plugins/areas/ColossalWyrmAgility.plugin");
+  const { Loc } = require("../plugins/skills/agility/courses/ColossalWyrmSteps.Agility");
+  const wyrmEvents = {};
+  Wyrm.register(new Proxy({
+    core,
+    getItemOnGroundManager: () => ({ registerLocation() {} }),
+    onCustomEvent: (name, handler) => { (wyrmEvents[name] ??= []).push(handler); },
+    emitCustomEvent: (name, payload) => {
+      if (name === "agility:course-find-taken") for (const handler of found) handler(payload);
+      else emit(name, payload);
+    },
+  }, { get: (target, key) => (key in target ? target[key] : () => {}) }));
+  const who = cases(HOTFOOT);
+  const laps = (player) => player.getAttribute("agility.laps")?.["wyrm-advanced"] ?? 0;
+  // The first advanced-only marker (16-21 termites); every roll at its lowest, so 16 termites and 22 bone shards.
+  Math.random = () => 0;
+  for (const player of Object.values(who)) {
+    player.getSkillManager().setCurrentLevel(Skill.AGILITY, 99, false).setMaxLevels(Skill.AGILITY, 99, false);
+    player.setAttribute("agility.progress", { course: "wyrm-advanced", index: 3 });
+    player.setAttribute(Wyrm.TERMITE_MARKER_ATTRIBUTE, 8);
+    for (const handler of wyrmEvents["agility:obstacle"]) handler({ player, objectId: Loc.ADVANCED_EDGE });
+  }
+  assert.equal(who.relic.getInventory().getAmount(I.TERMITES), 32, "twofold");
+  assert.ok(who.relic.sent.messages.includes("You managed to scoop up <col=ff3045>32 termites</col>!"));
+  assert.equal(who.relic.getInventory().getAmount(I.BLESSED_BONE_SHARDS), 22, "the shards aren't doubled");
+  assert.equal(laps(who.relic), 2, "the lap is finished, counted twice");
+  assert.equal(who.relic.getAttribute("agility.progress"), null, "the lap in progress is over");
+  assert.equal(who.relic.getInventory().getAmount(I.COINS), 10000);
+  for (const player of others(who)) {
+    assert.equal(player.getInventory().getAmount(I.TERMITES), 16, player.getUsername());
+    assert.equal(laps(player), 0, player.getUsername());
+    assert.deepEqual(player.getAttribute("agility.progress"), { course: "wyrm-advanced", index: 3 });
+    assert.equal(player.getInventory().getAmount(I.COINS), 0);
+  }
 });
 
 test("Barbarian Gathering: bare hands chop and mine as the crystal axe and pickaxe, at any level; without it, no tool", () => {
@@ -1673,6 +2023,25 @@ test("Transmute: Convergence goes a tier down; loose items convert in place: 10 
   assert.equal(player.sent.messages.length, messages + 1);
 });
 
+test("Transmute: a click waiting for the cast is dropped under a dialogue opened meanwhile; without one it converts", (t) => {
+  const tick = withClock(t);
+  const player = cases(TRANSMUTE).relic;
+  const inventory = player.getInventory();
+  for (const dialogue of [true, false]) {
+    inventory.resetItems();
+    tick(5);
+    inventory.adds(I.UNCUT_DIAMOND, 1);
+    inventory.adds(I.UNCUT_RUBY, 1);
+    castOn(player, "Alchemic Convergence", 0);
+    assert.equal(inventory.getAmount(I.UNCUT_RUBY), 2, "the first cast");
+    castOn(player, "Alchemic Convergence", 1); // during the cast: it waits
+    if (dialogue) player.getDialogueManager().startDialogues(new core.DialogueChainBuilder().add(new core.StatementDialogue(0, "Craft a scarab emblem?")));
+    tick(5);
+    assert.equal(inventory.getAmount(I.UNCUT_RUBY), dialogue ? 2 : 0, dialogue ? "not converted under the dialogue" : "the waiting click converts both rubies held");
+    player.getDialogueManager().reset();
+  }
+});
+
 test("Transmute: an item no row has, and the lowest tier, as recorded; a stackable stack (runes) moves 10", (t) => {
   withClock(t);
   const player = cases(TRANSMUTE).relic;
@@ -1830,6 +2199,7 @@ function dialogues(t, player) {
       if (entry instanceof core.ActionDialogue) return ["action", null, entry];
       return [entry.constructor.name, entry.text ?? entry.getText?.() ?? null, entry];
     })),
+    startDialogue: () => {},
   }));
   return shown;
 }
@@ -1915,10 +2285,123 @@ test("Butler's Bell: Talk-to, as the transcript: a new job from the cache's five
   Butler().talk({ player, npc });
   assert.deepEqual(shown[4][1][1], ["I have a new job for you.", "Show me what you've collected so far.", "Nothing."]);
   shown[4][1][2].execute(1);
-  assert.equal(shown[5].length, 3, "said, the butler's apology, then the collection");
+  assert.equal(shown[5].length, 3, "said, the butler's apology, the collection — as the transcript, the conversation ends there");
+  assert.equal(player.getAttribute(Butler().JOB_ATTRIBUTE).paused, undefined, "still working until the collection");
   shown[5][2][2].send(player);
   assert.equal(banked(player, I.RAW_SHARK), 3);
+  assert.equal(player.getAttribute(Butler().JOB_ATTRIBUTE).paused, true, "his work stops at the collection");
+  Butler().talk({ player, npc });
+  assert.deepEqual(shown[6][1][1], ["I have a new job for you.", "Nothing."], "nothing owed while stopped");
+  shown[6][1][2].execute(1);
+  assert.deepEqual(shown[7][1][1], ["Logs", "Ore", "Fish", "Herbs", "Flax"], "the new job, on the re-talk");
   assert.equal(Butler().talk({ player: cases(BUTLERS_BELL).without, npc }), false, "not their butler");
+  Butler().butlers.delete(player);
+});
+
+test("Butler's Bell: the change's collection stops his work until a new job is assigned: nothing accrues while stopped, offline too, then the new job starts fresh", (t) => {
+  const player = cases(BUTLERS_BELL).relic;
+  const npc = { getId: () => 15636 };
+  Butler().butlers.set(player, npc);
+  const now = Date.now();
+  player.setAttribute(Butler().STORE_ATTRIBUTE, null);
+  player.setAttribute(Butler().JOB_ATTRIBUTE, { action: 5, processing: false, since: now - 20 * 60_000, xp: 0 });
+  Math.random = () => 0;
+  const shown = dialogues(t, player);
+  assert.equal(Butler().talk({ player, npc }), true);
+  shown[0][1][2].execute(1);
+  const change = shown[1];
+  assert.equal(change.length, 3, "said, apology, collection — the transcript ends there");
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), [["FLAX", 1000]], "20 minutes at 50 a minute");
+  assert.equal(player.getAttribute(Butler().JOB_ATTRIBUTE).paused, undefined, "still working until the collection");
+  // The player walks the chain; the collection banks exactly what the request owed and stops him.
+  change[2][2].send(player);
+  assert.equal(banked(player, I.FLAX), 1000, "nothing else accrued while the change was walked");
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), []);
+  assert.equal(player.getAttribute(Butler().JOB_ATTRIBUTE).paused, true, "stopped at the collection");
+  Butler().catchUp(player, now + 20 * 60_000);
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), [], "stopped work accrues nothing, offline too");
+  // The transcript ends the conversation: the new job is taken on the re-talk.
+  Butler().talk({ player, npc });
+  assert.deepEqual(shown[2][1][1], ["I have a new job for you.", "Nothing."], "nothing owed while stopped");
+  shown[2][1][2].execute(1);
+  const jobs = shown[3][1];
+  assert.deepEqual(jobs[1], ["Logs", "Ore", "Fish", "Herbs", "Flax"]);
+  jobs[2].execute(2);
+  const choice = shown[4][0];
+  assert.deepEqual(choice[1], ["Yes, process them. <col=3366ff>(4/Minute)</col>", "No, just give me the raw materials. <col=3366ff>(8/Minute)</col>"]);
+  choice[2].execute(2);
+  const fresh = player.getAttribute(Butler().JOB_ATTRIBUTE);
+  assert.deepEqual({ ...fresh, since: 0 }, { action: 2, processing: false, since: 0, xp: 0 }, "the new job, a fresh clock");
+  Math.random = () => 0.99;
+  Butler().catchUp(player, fresh.since + 70_000);
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), [["RUNITE_ORE", 9]], "the clock runs again");
+  Butler().butlers.delete(player);
+});
+
+test("Butler's Bell: a change left half-done keeps the old job running, and re-asking walks the same flow", (t) => {
+  const player = cases(BUTLERS_BELL).relic;
+  const npc = { getId: () => 15636 };
+  Butler().butlers.set(player, npc);
+  const now = Date.now();
+  player.setAttribute(Butler().STORE_ATTRIBUTE, null);
+  player.setAttribute(Butler().JOB_ATTRIBUTE, { action: 5, processing: false, since: now - 10 * 60_000, xp: 0 });
+  Math.random = () => 0;
+  const shown = dialogues(t, player);
+  assert.equal(Butler().talk({ player, npc }), true);
+  shown[0][1][2].execute(1);
+  assert.equal(shown[1].length, 3, "said, apology, collection");
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), [["FLAX", 500]], "10 minutes at 50 a minute");
+  // The player closes the dialogue without collecting: the old job carries on, as live.
+  const job = player.getAttribute(Butler().JOB_ATTRIBUTE);
+  assert.equal(job.paused, undefined, "no pause without a collection");
+  Butler().catchUp(player, job.since + 20 * 60_000);
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), [["FLAX", 1500]], "still working");
+  // Re-asking walks the same flow: apology, collection, done.
+  Butler().talk({ player, npc });
+  assert.deepEqual(shown[2][1][1], ["I have a new job for you.", "Show me what you've collected so far.", "Nothing."]);
+  shown[2][1][2].execute(1);
+  assert.equal(shown[3].length, 3, "collect first, again");
+  shown[3][2][2].send(player);
+  assert.equal(banked(player, I.FLAX), 1500, "everything owed, then stopped at the collection");
+  assert.equal(player.getAttribute(Butler().JOB_ATTRIBUTE).paused, true);
+  // Then the new job, on the re-talk.
+  Butler().talk({ player, npc });
+  assert.deepEqual(shown[4][1][1], ["I have a new job for you.", "Nothing."]);
+  shown[4][1][2].execute(1);
+  const jobs = shown[5][1];
+  jobs[2].execute(1);
+  const choice = shown[6][0];
+  choice[2].execute(2);
+  const fresh = player.getAttribute(Butler().JOB_ATTRIBUTE);
+  assert.deepEqual({ ...fresh, since: 0 }, { action: 1, processing: false, since: 0, xp: 0 }, "the new job, a fresh clock");
+  Butler().butlers.delete(player);
+});
+
+test("Butler's Bell: a request closed with nothing held leaves the job running, and re-asking walks the apology-collection flow", (t) => {
+  const player = cases(BUTLERS_BELL).relic;
+  const npc = { getId: () => 15636 };
+  Butler().butlers.set(player, npc);
+  const now = Date.now();
+  player.setAttribute(Butler().STORE_ATTRIBUTE, null);
+  player.setAttribute(Butler().JOB_ATTRIBUTE, { action: 5, processing: false, since: now, xp: 0 });
+  Math.random = () => 0;
+  const shown = dialogues(t, player);
+  assert.equal(Butler().talk({ player, npc }), true);
+  shown[0][1][2].execute(1);
+  assert.equal(shown[1].length, 2, "said, then the job menu — nothing to collect");
+  const job = player.getAttribute(Butler().JOB_ATTRIBUTE);
+  assert.equal(job.paused, undefined, "no pause without a collection");
+  // The player closes the menu without choosing: the old job carries on, as live.
+  Butler().catchUp(player, job.since + 60_000);
+  assert.deepEqual(player.getAttribute(Butler().STORE_ATTRIBUTE), [["FLAX", 50]], "still working");
+  // Re-asking now walks the apology-collection flow.
+  Butler().talk({ player, npc });
+  assert.deepEqual(shown[2][1][1], ["I have a new job for you.", "Show me what you've collected so far.", "Nothing."]);
+  shown[2][1][2].execute(1);
+  assert.equal(shown[3].length, 3, "apology, collection");
+  shown[3][2][2].send(player);
+  assert.equal(banked(player, I.FLAX), 50, "then stopped at the collection");
+  assert.equal(player.getAttribute(Butler().JOB_ATTRIBUTE).paused, true);
   Butler().butlers.delete(player);
 });
 
@@ -2257,3 +2740,281 @@ function magicRateFor(player, skill, base) {
   control.getSkillManager().addExperiences(skill, base);
   return xp(control, skill) - before;
 }
+
+for (const room of [0, 5, 9, 10]) {
+  test(`Transmute complete input requires full product stack room ${room}`, (t) => {
+    const tick = withClock(t), player = cases(TRANSMUTE).relic, inventory = player.getInventory();
+    inventory.resetItems().adds(I.FIRE_RUNE, 10).adds(I.CHAOS_RUNE, 2147483647 - room);
+    const input = inventory.get(0), beforeXp = xp(player, Skill.MAGIC);
+    const expectedXp = magicRate(player, 100);
+    castOn(player, "Alchemic Divergence", 0);
+    assert.equal(inventory.getAmount(I.FIRE_RUNE), room === 10 ? 0 : 10);
+    assert.equal(inventory.getAmount(I.CHAOS_RUNE), room === 10 ? 2147483647 : 2147483647 - room);
+    assert.equal(xp(player, Skill.MAGIC) - beforeXp, room === 10 ? expectedXp : 0);
+    if (room < 10) {
+      assert.equal(inventory.get(0), input, "refusal retains the real source Item");
+      assert.equal(player.sent.messages.at(-1), "<col=ff3045>You do not have inventory space for anymore transmuted items of that type.");
+    }
+    tick(10);
+    assert.equal(inventory.getAmount(I.FIRE_RUNE), room === 10 ? 0 : 10);
+  });
+}
+
+test("Transmute complete input frees a slot for plain output beside a preset stack", (t) => {
+  withClock(t);
+  const player = cases(TRANSMUTE).relic, inventory = player.getInventory();
+  inventory.resetItems().adds(I.FIRE_RUNE, 10);
+  inventory.setItem(1, new core.Item(I.CHAOS_RUNE, 100).setMetaValue(core.Item.PRESET_META, true));
+  const preset = inventory.get(1);
+  while (inventory.getFreeSlots() > 0) inventory.adds(I.LOGS, 1);
+  castOn(player, "Alchemic Divergence", 0);
+  assert.equal(inventory.getAmount(I.FIRE_RUNE), 0);
+  assert.equal(inventory.get(1), preset);
+  assert.equal(preset.getAmount(), 100);
+  assert.equal(preset.isPresetItem(), true);
+  assert.equal(inventory.get(0).getId(), I.CHAOS_RUNE);
+  assert.equal(inventory.get(0).getAmount(), 10);
+  assert.equal(inventory.get(0).getMeta(), null);
+});
+
+test("Transmute queued recast stops at product cap without consuming the remaining input", (t) => {
+  const tick = withClock(t), player = cases(TRANSMUTE).relic, inventory = player.getInventory();
+  inventory.resetItems().adds(I.FIRE_RUNE, 20).adds(I.CHAOS_RUNE, 2147483637);
+  const before = xp(player, Skill.MAGIC), grant = magicRate(player, 100);
+  castOn(player, "Alchemic Divergence", 0);
+  assert.equal(inventory.getAmount(I.FIRE_RUNE), 10);
+  tick(15);
+  assert.equal(inventory.getAmount(I.FIRE_RUNE), 10);
+  assert.equal(inventory.getAmount(I.CHAOS_RUNE), 2147483647);
+  assert.equal(xp(player, Skill.MAGIC) - before, grant);
+});
+
+for (const room of [0, 5, 10]) {
+  test(`Transmute bank full-reward capacity ${room} preserves noted fallback`, (t) => {
+    withClock(t);
+    const player = cases(TRANSMUTE).relic, inventory = player.getInventory();
+    const note = Common.noted(I.UNCUT_EMERALD);
+    inventory.resetItems().adds(I.UNCUT_SAPPHIRE_2, 10);
+    toggle(player, "league_relic_transmutation_bank_toggle");
+    const bank = player.getBank(core.Bank.getTabForItem(player, I.UNCUT_EMERALD));
+    bank.adds(I.UNCUT_EMERALD, 2147483647 - room);
+    const beforeXp = xp(player, Skill.MAGIC), grant = magicRate(player, 100);
+    castOn(player, "Alchemic Divergence", 0);
+    assert.equal(inventory.getAmount(I.UNCUT_SAPPHIRE_2), 0);
+    assert.equal(bank.getAmount(I.UNCUT_EMERALD), room === 10 ? 2147483647 : 2147483647 - room);
+    assert.equal(inventory.getAmount(note), room === 10 ? 0 : 10, "fallback output retains the source's noted form");
+    assert.equal(inventory.getAmount(I.UNCUT_EMERALD), 0);
+    assert.equal(xp(player, Skill.MAGIC) - beforeXp, grant);
+  });
+}
+
+test("Transmute refuses without input or XP loss when neither bank nor inventory fits the whole batch", (t) => {
+  const tick = withClock(t), player = cases(TRANSMUTE).relic, inventory = player.getInventory();
+  inventory.resetItems().adds(I.UNCUT_SAPPHIRE_2, 10).adds(Common.noted(I.UNCUT_EMERALD), 2147483642);
+  toggle(player, "league_relic_transmutation_bank_toggle");
+  const bank = player.getBank(core.Bank.getTabForItem(player, I.UNCUT_EMERALD));
+  bank.adds(I.UNCUT_EMERALD, 2147483642);
+  const before = xp(player, Skill.MAGIC);
+  castOn(player, "Alchemic Divergence", 0);
+  tick(10);
+  assert.equal(inventory.getAmount(I.UNCUT_SAPPHIRE_2), 10);
+  assert.equal(inventory.getAmount(Common.noted(I.UNCUT_EMERALD)), 2147483642);
+  assert.equal(bank.getAmount(I.UNCUT_EMERALD), 2147483642);
+  assert.equal(xp(player, Skill.MAGIC), before);
+});
+
+test("Transmute capped bank falls back to a separate plain stack without merging preset output", (t) => {
+  withClock(t);
+  const player = cases(TRANSMUTE).relic, inventory = player.getInventory();
+  inventory.resetItems().adds(I.FIRE_RUNE, 10);
+  const preset = new core.Item(I.CHAOS_RUNE, 100).setMetaValue(core.Item.PRESET_META, true);
+  inventory.setItem(1, preset);
+  while (inventory.getFreeSlots() > 0) inventory.adds(I.LOGS, 1);
+  const bank = player.getBank(core.Bank.getTabForItem(player, I.CHAOS_RUNE));
+  bank.adds(I.CHAOS_RUNE, 2147483647);
+  toggle(player, "league_relic_transmutation_bank_toggle");
+  castOn(player, "Alchemic Divergence", 0);
+  assert.equal(bank.getAmount(I.CHAOS_RUNE), 2147483647);
+  assert.equal(inventory.getAmount(I.FIRE_RUNE), 0);
+  assert.equal(inventory.get(1), preset);
+  assert.equal(preset.getAmount(), 100);
+  assert.equal(preset.isPresetItem(), true);
+  assert.equal(inventory.get(0).getId(), I.CHAOS_RUNE);
+  assert.equal(inventory.get(0).getAmount(), 10);
+  assert.equal(inventory.get(0).getMeta(), null);
+});
+
+test("Gauntlet carried Flask of Fervour: selected relic retains one flask, resets cooldown and cancels its old ready task", t => {
+  const who = cases(FLASK_OF_FERVOUR), tasks = [];
+  t.mock.method(core.TaskManager, "submit", task => tasks.push(task));
+  const flask = itemActions.get("Flask of fervour"), key = require("../plugins/modes/leaguerelics/FlaskOfFervour.LeagueRelics").READY_AT_ATTRIBUTE;
+  flask.Activate({ player: who.relic, handled: false });
+  const ready = tasks.at(-1);
+  assert.ok(who.relic.getAttribute(key) > Date.now());
+  const id = I.FLASK_OF_FERVOUR, count = who.relic.getInventory().getAmount(id);
+  emit("gauntlet:starting-kit", { player: who.relic, carried: [{ id, amount: 1 }] });
+  assert.equal(who.relic.getInventory().getAmount(id), count + 1);
+  assert.equal(who.relic.getAttribute(key), 0);
+  assert.equal(ready.isRunning(), false, "the previous ready notification cannot fire in the run");
+  const cooldownVarp = core.CacheDefinitions.getVarpId("league_relic_flask_of_fervour_cooldown");
+  assert.equal(who.relic.sent.configs.get(cooldownVarp), 0);
+  for (const p of others(who)) {
+    const before = p.getInventory().getAmount(id);
+    emit("gauntlet:starting-kit", { player: p, carried: [{ id, amount: 1 }] });
+    assert.equal(p.getInventory().getAmount(id), before, "carrying a flask does not grant its unselected relic");
+  }
+  emit("gauntlet:starting-kit", { player: who.relic, carried: [{ id: 995, amount: 1 }] });
+  assert.equal(who.relic.getInventory().getAmount(id), count + 1, "no flask is manufactured when none was carried");
+});
+
+// ---- The relics' real menus: Bank Heist (rsprox 234/3278) and the fairy mushroom (234/3275) ----
+
+const HEIST_DATA = require("../plugins/modes/data/league-bank-heist.json");
+const pack = ({ x, y, z = 0 }) => ((z << 28) | (x << 14) | y) >>> 0;
+
+test("Bank Heist: live's menu, its 113 banks in live's order, an area not unlocked or a quest not done struck through; a pick teleports and sends the varp", () => {
+  const who = cases(BANK_HEIST);
+  const player = who.relic;
+  const catherby = (x, y) => x >= 2780 && x <= 2840 && y >= 3400 && y <= 3470;
+  withLeague({ unlocked: ["misthalin"], areaAt: (x, y) => (catherby(x, y) ? "kandarin" : "misthalin") }, () => {
+    custom["quest:is-complete"] = [(query) => { query.complete = query.name !== "Contact!"; }];
+    assert.equal(click(player, I.BANKERS_BRIEFCASE, "Teleport").handled, true);
+    const menu = menuOf(player);
+    assert.equal(menu.title, "Bank Heist teleports", "234/3278");
+    assert.equal(menu.labels.length, 113);
+    assert.deepEqual(menu.labels.map((label) => label.replace(/<\/?str>/g, "")), HEIST_DATA.destinations.map((bank) => bank.name), "live's order");
+    assert.ok(menu.labels.includes("Edgeville"));
+    assert.ok(menu.labels.includes("<str>Catherby</str>"), "an area not unlocked");
+    assert.ok(menu.labels.includes("<str>Sophanem</str>"), "a quest not done (Contact!)");
+    pick(player, "Sophanem");
+    assert.equal(player.sent.messages.at(-1), "You need to complete Contact! to teleport there.");
+    click(player, I.BANKERS_BRIEFCASE, "Teleport");
+    pick(player, "Catherby");
+    assert.match(player.sent.messages.at(-1), /haven't unlocked/);
+    click(player, I.BANKERS_BRIEFCASE, "Teleport");
+    pick(player, "Edgeville");
+    const edgeville = HEIST_DATA.destinations.find((bank) => bank.name === "Edgeville");
+    assert.equal(player.sent.configs.get(core.CacheDefinitions.getVarpId("league_bank_heist_last_destination")), pack(edgeville), "the tile, as live packs it");
+    assert.ok(ticksTo(player, edgeville) > 0, "at Edgeville's recorded landing");
+    relocate(player, new Location(3200, 3200, 0));
+    assert.equal(click(player, I.BANKERS_BRIEFCASE, "Last-destination").handled, true);
+    assert.ok(ticksTo(player, edgeville) > 0, "Last-destination goes back");
+  });
+  for (const other of others(who)) assert.equal(click(other, I.BANKERS_BRIEFCASE, "Teleport").handled, false);
+});
+
+test("Fairy mushroom: live's chat, then the real fairy ring dials (no staff asked) and spirit tree menu; the mushroom's own cast; Tree Gnome Village on unlock", () => {
+  const who = cases(NATURES_ACCORD);
+  const player = who.relic;
+  withLeague({ unlocked: ["misthalin"], areaAt: (x) => (x < 2500 ? "kandarin" : "misthalin") }, () => {
+    custom["quest:is-complete"] = [(query) => { query.complete = true; }];
+    assert.equal(click(player, I.FAIRY_MUSHROOM, "Teleport").handled, true);
+    const chat = prompts.at(-1);
+    assert.equal(chat.title, "Fairy mushroom teleports", "234/3275");
+    assert.deepEqual(chat.entries.map(([label]) => label), ["Fairy rings.", "Spirit trees.", "Tool Leprechauns."]);
+
+    // Spirit trees: the trees' own menu, as live opens it from the mushroom, then the mushroom's teleport.
+    chat.entries[1][1]();
+    const trees = menuOf(player);
+    assert.equal(trees.title, "Spirit Tree Locations");
+    assert.equal(trees.labels.at(-1), "Cancel", "the trees' own menu");
+    const ge = emit("spirit-trees:destinations", { player, list: [] }).list.find((tree) => tree.name === "Grand Exchange");
+    assert.ok(ge, "the Grand Exchange tree");
+    pick(player, "Grand Exchange");
+    core.TaskManager.process();
+    assert.equal(player.getAnimation()?.getId(), core.CacheDefinitions.getSeqId("human_fairy_vanish"), "the mushroom's own cast (234/3275)");
+    const landed = ticksTo(player, { x: ge.location.getX(), y: ge.location.getY(), z: ge.location.getZ() });
+    assert.ok(landed > 0 && landed <= 4, `at the tree, three ticks on (${landed})`);
+
+    // Fairy rings: the real dials, with no staff or quest; Confirm keeps the relic's areas.
+    relocate(player, new Location(3200, 3200, 0));
+    click(player, I.FAIRY_MUSHROOM, "Teleport");
+    prompts.at(-1).entries[0][1]();
+    assert.equal(player.sent.interfaces.at(-1), 398, "the fairy ring dials (398)");
+    const dial = (code) => code.split("").forEach((letter, index) => player.sent.varbits.set([3985, 3986, 3987][index], [["A", "D", "C", "B"], ["I", "L", "K", "J"], ["P", "S", "R", "Q"]][index].indexOf(letter)));
+    const rings = emit("fairy-rings:destinations", { list: [] }).list;
+    // Canifis (CKS), in the open area; BKP (Castle Wars, west of x 2500), in the locked one: neither has a lock of its own.
+    const open = rings.find((ring) => ring.code === "CKS");
+    const shut = rings.find((ring) => ring.code === "BKP");
+    assert.ok(open.location.getX() >= 2500 && shut.location.getX() < 2500);
+    dial(shut.code);
+    hooks.onInterfaceActionClick({ player, groupId: 398, childId: 26, handled: false });
+    assert.match(player.sent.messages.at(-1), /haven't unlocked/, `${shut.code}: an area not unlocked`);
+    click(player, I.FAIRY_MUSHROOM, "Fairy-Ring");
+    dial(open.code);
+    hooks.onInterfaceActionClick({ player, groupId: 398, childId: 26, handled: false });
+    assert.ok(ticksTo(player, { x: open.location.getX(), y: open.location.getY(), z: open.location.getZ() }) > 0, `${open.code} by the dials`);
+    assert.equal(player.getAttribute("league:last-destination:fairy-mushroom")?.label, open.code, "its Last-destination");
+
+    // The grant ends with the dials: closed, a late Confirm is a ring's own (a staff asked); so too once the relic is gone.
+    const wield = /only works for those who wield fairy magic/;
+    const confirmed = (code) => {
+      relocate(player, new Location(3200, 3200, 0));
+      dial(code);
+      hooks.onInterfaceActionClick({ player, groupId: 398, childId: 26, handled: false });
+      return ticksTo(player, { x: open.location.getX(), y: open.location.getY(), z: open.location.getZ() }, 8) > 0;
+    };
+    click(player, I.FAIRY_MUSHROOM, "Fairy-Ring");
+    emit("interface:closed", { player, interfaceId: 398 });
+    assert.equal(confirmed(open.code), false, "a Confirm after the dials closed does nothing");
+    assert.match(player.sent.messages.at(-1), wield);
+    click(player, I.FAIRY_MUSHROOM, "Fairy-Ring");
+    const picks = player.getAttribute("league:relics");
+    player.setAttribute("league:relics", {});
+    assert.equal(confirmed(open.code), false, "nor once the relic is no longer held");
+    assert.match(player.sent.messages.at(-1), wield);
+    player.setAttribute("league:relics", picks);
+
+    // Tool leprechauns: the menu interface (no recording).
+    click(player, I.FAIRY_MUSHROOM, "Tool-leprechauns");
+    assert.equal(menuOf(player).title, "Tool Leprechaun Locations");
+  });
+
+  const quests = [];
+  const saved = custom["league:complete-quests"];
+  custom["league:complete-quests"] = [(request) => quests.push(request.quests)];
+  try {
+    emit("league:relic-unlocked", { player, league: DP, relic: "nature-s-accord" });
+    emit("league:relic-unlocked", { player, league: DP, relic: "larcenist" });
+  } finally {
+    custom["league:complete-quests"] = saved;
+  }
+  assert.deepEqual(quests, [["Tree Gnome Village"]], "Wiki: unlocking it autocompletes Tree Gnome Village");
+});
+
+test("Bank Heist: a guild's levels (current, as its door counts them), the Cooks' Guild bank's diary and Alchemy Guild's Herblore strike it, as live does", () => {
+  const who = cases(BANK_HEIST);
+  const player = who.relic;
+  const skills = player.getSkillManager();
+  const set = (levels) => { for (const [skill, value] of Object.entries(levels)) skills.setCurrentLevel(Skill[skill.toUpperCase()], value, false); };
+  const struck = () => {
+    click(player, I.BANKERS_BRIEFCASE, "Teleport");
+    return new Set(menuOf(player).labels.filter((label) => label.startsWith("<str>")).map((label) => label.replace(/<\/?str>/g, "")));
+  };
+  const GUILDS = ["Farming Guild", "Fishing Guild", "Mining Guild", "Woodcutting Guild", "Crafting Guild", "Warriors' Guild", "Cook's Guild", "Alchemy Guild"];
+  withLeague({}, () => {
+    custom["quest:is-complete"] = [(query) => { query.complete = true; }];
+    const saved = custom["diary:is-complete"];
+    let hardVarrock = false;
+    custom["diary:is-complete"] = [(query) => { if (query.diary === "varrock" && query.tier === "hard") query.complete = hardVarrock; }];
+    try {
+      // One below each line (rsprox 3278: 44 Farming struck, 46 open; 3275: 68 Herblore struck, 70 open).
+      set({ farming: 44, fishing: 67, mining: 59, woodcutting: 59, crafting: 39, attack: 65, strength: 64, cooking: 98, herblore: 69 });
+      const below = struck();
+      for (const guild of GUILDS) assert.ok(below.has(guild), `${guild} struck below its line`);
+      pick(player, "Farming Guild");
+      assert.equal(player.sent.messages.at(-1), "You don't meet the requirements to teleport there.");
+      set({ farming: 45, fishing: 68, mining: 60, woodcutting: 60, crafting: 40, attack: 65, strength: 65, cooking: 99, herblore: 70 });
+      const at = struck();
+      for (const guild of GUILDS) assert.ok(!at.has(guild), `${guild} open at its line`);
+      // Warriors': 99 in either will do; the Cooks' Guild bank: the hard Varrock Diary, not the guild's 32.
+      set({ attack: 99, strength: 1, cooking: 85 });
+      assert.ok(!struck().has("Warriors' Guild"), "99 Attack");
+      assert.ok(struck().has("Cook's Guild"), "85 Cooking without the diary (3278)");
+      hardVarrock = true;
+      assert.ok(!struck().has("Cook's Guild"), "the hard Varrock Diary");
+    } finally {
+      custom["diary:is-complete"] = saved;
+    }
+  });
+});

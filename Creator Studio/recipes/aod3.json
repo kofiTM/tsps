@@ -1,0 +1,142 @@
+{
+ "name": "aod3",
+ "about": "The real RS3 Nex, Angel of Death (RS3 npc 24004): model 116885 at RS3 scale 200/128, size 3, on RS3 skeleton 3579. Stand 17404 and walk 17405 come from her render-animation set (BAS 2610) in the RS3 cache. The other twelve are named by what the RS3 950 server (Ataraxia950) plays them for: profiles.tsv row 24004 gives attack 17453, block 17406 and death 30137; content/com/rs/game/activities/aod names the rest (AoDNexCombat: melee 17453, magic 17413; AoDController: 30122 as she lands at the start; PowerFromTheElements: 30129 leave, 30130 land, 30134 charge; ShadowTraps 17407; Virus 17414; SmokeWall 30135; ShadowOrbs 30140; AoDNex: death 30137). Never by eye. Model: every RS3 triangle is kept (tris 5000 is above what she has). plates auto: her wings stretch between their bones in RS3's own model, so nothing is made rigid. glow false: her texture has light and dark areas, not thin bright lines, so each face takes its plain average. Light: ambient 74 is RS3's own value for her (her texture is dark); the tone lifts the dark wing colours (gamma) and keeps the bone colours under white (max). Combat: without her own line the server gives a custom NPC the human punch and death. block is -1 because this game plays a block animation in place of the attack she is in; deathTicks 15 is the length of her death animation (9.0 s: she staggers, rises into the air and crashes down); the 950 server removes her after 9, part-way up. The NPC borrows the game's own Nex (11278) for everything not set here (her Attack option, her stats until the fight script sets them).",
+ "animations": {
+  "skeleton": 3579,
+  "baseRows": [
+   65200,
+   65201,
+   65202
+  ],
+  "template": 7018,
+  "step": 2,
+  "port": [
+   {
+    "rs3": 17404,
+    "id": 60500,
+    "name": "aod3 stand"
+   },
+   {
+    "rs3": 17405,
+    "id": 60501,
+    "name": "aod3 walk"
+   },
+   {
+    "rs3": 17406,
+    "id": 60502,
+    "name": "aod3 block"
+   },
+   {
+    "rs3": 17407,
+    "id": 60503,
+    "name": "aod3 shadow traps"
+   },
+   {
+    "rs3": 17413,
+    "id": 60504,
+    "name": "aod3 magic attack"
+   },
+   {
+    "rs3": 17414,
+    "id": 60505,
+    "name": "aod3 virus"
+   },
+   {
+    "rs3": 17453,
+    "id": 60506,
+    "name": "aod3 melee attack"
+   },
+   {
+    "rs3": 30122,
+    "id": 60507,
+    "name": "aod3 arrive"
+   },
+   {
+    "rs3": 30129,
+    "id": 60508,
+    "name": "aod3 elements leave"
+   },
+   {
+    "rs3": 30130,
+    "id": 60509,
+    "name": "aod3 elements land"
+   },
+   {
+    "rs3": 30134,
+    "id": 60510,
+    "name": "aod3 elements charge"
+   },
+   {
+    "rs3": 30135,
+    "id": 60511,
+    "name": "aod3 smoke prepare"
+   },
+   {
+    "rs3": 30137,
+    "id": 60512,
+    "name": "aod3 death"
+   },
+   {
+    "rs3": 30140,
+    "id": 60513,
+    "name": "aod3 shadow orbs"
+   }
+  ]
+ },
+ "model": {
+  "rs3": 116885,
+  "file": "aod3/osrs.dat",
+  "tris": 5000,
+  "limit": 1.3,
+  "plates": "auto",
+  "glow": false,
+  "tone": {
+   "all": {
+    "gamma": 0.65,
+    "max": 0.64,
+    "sat": 1.2
+   }
+  }
+ },
+ "show": [
+  60500,
+  60501,
+  60506,
+  60504,
+  60512
+ ],
+ "create": {
+  "npc": {
+   "name": "Nex, Angel of Death",
+   "base": 11278,
+   "fields": {
+    "size": 3,
+    "combatLevel": 7000,
+    "widthScale": 200,
+    "heightScale": 200,
+    "ambient": 74,
+    "contrast": 0,
+    "idleSeqId": 60500,
+    "walkSeqId": 60501,
+    "walkBackSeqId": 60501,
+    "walkLeftSeqId": 60501,
+    "walkRightSeqId": 60501,
+    "runSeqId": -1,
+    "runBackSeqId": -1,
+    "runLeftSeqId": -1,
+    "runRightSeqId": -1,
+    "turnLeftSeqId": -1,
+    "turnRightSeqId": -1,
+    "attackSpeed": 4
+   },
+   "combat": {
+    "anims": {
+     "attack": 60506,
+     "block": -1,
+     "death": 60512
+    },
+    "deathTicks": 15
+   }
+  }
+ }
+}

@@ -11,7 +11,8 @@ const { getPvpProfile } = require("../pvp/PvpAssignment.PlayerBots");
 const { archetypeCombatLevel } = require("../pvp/PvpTierLoadouts.PlayerBots");
 const { getPvpLoadout, isLoadoutAvailable, PVP_LOADOUT_DEFINITIONS } = require("../pvp/PvpLoadoutRegistry.PlayerBots");
 const { getWildernessHotspot } = require("../pvp/WildernessHotspotRegistry.PlayerBots");
-const { SPEC_WEAPON_IDS } = require("./PvpCombatRuntimeCache.PlayerBots");
+const { canUseKitSpecial, getAmmoId, getSpecAmmoIds, getWeaponId, resolveConfiguredSpecWeaponId,
+  setPvpAttackStyleBuild, useRapidAttackStyle, usesPvpStyles } = require("./PvpCombatRuntimeCache.PlayerBots"); // CUSTOM(population)
 const { isFoodItem } = require("../../../items/Food.plugin");
 
 const CURRENT_PRESET_ATTRIBUTE = "pvp:current-preset";
@@ -40,11 +41,6 @@ function itemIds(keys, label) {
   if (!Array.isArray(keys)) throw new Error("[pvp bot loadouts] " + label + " must be an array");
   return keys.map((key) => itemId(key, label));
 }
-
-const COMBAT_DEFINITIONS = BOT_LOADOUT_DEFINITIONS.combat ?? {};
-const SPEC_AMMO_BY_WEAPON = new Map(Object.entries(COMBAT_DEFINITIONS.specAmmo ?? {}).map(([weapon, ammo]) => [
-  itemId(weapon, "combat.specAmmo"), new Set(itemIds(ammo, "combat.specAmmo." + weapon)),
-]));
 
 function spellId(key) {
   const spell = CombatSpells[key];
@@ -110,6 +106,97 @@ function matchesHotspotCombatBand(stats, state) {
   if (!band) return true;
   const level = archetypeCombatLevel(stats);
   return level >= band.min && level <= band.max;
+}
+
+/** SkillManager.getCombatLevel over a preset's [attack, defence, strength, hp, ranged, prayer, magic]. */
+function presetCombatLevel(stats) {
+  const [attack, defence, strength, hp, ranged, prayer, magic] = stats;
+  const base = Math.floor((defence + hp + Math.floor(prayer / 2)) * 0.2535) + 1;
+  return Math.min(126, Math.max(3, Math.floor(base + Math.max(
+    (attack + strength) * 0.325,
+    Math.floor(ranged * 1.5) * 0.325,
+    Math.floor(magic * 1.5) * 0.325
+  ))));
+}
+
+function hotspotCombatBand(state) {
+  return state?.pvp?.combatLevelRange ?? getWildernessHotspot(state?.pvp?.hotspotId)?.combatLevelRange ?? null;
+}
+
+const PRESET_PRAYER_INDEX = 5;
+const PRESET_HP_INDEX = 3;
+/** Tuning never takes prayer below this (unless the build already has less), so protect prayers stay. */
+const MIN_TUNED_PRAYER = 44;
+/** Tuning never takes more than this much hitpoints off a build. */
+const MAX_TUNED_HP_LOSS = 20;
+
+/**
+ * Nudges prayer, then hitpoints, so the build lands as close to `target` as it can.
+ * Archetypes only exist at a few combat levels; this lets a hotspot's crowd cover every
+ * level in its band, so a player of any level near it has someone in wilderness range.
+ */
+function tuneStatsToLevel(stats, target) {
+  const limits = [
+    [PRESET_PRAYER_INDEX, Math.min(stats[PRESET_PRAYER_INDEX], MIN_TUNED_PRAYER)],
+    [PRESET_HP_INDEX, Math.max(10, Math.min(stats[PRESET_HP_INDEX], stats[PRESET_HP_INDEX] - MAX_TUNED_HP_LOSS))],
+  ];
+  for (const [index, floor] of limits) {
+    const original = stats[index];
+    let best = original;
+    let bestGap = Math.abs(presetCombatLevel(stats) - target);
+    if (bestGap === 0) return stats;
+    for (let value = floor; value <= 99; value++) {
+      stats[index] = value;
+      const gap = Math.abs(presetCombatLevel(stats) - target);
+      if (gap < bestGap || (gap === bestGap && Math.abs(value - original) < Math.abs(best - original))) {
+        best = value;
+        bestGap = gap;
+      }
+    }
+    stats[index] = best;
+  }
+  return stats;
+}
+
+function canReachCombatLevel(stats, target) {
+  return presetCombatLevel(tuneStatsToLevel([...stats], target)) === target;
+}
+
+function canFitHotspotCombatBand(stats, state) {
+  const band = hotspotCombatBand(state);
+  if (!band) return true;
+  const level = presetCombatLevel(stats);
+  const tuned = presetCombatLevel(tuneStatsToLevel([...stats], Math.min(band.max, Math.max(band.min, level))));
+  return tuned >= band.min && tuned <= band.max;
+}
+
+/** The exact combat level this bot aims for inside its band; kept across regears. */
+function resolveTargetCombatLevel(state) {
+  const band = hotspotCombatBand(state);
+  if (!band) return null;
+  let target = Number(state?.pvp?.targetCombatLevel);
+  if (!Number.isFinite(target) || target < band.min || target > band.max) {
+    target = band.min + Math.floor(Math.random() * (band.max - band.min + 1));
+    if (state?.pvp) state.pvp.targetCombatLevel = target;
+  }
+  return target;
+}
+
+function fitStatsToHotspotBand(stats, state, target) {
+  const band = hotspotCombatBand(state);
+  if (!band) return stats;
+  if (target != null) tuneStatsToLevel(stats, target);
+  const level = presetCombatLevel(stats);
+  if (level < band.min || level > band.max) {
+    tuneStatsToLevel(stats, Math.min(band.max, Math.max(band.min, level)));
+  }
+  return stats;
+}
+
+/** Low-tier bots carry a little less hitpoints; never raises a build's hitpoints. */
+function lowerTierHitpoints(stats) {
+  if (stats[PRESET_HP_INDEX] > 80) stats[PRESET_HP_INDEX] = Math.max(80, stats[PRESET_HP_INDEX] - 5);
+  return stats;
 }
 
 function item(id, amount = 1) {
@@ -353,8 +440,8 @@ function buildGeneratedPreset(player, state) {
   // bypassing the profile gate and handing low-tier bots expensive gear.
   const eligible = (entry) => {
     const stats = [...entry.stats];
-    if ((profile?.confidenceTier ?? 2) <= 1) stats[3] = Math.max(80, stats[3] - 5);
-    return profileAllowedForArchetype(entry, profile) && matchesHotspotCombatBand(stats, state);
+    if ((profile?.confidenceTier ?? 2) <= 1) lowerTierHitpoints(stats);
+    return profileAllowedForArchetype(entry, profile) && canFitHotspotCombatBand(stats, state);
   };
   const allChoices = getArchetypeChoices(loadoutId);
   const gatedChoices = allChoices.filter((entry) =>
@@ -367,16 +454,28 @@ function buildGeneratedPreset(player, state) {
     : getArchetypeChoices("budget_pk");
   const choices = gatedChoices.length > 0 ? gatedChoices : fallbackChoices;
   const savedArchetypeId = state?.pvp?.generatedArchetypeId ?? null;
+  // Prefer builds that can be tuned to exactly this bot's target level.
+  const targetCombatLevel = resolveTargetCombatLevel(state);
+  const tierStats = (entry) => {
+    const stats = [...entry.stats];
+    if ((profile?.confidenceTier ?? 2) <= 1) lowerTierHitpoints(stats);
+    return stats;
+  };
+  const reachable = targetCombatLevel == null
+    ? []
+    : choices.filter((entry) => canReachCombatLevel(tierStats(entry), targetCombatLevel));
+  const pickFrom = reachable.length > 0 ? reachable : choices;
   const archetype =
-    choices.find((entry) => entry.id === savedArchetypeId) ?? weightedPick(choices);
+    pickFrom.find((entry) => entry.id === savedArchetypeId) ?? weightedPick(pickFrom);
   if (!archetype) {
     return null;
   }
 
   const stats = [...(archetype.stats ?? [99, 99, 99, 99, 99, 99, 99])];
   if ((profile?.confidenceTier ?? 2) <= 1) {
-    stats[3] = Math.max(80, stats[3] - 5);
+    lowerTierHitpoints(stats);
   }
+  fitStatsToHotspotBand(stats, state, targetCombatLevel);
   const magicPackage =
     typeof archetype.resolveMagicPackage === "function"
       ? archetype.resolveMagicPackage(profile, state, player)
@@ -417,8 +516,28 @@ function hasNoEquipment(player) {
   return !worn.some((item) => (item?.getId?.() ?? -1) > 0);
 }
 
+let loadoutApi;
+
+function initPvpLoadoutPolicy(api) {
+  loadoutApi = api;
+}
+
 function applyGeneratedPvpLoadout(player, state, options = {}) {
+  const api = options.api ?? loadoutApi;
   if (!player || player.isPlayerBot?.() !== true) {
+    return false;
+  }
+  // Server custom (kofi, 2026-11-09): "player-bots:fixed-loadout" bots (the Deadman Tournament's)
+  // fight with what they have; nothing is generated for them, even when they're stripped.
+  if (player.getAttribute?.("player-bots:fixed-loadout") === true) {
+    if (state?.pvp) state.pvp.loadoutPending = false;
+    return false;
+  }
+  // Server custom (kofi, 2026-11-12): a bot whose spot has a bank restocks there and nowhere else
+  // (PvpBankTrip); only its first gear on spawning (`initial`) and the bank's (`atBank`) go on here.
+  if (options.atBank !== true && options.initial !== true &&
+      require("../../brain/pvp/PvpBankTrip.PlayerBots").usesBankTrips(player, state)) {
+    if (state?.pvp && needsLoadoutRestore(player)) state.pvp.loadoutPending = true;
     return false;
   }
   const combat = player.getCombat?.();
@@ -433,13 +552,21 @@ function applyGeneratedPvpLoadout(player, state, options = {}) {
   }
   let generated;
   try {
+    api?.emitCustomEvent?.("player-bots:prepare-preset", { player, state });
     generated = buildGeneratedPreset(player, state);
     if (generated?.preset) {
-      options.api?.emitCustomEvent?.("player-bots:pvp-loadout", { player, state, preset: generated.preset });
+      const { preset } = generated;
+      api?.emitCustomEvent?.("player-bots:pvp-loadout", { player, state, preset });
+      // Charge weapons through their own plugins so a freshly issued kit can use them.
+      for (const item of [...preset.getEquipment(), ...preset.getInventory()]) {
+        if (item?.getDefinition().getEquipmentType().getSlot() === Equipment.WEAPON_SLOT) {
+          api?.emitCustomEvent?.("item:fill-charges", { player, item, handled: false });
+        }
+      }
     }
   } catch (error) {
     if (state?.pvp) state.pvp.loadoutPending = true;
-    options.api?.log?.("bot_pvp_loadout_generation_failed", {
+    api?.log?.("bot_pvp_loadout_generation_failed", {
       username: player.getUsername?.(),
       error: String(error),
     });
@@ -447,7 +574,7 @@ function applyGeneratedPvpLoadout(player, state, options = {}) {
   }
   if (!generated?.preset) {
     if (state?.pvp) state.pvp.loadoutPending = true;
-    options.api?.log?.("bot_pvp_loadout_failed", {
+    api?.log?.("bot_pvp_loadout_failed", {
       username: player.getUsername?.(),
       loadoutId: state?.pvp?.loadoutId ?? "edge_main_melee",
     });
@@ -458,7 +585,7 @@ function applyGeneratedPvpLoadout(player, state, options = {}) {
   try {
     applied = applyPreset(player, generated.preset);
   } catch (error) {
-    options.api?.log?.("bot_pvp_loadout_apply_error", {
+    api?.log?.("bot_pvp_loadout_apply_error", {
       username: player.getUsername?.(),
       loadoutId: generated.loadoutId,
       archetypeId: generated.archetypeId,
@@ -467,7 +594,7 @@ function applyGeneratedPvpLoadout(player, state, options = {}) {
   }
   if (!applied) {
     if (state?.pvp) state.pvp.loadoutPending = true;
-    options.api?.log?.("bot_pvp_loadout_apply_failed", {
+    api?.log?.("bot_pvp_loadout_apply_failed", {
       username: player.getUsername?.(),
       loadoutId: generated.loadoutId,
       archetypeId: generated.archetypeId,
@@ -486,39 +613,37 @@ function applyGeneratedPvpLoadout(player, state, options = {}) {
     if (foodSlot >= 0) player.getInventory().deleteAtSlot(foodSlot, 1);
   }
   if (state?.pvp) {
+    const pkBuild = state.mode === "pvp";
     state.pvp.loadoutPending = false;
-    const equipment = generated.preset.getEquipment?.() ?? [];
-    const inventory = generated.preset.getInventory?.() ?? [];
+    setPvpAttackStyleBuild(player, pkBuild ? generated.preset.getStats() : null);
+    if (!pkBuild && usesPvpStyles(player)) useRapidAttackStyle(player); // CUSTOM(population): our bots' only
     state.pvp.generatedArchetypeId = generated.archetypeId;
-    state.pvp.generatedPrimaryWeaponId =
-      equipment.find?.((entry) =>
-        entry?.getDefinition?.()?.getEquipmentType?.()?.getSlot?.() === Equipment.WEAPON_SLOT
-      )?.getId?.() ?? null;
-    state.pvp.generatedPrimaryAmmoId =
-      equipment.find?.((entry) =>
-        entry?.getDefinition?.()?.getEquipmentType?.()?.getSlot?.() === Equipment.AMMUNITION_SLOT
-      )?.getId?.() ?? null;
+    state.pvp.generatedPrimaryWeaponId = getWeaponId(player) > 0 ? getWeaponId(player) : null;
+    state.pvp.generatedPrimaryAmmoId = getAmmoId(player) > 0 ? getAmmoId(player) : null;
     state.pvp.generatedSpecWeaponId =
-      inventory.find?.((entry) => {
+      inventoryItems.find((entry) => {
         const itemId = entry?.getId?.() ?? -1;
-        return SPEC_WEAPON_IDS.has(itemId);
+        return itemId !== state.pvp.generatedPrimaryWeaponId && resolveConfiguredSpecWeaponId(itemId) > 0 &&
+          canUseKitSpecial(player, itemId);
       })?.getId?.() ?? null;
-    const specAmmoIds = SPEC_AMMO_BY_WEAPON.get(state.pvp.generatedSpecWeaponId);
+    const specAmmoIds = getSpecAmmoIds(state.pvp.generatedSpecWeaponId);
     state.pvp.generatedSpecAmmoId = specAmmoIds
-      ? inventory.find?.((entry) => specAmmoIds.has(entry?.getId?.() ?? -1))?.getId?.() ?? null
+      ? inventoryItems.find((entry) => specAmmoIds.has(entry?.getId?.() ?? -1))?.getId?.() ?? null
       : null;
     state.pvp.nextVengeanceAttemptAt = 0;
   }
-  options.api?.log?.("bot_pvp_loadout_applied", {
+  api?.log?.("bot_pvp_loadout_applied", {
     username: player.getUsername?.(),
     loadoutId: generated.loadoutId,
     profileId: generated.profileId,
     archetypeId: generated.archetypeId,
   });
+  api?.emitCustomEvent?.("player-bots:preset-applied", { player, state, ...generated });
   return true;
 }
 
 module.exports = {
+  initPvpLoadoutPolicy,
   applyGeneratedPvpLoadout,
   needsLoadoutRestore,
   __testing: { applyCosmeticSwaps, buildGeneratedPreset, matchesHotspotCombatBand },

@@ -1,7 +1,5 @@
 {
   "$comment": "Ralos' Rise prayer training (docs/ralos-rise.md): the exposed altar blesses bones and wine, a chisel breaks blessed bones into shards, the Teomat's libation bowl takes the shards for Prayer XP. Names are gamevals. Bones, their blessed form and their shard count are in bones.json (`blessed`, `shards`). Messages, sequences, sounds and varbits are from rsprox recordings 1104, 1141, 1157 and 4054 (rev 237, Leagues VI) unless their `_` note says ours; amounts and levels from the Wiki (Exposed altar, Libation bowl, Blessed bone shards).",
-  "mesboxChatType": 115,
-  "_mesboxChatType": "A message box's line goes in the chat log too, as this type (the recordings' `message_game type=mesbox`; plugins/interface/clans/Guests.Clans.js).",
   "altar": {
     "level": 30,
     "seq": "human_lockedchest",
@@ -26,6 +24,18 @@
       { "obj": "varlamore_bone_statuette03", "shards": 125 }
     ],
     "_extra": "Already blessed, so broken down without the altar (Wiki: Sun-kissed bones, Blessed bone statuette)."
+  },
+  "sunfireWine": {
+    "splinter": "sunfiresplinter",
+    "splinters": 2,
+    "wine": "jug_wine",
+    "product": "jug_sunfire_wine",
+    "tool": "pestle_and_mortar",
+    "seq": "human_herbing_grind_restart",
+    "sound": 2608,
+    "soundDelay": 25,
+    "intervalTicks": 4,
+    "_intervalTicks": "Wiki (Jug of sunfire wine recipe): 'Crushing sunfire splinters is 1, then 4 ticks'; recording 4054 tick 3954 (+0, +4). Two sunfire splinters and a jug of wine make one jug, with a pestle and mortar carried; no experience (Wiki)."
   },
   "bowl": {
     "level": 30,
@@ -65,7 +75,8 @@
     "refill": "You pour some more blessed wine into the libation bowl.",
     "bowlLevel": "You need a Prayer level of {level} to sacrifice at the libation bowl.",
     "check": "The libation bowl has enough {wine} left to sacrifice {count} more blessed bone shards.",
-    "noSoulShards": "You don't have any soul shards to sacrifice into the libation bowl."
+    "noSoulShards": "You don't have any soul shards to sacrifice into the libation bowl.",
+    "sunfireWineMissing": "You need two sunfire splinters, a jug of wine, and a pestle and<br>mortar to create sunfire wine."
   },
   "_messages": "Ours (no recording or Wiki text): altarLevel, superiorLevel, breakdownLevel, noChisel, bowlLevel, check and noSoulShards. The recordings show the bless lines only for 7 to 24 items, so they are used for one too."
 }

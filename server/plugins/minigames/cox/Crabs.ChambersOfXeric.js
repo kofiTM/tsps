@@ -375,4 +375,4 @@ module.exports = function registerCoxCrabs(api) {
   api.registerNpcCombatMethodProvider(Object.values(CRAB), crabCombat(api));
 };
 
-Object.assign(module.exports, { CrabsRoom, stunTicks, NEEDS });
+Object.assign(module.exports, { CrabsRoom, stunTicks, NEEDS, CRAB, FOCUS, DIRECTIONS, FOCUS_TILES });

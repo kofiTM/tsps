@@ -4,7 +4,7 @@
  * The lobby under Prifddinas: the Gauntlet Portal down from the city, the teleport platform back
  * up, Bryn, and the entrance that starts a run.
  *
- * Wiki: nothing can be taken in or out, so the entrance needs an empty inventory and equipment.
+ * Wiki: carried items are stored for the run and returned on leaving, including for Ultimate Ironmen.
  * Bryn turns away anyone who hasn't spoken to him, has a pet out, or has a reward waiting
  * (his lines are from the Wiki's transcript). Enter-corrupted appears once a Gauntlet has been
  * completed (varp 2353, the entrance's multiloc).
@@ -32,7 +32,20 @@ function enterCorrupted(event) {
   return startRun(event.player, true);
 }
 
+/**
+ * A league character carrying the echo orb is asked before anything else, items and all
+ * ("echo-boss:entry"); No goes on with the usual checks.
+ */
 function startRun(player, corrupted) {
+  if (Run.runOf(player)) return true;
+  if (!corrupted) return tryStart(player, corrupted);
+  const entry = { player, boss: "corrupted-hunllef", enter: () => tryStart(player, corrupted), handled: false };
+  Shared.api().emitCustomEvent("echo-boss:entry", entry);
+  if (!entry.handled) entry.enter();
+  return true;
+}
+
+function tryStart(player, corrupted) {
   if (Run.runOf(player)) return true;
   const quest = { player, key: "song_of_the_elves", complete: null };
   Shared.api().emitCustomEvent("quest:is-complete", quest);
@@ -52,10 +65,7 @@ function startRun(player, corrupted) {
     Shared.npcSay(player, Shared.NPC.BRYN, BRYN.PET);
     return true;
   }
-  if (!Shared.isEmptyHanded(player)) {
-    Shared.statement(player, "You can't take any items into the Gauntlet. Use the deposit box first.");
-    return true;
-  }
+  if (require("./Equipment.Gauntlet").has(player)) return true;
   if (corrupted && !Run.hasCompleted(player)) return true;
   Run.startRun(player, { corrupted });
   return true;

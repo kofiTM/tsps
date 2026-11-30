@@ -292,6 +292,7 @@ test('Ruff full-inventory rescue retries without losing the puppy; interrupted c
 test('Ruff desktop recovery waits for the real Welcome Play root swap before mounting fade, actors, camera and dialogue', async () => {
   const h=harness('ARuffSituation'), p=player();
   require('../plugins/interface/WelcomeScreen.plugin').register(h.api);
+  p.attrs.set('welcome-screen:show',true); // the screen is off unless ::welcome turned it on
   p.attrs.set('a-ruff-situation:stage-version',1); h.quest.setStage(p,85);
   h.hooks.onPlayerLogin.forEach(fn=>fn({player:p,isNewAccount:false}));
   p.getSession().sendClientPacket(Buffer.alloc(0));

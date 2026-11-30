@@ -2,14 +2,21 @@
 let core;
 let api;
 let CRAWLING, AIRBORNE, KQ_IDS, KQ_WORKER;
-let KqWorker, WorkerDespawnTask, KalphiteQueenCombat, TransformTask, RevertTask;
+let KqWorker, WorkerDespawnTask, KalphiteQueenCombat, DeathAnimationTask, MoltStartTask, TransformTask, RevertTask;
 const rangedPrayerDrains = new WeakSet();
-/** Queens between the first form's death and the airborne form taking over (TRANSFORMATION_TICKS). */
+/** Queens between the first form's death and the airborne form taking over (MOLT_DELAY_TICKS + TRANSFORMATION_TICKS). */
 const molting = new WeakSet();
 
 const KQ_HITPOINTS = 255;
 const KQ_AGGRESSION = { aggressive: true, aggressiveTolerance: false, combatFollowDistance: 9, huntRange: 9 };
-const TRANSFORMATION_TICKS = 20;
+// Wiki: Kalphite Queen: the transition takes 20 game ticks from the first form's death. rsprox
+// (docs/kalphite-queen.md): the molt (sequence 6270) starts 7 or 8 ticks after her last hitsplat, then
+// she can be hit 12 ticks into it. Sequence 6270 and molt graphic 1055's sequence 6269 both last
+// 345 client cycles, or 11.5 ticks at 30 cycles per tick.
+const MOLT_DELAY_TICKS = 8;
+const TRANSFORMATION_TICKS = 12;
+// rsprox (154 molts): she plays kalphite_update_queen_death exactly 4 ticks before the molt packet.
+const DEATH_ANIMATION_LEAD_TICKS = 4;
 const AIRBORNE_TIMEOUT_TICKS = 2_000;
 const WORKER_LIFETIME_TICKS = 100;
 const ROPE_LIFETIME_TICKS = 200;
@@ -28,8 +35,11 @@ const ROPE_TUNNEL = 3828;
  */
 const CHAMBER_TUNNELS = new Set([23609, 19053]);
 const CHAMBER_ROPE_TUNNEL = 10230;
+/** The Queen's chamber, under the lair: map square 54,148 on level 0 (the lair is level 2). */
+const CHAMBER_AREA = { minX: 3456, maxX: 3519, minY: 9472, maxY: 9535, z: 0 };
 const SURFACE_EXIT_ROPE = 3829;
 const CHAMBER_EXIT_ROPE = 3832;
+const DEATH_ANIMATION = 6242; // kalphite_update_queen_death
 const MOLT_ANIMATION = 6270;
 const MOLT_GRAPHIC = 1055;
 const MAGIC_PROJECTILE = 280;
@@ -46,6 +56,17 @@ const ATTACK_ANIMATION = Object.freeze({
   airborneOther: 6234,
 });
 const KILL_COUNT_ATTRIBUTE = "boss:kalphite-queen:kills";
+/**
+ * The Hard Desert Diary's ropes (Wiki, Kalphite Lair): after the diary, both ropes are placed once and
+ * then stay, for that player only. The cache draws them per player: the surface tunnel
+ * (kalphite_burrow_entrance) is a multiloc on varbit kalphite_rope_1 and the Queen's
+ * (kalphite_chamber_entrance_update) on kalphite_chamber_entrance. Diary accounts log in with
+ * kalphite_rope_1, kalphite_rope_2 and kalphite_chamber_entrance at 1 (rsprox 224/1510, 225/910132).
+ * Without the diary a rope is the shared, timed loc swap below (rsprox 227/95: loc_add_change).
+ */
+const SURFACE_ROPE_ATTRIBUTE = "kalphite-queen:surface-rope-placed";
+const CHAMBER_ROPE_ATTRIBUTE = "kalphite-queen:chamber-rope-placed";
+const ROPE_VARBITS = { surface: ["kalphite_rope_1"], chamber: ["kalphite_rope_2", "kalphite_chamber_entrance"] };
 const COCOONS = [
   [3502, 9501, 0, -2, 0], [3502, 9504, 0, -2, 0], [3482, 9502, 0, -2, 0],
   [3486, 9498, 0, 0, -2], [3486, 9518, 0, 0, -2], [3488, 9518, 0, 0, -2],
@@ -62,6 +83,20 @@ function isAirborne(npc) {
   return npc?.getId?.() === AIRBORNE || npc?.getId?.() === core.NpcIdentifiers.KALPHITE_QUEEN_5;
 }
 
+/**
+ * An Echo Queen (Echo.KalphiteQueen) is re-dressed as each form she takes. The Wiki gives her
+ * three attack maxima rather than one, refreshed with every form. Answers whether EchoBosses
+ * accepted her.
+ */
+function configureEcho(npc, role) {
+  const session = npc.__echoKq;
+  if (!session) return false;
+  const request = { player: session.player, boss: "kalphite-queen", role, npc, token: session.token, configured: false };
+  api.emitCustomEvent("echo-boss:configure", request);
+  npc.__echoKqMaxHits = request.maxHits ?? [];
+  return request.configured;
+}
+
 function configureAggression() {
   for (const id of KQ_IDS) {
     Object.assign(core.NpcDefinition.forId(id), KQ_AGGRESSION);
@@ -71,13 +106,17 @@ function configureAggression() {
 
 /** Keep the ranged roll before protection, while PendingHit still applies all damage reductions. */
 function createHit(character, target, method, delay) {
-  if (method.type() !== core.CombatType.RANGED || !target.isPlayer()) {
+  const style = method.type() === core.CombatType.MELEE ? "melee" : method.type() === core.CombatType.RANGED ? "ranged" : "magic";
+  const maximum = character.__echoKqMaxHits?.find(entry => entry.label === style)?.maxHit;
+  const hasStyleMaximum = character.__echoKq && Number.isInteger(maximum) && maximum >= 0;
+  const drainsPrayer = method.type() === core.CombatType.RANGED && target.isPlayer();
+  if (!hasStyleMaximum && !drainsPrayer) {
     return new core.PendingHit(character, target, method, delay);
   }
-  const rolled = core.Misc.randomInclusive(0, core.DamageFormulas.sourceMaxHit(character, core.CombatType.RANGED));
+  const rolled = core.Misc.randomInclusive(0, hasStyleMaximum ? maximum : core.DamageFormulas.sourceMaxHit(character, core.CombatType.RANGED));
   const hit = new core.PendingHit(character, target, method, { delay, damage: rolled });
   // The Wiki specifies a positive roll, even when Protect from Missiles blocks it.
-  if (rolled > 0) rangedPrayerDrains.add(hit);
+  if (drainsPrayer && rolled > 0) rangedPrayerDrains.add(hit);
   return hit;
 }
 
@@ -148,7 +187,7 @@ function defineTypes() {
         if (!next) {
           break;
         }
-        hits.push(new core.PendingHit(character, next, this, delay));
+        hits.push(createHit(character, next, this, delay));
         hitTargets.add(next);
         previous = current;
         current = next;
@@ -174,14 +213,41 @@ function defineTypes() {
     }
   }
 
+  class DeathAnimationTask extends core.Task {
+    constructor(npc) { super(MOLT_DELAY_TICKS - DEATH_ANIMATION_LEAD_TICKS, npc); this.npc = npc; }
+    execute() {
+      if (molting.has(this.npc) && this.npc.isRegistered?.() && this.npc.getHitpoints?.() > 0) {
+        this.npc.performAnimation(new core.Animation(DEATH_ANIMATION));
+      }
+      this.stop();
+    }
+  }
+
+  class MoltStartTask extends core.Task {
+    constructor(npc) { super(MOLT_DELAY_TICKS, npc); this.npc = npc; }
+    execute() {
+      if (this.npc.isRegistered?.() && this.npc.getHitpoints?.() > 0) {
+        this.npc.setNpcTransformationId(AIRBORNE);
+        configureEcho(this.npc, "air");
+        this.npc.performAnimation(new core.Animation(MOLT_ANIMATION));
+        this.npc.performGraphic(new core.Graphic(MOLT_GRAPHIC));
+        core.TaskManager.submit(new TransformTask(this.npc));
+      } else {
+        molting.delete(this.npc);
+      }
+      this.stop();
+    }
+  }
+
   class TransformTask extends core.Task {
     constructor(npc) { super(TRANSFORMATION_TICKS, npc); this.npc = npc; }
     execute() {
       molting.delete(this.npc);
       if (this.npc.isRegistered?.() && this.npc.getHitpoints?.() > 0) {
         this.npc.setNpcTransformationId(AIRBORNE);
+        configureEcho(this.npc, "air");
         this.npc.performAnimation(core.Animation.DEFAULT_RESET_ANIMATION);
-        this.npc.setHitpoints(KQ_HITPOINTS);
+        this.npc.setHitpoints(this.npc.__echoKq ? this.npc.getMaxHitpoints() : KQ_HITPOINTS);
         this.npc.setUntargetable(false);
         core.TaskManager.submit(new RevertTask(this.npc));
       }
@@ -194,12 +260,13 @@ function defineTypes() {
     execute() {
       if (this.npc.isRegistered?.() && isAirborne(this.npc) && this.npc.getHitpoints?.() > 0) {
         this.npc.setNpcTransformationId(CRAWLING);
+        configureEcho(this.npc, "ground");
       }
       this.stop();
     }
   }
 
-  return { KqWorker, WorkerDespawnTask, KalphiteQueenCombat, TransformTask, RevertTask };
+  return { KqWorker, WorkerDespawnTask, KalphiteQueenCombat, DeathAnimationTask, MoltStartTask, TransformTask, RevertTask };
 }
 
 function transformFirstForm(event) {
@@ -213,10 +280,8 @@ function transformFirstForm(event) {
   npc.setHitpoints(1);
   npc.getCombat().reset();
   npc.getCombat().getHitQueue().clear();
-  npc.setNpcTransformationId(AIRBORNE);
-  npc.performAnimation(new core.Animation(MOLT_ANIMATION));
-  npc.performGraphic(new core.Graphic(MOLT_GRAPHIC));
-  core.TaskManager.submit(new TransformTask(npc));
+  core.TaskManager.submit(new DeathAnimationTask(npc));
+  core.TaskManager.submit(new MoltStartTask(npc));
 }
 
 /**
@@ -254,12 +319,36 @@ function hatchWorker(event) {
   }
   const [x, y, z, offsetX, offsetY] = nearbyCocoons[core.Misc.randomInclusive(0, nearbyCocoons.length - 1)];
   const worker = new KqWorker(KQ_WORKER, new core.Location(x + offsetX, y + offsetY, z));
+  if (queen.getPrivateArea?.()) queen.getPrivateArea().add(worker);
   worker.__skipDefaultRespawn = true;
   if (event.attacker?.isPlayer?.()) {
     worker.getCombat().attack(event.attacker);
   }
   core.World.getAddNPCQueue().push(worker);
   core.TaskManager.submit(new WorkerDespawnTask(worker));
+}
+
+function hardDiaryDone(player) {
+  const request = { player, diary: "desert", tier: "hard", complete: null };
+  api.emitCustomEvent("diary:is-complete", request);
+  return request.complete === true;
+}
+
+function ropePlaced(player, chamber) {
+  return player?.getAttribute?.(chamber ? CHAMBER_ROPE_ATTRIBUTE : SURFACE_ROPE_ATTRIBUTE) === true;
+}
+
+function sendRopes(player, chamber) {
+  const value = ropePlaced(player, chamber) ? 1 : 0;
+  for (const name of ROPE_VARBITS[chamber ? "chamber" : "surface"]) {
+    player.getPacketSender().sendVarbit(core.CacheDefinitions.getVarbitId(name), value);
+  }
+}
+
+/** A diary player's rope stays tied on, seen by that player only. */
+function placeDiaryRope(player, chamber) {
+  player.setAttribute(chamber ? CHAMBER_ROPE_ATTRIBUTE : SURFACE_ROPE_ATTRIBUTE, true);
+  sendRopes(player, chamber);
 }
 
 function attachSurfaceRope(event) {
@@ -269,11 +358,21 @@ function attachSurfaceRope(event) {
   if ((objectId !== SURFACE_TUNNEL && !chamber) || item.getId?.() !== core.ItemIdentifiers.ROPE) {
     return;
   }
+  // Already tied on for good: the rope has nothing to go on.
+  if (ropePlaced(player, chamber)) return;
   const inventory = player.getInventory();
   if (!inventory.contains(core.ItemIdentifiers.ROPE)) {
     return;
   }
   inventory.delete(core.ItemIdentifiers.ROPE, 1);
+  if (hardDiaryDone(player)) {
+    placeDiaryRope(player, chamber);
+    event.handled = true;
+    if (chamber) return;
+    player.moveTo(new core.Location(...LAIR_ENTRANCE));
+    enterHive(player);
+    return;
+  }
   const ropeId = chamber ? CHAMBER_ROPE_TUNNEL : ROPE_TUNNEL;
   const replacement = new core.GameObject(
     ropeId,
@@ -292,8 +391,12 @@ function attachSurfaceRope(event) {
   enterHive(player);
 }
 
-function enterLair({ player, object }) {
-  if (object.getId() !== ROPE_TUNNEL) return false;
+function enterLair(event) {
+  const { player, object } = event;
+  const id = object.getId();
+  // A diary player's own rope: the map's loc, drawn roped through its varbit.
+  if (CHAMBER_TUNNELS.has(id) && ropePlaced(player, true)) return enterChamber(event);
+  if (id !== ROPE_TUNNEL && !(id === SURFACE_TUNNEL && ropePlaced(player, false))) return false;
   player.moveTo(new core.Location(...LAIR_ENTRANCE));
   enterHive(player);
 }
@@ -308,9 +411,60 @@ function climbRope({ player, object }) {
   else if (id === CHAMBER_EXIT_ROPE) player.moveTo(new core.Location(...CHAMBER_EXIT));
   else return false;
 }
-function enterChamber({ player }) { player.moveTo(new core.Location(...CHAMBER_ENTRANCE)); }
+function inChamber(at) {
+  return at.getZ() === CHAMBER_AREA.z && at.getX() >= CHAMBER_AREA.minX && at.getX() <= CHAMBER_AREA.maxX
+    && at.getY() >= CHAMBER_AREA.minY && at.getY() <= CHAMBER_AREA.maxY;
+}
+
+/**
+ * Look-inside on the Queen's tunnel, with or without the rope, counts the players in her
+ * chamber only. Captured (rsprox 1864 ticks 1162 and 1166): "You peek down and see one adventurer
+ * inside the lair." with the recorder at the tunnel and a knife thrower at (3504, 9525, 2), both on
+ * the hive level, so a whole-lair count (2) is ruled out.
+ *
+ * Two readings fit that capture: the chamber only, with someone unseen there who left before the
+ * recorder climbed down at tick 1195 (the Queen was untouched then), or the whole lair minus the
+ * clicker (the thrower). They differ with a busy hive and an empty chamber; no capture shows that.
+ * The chamber is used, after the Wiki's 2015 update note ("other players currently in the boss
+ * room"); its 2017 note ("currently inside the lair") fits either reading.
+ *
+ * Ours: none and two or more fill the same sentence (digits, as the scrying pool's captured count
+ * does).
+ */
+function lookInsideText(count) {
+  if (count === 0) return "You peek down and see no adventurers inside the lair.";
+  if (count === 1) return "You peek down and see one adventurer inside the lair.";
+  return `You peek down and see ${count} adventurers inside the lair.`;
+}
+
+function lookInside({ player, object }) {
+  const id = object.getId();
+  if (!CHAMBER_TUNNELS.has(id) && id !== CHAMBER_ROPE_TUNNEL) return false;
+  let count = 0;
+  core.World.getPlayers().forEach((other) => {
+    if (other && inChamber(other.getLocation())) count++;
+  });
+  player.sendMessage(lookInsideText(count));
+}
+
+/** Down the Queen's roped tunnel; a league character carrying the echo orb is asked first ("echo-boss:entry"). */
+function enterChamber({ player, object }) {
+  const at = object?.getLocation?.();
+  // The menu's No comes later: the rope may have gone by then.
+  const roped = () => !at || ropePlaced(player, true)
+    || core.ObjectManager.objectsAt(at).some((loc) => loc.getId() === CHAMBER_ROPE_TUNNEL);
+  const entry = { player, boss: "kalphite-queen", enter: () => roped() && player.moveTo(new core.Location(...CHAMBER_ENTRANCE)), handled: false };
+  api.emitCustomEvent("echo-boss:entry", entry);
+  if (!entry.handled) entry.enter();
+}
+
+function onLogin({ player }) {
+  if (ropePlaced(player, false)) sendRopes(player, false);
+  if (ropePlaced(player, true)) sendRopes(player, true);
+}
 
 function awardConditionalDrops({ killer, npc }) {
+  if (npc?.__echoKq) return;
   if (!killer?.isPlayer?.() || !isAirborne(npc)) {
     return;
   }
@@ -345,22 +499,28 @@ function attach(pluginApi) {
   AIRBORNE = core.NpcIdentifiers.KALPHITE_QUEEN_3;
   KQ_IDS = [CRAWLING, AIRBORNE, core.NpcIdentifiers.KALPHITE_QUEEN_4, core.NpcIdentifiers.KALPHITE_QUEEN_5];
   KQ_WORKER = core.NpcIdentifiers.KALPHITE_WORKER_3;
-  ({ KqWorker, WorkerDespawnTask, KalphiteQueenCombat, TransformTask, RevertTask } = defineTypes());
+  ({ KqWorker, WorkerDespawnTask, KalphiteQueenCombat, DeathAnimationTask, MoltStartTask, TransformTask, RevertTask } = defineTypes());
   configureAggression();
   core.NpcDefinition.forId(CRAWLING).setRespawn(50);
   api.onCustomEvent("collection-log:category-count", collectionLogCount);
   api.onCustomEvent("combat-achievements:kill-count", combatAchievementsKillCount);
   api.persistAttribute(KILL_COUNT_ATTRIBUTE, 0);
+  api.persistAttribute(SURFACE_ROPE_ATTRIBUTE, false);
+  api.persistAttribute(CHAMBER_ROPE_ATTRIBUTE, false);
+  api.onPlayerLogin(onLogin);
   api.onNpcBeforeDeath(transformFirstForm);
   api.onCustomEvent("combat:damage-apply", holdMoltDamage);
   api.onNpcDeath(awardConditionalDrops);
   api.onCombatHitRoll(forceKqAccuracy);
   api.onCombatHitRoll(hatchWorker);
   api.onItemOnObject(attachSurfaceRope, { noted: false });
-  api.onObjectInteraction("Tunnel entrance", { "Climb-down": enterLair });
+  api.onObjectInteraction("Tunnel entrance", { "Climb-down": enterLair, "Look-inside": lookInside });
   api.onObjectInteraction("Rope", { "Climb-up": climbRope });
   api.onObjectFirstClick(CHAMBER_ROPE_TUNNEL, enterChamber);
   api.registerNpcCombatMethodProvider(KQ_IDS, KalphiteQueenCombat, { singleton: false });
 }
 
 module.exports = attach;
+module.exports.isAirborne = isAirborne;
+module.exports.configureEcho = configureEcho;
+module.exports._test = { createHit };

@@ -110,6 +110,8 @@ function restoreSelectedJournal({ player }) {
   const tabIndex = player.getPacketSender().getVarbit(VARBIT_SIDE_JOURNAL_SELECTED_TAB);
   const groupId = DEFAULT_CONTENT_GROUP_BY_TAB[tabIndex];
   if (groupId !== undefined) mountSideJournalContent(player, groupId, tabIndex);
+  // A tab another plugin owns (the Leagues tab) mounts its own panel, as its click does.
+  else pluginApi?.emitCustomEvent("side-journal:restore-tab", { player, tabIndex });
 }
 
 function gameframeTabMounted({ player, group }) {
@@ -125,6 +127,14 @@ function playTime(player) {
 
 function queryPlayTime(request) {
   request.milliseconds = playTime(request.player);
+}
+
+/** Attribute cloning precedes this event: update the save, never the live session baseline. */
+function snapshotPlayTime({ player, save }) {
+  const milliseconds = playTime(player);
+  save.attributes = { ...(save.attributes ?? {}) };
+  if (milliseconds === 0) delete save.attributes[PLAY_TIME_ATTRIBUTE];
+  else save.attributes[PLAY_TIME_ATTRIBUTE] = milliseconds;
 }
 
 /** Moves the session so far into the saved total, so a save always holds it. */
@@ -236,6 +246,7 @@ module.exports = {
     api.onCustomEvent("gameframe:tab-mounted", gameframeTabMounted);
     api.onCustomEvent("player:bootstrap-complete", restoreSelectedJournal);
     api.onCustomEvent("account:play-time", queryPlayTime);
+    api.onCustomEvent("persistence:snapshot", snapshotPlayTime);
     api.persistAttribute(PLAY_TIME_ATTRIBUTE, 0);
     api.persistAttribute(PLAY_TIME_DISPLAY_ATTRIBUTE, false);
     api.persistAttribute(PLAY_TIME_REMIND_DISABLE_ATTRIBUTE, false);

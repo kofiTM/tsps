@@ -11,6 +11,8 @@
 
 const Shared = require("./Shared.Colosseum");
 const Run = require("./Run.Colosseum");
+const Hud = require("./Hud.Colosseum");
+const Scoreboard = require("./Scoreboard.Colosseum");
 
 const MOD_BUTTONS = Shared.COMPONENT.MOD_BUTTONS.map((component) => (Shared.INTERFACE.INTERMISSION << 16) | component);
 const CONFIRM_BUTTON = (Shared.INTERFACE.INTERMISSION << 16) | Shared.COMPONENT.CONFIRM;
@@ -30,14 +32,14 @@ function reachMinimus(event) {
 
 function startWave(event) {
   const run = ownRun(event);
-  if (!run) return false;
+  if (!run || event.npc !== run.minimus) return false;
   run.openIntermission();
   return true;
 }
 
 function leave(event) {
   const run = ownRun(event);
-  if (!run) return false;
+  if (!run || event.npc !== run.minimus) return false;
   run.askToLeave();
   return true;
 }
@@ -61,11 +63,17 @@ function confirm(event) {
  * Nothing in a run is safe, and the grave stands in the lobby (Wiki, Fortis Colosseum: "Their grave is also located there. All
  * unprotected items are moved to the grave"). Tradeables went to the lobby floor here instead, and untradeables to a
  * grave at the world spawn (an instance that names no grave tile): one death split in two.
+ * The fee is 75% off "until they have completed 100 waves", and "Waves completed in runs where the
+ * player died also count" (Wiki, Fortis Colosseum): the scoreboard's waves-completed count.
  */
+const DISCOUNTED_WAVES = 100;
+
 function graveInLobby(request) {
   if (!Run.runOf(request.player)) return;
   const at = Shared.loc(Shared.LOBBY_RESPAWN);
   request.tile = { x: at.getX(), y: at.getY(), z: at.getZ() };
+  const waves = Number(request.player.getAttribute(Scoreboard.ATTR.WAVES)) || 0;
+  if (waves < DISCOUNTED_WAVES) request.feeMultiplier = 0.25;
 }
 
 function dieInRun(event) {
@@ -74,6 +82,18 @@ function dieInRun(event) {
   event.handled = true;
   run.end("death");
   event.player.moveTo(Shared.loc(Shared.LOBBY_RESPAWN));
+}
+
+/**
+ * The death animation has started: whatever moves the player out next is that death. A first death that loses items
+ * goes to Death's Office (its death hook can answer before dieInRun), and leaving the arena that way was ended as a
+ * teleport: the run's Glory and the death on the scoreboard were lost.
+ */
+function dyingInRun({ player }) {
+  const run = Run.runOf(player);
+  if (!run) return;
+  run.dying = true;
+  Hud.drop(run);
 }
 
 /** Logged out inside (a crash, or the server stopping mid-run): the run is gone, back to the lobby. */
@@ -90,9 +110,9 @@ function ownRunOnly(event) {
   if (!run) return;
   const other = event.attacker?.__colosseumRun ? event.target : event.attacker;
   if (other?.isPlayer?.() && other !== run.player) event.allow = false;
-  // The seated Sol Heredit and Minimus are scenery here.
+  // The seated Sol Heredit, his gib, and Minimus are scenery here.
   const npc = event.attacker?.__colosseumRun ? event.attacker : event.target;
-  if (npc === run.sol || npc === run.minimus) event.allow = false;
+  if (npc === run.sol || npc === run.minimus || npc === run.solGib) event.allow = false;
 }
 
 module.exports = function registerColosseumArena(api) {
@@ -104,6 +124,7 @@ module.exports = function registerColosseumArena(api) {
   api.onInterfaceActionButton(CONFIRM_BUTTON, confirm);
   api.onCustomEvent("gravestones:grave-location", graveInLobby);
   api.onPlayerDeath(dieInRun);
+  api.onCustomEvent("player:dying", dyingInRun);
   api.onPlayerLogin(returnToLobby);
   api.onCanAttack(ownRunOnly);
 };
@@ -111,3 +132,4 @@ module.exports = function registerColosseumArena(api) {
 module.exports.pickModifier = pickModifier;
 module.exports.confirm = confirm;
 module.exports.dieInRun = dieInRun;
+module.exports.dyingInRun = dyingInRun;

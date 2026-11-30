@@ -6,7 +6,10 @@
  *   them for the killer as before, and Ultimate Ironmen drop everything on the floor;
  * - with "Food/Potions can form supply piles on death" on (gravestone_supplypiles_disabled 0),
  *   lost food and potions are dropped where the player died instead: "Some supplies have been
- *   dropped where you died.";
+ *   dropped where you died."; not in a private area (an instance: the Colosseum, Doom), which goes
+ *   with its run, so there they go to the grave with the rest (Wiki: Fortis Colosseum, "All
+ *   unprotected items are moved to the grave"; rsprox 238/04127, a Colosseum death holding an
+ *   anglerfish, makes no pile and no message);
  * - in the Wilderness "food, potions, and phoenix necklaces cannot be sent to a grave or dropped,
  *   and are instead deleted", and an existing grave moves to the new death.
  * World config `Gravestones:enabled` (default true) turns graves off: lost items fall to the
@@ -31,15 +34,62 @@ function makesGrave(player, killer) {
   return Common.ironmanMode(player) !== "ultimate";
 }
 
+/** Optional item scopes the preview to an unprotected copy; the owner gates PvP exceptions.
+ * `gravestones:pvp-item` { player, item, makesGrave }: read-only content decision, no item mutation.
+ */
 function queryMakesGrave(query) {
   query.makesGrave = !query.playerKill && makesGrave(query.player, null);
+  if (!query.playerKill || !query.item || !makesGrave(query.player, null)) return;
+  const { player, item } = query;
+  if (item.isTradeable() || item.isLostOnDeath() || !player.getEquipment().getItems().includes(item)) return;
+  // Read-only preview of an unprotected item. The mutating death nomination is never emitted here.
+  const policy = { player, item, makesGrave: false };
+  Common.api().emitCustomEvent("gravestones:pvp-item", policy);
+  query.makesGrave = policy.makesGrave === true;
+}
+
+/** Content may nominate victim-owned exceptions to the usual PvP routing.
+ * `gravestones:pvp-items` { player, killer, eligible, items }: eligible is only
+ * this death's lost, originally worn untradeables; items receives exact references.
+ * The grave owner rechecks against its own set, never accepting other PvP loot.
+ */
+function takePvpExceptions(event) {
+  const { player, killer, location } = event;
+  if (!killer || killer === player || player.isPlayerBot?.()) return;
+  if (!Common.api().getPluginConfig(ENABLED_CONFIG, true) || Common.ironmanMode(player) === "ultimate") return;
+  const worn = player.getEquipment().getItems();
+  const eligible = new Set(event.untradeables.filter(item => !item.isTradeable() && worn.includes(item)));
+  if (eligible.size === 0) return;
+  const originalSlots = new Map([...eligible].map(item => [item, { slot: worn.indexOf(item), id: item.getId() }]));
+  const layout = event.layout ? {
+    ...event.layout, inventory: event.layout.inventory?.slice(), equipment: event.layout.equipment?.slice(),
+  } : undefined;
+  const request = { player, killer, eligible: [...eligible], items: [] };
+  Common.api().emitCustomEvent("gravestones:pvp-items", request);
+  const selected = event.untradeables.filter(item => eligible.has(item) && request.items.includes(item) && !item.isTradeable());
+  if (selected.length === 0) return;
+  const taken = new Set(selected);
+  // A nominee may change form. Preserve its original worn slot using our private
+  // pre-query snapshot, without accepting layout or slot assignments from content.
+  for (const item of selected) {
+    const { slot, id } = originalSlots.get(item);
+    if (layout?.equipment?.[slot] === id) layout.equipment[slot] = item.getId();
+  }
+  for (let i = event.untradeables.length - 1; i >= 0; i--) {
+    if (taken.has(event.untradeables[i])) event.untradeables.splice(i, 1);
+  }
+  Grave.store(player, location, selected.map(Common.record), layout, Common.core().Wilderness.isIn(player));
+  Timer.track(player);
 }
 
 function takeDeathDrops(event) {
   const { player, killer, location } = event;
-  if (!makesGrave(player, killer)) return;
+  if (!makesGrave(player, killer)) {
+    takePvpExceptions(event);
+    return;
+  }
   const wilderness = Common.core().Wilderness.isIn(player);
-  const piles = !wilderness && Common.getVarbit(player, "supplyPilesDisabled") !== 1;
+  const piles = !wilderness && !player.getPrivateArea?.() && Common.getVarbit(player, "supplyPilesDisabled") !== 1;
   const lost = [...event.items, ...event.untradeables];
   const toGrave = [];
   const toFloor = [];

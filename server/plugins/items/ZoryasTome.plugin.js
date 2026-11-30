@@ -30,8 +30,13 @@ const LONGRANGE_EXTRA = 2;
 const SPECIAL_DRAIN = 50;
 const ACCURACY_MULTIPLIER = 2.5;
 const DAMAGE_MULTIPLIER = 1.6;
+/** Wiki: the special used while the buff runs has 300% increased accuracy and 120% increased damage. */
+const STACKED_ACCURACY_MULTIPLIER = 4;
+const STACKED_DAMAGE_MULTIPLIER = 2.2;
 const BUFF_ATTACKS = 3;
+/** Wiki: a special used while buffed adds 3 more buffed attacks, up to 5 stored. */
 const BUFF_ATTACKS_REPEATED = 5;
+const LOG_FILE = "logs/zoryas-tome.log";
 const BUFF_DURATION_MS = 30000;
 const STANDARD = { ANIMATION: 15139, FEMALE_ANIMATION: 15146, START: 4433, FEMALE_START: 4435, PROJECTILE: 4427, END: 4429 };
 const SPECIAL = { ANIMATION: 15140, FEMALE_ANIMATION: 15147, START: 4432, FEMALE_START: 4434, PROJECTILE: 4428, END: 4430 };
@@ -46,6 +51,20 @@ const buffs = new WeakMap();
 const casts = new WeakMap();
 /** Special hits, to start the buff when they land. */
 const specialHits = new WeakSet();
+/** Players whose current special is cast while the buff runs (the stacked bonuses). */
+const stackedCasts = new WeakSet();
+
+/** One line a cast to logs/zoryas-tome.log (ZORYA_LOG=0 silences it). */
+function log(player, text) {
+  if (process.env.ZORYA_LOG === "0") return;
+  try {
+    const fs = require("fs");
+    const path = require("path");
+    const file = path.resolve(LOG_FILE);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, `${new Date().toISOString()} ${player?.getUsername?.() ?? "?"} ${text}\n`);
+  } catch (_) { /* logging must never break combat */ }
+}
 
 function ids() {
   return core.ItemIdentifiers;
@@ -56,16 +75,28 @@ function weaponOf(player) {
 }
 
 function isTomeId(id) {
+  id=core.ItemAliases?.baseOf?.(Number(id))??id;
   return Number(id) === ids().ZORYAS_TOME || Number(id) === ids().ZORYAS_TOME_UNCHARGED_;
 }
 
 function wieldsTome(player, chargedOnly = false) {
-  const id = Number(weaponOf(player)?.getId?.() ?? -1);
+  const raw = Number(weaponOf(player)?.getId?.() ?? -1);
+  const id = core.ItemAliases?.baseOf?.(raw) ?? raw;
   return id === ids().ZORYAS_TOME || (!chargedOnly && id === ids().ZORYAS_TOME_UNCHARGED_);
 }
 
 function chargesOf(item) {
   return Math.max(0, Math.min(MAX_CHARGES, Math.floor(Number(item?.getMetaValue?.(CHARGES_META_KEY)) || 0)));
+}
+
+/**
+ * Wiki: Max hit = floor(Magic level / 3) - 9, from the current (boosted or drained) level, so 18
+ * at 81 and 24 at 99. A caller with no skills to read (a test stub) gets the Wiki's base 18.
+ */
+function maxHitFor(player) {
+  const level = player.getSkillManager?.()?.getCurrentLevel?.(core.Skill.MAGIC);
+  if (!Number.isFinite(level)) return BASE_MAX_HIT;
+  return Math.max(0, Math.floor(level / 3) - 9);
 }
 
 function buffAttacks(player) {
@@ -87,7 +118,7 @@ function spellFor(player) {
   const female = () => player.getAppearance?.().isMale?.() === false;
   spell = new CombatNormalSpell({
     spellId: () => ids().ZORYAS_TOME,
-    maximumHit: () => BASE_MAX_HIT,
+    maximumHit: () => maxHitFor(player),
     castAnimation: () => new Animation(female() ? gfx.FEMALE_ANIMATION : gfx.ANIMATION),
     startGraphic: () => new Graphic(female() ? gfx.FEMALE_START : gfx.START, GraphicHeight.HIGH),
     castProjectile: (cast, castOn) => Projectile.createProjectile(cast, castOn, gfx.PROJECTILE, 0, 20, 43, 31),
@@ -107,23 +138,54 @@ function useCharge(player) {
   const left = chargesOf(tome) - 1;
   tome.setMetaValue(CHARGES_META_KEY, Math.max(0, left));
   if (left > 0) return;
-  tome.setId(ids().ZORYAS_TOME_UNCHARGED_);
+  if(core.ItemAliases?.baseOf?.(tome.getId())==null)tome.setId(ids().ZORYAS_TOME_UNCHARGED_);
   player.getEquipment().refreshItems();
   player.getUpdateFlag().flag(Flag.APPEARANCE);
   player.sendMessage("Your Zorya's tome has run out of charges.");
 }
 
+/** Whether the armed special can be paid for, as the engine prices it (cost modifiers included). */
+function canPaySpecial(player) {
+  const special = player.getCombatSpecial?.() ?? null;
+  const affordable = core.CombatSpecial?.affordable;
+  return typeof affordable === "function"
+    ? affordable.call(core.CombatSpecial, player, special, SPECIAL_DRAIN)
+    : player.getSpecialPercentage() >= SPECIAL_DRAIN;
+}
+
 /** Decides what this cast is, spending the special's energy or a buffed attack. */
 function startCast(player) {
-  if (player.isSpecialActivated?.() && player.getSpecialPercentage() >= SPECIAL_DRAIN) {
+  stackedCasts.delete(player);
+  const armed = player.isSpecialActivated?.() === true;
+  if (armed && canPaySpecial(player)) {
     core.CombatSpecial.drain(player, SPECIAL_DRAIN);
     casts.set(player, "special");
+    if (buffAttacks(player) > 0) stackedCasts.add(player);
   } else if (buffAttacks(player) > 0) {
-    buffs.get(player).attacks--;
+    const buff = buffs.get(player);
+    buff.attacks--;
+    // Wiki: each buffed attack restarts the 30 seconds.
+    buff.expires = Date.now() + BUFF_DURATION_MS;
     casts.set(player, "buffed");
   } else {
     casts.set(player, "normal");
   }
+  log(player, `cast=${casts.get(player)}${stackedCasts.has(player) ? "(stacked)" : ""} armed=${armed} energy=${player.getSpecialPercentage?.()} buffLeft=${buffAttacks(player)}`);
+}
+
+/**
+ * Wiki: a special that hits buffs the next three attacks (three more, up to five, when cast while
+ * the buff runs). The roll is made on the cast, so the buff starts there: waiting for the hit to
+ * land left the very next attack unbuffed whenever it came on the landing tick.
+ */
+function startBuff(player, accurate) {
+  if (!accurate) {
+    log(player, "special missed: no buff");
+    return;
+  }
+  const attacks = Math.min(BUFF_ATTACKS_REPEATED, buffAttacks(player) + BUFF_ATTACKS);
+  buffs.set(player, { attacks, expires: Date.now() + BUFF_DURATION_MS });
+  log(player, `special hit: buff=${attacks}`);
 }
 
 function tomeMethod() {
@@ -134,6 +196,13 @@ function tomeMethod() {
     canAttack(character) {
       const player = character.getAsPlayer();
       if (!wieldsTome(player, true) || chargesOf(weaponOf(player)) <= 0) {
+        // A charged tome with nothing in it (a spawned copy) is really the uncharged one.
+        const tome = weaponOf(player);
+        if (Number(tome?.getId?.()) === ids().ZORYAS_TOME) {
+          tome.setId(ids().ZORYAS_TOME_UNCHARGED_);
+          player.getEquipment().refreshItems();
+          player.getUpdateFlag().flag(core.Flag.APPEARANCE);
+        }
         player.sendMessage("Your Zorya's tome has no charges! You need to charge it with astral and nature runes.");
         player.getCombat().reset();
         return false;
@@ -145,16 +214,20 @@ function tomeMethod() {
       return true;
     }
 
+    /**
+     * While any tome is worn: an empty one is refused by canAttack, which says why. Refusing here
+     * instead left the player silently facing the target (combat keeps the target and leaves the
+     * message to the method).
+     */
     canPursue(character) {
-      const player = character.getAsPlayer();
-      return wieldsTome(player, true) && chargesOf(weaponOf(player)) > 0;
+      return wieldsTome(character.getAsPlayer());
     }
 
     hits(character, target) {
       const spell = spellFor(character.getAsPlayer());
       const hit = new PendingHit(character, target, this, MagicCombatMethod.hitDelay(character, target, spell), true).setSpell(spell);
       spell.onHitCalc(hit);
-      if (spellKinds.get(spell) === "special") specialHits.add(hit);
+      if (spellKinds.get(spell) === "special") startBuff(character.getAsPlayer(), hit.isAccurate?.() === true);
       return [hit];
     }
 
@@ -182,34 +255,41 @@ function resolveTome(attacker) {
   return wieldsTome(attacker.getAsPlayer()) ? tomeMethod() : null;
 }
 
-/** Wiki: a landed special buffs the next three attacks, five when used again during the buff. */
+/** Kept for callers of the old landing-time hook: the buff now starts on the cast (startBuff). */
 function onHitResolved({ attacker, hit }) {
   if (!attacker?.isPlayer?.() || !hit || !specialHits.has(hit)) return;
   specialHits.delete(hit);
-  if (!hit.isAccurate?.()) return;
-  const repeated = buffAttacks(attacker) > 0;
-  buffs.set(attacker, { attacks: repeated ? BUFF_ATTACKS_REPEATED : BUFF_ATTACKS, expires: Date.now() + BUFF_DURATION_MS });
+  startBuff(attacker, hit.isAccurate?.() === true);
 }
 
-function boosted(request) {
+/** "special" | "stacked" | "buffed" for a boosted tome roll, else null. */
+function boostOf(request) {
   const player = request.attacker;
-  if (!player?.isPlayer?.() || !spellKinds.has(request.spell)) return false;
+  if (!player?.isPlayer?.() || !spellKinds.has(request.spell)) return null;
   const kind = spellKinds.get(request.spell);
-  return kind === "special" || kind === "buffed";
+  if (kind === "special") return stackedCasts.has(player) ? "stacked" : "special";
+  return kind === "buffed" ? "buffed" : null;
 }
 
 function onMaxHit(request) {
-  if (boosted(request)) request.maxHit = Math.floor(request.maxHit * DAMAGE_MULTIPLIER);
+  const boost = boostOf(request);
+  if (boost) request.maxHit = Math.floor(request.maxHit * (boost === "stacked" ? STACKED_DAMAGE_MULTIPLIER : DAMAGE_MULTIPLIER));
 }
 
 function onAttackRoll(request) {
-  if (boosted(request)) request.attackRoll = Math.floor(request.attackRoll * ACCURACY_MULTIPLIER);
+  const boost = boostOf(request);
+  if (boost) request.attackRoll = Math.floor(request.attackRoll * (boost === "stacked" ? STACKED_ACCURACY_MULTIPLIER : ACCURACY_MULTIPLIER));
+}
+
+/** Wiki: teleporting clears the stored buff. */
+function onTeleported({ player }) {
+  if (player && buffs.delete(player)) log(player, "teleported: buff cleared");
 }
 
 function setCharges(player, tome, value) {
   const clamped = Math.max(0, Math.min(MAX_CHARGES, Math.floor(value)));
   tome.setMetaValue(CHARGES_META_KEY, clamped);
-  tome.setId(clamped > 0 ? ids().ZORYAS_TOME : ids().ZORYAS_TOME_UNCHARGED_);
+  if(core.ItemAliases?.baseOf?.(tome.getId())==null)tome.setId(clamped > 0 ? ids().ZORYAS_TOME : ids().ZORYAS_TOME_UNCHARGED_);
   player.getInventory().refreshItems();
 }
 
@@ -250,6 +330,18 @@ function chargeTome(event) {
   takePlain(inventory, ids().NATURE_RUNE, affordable * NATURE_PER_CHARGE);
   setCharges(player, tome, current + affordable);
   player.sendMessage(`You apply ${affordable.toLocaleString()} charge${affordable === 1 ? "" : "s"} to your Zorya's tome.`);
+}
+
+/**
+ * "item:fill-charges" { player, item, handled }: content that hands out a tome ready to use
+ * (the PvP Arena's load-outs) asks for a full one.
+ */
+function fillCharges(event) {
+  const tome = event?.item;
+  if (!isTomeId(tome?.getId?.())) return;
+  tome.setMetaValue(CHARGES_META_KEY, MAX_CHARGES);
+  tome.setId(ids().ZORYAS_TOME);
+  event.handled = true;
 }
 
 /** The cache's "Charge" option: like Sanguinesti's, the runes are used on the tome. */
@@ -321,11 +413,13 @@ module.exports = {
     api.onCombatHitResolved(onHitResolved);
     api.onCustomEvent("combat:magic-max-hit", onMaxHit);
     api.onCustomEvent("combat:magic-attack-roll-modify", onAttackRoll);
+    api.onCustomEvent("teleport:landed", onTeleported);
     api.registerCombatMethodResolver({ resolve: resolveTome });
     api.registerCombatSpecial(flowSpecial());
+    api.onCustomEvent("item:fill-charges", fillCharges);
   },
   _test: {
-    chargesOf, setCharges, useCharge, chargeTome, checkCharges, uncharge, onHitResolved, onMaxHit, onAttackRoll,
-    buffs, casts, specialHits, buffAttacks, MAX_CHARGES, CHARGES_META_KEY, BUFF_ATTACKS, BUFF_ATTACKS_REPEATED,
+    chargesOf, setCharges, useCharge, maxHitFor, fillCharges, chargeTome, checkCharges, uncharge, onHitResolved, onMaxHit, onAttackRoll,
+    buffs, casts, specialHits, stackedCasts, buffAttacks, startBuff, startCast, onTeleported, MAX_CHARGES, CHARGES_META_KEY, BUFF_ATTACKS, BUFF_ATTACKS_REPEATED,
   },
 };

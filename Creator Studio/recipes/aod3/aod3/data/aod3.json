@@ -1,0 +1,178 @@
+{
+  "_about": [
+    "Nex, Angel of Death as RS3 has her (::aod3). Life points and damage are RS3's divided by 100 (an RS3 life point is a hundredth of a hitpoint here):",
+    "3,000,000 life points = 30,000 hitpoints, her 2,123 hits = 21. Ticks, tiles, lines and the order of things are the RS3 950 server's (Ataraxia950, activities/aod).",
+    "Values under \"softened\" are NOT RS3's: as written there they make the fight unwinnable alone. RS3's own are beside each one."
+  ],
+  "hitpoints": 30000,
+  "attackEvery": 4,
+  "maxHit": 21,
+  "splashHit": 19,
+  "prayerFactor": 0.5,
+  "abilityFirst": [
+    17,
+    33
+  ],
+  "abilityEvery": [
+    50,
+    83
+  ],
+  "phases": {
+    "praesul": 0.7,
+    "escalation": 0.6,
+    "lastStand": 0.2
+  },
+  "leaveTo": [
+    3222,
+    3218,
+    0
+  ],
+  "npcs": {
+    "_about": "Stand-ins from the game until RS3's own are ported: the owner's pillars (17001-17004), amalgamations (17007-17010) and Praesul (17011-17014), and OSRS's blood reaver (11294).",
+    "crystals": {
+      "blood": 17001,
+      "ice": 17002,
+      "smoke": 17003,
+      "shadow": 17004
+    },
+    "amalgamations": {
+      "smoke": 17007,
+      "shadow": 17008,
+      "blood": 17009,
+      "ice": 17010
+    },
+    "praesul": {
+      "smoke": 17011,
+      "shadow": 17012,
+      "blood": 17013,
+      "ice": 17014
+    },
+    "reaver": 11294
+  },
+  "amalgamation": {
+    "hitpoints": 400,
+    "ticks": 53,
+    "summonHit": 400
+  },
+  "praesul": {
+    "hitpoints": 3000,
+    "weakHitpoints": 1500,
+    "attackEvery": 5,
+    "maxHit": 13,
+    "anim": 1979
+  },
+  "crystal": {
+    "hitpoints": 2000
+  },
+  "orbs": {
+    "perPlayer": 3,
+    "ticks": 40,
+    "_about": "RS3: at most three orbs a player; an orb fades as it is strengthened by others in its row or column (not ported: here each lasts 40 ticks)"
+  },
+  "softened": {
+    "reaver": {
+      "hitpoints": 100,
+      "rs3Hitpoints": 500,
+      "sacrificeShare": 0.6,
+      "sacrificeCap": 35,
+      "rs3SacrificeCap": null,
+      "damageCapPerHit": null,
+      "rs3DamageCapPerHit": 10,
+      "waitTicks": 6
+    },
+    "icePrison": {
+      "pinTicks": 12,
+      "rs3PinTicks": 34,
+      "why": "RS3 pins you until your team kills the icicle on you (an NPC that is not ported yet)"
+    },
+    "instantKill": {
+      "hit": 150,
+      "why": "RS3 kills outright; here it is a hit of 150 that the arena's safe death catches"
+    }
+  },
+  "effects": {
+    "_about": "RS3's graphics and projectiles are not in the game yet: these are OSRS Nex's own (plugins/bosses/data/nex.json), element for element.",
+    "projectiles": {
+      "smoke": {
+        "id": 1997,
+        "startHeight": 25,
+        "endHeight": 24
+      },
+      "shadow": {
+        "id": 1999,
+        "startHeight": 35,
+        "endHeight": 32
+      },
+      "blood": {
+        "id": 2000,
+        "startHeight": 12,
+        "endHeight": 10
+      },
+      "ice": {
+        "id": 2004,
+        "startHeight": 15,
+        "endHeight": 12
+      },
+      "magic": {
+        "id": 2007,
+        "startHeight": 25,
+        "endHeight": 24
+      }
+    },
+    "impacts": {
+      "smoke": 1998,
+      "shadow": 383,
+      "blood": 2001,
+      "ice": 2005,
+      "magic": 2008
+    },
+    "explosion": 2013,
+    "tileBlast": 2014,
+    "iceGround": 2005,
+    "shadowGround": 383,
+    "smokeGround": 1998
+  },
+  "lines": {
+    "interrupted": "%s has interrupted the flowing energy. A shrill laugh echoes from above.",
+    "arrive": "Witness the true power of the elements. The pure power I have wrought into my will.",
+    "hiss": "Nex lets out a slight hiss as she lands a hit on you.",
+    "elements": [
+      "The elements, they call to me..",
+      "WITNESS THEIR RAW POWER."
+    ],
+    "sacrifice": "Taste the true power of a blood sacrifice.",
+    "orbs": "Let the shadow engulf you. Give in to it.",
+    "praesul": [
+      "Hahahahaha, you've done well to come this far, but it ends here.",
+      "Come forth my Praesul, aid me.",
+      "Show these intruders the true meaning of pain."
+    ],
+    "amalgamations": "Nex brings forth powerful amalgations of each element.",
+    "escalation": [
+      "Understand this mortals, you know nothing of the power you meddle with.",
+      "Feel the uncontrollable nature of it overcome you.",
+      "These are the very elements of my creation.. This is everything... EVERYTHING!"
+    ],
+    "smokeWall": "Feel the smoke flow all around you. LET IT CONSUME YOU.",
+    "smokeFrom": "Nex begins to draw smoke from the %s towards you.",
+    "pool": "Even I can not control the element of smoke... Let us see if you can.",
+    "poolCast": "Nex casts a thick black smoke towards the centre of the arena.",
+    "poolSoaked": "%s has unleashed the power of the unstable smoke.",
+    "prison": [
+      "You... Stay...",
+      "DOWN!"
+    ],
+    "prisonFeet": "Ice begins to form around your feet, locking you in place!",
+    "prisonPinned": "An icicle falls from the ceiling pinning you in place.",
+    "lastStand": "Noooo... You can not defeat me...",
+    "shielded": "Nex is currently being shielded by the crystals contained within the pillars.",
+    "crystalImmune": "The crystal is currently invulnerable to damage.",
+    "virus": "Nex infects you with a powerful virus!",
+    "marked": "Nex has marked you to take the full force of the elements.",
+    "domeSaved": "The shield blocks most of the damage, but you feel the elements boiling up inside.",
+    "defeated": "You defeat the Nex, Angel of Death.",
+    "expired": "This arena has now expired and no further bosses will spawn.",
+    "shardSearch": "You find a few odd looking books inside the shard.",
+    "energyPrompt": "Interrupt the flowing energy?"
+  }
+}

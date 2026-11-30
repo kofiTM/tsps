@@ -7,7 +7,7 @@
  * 6) into a fresh minion at the egg's tile (hatch mark 2927/2928/2929 + 11503, the loc
  * swapped for the non-blocking 29733), which goes for the player 3 ticks later. Acidic spits
  * (11498, projectile 1560, sound 9378), Mirrorback melees (11500) and reflects half of every
- * non-halberd, non-ranged, non-magic hit back at its attacker, Ruptura never attacks: it
+ * non-halberd, non-ranged, non-magic hit from melee distance back at its attacker, Ruptura never attacks: it
  * runs at its target and explodes (11504 + graphic 2925), hurting Araxxor 80/64/48/33 by
  * distance two ticks later and going two ticks after that.
  *
@@ -27,6 +27,14 @@ const HATCH_ANIMATION = 11503;
 const EGG_ANIMATION = 11506;
 const EGG_DEATH_ANIMATION = 11508;
 const RUPTURA_BURST_ATTRIBUTE = "araxxor:ruptura-burst";
+/** Captured: a Ruptura bursts two ticks after it stops by its target. */
+const RUPTURA_PRIME_TICKS = 2;
+/** Captured: each araxyte's death with the boss, as [animation, ticks until it goes]. */
+const BOSS_DEATH = Object.freeze({
+  [Shared.MINION_ID.mirrorback]: Object.freeze([11510, 2]),
+  [Shared.MINION_ID.acidic]: Object.freeze([Shared.EXPLODE_ANIMATION, 2]),
+  [Shared.MINION_ID.ruptura]: Object.freeze([Shared.EXPLODE_ANIMATION, 4]),
+});
 const INSTANT_KILL_WEAPONS = ["noxious halberd", "crossbow", "ballista"];
 
 function alive(entity) {
@@ -174,20 +182,45 @@ function pinEggs(session) {
   }
 }
 
-/** Everything still standing crumbles when the boss dies: eggs (11508) and minions go. */
-function crumbleAll(bossNpc) {
+/**
+ * Her brood dies with her (captured, ticks from her death animation; rsprox 550, 1768, 788, 3280,
+ * 3347): every living araxyte plays its death animation on that tick and goes (Acidic 11504 and the
+ * Mirrorback 11510 two ticks later, Ruptura 11504 four), with no acid splash or blast; the eggs
+ * crumble (11508) the tick after and go two ticks later, freeing their tiles then. `lag` is the
+ * ticks until her death animation.
+ */
+function dieWithBoss(bossNpc, lag = 0) {
   const session = sessionOf(bossNpc);
   if (!session) return;
-  for (const entry of session.eggs) {
-    if (!alive(entry.npc)) continue;
-    entry.npc.performAnimation(new core.Animation(EGG_DEATH_ANIMATION));
-    later(2, entry.npc, () => core.World.getRemoveNPCQueue().push(entry.npc));
-    unblockEgg(entry);
-  }
-  for (const minion of session.minions) {
-    if (alive(minion)) core.World.getRemoveNPCQueue().push(minion);
-  }
+  const minions = session.minions.filter(alive);
   session.minions.length = 0;
+  for (const minion of minions) {
+    // Nothing more from them: no attack, no burst, no step.
+    minion.setAttribute?.(RUPTURA_BURST_ATTRIBUTE, true);
+    minion.getCombat?.().reset?.();
+    minion.setMobileInteraction?.(null);
+    minion.getMovementQueue?.().setBlockMovement?.(true);
+  }
+  const eggs = session.eggs.filter((entry) => alive(entry.npc));
+  const dieNow = (ticks, action) => (ticks > 0 ? later(ticks, bossNpc, action) : action());
+  dieNow(lag, () => {
+    for (const minion of minions) {
+      if (!minion.isRegistered?.()) continue;
+      const [animation, removeAfter] = BOSS_DEATH[minion.getId?.()] ?? [Shared.EXPLODE_ANIMATION, 2];
+      minion.performAnimation(new core.Animation(animation));
+      later(removeAfter, minion, () => core.World.getRemoveNPCQueue().push(minion));
+    }
+  });
+  dieNow(lag + 1, () => {
+    for (const entry of eggs) {
+      if (!entry.npc.isRegistered?.()) continue;
+      entry.npc.performAnimation(new core.Animation(EGG_DEATH_ANIMATION));
+      later(2, entry.npc, () => {
+        unblockEgg(entry);
+        core.World.getRemoveNPCQueue().push(entry.npc);
+      });
+    }
+  });
 }
 
 /**
@@ -208,15 +241,45 @@ function edgeDistance(npc, target) {
   return Math.max(dx, dy);
 }
 
-/** The Ruptura's burst: 11504 with the 2925 explosion, then 2 ticks later the blast lands
- * (captured) on the boss, nearby players, minions and idle eggs - the egg-lure tactic works
- * because a burst catches the next egg too. The araxyte goes two ticks after that. */
-function explodeRuptura(npc, target) {
+/**
+ * The Ruptura reaches its target (captured, rsprox 550 and 1768): it stops and stops facing it,
+ * and two ticks later bursts.
+ */
+function primeRuptura(npc) {
   if (npc.getAttribute?.(RUPTURA_BURST_ATTRIBUTE) === true) return;
+  npc.setAttribute?.(RUPTURA_BURST_ATTRIBUTE, true);
+  npc.getMovementQueue?.().setBlockMovement?.(true);
+  npc.getMovementQueue?.().reset?.();
+  npc.setMobileInteraction?.(null);
+  npc.getCombat?.().reset?.();
+  later(RUPTURA_PRIME_TICKS, npc, () => {
+    if (!alive(npc)) return;
+    explodeRuptura(npc);
+  });
+}
+
+/**
+ * The Ruptura's burst: 11504 with the 2925 explosion. The tick after, the blast reaches players
+ * near it; the tick after that (captured) the boss, minions and idle eggs - the egg-lure tactic
+ * works because a burst catches the next egg too. The araxyte goes two ticks after that.
+ */
+function explodeRuptura(npc) {
   npc.setAttribute?.(RUPTURA_BURST_ATTRIBUTE, true);
   npc.getMovementQueue?.().setBlockMovement?.(true);
   npc.performAnimation(new core.Animation(Shared.EXPLODE_ANIMATION));
   npc.performGraphic(new core.Graphic(Shared.RUPTURA_EXPLOSION_GFX));
+  later(1, npc, () => {
+    for (const player of npc.getPlayersWithinDistance?.(5) ?? []) {
+      if (!alive(player)) continue;
+      const distance = edgeDistance(npc, player);
+      if (distance < Shared.RUPTURA_PLAYER_DAMAGE.length) {
+        player.getCombat().getHitQueue().addPendingDamage([
+          new core.HitDamage(Shared.RUPTURA_PLAYER_DAMAGE[distance], core.HitMask.RED),
+        ]);
+        CombatAchievements.avoidableDamage(player, Shared.RUPTURA_PLAYER_DAMAGE[distance], CombatAchievements.FAILURE.ruptura);
+      }
+    }
+  });
   later(2, npc, () => {
     const session = sessionOf(npc);
     const boss = session?.npc ?? null;
@@ -230,16 +293,6 @@ function explodeRuptura(npc, target) {
         boss.getCombat().getHitQueue().addPendingDamage([
           new core.HitDamage(Shared.RUPTURA_BOSS_DAMAGE[distance], core.HitMask.BLUE),
         ]);
-      }
-    }
-    for (const player of npc.getPlayersWithinDistance?.(5) ?? []) {
-      if (!alive(player)) continue;
-      const distance = edgeDistance(npc, player);
-      if (distance < Shared.RUPTURA_PLAYER_DAMAGE.length) {
-        player.getCombat().getHitQueue().addPendingDamage([
-          new core.HitDamage(Shared.RUPTURA_PLAYER_DAMAGE[distance], core.HitMask.RED),
-        ]);
-        CombatAchievements.avoidableDamage(player, Shared.RUPTURA_PLAYER_DAMAGE[distance]);
       }
     }
     let araxytesKilled = 0;
@@ -307,7 +360,7 @@ function maxHitVsAraxyte(player, hit) {
   return core.DamageFormulas.calculateMaxMeleeHit(player);
 }
 
-/** Max-hit setups, then the Mirrorback's reflection: half back at melee attackers. */
+/** Max-hit setups, then the Mirrorback's reflection: half back at melee attackers in reach. */
 function modifyHit(event) {
   const { npc, hit } = event;
   const id = npc?.getId?.();
@@ -332,12 +385,28 @@ function modifyHit(event) {
   if (instantKillWeapon(player)) return;
   const type = hit.getCombatType?.();
   if (type === core.CombatType.MAGIC || type === core.CombatType.RANGED) return;
-  const damage = hits.reduce((total, part) => total + (part.getDamage?.() ?? 0), 0);
-  if (damage <= 1) return;
+  // Wiki: only melee "within melee distance" recoils. A tile between the player and the
+  // mirrorback (a two-tile melee weapon such as a scythe) negates the effect.
+  if (edgeDistance(npc, player) > 1) return;
+  const parts = hits.map((part) => part.getDamage?.() ?? 0);
+  let damage = parts.reduce((total, part) => total + part, 0);
+  if (player.hasVengeanceReturn?.()) {
+    // Vengeance takes the first part's recoil: the message, "Taste vengeance!" and three quarters
+    // of that part back on the Mirrorback; later parts still recoil (rsprox_transcripts/237/01179.txt
+    // tick 223: 13 and 6, a 9 rebound, 3 on the player; 237/01180.txt tick 65: 29 and 3, 21 and 1).
+    const first = parts.findIndex((part) => Math.floor(part * Shared.MIRRORBACK_RECOIL_FACTOR) > 0);
+    if (first >= 0) {
+      player.sendMessage(Shared.MIRRORBACK_VENGEANCE_MESSAGE);
+      core.CombatFactory.handleVengeance(player, npc, parts[first]);
+      damage -= parts[first];
+    }
+  }
+  const recoil = Math.floor(damage * Shared.MIRRORBACK_RECOIL_FACTOR);
+  if (recoil <= 0) return;
   player.getCombat().getHitQueue().addPendingDamage([
-    new core.HitDamage(Math.floor(damage / 2), core.HitMask.RED),
+    new core.HitDamage(recoil, core.HitMask.RED),
   ]);
-  CombatAchievements.avoidableDamage(player, Math.floor(damage / 2));
+  CombatAchievements.avoidableDamage(player, recoil, CombatAchievements.FAILURE.reflected);
 }
 
 /** The eggs themselves are inert: no attacks, no retaliation, no pursuit. */
@@ -379,7 +448,7 @@ function minionClass() {
       if (id === Shared.MINION_ID.ruptura) {
         if (edgeDistance(npc, target) <= 2) {
           this.attack = "burst";
-          explodeRuptura(npc, target);
+          primeRuptura(npc);
         }
         return;
       }
@@ -428,11 +497,18 @@ function minionClass() {
   };
 }
 
+/** Captured: every tick the Mirrorback takes a hit has area sound 4020 on its tile. */
+function mirrorbackHitSound({ target }) {
+  if (!target?.isNpc?.() || target.getId?.() !== Shared.MINION_ID.mirrorback) return;
+  Shared.playHitSound(core, target, Shared.HIT_SOUND.mirrorback);
+}
+
 function attach(pluginApi) {
   api = pluginApi;
   core = pluginApi.core;
   BonusManager = pluginApi.getBonusManager();
   pluginApi.onNpcHitModify(modifyHit);
+  pluginApi.onCustomEvent("combat:damage-apply", mirrorbackHitSound);
   pluginApi.registerNpcCombatMethodProvider(
     [core.NpcIdentifiers.EGG_10, core.NpcIdentifiers.EGG_11, core.NpcIdentifiers.EGG_12],
     eggClass(),
@@ -451,9 +527,11 @@ module.exports = {
   hatchNext,
   ensureTargets,
   pinEggs,
-  crumbleAll,
+  dieWithBoss,
+  primeRuptura,
   explodeRuptura,
   modifyHit,
+  mirrorbackHitSound,
   instantKillWeapon,
   crushStyle,
   minionClass,

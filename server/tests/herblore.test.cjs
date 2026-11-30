@@ -14,7 +14,7 @@ const AmuletOfChemistry = require("../plugins/items/AmuletOfChemistry.plugin");
 
 let core;
 const hooks = { firstAction: [], itemOnItem: [], itemActions: new Map(), customEvents: new Map() };
-const world = { quests: new Map(), cape: false, diaries: new Set() };
+const world = { quests: new Map(), cape: false, diaries: new Set(), unlocks: new Map() };
 
 const api = new Proxy({
   onItemFirstAction(handler) { hooks.firstAction.push(handler); },
@@ -28,6 +28,7 @@ const api = new Proxy({
     if (name === "quest:is-started") request.started = world.quests.get(`${request.key}:started`) ?? true;
     if (name === "skillcape:has-perk") request.result = world.cape;
     if (name === "diary:is-complete") request.complete = world.diaries.has(`${request.diary}:${request.tier}`);
+    if (name === "herblore:unlocked" && world.unlocks.has(request.unlock)) request.allowed = world.unlocks.get(request.unlock);
   },
 }, { get: (target, key) => (key === "core" ? core : key in target ? target[key] : () => {}) });
 
@@ -47,6 +48,7 @@ beforeEach(() => {
   world.quests.clear();
   world.cape = false;
   world.diaries.clear();
+  world.unlocks.clear();
 });
 
 const obj = (name) => core.CacheDefinitions.getObjId(name);
@@ -60,7 +62,7 @@ function inventory(contents) {
       const held = self.getAmount(item.getId());
       return held > 0 && core.ItemDefinition.forId(item.getId()).isStackable()
         ? Math.min(item.getAmount(), 2 ** 31 - 1 - held)
-        : self.getFreeSlots() > 0 ? item.getAmount() : 0;
+        : self.getFreeSlots() > 0 ? Math.min(item.getAmount(), 2 ** 31 - 1) : 0;
     },
     full() { return self; },
     getItems: () => slots.map((item) => item ?? new core.Item(-1, 0)),
@@ -72,8 +74,10 @@ function inventory(contents) {
     addItem(item) {
       const stack = core.ItemDefinition.forId(item.getId()).isStackable();
       const existing = stack && slots.find((slot) => slot?.getId() === item.getId());
-      if (existing) existing.setAmount(existing.getAmount() + item.getAmount());
-      else for (let n = 0; n < (stack ? 1 : item.getAmount()); n++) slots[slots.indexOf(null)] = new core.Item(item.getId(), stack ? item.getAmount() : 1);
+      // Trim like ItemContainer.add: a stack caps at 2^31-1 and a non-stackable item takes one slot.
+      if (existing) existing.setAmount(Math.min(2 ** 31 - 1, existing.getAmount() + item.getAmount()));
+      else if (stack && slots.includes(null)) slots[slots.indexOf(null)] = new core.Item(item.getId(), Math.min(item.getAmount(), 2 ** 31 - 1));
+      else for (let n = 0; n < item.getAmount() && slots.includes(null); n++) slots[slots.indexOf(null)] = new core.Item(item.getId(), 1);
       return self;
     },
     deleteNumber(id, amount) {
@@ -236,7 +240,9 @@ test("a herb in a vial of water makes the unfinished potion, with no XP", () => 
 test("a secondary finishes the potion at the Wiki's level and XP", () => {
   const low = player([["guamvial"], ["eye_of_newt"]], 2);
   use(low, "eye_of_newt", "guamvial");
-  assert.deepEqual(low.sent.messages, ["You need a Herblore level of 3 to combine those."]);
+  // rsprox_transcripts/227/910269.txt tick 22640: a messagebox, not a plain chat line.
+  assert.deepEqual(low.sent.messages, []);
+  assert.match(low.sent.dialogue, /"You need a Herblore level of 3 to combine those\."/);
   const who = player([["ranarrvial"], ["snape_grass"]], 38);
   use(who, "snape_grass", "ranarrvial");
   assert.equal(who.inv.count("3doseprayerrestore"), 1);
@@ -406,6 +412,36 @@ test("super antifire needs Dragon Slayer II", () => {
   assert.deepEqual(who.sent.spam, ["You mix the crushed superior dragon bones into your antifire potion."]);
 });
 
+// Wiki (Relicym's balm): Herblore 8, 40 XP, a 3-dose balm from the rogue's purse potion and snake weed (or the snakeweed
+// mixture and a rogue's purse), once Sithik has told the player the cure; (Unfinished potion (Rogue's Purse)): 0 XP and
+// "You're not sure what effect this might have." before that.
+test("Relicym's balm and its unfinished potion wait for Sithik's cure", () => {
+  world.unlocks.set("relicyms_balm", false);
+  const early = player([["rogues_purse"], ["vial_water"]], 8);
+  assert.equal(use(early, "rogues_purse", "vial_water"), true);
+  assert.deepEqual(early.sent.messages, ["You're not sure what effect this might have."]);
+  assert.equal(early.inv.count("rogues_purse_sol"), 0);
+  assert.equal(early.inv.count("rogues_purse"), 1);
+  const zahur = { herbId: obj("rogues_purse"), baseId: obj("vial_water"), player: early, potion: null };
+  for (const handler of hooks.customEvents.get("herblore:unfinished")) handler(zahur);
+  assert.equal(zahur.potion, null, "Zahur makes none either");
+
+  world.unlocks.set("relicyms_balm", true);
+  const who = player([["rogues_purse"], ["vial_water"], ["snake_weed"]], 8);
+  use(who, "vial_water", "rogues_purse");
+  assert.equal(who.inv.count("rogues_purse_sol"), 1);
+  assert.equal(who.sent.xp, 0);
+  use(who, "snake_weed", "rogues_purse_sol");
+  ticks(2);
+  assert.equal(who.inv.count("relicyms_balm3"), 1);
+  assert.equal(who.sent.xp, 40);
+  const mixture = player([["snakeweed_sol"], ["rogues_purse"]], 8);
+  use(mixture, "rogues_purse", "snakeweed_sol");
+  ticks(2);
+  assert.equal(mixture.inv.count("relicyms_balm3"), 1);
+  assert.equal(mixture.sent.xp, 40);
+});
+
 test("sanfew serum is made in three steps", () => {
   const who = player([["3dose2restore"], ["unicorn_horn_dust"], ["snake_weed"], ["nail_beast_nail"]], 65);
   use(who, "unicorn_horn_dust", "3dose2restore");
@@ -510,30 +546,79 @@ test("a pestle and mortar grinds at once, two ticks later, then every three", ()
   assert.equal(who.sent.xp, 0);
 });
 
-test("eight anchovy paste on a vial uses the sieve and preserves it", () => {
-  const who = player([["ii_anchovy_paste", 8], ["vial_empty"], ["mourning_sieve"]]);
-  const pair = (first, second, actor = who) => {
-    const items = actor.inv.getItems();
-    const usedItemSlot = items.findIndex(item => item.getId() === obj(first));
-    const usedWithItemSlot = items.findIndex(item => item.getId() === obj(second));
-    const event = { player: actor, usedItem: items[usedItemSlot], usedWithItem: items[usedWithItemSlot],
-      usedItemId: obj(first), usedWithItemId: obj(second), usedItemSlot, usedWithItemSlot, handled: false };
-    for (const handler of hooks.itemOnItem) { handler(event); if (event.handled) break; }
-    return event;
-  };
-  assert.equal(pair("vial_empty", "ii_anchovy_paste").handled, false, "direction matters");
-  assert.equal(pair("ii_anchovy_paste", "vial_empty").handled, true);
-  assert.equal(who.inv.count("ii_anchovy_paste"), 0);
-  assert.equal(who.inv.count("ii_anchovy_oil"), 1);
+/** Item-on-item through every registered hook, with the slots the client sends. */
+function pairOn(actor, first, second) {
+  const items = actor.inv.getItems();
+  const usedItemSlot = items.findIndex(item => item.getId() === obj(first));
+  const usedWithItemSlot = items.findIndex(item => item.getId() === obj(second));
+  const event = { player: actor, usedItem: items[usedItemSlot], usedWithItem: items[usedWithItemSlot],
+    usedItemId: obj(first), usedWithItemId: obj(second), usedItemSlot, usedWithItemSlot, handled: false };
+  for (const handler of hooks.itemOnItem) { handler(event); if (event.handled) break; }
+  return event;
+}
+
+test("paste on the sieve takes 8 paste and the vial, oil in the first free slot (rec 468 tick 4567)", () => {
+  // Rec 468: 10 paste in slot 9, sieve in 10, slot 11 held, the vial in 21; the oil went to 12.
+  const who = player([["ii_anchovy_paste", 10], ["mourning_sieve"], ["bones"]]);
+  who.inv.setItem(20, new core.Item(obj("vial_empty"), 1));
+  assert.equal(pairOn(who, "ii_anchovy_paste", "mourning_sieve").handled, true);
+  assert.equal(who.inv.count("ii_anchovy_paste"), 2);
+  assert.equal(who.inv.count("vial_empty"), 0);
+  assert.equal(who.inv.getItems()[3].getId(), obj("ii_anchovy_oil"), "first free slot, not the vial's");
   assert.equal(who.inv.count("mourning_sieve"), 1);
-  const short = player([["ii_anchovy_paste", 7], ["vial_empty"], ["mourning_sieve"]]);
-  pair("ii_anchovy_paste", "vial_empty", short);
-  assert.equal(short.inv.count("ii_anchovy_paste"), 7);
-  assert.equal(short.inv.count("vial_empty"), 1);
+  assert.deepEqual([who.sent.messages, who.sent.spam, who.sent.animations, who.sent.sounds], [[], [], [], []]);
+});
+
+test("too little paste refuses with the captured line in every order (rec 468 tick 4686)", () => {
+  const TOO_FEW = "You need 8 lots of anchovy paste to make anchovy oil.";
+  for (const [first, second] of [["mourning_sieve", "ii_anchovy_paste"], ["ii_anchovy_paste", "mourning_sieve"], ["ii_anchovy_paste", "vial_empty"]]) {
+    const who = player([["ii_anchovy_paste", 2], ["mourning_sieve"], ["vial_empty"]]);
+    assert.equal(pairOn(who, first, second).handled, true, `${first} on ${second}`);
+    assert.deepEqual(who.sent.messages, [TOO_FEW], `${first} on ${second}`);
+    assert.equal(who.inv.count("ii_anchovy_paste"), 2);
+    assert.equal(who.inv.count("vial_empty"), 1);
+  }
+});
+
+test("sieve on paste and paste on vial also make the oil; vial on paste does nothing", () => {
+  for (const [first, second] of [["mourning_sieve", "ii_anchovy_paste"], ["ii_anchovy_paste", "vial_empty"]]) {
+    const who = player([["ii_anchovy_paste", 8], ["vial_empty"], ["mourning_sieve"]]);
+    assert.equal(pairOn(who, first, second).handled, true, `${first} on ${second}`);
+    assert.equal(who.inv.count("ii_anchovy_paste"), 0);
+    assert.equal(who.inv.count("vial_empty"), 0);
+    assert.equal(who.inv.count("ii_anchovy_oil"), 1);
+    assert.equal(who.inv.count("mourning_sieve"), 1);
+  }
+  const who = player([["ii_anchovy_paste", 8], ["vial_empty"], ["mourning_sieve"]]);
+  assert.equal(pairOn(who, "vial_empty", "ii_anchovy_paste").handled, false);
+  assert.equal(pairOn(who, "ii_anchovy_paste", "ii_anchovy_paste").handled, false);
+  assert.equal(who.inv.count("ii_anchovy_paste"), 8);
+});
+
+test("paste on the sieve skips a preset vial for a normal one", () => {
+  const who = player([["ii_anchovy_paste", 8], ["mourning_sieve"], ["vial_empty"], ["vial_empty"]]);
+  who.inv.getItems()[2].setMetaValue(core.Item.PRESET_META, true);
+  assert.equal(pairOn(who, "ii_anchovy_paste", "mourning_sieve").handled, true);
+  assert.deepEqual(who.sent.messages, []);
+  assert.equal(who.inv.count("ii_anchovy_oil"), 1);
+  assert.equal(who.inv.getItems()[2].getId(), obj("vial_empty"), "the preset vial stays");
+  const only = player([["ii_anchovy_paste", 8], ["mourning_sieve"], ["vial_empty"]]);
+  only.inv.getItems()[2].setMetaValue(core.Item.PRESET_META, true);
+  pairOn(only, "ii_anchovy_paste", "mourning_sieve");
+  assert.deepEqual(only.sent.messages, ["Preset items cannot be used for this."]);
+  assert.equal(only.inv.count("ii_anchovy_oil"), 0);
+});
+
+test("a missing sieve or vial keeps the paste", () => {
   const noSieve = player([["ii_anchovy_paste", 8], ["vial_empty"]]);
-  pair("ii_anchovy_paste", "vial_empty", noSieve);
+  pairOn(noSieve, "ii_anchovy_paste", "vial_empty");
+  assert.deepEqual(noSieve.sent.messages, ["You need a sieve to make anchovy oil."]);
   assert.equal(noSieve.inv.count("ii_anchovy_paste"), 8);
-  assert.equal(noSieve.inv.count("vial_empty"), 1);
+  const noVial = player([["ii_anchovy_paste", 8], ["mourning_sieve"]]);
+  pairOn(noVial, "ii_anchovy_paste", "mourning_sieve");
+  assert.deepEqual(noVial.sent.messages, ["You need an empty vial to make anchovy oil."]);
+  assert.equal(noVial.inv.count("ii_anchovy_paste"), 8);
+  assert.equal(noVial.inv.count("ii_anchovy_oil"), 0);
 });
 
 test("anchovies grind into paste and every supported flower makes imp repellent", () => {
@@ -541,11 +626,13 @@ test("anchovies grind into paste and every supported flower makes imp repellent"
   assert.equal(use(ground, "pestle_and_mortar", "anchovies"), true);
   assert.equal(ground.inv.count("ii_anchovy_paste"), 1);
   assert.equal(ground.inv.count("pestle_and_mortar"), 1);
+  assert.deepEqual(ground.sent.spam, ["You grind the anchovies into a fishy, sticky paste."], "rec 468 tick 4470");
   for (const flower of ["marigold", "nasturtium", "rosemary", "flowers_waterfall_quest", "flowers_waterfall_quest_black", "flowers_waterfall_quest_blue", "flowers_waterfall_quest_mixed", "flowers_waterfall_quest_orange", "flowers_waterfall_quest_purple", "flowers_waterfall_quest_red", "flowers_waterfall_quest_white", "flowers_waterfall_quest_yellow"]) {
     const who = player([["ii_anchovy_oil"], [flower]], 3);
     assert.equal(use(who, "ii_anchovy_oil", flower), true, flower);
     assert.equal(who.inv.count("ii_imp_repellent"), 1, flower);
     assert.equal(who.sent.xp, 5, flower);
+    assert.deepEqual(who.sent.spam, ["You mix the flower petals with the anchovy oil to make a very strange-smelling concoction."], `${flower}: rec 468 tick 4774`);
   }
   const low = player([["ii_anchovy_oil"], ["marigold"]], 5, { baseLevel: 2 });
   assert.equal(use(low, "ii_anchovy_oil", "marigold"), true);
@@ -658,6 +745,44 @@ test("crystal grinding can reuse the consumed shard slot or an existing dust sta
   }
 });
 
+test("grinding keeps going in a full inventory that already holds the product (issue 6895)", () => {
+  const who = player([
+    ["pestle_and_mortar"], ["chocolate_bar"], ["chocolate_bar"], ["chocolate_dust"],
+    ...Array(24).fill(["unicorn_horn"]),
+  ]);
+  assert.equal(who.inv.getFreeSlots(), 0);
+  use(who, "pestle_and_mortar", "chocolate_bar");
+  assert.equal(who.inv.count("chocolate_dust"), 2);
+  assert.equal(who.inv.count("chocolate_bar"), 1);
+  ticks(2);
+  assert.equal(who.inv.count("chocolate_dust"), 3);
+  assert.equal(who.inv.count("chocolate_bar"), 0);
+  core.TaskManager.cancelTasks(who.getIndex());
+});
+
+test("a whole-stack grind beside a near-full product stack keeps the ingredient", () => {
+  const cases = [
+    { ingredient: "prif_crystal_shard", product: "prif_crystal_shard_crushed", stack: 5, existing: 2 ** 31 - 3, request: 5 },
+    { ingredient: "nihil_shard", product: "nihil_dust", stack: 1, existing: 2 ** 31 - 1 },
+  ];
+  for (const { ingredient, product, stack, existing, request } of cases) {
+    const who = player([["pestle_and_mortar"], [ingredient, stack], [product, existing]]);
+    use(who, "pestle_and_mortar", ingredient);
+    who.sent.amountAction?.execute(request ?? stack);
+    assert.equal(who.inv.count(ingredient), stack, `${ingredient} kept`);
+    assert.equal(who.inv.count(product), existing, `${product} unchanged`);
+  }
+});
+
+test("an over-max whole-stack grind is refused even with a free slot", () => {
+  const who = player([["pestle_and_mortar"], ["prif_crystal_shard", 214748365]]);
+  assert.ok(who.inv.getFreeSlots() > 0);
+  use(who, "pestle_and_mortar", "prif_crystal_shard");
+  who.sent.amountAction.execute(214748365);
+  assert.equal(who.inv.count("prif_crystal_shard"), 214748365);
+  assert.equal(who.inv.count("prif_crystal_shard_crushed"), 0);
+});
+
 test("grinding does not spend shards when the dust would overflow its stack", () => {
   const who = player([["pestle_and_mortar"], ["prif_crystal_shard", 5], ["prif_crystal_shard_crushed", 2 ** 31 - 6]]);
   use(who, "pestle_and_mortar", "prif_crystal_shard");
@@ -711,10 +836,13 @@ function rolling(lands, body) {
 }
 
 test("a worn amulet of chemistry sometimes gives a potion one dose more and spends a charge", () => {
+  const extra = [];
+  hooks.customEvents.set("herblore:extra-dose", [...(hooks.customEvents.get("herblore:extra-dose") ?? []), (event) => extra.push(event.itemId)]);
   rolling(true, () => {
     const who = player([["ranarrvial"], ["snape_grass"]], 38, { amulet: "amulet_of_chemistry" });
     use(who, "snape_grass", "ranarrvial");
     assert.equal(who.inv.count("4doseprayerrestore"), 1);
+    assert.equal(extra.length, 1, "herblore:extra-dose for the 4-dose one (a league's 4 dose potion task)");
     assert.equal(who.inv.count("3doseprayerrestore"), 0);
     assert.equal(who.sent.xp, 87.5, "the extra dose gives no extra XP");
     assert.deepEqual(who.sent.spam, ["You mix the snape grass into your potion.", `${FOUR_DOSE_SPAM} It has 4 charges left.`]);
@@ -725,6 +853,7 @@ test("a worn amulet of chemistry sometimes gives a potion one dose more and spen
     use(who, "snape_grass", "ranarrvial");
     assert.equal(who.inv.count("3doseprayerrestore"), 1);
     assert.equal(who.getAttribute(CHARGES), undefined);
+    assert.equal(extra.length, 1, "no extra dose, no event");
   });
   rolling(true, () => {
     const bare = player([["ranarrvial"], ["snape_grass"]], 38);
@@ -743,6 +872,28 @@ test("the amulet leaves unfinished potions and 4-dose potions alone, and extends
     use(who, "amylase", "4dose2energy");
     assert.equal(who.inv.count("4dosestamina"), 1);
     assert.equal(who.getAttribute(CHARGES), undefined, "a 4-dose product uses no charge");
+  });
+});
+
+test("the amulet's message names the doses the brew came out with (a 1-dose input makes a 2-dose potion)", () => {
+  rolling(true, () => {
+    const who = player([["1dose2energy"], ["amylase"]], 77, { amulet: "amulet_of_chemistry" });
+    use(who, "amylase", "1dose2energy");
+    assert.equal(who.inv.count("2dosestamina"), 1);
+    assert.equal(who.sent.spam.at(-1), "Your amulet of chemistry helps you create a 2-dose potion. It has 4 charges left.");
+  });
+});
+
+// Wiki Amulet_of_chemistry: "Despite not being a potion, the amulet also affects Haemostatic dressing,
+// creating 4 'doses' instead of 3."
+test("the amulet gives a haemostatic dressing its fourth dose too", () => {
+  assert.equal(AmuletOfChemistry._test.withExtraDose(obj("3dosehaemostaticdressing")), obj("4dosehaemostaticdressing"));
+  rolling(true, () => {
+    const who = player([["haemostatic_poultice"], ["cotton_yarn"]], 56, { amulet: "amulet_of_chemistry" });
+    use(who, "cotton_yarn", "haemostatic_poultice");
+    assert.equal(who.inv.count("4dosehaemostaticdressing"), 1);
+    assert.equal(who.inv.count("3dosehaemostaticdressing"), 0);
+    assert.equal(who.getAttribute(CHARGES), 4);
   });
 });
 

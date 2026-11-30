@@ -3,7 +3,7 @@
 Ladders, stairs, caves, holes and tunnels that did nothing in tsps (or went the wrong way) now move the player as live OSRS does: the same destination, animation, sound, fade and timing. They come from the [rsprox capture database](https://rsprox.net/database), not from a hand-written list.
 
 - **Data:** `server/plugins/world/data/loc-teleports.json`, one entry per loc placement and option.
-- **Trapdoors:** `server/plugins/world/data/loc-swaps.json`, trapdoors whose Open and Close swap the loc for its other state.
+- **Trapdoors and drawers:** `server/plugins/world/data/loc-swaps.json`, trapdoors and household drawers whose Open and Close swap the loc for its other state. A row without `becomes` only sends its message (an open drawer's Search).
 - **Plugin:** `server/plugins/world/LocTeleports.plugin.js` plays the entries.
 - **Sync:** `server/scripts/sync-loc-teleports.cjs` writes the data from the captures. Its rules are in `server/scripts/loc-teleport-matching.cjs`, and its lasting decisions in `server/plugins/world/data/loc-teleport-sync.json`.
 
@@ -19,6 +19,21 @@ The entrance's own [Wiki chart (revision 15334244)](https://oldschool.runescape.
 
 Remaining timing/parity limits: the [Wiki's normal unlock duration is nine ticks](https://oldschool.runescape.wiki/w/Tick_manipulation?oldid=15374930#H.A.M._Trapdoor), used here for each attempt. Its failure retry interval is not separately published: capture 1723 has seven-tick retries in Leagues V, while overlapping manual clicks in normal capture 3199 prevent calibration. No Leagues timing is assumed to be a normal-world interval. Tick manipulation is not implemented. The secondary numb-finger trigger is still unknown and omitted; capture 1723 includes failed attempts above level one that do not drain a level, so unconditional draining would be incorrect.
 
+### Household drawers
+
+Plain drawers in houses had no handler, so Open did nothing. They now play as rsprox captures show, on normal worlds:
+
+| Drawers | Open | Search (open) | Close / Shut | Recordings |
+|---|---|---|---|---|
+| `drawers2` (350/351), `drawers4` (5618/5619) | `human_openchest` (536), sound 64 two ticks after arriving, the open loc a tick later | "The drawers are empty." at once | `human_closechest` (535), sound 63 at once, the closed loc a tick later | 3170 (Al Kharid, 3282,3173,0); 4283 (2818,3351,0 and 2822,3355,0); 3178 (3213,3216,1) |
+| `fai_varrock_drawers` (7194/7195), `fai_varrock_posh_drawers` (7442/7443), `fai_falador_drawers` (23966/23967) | 536, sound 62, same ticks | "The drawers are empty." | 535, sound 60, same ticks | 3219 (3206,3419,1); 3213 (3159,3432,1); 3237 (3045,3361,1) |
+
+Close/Shut is answered on the click tick on live, so those rows are timed from the click: `animTick` 0 and `tick` 2 put the closed loc a tick after the animation (`tick` 1 would swap it on the click tick). Search accepts the open drawers on a clue step that lists the closed id (`loc-swaps:states`); Close isn't taken by the clue.
+
+Limit: like the trapdoor rows, Open always uses the walked timing. Live plays it a tick sooner when the player is already next to the drawers and doesn't walk (rec 4283 tick 1967, rec 3237 tick 3707: the anim on the response tick, the loc a tick later). In tsps it is a tick late then.
+
+Treasure Trails clue steps in drawers come first (its `onBeforeObjectInteraction`), and live opens those to the `*open_inactive` loc with sound 58 instead. Left out: `drawers1`, which rec 1048 (2611,3324,1) answers with "The drawers are locked.", and `drawers3`, `kr_sin_drawers*` and other drawers no capture shows being opened.
+
 ## The captures
 
 The capture index lists every loc option that moved the player, per loc and clicked tile:
@@ -27,7 +42,7 @@ The capture index lists every loc option that moved the player, per loc and clic
 python3 rsprox_index.py loc-teleports --out loc-teleports.json
 ```
 
-Per loc: the destinations (and the tile the player clicked from, for locs used from either side), the tick of the move, the player's animation, sounds (the first one that is not a fight's: `ignoreSounds` in `loc-teleport-sync.json` lists the attack, hit, block and weapon sounds the sync skips, as a monster fighting nearby is the first thing a capture hears), whether the screen faded, the messages of attempts that didn't move anyone, a dialogue choice on the way, and labels for instances, boats, agility shortcuts and Leagues or event worlds. Ticks count from the player arriving at the loc.
+Per loc: the destinations (and the tile the player clicked from, for locs used from either side), the tick of the move, the lines live sent with the crossing (`lines`, in an export that records them: each with its type and its tick from the move, when more than half the crossings got it; without it the sync leaves the entries' `messages` as they are), the player's animation, sounds (the first one that is not a fight's: `ignoreSounds` in `loc-teleport-sync.json` lists the attack, hit, block and weapon sounds the sync skips, as a monster fighting nearby is the first thing a capture hears), whether the screen faded, the messages of attempts that didn't move anyone, a dialogue choice on the way, and labels for instances, boats, agility shortcuts and Leagues or event worlds. Ticks count from the player arriving at the loc.
 
 ## The sync
 
@@ -61,12 +76,18 @@ yarn sync:loc-teleports --captures loc-teleports.json --report report.json   # e
 - **Decisions:**
   - Sailing and the shipyard;
   - minigame, raid and boss areas (Theatre of Blood, Guardians of the Rift, Tempoross, Giants' Foundry and more);
-  - holiday events;
+  - holiday events, apart from Scrubfoot's cave (below);
   - the Dagannoth Kings' ladder, which picks a boss instance;
   - Fossil Island's underwater caves, which need diving gear;
   - one ladder only seen on a Leagues world.
 
 Nothing is removed, and the plugin's own entries are ignored while probing, so a second run adds nothing.
+
+### Scrubfoot's cave (Goblin Village)
+
+The cave entrance (`xmas20_goblin_cave_entrance`, 40887) west of Goblin Village and the cave's exit (`xmas20_goblin_cave_exit`, 40888) came with the 2020 Christmas event, but the cave stayed when Sled Racing was made permanent on 6 January 2021 ([Wiki: Cave entrance (Scrubfoot's cave)](https://oldschool.runescape.wiki/w/Cave_entrance_(Scrubfoot%27s_cave)), [Sled Racing](https://oldschool.runescape.wiki/w/Sled_Racing)). The holiday rule in `loc-teleport-sync.json` leaves those two names out of it, so the sync takes them. rsprox captures 3243 (rev 233) and local 1001339 (rev 240): Enter crawls (2796) with sound 2454 and the fade two ticks after arriving and moves to (1975, 6220, 3) on tick 4; Exit moves to (2949, 3508, 0) on tick 3, the median of the two recordings: in 3243 (no walk, no sled) the crawl, sound and fade come on the click and the move two ticks later; in local 1001339 (walked, sled worn) the fade comes on tick 2 with no crawl and the move on tick 4. tsps plays the crawl, sound and fade a tick after arriving and the move on tick 3, so it is a tick later than 3243 (recorded difference).
+
+Not covered: Sled Racing itself (the sled, the timed course, the crevice back up). Live's Exit also takes off a worn event sled ("You remove the sled.", local 1001339); tsps has no sled racing, so it isn't played.
 
 ## The first run (2026-10-09)
 
@@ -88,7 +109,8 @@ Locs live OSRS turned some players away from need their requirement before they 
 **Requirement kinds:**
 - a total level;
 - worn items (any one set);
-- an item used on the loc once before, which stays (a rope tied to a crevice).
+- an item used on the loc once before, which stays (a rope tied to a crevice);
+- a skill level (`skill`, `atLeast`) or a Slayer task (`slayerTask`, any of the names; the Slayer plugin's `slayer:current-task` answers it).
 
 **Refusal kinds:**
 - a game message;
@@ -101,6 +123,10 @@ Locs live OSRS turned some players away from need their requirement before they 
 | | Zamorak monk robes or Zamorak robe top and legs, worn | The Monk of Zamorak: "You better dress appropriately, if you want to go up there!" |
 | Mos Le'Harmless underwater stairs (3788, 9254) | A fishbowl helmet and diving apparatus worn, or the Medallion of the Deep | "You cannot go diving without your diving helmet and diving apparatus!" |
 | The Elid crevice (all three tiles) | A rope used on it once | A message box: "That looks too steep to safely climb down with just your bare hands." |
+| Araxxor's lair web tunnel (3655, 9814) | 92 Slayer, Priest in Peril, an araxyte or spider task | Not captured: the lair's own lines ("You need a Slayer level of at least 92 to enter Araxxor's lair.") |
+| Kalphite Lair tunnel (3515, 9520, 2) | Death to the Dorgeshuun ([Wiki](https://oldschool.runescape.wiki/w/Tunnel_(Kalphite_Lair))) | "It looks like the tunnel is blocked at the other end." (rsprox local 1001685, tick 8528) |
+
+**Kalphite Lair and the Dorgesh-Kaan South Dungeon:** the Lair's Tunnel (23596) and the dungeon's two Blocked tunnel tiles (22656, 22657 at 2710, 5206-5207) lead to each other ([Wiki](https://oldschool.runescape.wiki/w/Blocked_tunnel)). Only the refusal is captured: live sent the message two ticks after the player arrived (local 1001685, ticks 8526 and 8528); the plugin refuses on the handler's tick, one after arriving. The crossing itself isn't captured, so the landings are the walkable tiles in front of the other end (west of the Lair tunnel, where the recording's player stood to use it; east of the blocked tunnel, each Lair tile to the tile opposite; the agent's Shortest Path transports land both Lair tiles at 2711, 5206, equally uncaptured) and the move comes two ticks after arriving, with no animation or sound (ours). The dungeon's darkness is not part of these entries.
 
 The skill total's number is scrubbed in the captures (`#`), so 500 comes from the Wiki. Using a rope on the crevice ties it and goes down ("You climb down the rope."), as do later climbs; the rope isn't used up, as captured.
 
@@ -160,7 +186,7 @@ Locs of other kinds that are a plain move are taken by name, under `include` in 
 - **The Regicide temple's wells** (2).
 - **Tapoyauik's lift platforms** (2).
 - **Desert Treasure II:** the war-room rubble.
-- **Zanaris's crop circle** to Puro-Puro. The wandering crop circles are hidden by a varbit on this server.
+- **Zanaris's crop circle** to Puro-Puro was added here and has since moved to Impetuous Impulses (on the skip list), which also walks the player onto the circle and shows the portal (docs/impetuous-impulses.md). The wandering crop circles are hidden by a varbit on this server.
 
 **Runecrafting altars' exit portals** (11): "Use" inside an altar now leads back outside its ruins, with sound 200 and "You step through the portal...", in the Runecrafting plugin, which owns the altars. The landing tiles are its ruins tiles. They match the captured exits for the earth, fire, water, nature and cosmic altars exactly; the other six are walkable. The captures' other exits, to the Temple of the Eye, are Guardians of the Rift's.
 
@@ -241,6 +267,55 @@ The Karamja and TzHaar plugins skipped the volcano dungeon: the rocks went strai
 
 Gemstone Crab's cave and the Stronghold of Security's ladders differ from the captures because their plugins handle them, and they work as intended. The Wyvern cave shortcut is left as it is.
 
+## The November run (2026-11-15)
+
+Rerun on 6,527 recordings, among them the user's own revision 240-242 captures, which the index
+had not yet held. **18 locs** added; each lands where the capture shows from
+the tile it was clicked from (`loc-teleports.test.cjs`).
+- **Did nothing in tsps:** the Gnome Stronghold Slayer cave's left exit tunnel (its right one was
+  in the data; 5 recordings), the Ivandis tomb exit,
+  the Temple of Ikov's dark stairs both ways, the Rantz cave entrance and exit, Monkey Madness II's
+  maze exit hole and rope, the Troll Romance tunnel and a Waterbirth dungeon ladder up to the iron
+  ladder.
+- **Ladders sent them to the wrong tile:** the Waterbirth dungeon's iron ladder Climb-up, the
+  Stronghold of Security's Catacomb of Famine rope up (it went up a plane in place), the Dwarf Cannon
+  tower ladder, Enakhra's temple ladder, the Clock Tower cellar ladder, the Last Light and Lovakengj
+  quest spiral staircases.
+
+**Decisions:** the Brimhaven Dungeon's metal dragon crevice (30198) is skipped: it leads into the
+Slayer-only area (Wiki), and the one recording (local 1001569) only crosses in, leaving by teleport,
+so an entry would be one-way and strand the player. The Fremennik warrior ladder (4187) is skipped for the
+same reason: only the way down is captured, and its exit ladder (4188) has no handler. The Ardougne prison staircase (35791) is Song of the Elves'
+(`enterPrison`); its one capture is the quest's prison-entry scene. The Taverley Dungeon cave into Cerberus's lair is skipped (`skip.names`): the lair is
+a boss area tsps has no plugin for, and the one capture is a Leagues world's.
+
+**Isle of Souls Dungeon exit:** the dungeon's Opening (40737 at 2168,9307, Exit) is taken by name
+(`include`): it was captured but left out as "not a ladder, stair, cave or hole", so the way in worked
+and the way out did nothing. Its one capture (local 1000195, Leagues V, rev 227) clicks it from
+2167,9308, where the way in lands: the crawl (2796) and sound 2454 with the fade two ticks after
+arriving, the move to 2310,2919 on tick 4, the tile the entrance cave (40736) is used from.
+
+**Isle of Souls tower basement (#5838):** the Crumbling Tower's ladder down (40745 at 2131,2994) is
+taken from its one capture (local 1000195, Leagues V, rev 227): clicked from 2132,2994, the climb
+(827) two ticks after arriving and the move to 1940,9451 on tick 3. No capture climbs the exit
+ladder (40746 at 1941,9451), and the [Wiki](https://oldschool.runescape.wiki/w/Crumbling_Tower)
+doesn't say where it lands. Ours: it lands on 2132,2994, where the climb down was clicked from,
+with the commonest captured ladder Climb-up timing (828 on tick 2, the move on tick 3).
+
+**Sync fix:** a dialogue decision now takes an `op`. The Waterbirth iron ladder's "Climb up or down
+the ladder?" was decided for its Climb option, and the sync attached it to the ladder's direct
+Climb-up too, which the capture shows going straight up with no question (revision 227: up on tick 1, with a fade).
+
+**Export fix:** revision 242 transcripts name a sound (`id=tightrope (2495)`) where older ones give
+the id alone (`id=2495`), and the export only read the bare id, so a loc captured only on
+revision 242 lost its sound. The Slayer cave's left tunnel (all 5 recordings rev 242) now has its
+tightrope 2495 on the crawl tick, as its right tunnel does.
+
+**Rantz's cave:** Big Chompy Bird Hunting used to move players from stage 15 on, to tiles it
+guessed (2635,9397 in, 2630,2997 out). The captured entrance (3379) and left exit (3381) are now
+loc teleports at every stage, to 2647,9378 and 2629,2997. The quest keeps only the uncaptured right
+exit beside it (3380), which lands where 3381 does.
+
 ## Trapdoors
 
 Many trapdoors have to be opened before they can be climbed down: Open swaps the loc for an open trapdoor with Climb-down, and Close swaps it back. The captures show it for 7 trapdoors, written by hand into `loc-swaps.json` with the captured message, animation, sound and ticks:
@@ -255,6 +330,10 @@ For Draynor's: "You open the trapdoor." a tick after arriving, the open-chest an
 
 Plugins that own a trapdoor (Edgeville's, the Werewolf course's) load first and keep it; Varrock's manholes stay with Misthalin. An open trapdoor is only on the map once opened, so the sync opens it while probing its Climb-down.
 
+**Per-player trapdoors** (`toggles` in `loc-swaps.json`) are a multiloc that a varbit shows closed or open for each player, so Open and Close set that varbit instead of swapping the loc. The open state's option 1 is the loc's `loc-teleports.json` entry; with the varbit at its closed value, option 1 is Open. The varbit is kept per player (`loc-teleports:toggled`, saved) and sent again at login, as live sends it on login.
+
+- **Evil Dave's cellar trapdoor** (multiloc 12266 at 3077,3493; 12267 closed "Open", 12268 open "Go-down"/"Close"), varbit 1888 `hundred_dave_trapdoor`. From rsprox captures: rec 3212 (rev 232) opens it (0 -> 1, synth sound 89) and closes it twice (1 -> 0, sound 88) on the tick the Go-down plays its animation (tick 2 after arriving, 0 when already beside it); recs 270, 271, 3216 and 3219 log in with it at 1 and go straight down (animation 827, move to 3077,9893 on tick 4); the user's Edgeville capture opens, closes, reopens and goes down. Going down and climbing the cellar stairs leave it open. The Wiki's Shadow of the Storm requirement isn't checked (no capture of a refusal).
+
 ## Playing an entry
 
 An entry can supply an `approach` tile when surrounding walls block ordinary loc reach.
@@ -263,8 +342,18 @@ The object-route hook walks to that threshold before playing the transition.
 The click is handled the tick after the player arrives, so each captured tick comes one tick earlier from the click:
 1. **The animation's tick:** the animation and sound, and the fade out when there is one.
 2. **A tick later:** the minimap goes off.
-3. **The captured tick:** the move, after the entry's `message` when it has one: the game message live OSRS sends on a successful crossing (`messageType: "spam"` for one the chat filter hides). The Cam Torum squeeze doors say "You manage to squeeze through the tiny door." as spam on the teleport's tick (226/1693; 237/1098, 1102, 1105, 1135). The capture export keeps success messages without their type or tick, so the sync doesn't write them; it keeps one on an entry already in the data.
+3. **The captured tick:** the move, after the entry's `message` when it has one: the game message live OSRS sends on a successful crossing (`messageType: "spam"` for one the chat filter hides). The Cam Torum squeeze doors say "You manage to squeeze through the tiny door." as spam on the teleport's tick (226/1693; 237/1098, 1102, 1105, 1135). `message` is set by hand; the sync writes `messages` (below).
 4. **After the move:** the fade back in a tick later, and the overlay closed two ticks after that.
+
+An entry that plays nothing before the move (no animation, sound, fade or message box) has no animation tick to wait for, so the move is on the captured tick itself. Before, it still came a tick after the (empty) animation's tick, one tick later than captured: tick 1 moved two ticks after arriving, tick 2 three. 205 entries are like this, among them the Waterbirth cave with its warning off (in on tick 2, now two ticks after arriving) and the Kalphite Lair tunnels (two ticks after arriving, as described above). A captured tick 0 moves on the click, the earliest the handler can.
+
+`message` may be a list, sent in order on the move's tick: the Sorcerer's Tower Portal sends two lines.
+
+**A crossing's lines (`messages`):** the sync writes the lines the captures show with a crossing, `{ text, type, afterMove }`: `type` "spam" for the filterable channel, `afterMove` the ticks from the move (negative before it, left out on it). Each plays on its tick; one before the move is sent no earlier than the click is handled, and one after the move only once the player has landed, without holding their movement. The H.A.M. Hideout's trapdoor says "You climb down through the trapdoor..." with the move and "... and enter a dimly lit cavern area." a tick later; its ladder "You climb up the ladder." and then "You leave the HAM Fanatics' Camp." (227/1723 ticks 8630-8631 and 8983-8984, 232/3199, 234/3275; the ladder's 227/1723 tick 9203 and 232/3202 ticks 474-475).
+
+The sync takes a line when more than half the loc's crossings got it, and leaves out what is something else going on: lines the game colours (diary and Slayer task completions), level-ups, music unlocks, chat channels, food, potions, poison, desert thirst, League points, and lines with a number (the export blanks them out). A loc with a destination per side gets none, since its sides may say different things, and an entry with a hand-set `message` keeps it. Lines are captured data, so the sync writes them on entries already in the data too: 42 entries have them (2026-11-26).
+
+Two optional fields, set by hand (the capture export has neither): `soundDelay`, the sound's client delay as captured (`synth_sound delay`), and `fadeInTicks`, the ticks from the move to the fade back in when it is not one. The Crypt of Tonali lifts (`vmq4_crypt_lift`, `vmq4_crypt_lift_surface`) play their sound with delay 48 and fade back in two ticks after the move (233/03234.txt ticks 248-254 and 299-305, 232/03128.txt ticks 4024-4028). With `fadeInTicks`, movement is free again a tick after the fade back in, before the overlay closes: the up ride's first run step is on tick 304, between the fade in (303) and the close (305).
 
 Movement is blocked meanwhile. The sequence stops if the player is moved, dies or logs out.
 
@@ -307,9 +396,30 @@ No new animation or sound is claimed for the uncaptured platforms.
 
 The cave entrance (36556, 4x4 at 3269,6047) and the Steps out (36215, 3x2 at 3301,12455) had no
 handler, so clicking Enter did nothing. `prif_mine_entrance` and `prif_mine_exit` now fade between
-them. Capture 1105 shows the Enter click, the fade (client script 948) and a rebuild into the
-mine map; it has no capture of the Steps. Both landings are inferred, not captured: the mine side
-is 3302,12454 and the surface side is 3271,6051, the tiles the agent `transports.json` uses.
+them. Capture 237/01105 shows arrival at 3271,6051 on tick 12697, the fade (client script 948)
+on tick 12700 and the inbound landing at 3302,12454 on tick 12702, five ticks after arrival.
+It has no capture of the Steps: the return landing at 3271,6051, from the agent
+`transports.json`, and its two-tick timing remain inferred.
+
+## Elven rabbit cave
+
+The [Elven rabbit cave](https://oldschool.runescape.wiki/w/Elven_rabbit_cave), home of the
+Prifddinas rabbit (`plugins/bosses/PrifddinasRabbit.plugin.js`), had no handler at either end.
+Its Cave (`prif_rabbit_cave_entrance`, 36598, 3x2) is in the Gwenith Hunter area, north of the
+city gates. That is the overworld copy at 2264,3418, the tile the Wiki pins. The cache also places it
+in the city map at 3288,6170, but that copy is on the far side of the north gate and can't be walked to.
+Its Steps (`prif_rabbit_cave_exit`, 36597, 3x2 at 3294,12572) lead back.
+
+Both are captured: one recording (2026-11-15, live world 369, rev 242) holds 9 crossings each way, and
+all of them agree. Ticks count from the player reaching the loc:
+- **Enter:** the player walks to 2265,3417. On tick 2 come the long crawl (2796, `human_longcrawl`),
+  sound 2454 (client delay 4) and the fade out. On tick 4 they land on 3295,12574, and the screen fades
+  back in a tick later.
+- **Exit:** from 3295,12574, the fade out comes on tick 2, with no animation or sound of its own. On tick
+  4 the player lands on 2265,3417, and the screen fades back in a tick later.
+
+Both landing tiles match what the first, inferred entries had guessed. The Steps' timing did not: it had
+been copied from `prif_mine_exit` (fade and move on tick 2).
 
 ## Mos Le'Harmless cave (#4091)
 
@@ -334,3 +444,76 @@ conversation is the one branch the captures show (the player has "killed a few o
 
 Not part of this: the cave's darkness and insects without a light source, and the Witchwood
 icon's protection.
+
+## Wizards' Guild portals
+
+The Wizards' Guild's top floor has three one-way portals, Enter only, with no return portal at the other end ([Wiki: Wizards' Guild](https://oldschool.runescape.wiki/w/Wizards%27_Guild)). Getting in needs 66 Magic, so the portals check nothing more.
+
+- **Sorcerer's Tower Portal** (`thormacportal`, 2158, west wall, 2585,3087,2): user's rsprox recording local 1001616 (rev 241), ticks 362-364. On the tick after arriving: "You enter the magic portal..." and "You teleport to the Sorcerer's Tower." (spam), then the teleport to 2703,3406,0, with no animation, sound or fade.
+- **Wizards' Tower Portal** (`wiztowerportal`, 2156) and **Dark Wizards' Tower Portal** (`darkwizportal`, 2157): not captured, so they still do nothing. Their messages and landing tiles are unknown.
+
+## Waterbirth Island cave warning
+
+The rock cave entrance on Waterbirth Island (`dagannoth_caveentrance_rock`, 8929, at 2519,3738)
+shows warning screen 1 (`cws_warning_1`, interface 574) before going in, as rsprox captures 86, 91
+and 1768 and the user's recordings 1000243, 1000267, 1000283, 1000319, 1000332, 1000368 and 1000475
+(rev 227) show in all 17 attempts:
+
+- **Enter** opens 574 on the tick after arriving (the handler's tick), counting varbit
+  `cws_warning_1` (3851) up one (0->1, 1->2, 2->3 in the captures). Nothing moves while it is open.
+- **Yes** (574:17) closes it and lands the player on 2442,10146 on the click's own tick (91 and
+  1000243; 86 lands a tick later).
+- Once turned off (7, by the screen's checkbox or the Doomsayer), Enter goes straight in on the
+  entry's own tick, as before.
+
+It is an entry's `warningScreen`: the warning's number, shown through WarningScreens
+(`warning-screen:show`), which keeps the count, the checkbox and the Doomsayer's toggle. With that
+plugin off the player goes straight in. The ice cave entrance (8930) shows no warning (1057, 2950).
+
+Wiki (Doomsayer) calls warning 1 "Dagannoth Kings' Ladder", triggered by "Entering the Kings'
+lair"; every capture of screen 574 follows this entrance, and none follows the Kings' ladder
+(`dagannoth_ladder_base_ext2`), so the recordings decide where it shows. All the captures are from
+Leagues V worlds.
+
+## Araxxor's web tunnels
+
+The tunnel into Araxxor's lair (54161) and the one out (54274) are loc teleports, not crawls:
+captured (rev 237), the player crawls (844) with sound 2454 as the screen fades out, the minimap
+goes off a tick later, the teleport comes two ticks after the crawl, and the screen fades back
+in a tick after it. The way in also shows "You crawl through the webbed tunnel." The lair is the
+player's own instance, so the move out leaves it; the fade back in still plays after that.
+
+The outer tunnels' reverse directions (54272, 54273) crawl with 844 and sound 2454 as captured
+(rev 224 and 237), the east link's reverse (54272 at 3693, 9836) among them (224/1452); 54271
+long-crawls (2796) on all three of its links.
+
+Not done: the tunnel's toggle-able "Are you sure you wish to enter?" question (Yes. / Yes, and
+don't ask again. / No.), whose setting isn't known; the sound's two loops and delay.
+
+## Troll Stronghold roof ladder
+
+The sync leaves out a loc tsps already moves to the right tile, so it never carries the messages of
+one. The Troll ladder pair between the Stronghold (2831,10077,2) and its roof (2831,3677,0) is
+added by hand from RSProx 233/739, with a `source` on each entry:
+
+- **Climb-up** (18834, tick 2381): `human_reachforladder` (828) two ticks after arriving, then on
+  tick 3 the spam line "You clamber onto the windswept roof of the Troll Stronghold." and the move
+  to 2831,3676,0. Ladders landed there already, with no message.
+- **Climb-down** (18833, tick 2397): the game message "You clamber back inside the Troll
+  Stronghold." with the move, a tick after arriving.
+
+Neither attempt was refused; the captures don't show whether the roof needs My Arm's Big Adventure,
+so neither entry has a gate.
+
+## Fremennik Slayer Dungeon exit
+
+The dungeon's [Tunnel](https://oldschool.runescape.wiki/w/Tunnel_(Fremennik_Slayer_Dungeon))
+(`slayer_dungeon_exit`, 2141, 2x3 tiles at 2809,10001) had no handler, so Enter did nothing and there
+was no way out on foot. The Wiki says it leaves the dungeon at its entrance. The way in, the Cave
+Entrance (`slayer_dungeon_entrance`, 2123, 2x3 tiles at 2797,3614), is captured: the player stands on
+2796,3615 west of it and lands on 2808,10002, west of the Tunnel, one tick after arriving, with no
+animation, sound or fade.
+
+The way out isn't captured: none of the recordings in the dungeon leaves through the Tunnel. The Tunnel lands on
+2796,3615, the tile the agent `transports.json` gives and the one captured players stood on to enter,
+and it takes the entrance's one-tick move with nothing played (ours).

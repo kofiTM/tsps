@@ -49,6 +49,8 @@
  */
 const CameraShake = require("../../interface/CameraShake.plugin");
 
+const Saws = require("../../items/Saws");
+
 module.exports = function registerTroubledTortugansQuest(api) {
   const {
     Animation,
@@ -59,7 +61,7 @@ module.exports = function registerTroubledTortugansQuest(api) {
     NpcIdentifiers,
     Skill,
   } = api.core;
-  const { registerQuest, refreshQuestList, startTranscript } = require("../QuestRuntime");
+  const { registerQuest, refreshQuestList, startTranscript, questStartMessage } = require("../QuestRuntime");
   const { createQuestScenes } = require("../QuestScenes");
   const woodcutting = require("../../skills/Woodcutting.plugin.js");
 
@@ -114,7 +116,6 @@ module.exports = function registerTroubledTortugansQuest(api) {
   const TORTUGAN_SHIELD_ITEM_ID = ItemIdentifiers.TORTUGAN_SHIELD; // 31398
   const JATOBA_LOGS_ITEM_ID = ItemIdentifiers.JATOBA_LOGS; // 32902
   const HAMMER_ITEM_ID = ItemIdentifiers.HAMMER; // 2347
-  const SAW_ITEM_ID = ItemIdentifiers.SAW; // 8794
 
   // Quest objects. The repaired walls/stalls/crates and the tracking scenery are
   // cache multi-locs whose placed ids have no cache names (null), so the base
@@ -588,7 +589,7 @@ module.exports = function registerTroubledTortugansQuest(api) {
     if (hook !== START_HOOK || !INJURED_TORTUGAN_NPC_IDS.has(npcId)) return;
     if (quest.getStage(player) === 0) {
       quest.setStage(player, STAGE_STARTED);
-      player.sendMessage("You've started a new quest: <col=0ab0ff>Troubled Tortugans</col>");
+      player.sendMessage(questStartMessage(player, "Troubled Tortugans"));
       ensureMaterialSpawns(player);
     }
   }
@@ -767,7 +768,7 @@ module.exports = function registerTroubledTortugansQuest(api) {
   // ==========================================================================
 
   function hasTools(player) {
-    return held(player, HAMMER_ITEM_ID) && held(player, SAW_ITEM_ID);
+    return held(player, HAMMER_ITEM_ID) && Saws.holdsSaw(api.core, player);
   }
 
   function hasMaterials(player, repair) {
@@ -940,12 +941,11 @@ module.exports = function registerTroubledTortugansQuest(api) {
     if (npc) caveGryphonByPlayer.set(player, npc);
   }
 
-  function spawnShellbane(player) {
+  function spawnShellbane(player, onboard = aboard(player)) {
     const existing = shellbaneByPlayer.get(player);
     if (existing?.isRegistered?.()) return existing;
     // Capture 3456 fights the Shellbane from the moored boat's deck, not from
     // the island tile, so it spawns next to the player aboard.
-    const onboard = aboard(player);
     const location = player.getLocation();
     const npc = api.spawnNpc({
       id: SHELLBANE_NPC_ID,
@@ -1050,13 +1050,18 @@ module.exports = function registerTroubledTortugansQuest(api) {
     if (stage === STAGE_PEARL_ARRIVED &&
       distanceFrom(tile, LITTLE_PEARL_MOORING) <= 40) {
       const boss = shellbaneByPlayer.get(player);
-      if (boss?.isRegistered?.()) {
-        const hitpoints = boss.getHitpoints?.();
+      const hitpoints = boss?.getHitpoints();
+      if (hitpoints > 0) {
         detachFromArea(boss);
         api.removeNpc(boss);
         shellbaneByPlayer.delete(player);
-        const moved = spawnShellbane(player);
-        if (moved && Number.isFinite(hitpoints)) moved.setHitpoints?.(hitpoints);
+        // The leave event can arrive before the player's boarded varbit and coordinates change.
+        const moved = spawnShellbane(player, false);
+        if (moved) {
+          moved.setHitpoints(hitpoints);
+          // The carried damage counts as just taken.
+          moved.getCombat().getLastDamage().reset();
+        }
         scheduleShellbaneSpecials(player);
       }
     }
@@ -1615,7 +1620,6 @@ module.exports = function registerTroubledTortugansQuest(api) {
     completionValue: STAGE_COMPLETE,
     questPoints: 1,
     completionJingleId: 152,
-    completionMessageColor: "0ab0ff",
     scrollItemId: SEA_SHELL_ITEM_ID,
     xpRewards: [
       { skillId: Skill.SAILING.getIndex(), amount: SAILING_REWARD_XP, label: "Sailing" },

@@ -1,5 +1,5 @@
 // Run with: node --test server/tests/araxxor-combat.test.cjs
-// Pure Araxxor combat math: no server boot needed.
+// Araxxor combat math; the enrage test loads the cache and the real NPC (after yarn build).
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 const Shared = require("../plugins/bosses/araxxor/Shared.Araxxor");
@@ -138,6 +138,7 @@ test("her ranged and magic hits splat with the 120-cycle shot, not a tick before
     core: { Projectile, CombatMethod: class {}, CombatType: {}, NpcIdentifiers: { ARAXXOR: 13668 } },
     getPrayerHandler: () => ({}),
     onNpcHitModify: () => {},
+    onCustomEvent: () => {},
     registerNpcCombatMethodProvider: () => {},
   });
   for (const shape of [Shared.PROJECTILE.ranged, Shared.PROJECTILE.magic]) {
@@ -284,6 +285,7 @@ test("spawned eggs are pinned: scripted movement and zero wander radius", () => 
   Minions.attach({
     core: fakeCore,
     onNpcHitModify: () => {},
+    onCustomEvent: () => {},
     registerNpcCombatMethodProvider: () => {},
     getBonusManager: () => null,
   });
@@ -452,10 +454,12 @@ test("the harvest pet roll and the destroyed corpse's Nid roll are loot, not ext
     World: { getRemoveNPCQueue: () => ({ push() {} }), getProcessCycle: () => 0 },
     Task: class { stop() {} },
     TaskManager: { submit: (task) => task.execute() },
+    ChatType: { SPAM: 105 },
   };
   const api = {
     core,
     persistAttribute() {},
+    onNpcBeforeDeath() {},
     onNpcDeath() {},
     onCustomEvent() {},
     onNpcInteraction() {},
@@ -470,7 +474,7 @@ test("the harvest pet roll and the destroyed corpse's Nid roll are loot, not ext
     getLocation: () => ({}),
     performAnimation() {},
   });
-  const player = { performAnimation() {} };
+  const player = { performAnimation() {}, getPacketSender: () => ({ sendTypedMessage() {}, sendSoundEffect() {} }) };
   const originalRandom = Math.random;
   Math.random = () => 0; // roll Nid (1/1500) on destroy
   try {
@@ -491,7 +495,79 @@ test("the harvest pet roll and the destroyed corpse's Nid roll are loot, not ext
   }
 });
 
-test("the collection log gets what the corpse hands over: the harvest's loot, and from a Destroy only its clue", () => {
+test("the harvested loot is told to the loot tracker as Araxxor's, at the harvest (rsprox 237/01088)", () => {
+  const Corpse = require("../plugins/bosses/araxxor/Corpse.Araxxor");
+  const events = [];
+  const core = {
+    Item: class { constructor(id, amount) { this.id = id; this.amount = amount; } },
+    ItemDefinition: { forId: () => ({ getNoteId: () => -1, isNoted: () => false, isStackable: () => true }) },
+  };
+  Corpse.attach({
+    core, persistAttribute() {}, onNpcBeforeDeath() {}, onNpcDeath() {}, onCustomEvent() {}, onNpcInteraction() {},
+    emitCustomEvent(name, payload) { events.push([name, payload]); },
+    getItemOnGroundManager: () => ({ registerLocation() {} }),
+  });
+  const added = [];
+  const player = { getInventory: () => ({ contains: () => true, getFreeSlots: () => 28, adds: (id, n) => added.push([id, n]) }) };
+  const drops = [{ itemId: 1434, amount: 2 }];
+  Corpse.spawnDrops(player, { corpse: { getLocation: () => ({}), getPrivateArea: () => null } }, drops);
+  assert.deepEqual(added, [[1434, 2]]);
+  const reports = events.filter(([name]) => name === "npc-drops:report").map(([, payload]) => payload);
+  assert.deepEqual(reports.map((report) => [report.npcId, report.drops]), [[Shared.BOSS_ID, drops]]);
+});
+
+test("a Nid from the death roll or from Destroy reaches the listeners after the corpse's own stash hook", () => {
+  const Corpse = require("../plugins/bosses/araxxor/Corpse.Araxxor");
+  const handlers = new Map();
+  const core = {
+    Animation: class {},
+    Item: class {},
+    ItemDefinition: { forId: () => ({ getNoteId: () => -1, isNoted: () => false, isStackable: () => false }) },
+    World: { getRemoveNPCQueue: () => ({ push() {} }), getProcessCycle: () => 0 },
+    Task: class { stop() {} },
+    TaskManager: { submit: (task) => task.execute() },
+    ChatType: { SPAM: 105 },
+  };
+  // A synchronous bus: Corpse attaches first (bosses/ loads before npcs/Pets.plugin.js), the pet listener after it.
+  const api = {
+    core, persistAttribute() {}, onNpcBeforeDeath() {}, onNpcDeath() {}, onNpcInteraction() {},
+    onCustomEvent(name, handler) { handlers.set(name, [...(handlers.get(name) ?? []), handler]); },
+    emitCustomEvent(name, payload) { for (const handler of handlers.get(name) ?? []) handler(payload); },
+    getItemOnGroundManager: () => ({ registerLocation() {} }),
+  };
+  Corpse.attach(api);
+  const pets = [];
+  api.onCustomEvent("npc-drops:roll", (event) => {
+    for (const drop of event.drops) if (drop.itemId === Shared.NID_ITEM_ID) pets.push(event.countKill);
+  });
+  const corpse = () => {
+    const npc = { getId: () => Shared.CORPSE_ID, isRegistered: () => true, getLocation: () => ({}), performAnimation() {} };
+    const session = { corpse: npc, stash: [], pendingPet: [] };
+    npc.getAttribute = () => session;
+    return npc;
+  };
+  const player = { performAnimation() {}, getPacketSender: () => ({ sendTypedMessage() {}, sendSoundEffect() {} }) };
+
+  const harvested = corpse();
+  api.emitCustomEvent("npc-drops:roll", { npc: harvested, npcId: Shared.BOSS_ID, drops: [{ itemId: Shared.NID_ITEM_ID, amount: 1 }] });
+  assert.deepEqual(pets, [], "the death roll holds Nid back until the corpse is used");
+  Corpse.harvest({ player, npc: harvested });
+  assert.deepEqual(pets, [false], "Harvest hands the held Nid over, once");
+
+  pets.length = 0;
+  const originalRandom = Math.random;
+  Math.random = () => 0; // roll Nid (1/1500) on destroy
+  try {
+    Corpse.destroyConfirmed({ player, npc: corpse() });
+  } finally {
+    Math.random = originalRandom;
+  }
+  assert.deepEqual(pets, [false], "Destroy's own Nid roll is handed over");
+});
+
+// The collection log, the clan loot broadcast and the loot notifications all read "npc-drops:roll" a microtask later,
+// so the harvested loot is sent as its own roll (the death roll is emptied); a Destroy logs only the clue it keeps.
+test("the harvest's loot goes out as one npc-drops:roll (log, clan broadcast), a Destroy logs only its clue", () => {
   const Corpse = require("../plugins/bosses/araxxor/Corpse.Araxxor");
   const events = [];
   const core = {
@@ -501,9 +577,10 @@ test("the collection log gets what the corpse hands over: the harvest's loot, an
     World: { getRemoveNPCQueue: () => ({ push() {} }), getProcessCycle: () => 0 },
     Task: class { stop() {} },
     TaskManager: { submit: (task) => task.execute() },
+    ChatType: { SPAM: 105 },
   };
   Corpse.attach({
-    core, persistAttribute() {}, onNpcDeath() {}, onCustomEvent() {}, onNpcInteraction() {},
+    core, persistAttribute() {}, onNpcBeforeDeath() {}, onNpcDeath() {}, onCustomEvent() {}, onNpcInteraction() {},
     emitCustomEvent(name, payload) { events.push([name, payload]); },
     getItemOnGroundManager: () => ({ registerLocation() {} }),
   });
@@ -519,9 +596,14 @@ test("the collection log gets what the corpse hands over: the harvest's loot, an
     return npc;
   };
   const logged = () => events.filter(([name]) => name === "collection-log:obtain").map(([, request]) => request.itemId);
-  const player = { performAnimation() {} };
+  const rolls = () => events.filter(([name]) => name === "npc-drops:roll").map(([, request]) => request);
+  const player = { performAnimation() {}, getPacketSender: () => ({ sendTypedMessage() {}, sendSoundEffect() {} }) };
   Corpse.harvest({ player, npc: corpseWith() });
-  assert.deepEqual(logged(), [WHIP, Shared.ELITE_CLUE_ITEM_ID], "harvested: all of it");
+  assert.equal(rolls().length, 1, "harvested: one roll");
+  assert.deepEqual(rolls()[0].drops.map((drop) => drop.itemId), [WHIP, Shared.ELITE_CLUE_ITEM_ID], "all of it");
+  assert.equal(rolls()[0].countKill, false, "the death roll counted the kill");
+  assert.equal(rolls()[0].player, player);
+  assert.deepEqual(logged(), [], "logged through the roll, not twice");
   events.length = 0;
   const originalRandom = Math.random;
   Math.random = () => 0.99; // no Nid
@@ -531,4 +613,484 @@ test("the collection log gets what the corpse hands over: the harvest's loot, an
     Math.random = originalRandom;
   }
   assert.deepEqual(logged(), [Shared.ELITE_CLUE_ITEM_ID], "destroyed: only the clue it keeps");
+});
+
+// Wiki (Araxxor/Strategies): the enrage "will additionally increase his Defence level by 35, Magic by 28 and Ranged by 31".
+test("the enrage raises Defence by 35, Magic by 28 and Ranged by 31 on the real NPC, and nowhere else", async () => {
+  const path = require("node:path");
+  require("../dist/Server").Server.installProductionPathResolver();
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  const { NpcDefinitionLoader } = require("../dist/game/definition/loader/impl/NpcDefinitionLoader");
+  const { NPC } = require("../dist/game/entity/impl/npc/NPC");
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  await CachePipeline.initialize(path.resolve(__dirname, ".."));
+  new NpcDefinitionLoader().load();
+  const core = PluginManager.getCoreApi();
+  const Combat = require("../plugins/bosses/araxxor/Combat.Araxxor");
+  Combat.attach(new Proxy({ core, getPrayerHandler: () => ({}) }, { get: (t, k) => (k in t ? t[k] : () => {}) }));
+  const { DEFENCE, MAGIC, RANGED } = core.Skill;
+  const spawn = () => {
+    const npc = new NPC(Shared.BOSS_ID, new core.Location(Shared.SPAWN_TILE[0], Shared.SPAWN_TILE[1], Shared.SPAWN_TILE[2]));
+    npc.setRegistered(true);
+    npc.setHitpoints(Math.floor(Shared.MAX_HITPOINTS * Shared.ENRAGE_THRESHOLD));
+    return npc;
+  };
+  const levels = (npc) => [DEFENCE, MAGIC, RANGED].map((skill) => npc.getCurrentLevel(skill));
+  const npc = spawn();
+  const other = spawn();
+  assert.deepEqual(levels(npc), [135, 190, 210], "the definition's levels");
+  npc.setCurrentLevels(MAGIC, 150); // drained before the enrage
+  try {
+    Combat.checkEnrage(npc, 1);
+    assert.equal(npc.getAttribute(Shared.ATTR_ENRAGED), true);
+    assert.deepEqual(levels(npc), [170, 178, 241], "raised; the drained Magic comes up by the same 28");
+    assert.deepEqual([DEFENCE, MAGIC, RANGED].map((skill) => npc.getMaxLevel(skill)), [170, 218, 241]);
+    Combat.checkEnrage(npc, 1);
+    assert.equal(npc.getCurrentLevel(DEFENCE), 170, "only once");
+    npc.setCurrentLevels(DEFENCE, 200);
+    assert.equal(npc.getCurrentLevel(DEFENCE), 170, "nothing goes past the raised level");
+    npc.setCurrentLevels(DEFENCE, 120);
+    assert.equal(npc.getCurrentLevel(DEFENCE), 120, "drains still work after the enrage");
+    assert.deepEqual(levels(other), [135, 190, 210], "another Araxxor keeps the definition's levels");
+  } finally {
+    core.TaskManager.cancelTasks(npc);
+  }
+});
+
+// rsprox_transcripts/237/01156.txt tick 1353: a whip hit on Araxxor puts 10 on the Mirrorback, sends
+// "<col=3366ff>You reflect the Mirrorback's reflected damage!", "Taste vengeance!" and 7 on Araxxor;
+// tick 3589: 7 on the Mirrorback and 5 on Araxxor, the player unhit both times.
+test("vengeance takes the Mirrorback's recoil: the recorded message, no hit, three quarters on Araxxor", async () => {
+  const path = require("node:path");
+  require("../dist/Server").Server.installProductionPathResolver();
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  const { NpcDefinitionLoader } = require("../dist/game/definition/loader/impl/NpcDefinitionLoader");
+  const { NPC } = require("../dist/game/entity/impl/npc/NPC");
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  await CachePipeline.initialize(path.resolve(__dirname, ".."));
+  new NpcDefinitionLoader().load();
+  const core = PluginManager.getCoreApi();
+  const Combat = require("../plugins/bosses/araxxor/Combat.Araxxor");
+  Combat.attach(new Proxy({ core, getPrayerHandler: () => ({}) }, { get: (t, k) => (k in t ? t[k] : () => {}) }));
+  const tile = new core.Location(Shared.SPAWN_TILE[0], Shared.SPAWN_TILE[1], Shared.SPAWN_TILE[2]);
+  const boss = new NPC(Shared.BOSS_ID, tile);
+  const mirrorback = new NPC(Shared.MINION_ID.mirrorback, new core.Location(3635, 9813, 0));
+  for (const npc of [boss, mirrorback]) npc.setRegistered(true);
+  boss.setAttribute(Shared.ATTR_ENCOUNTER, { minions: [mirrorback] });
+  const swing = (player, damages) => {
+    const parts = damages.map((damage) => new core.HitDamage(damage, core.HitMask.RED));
+    const hit = { getAttacker: () => player, getHits: () => parts, updateTotalDamage() {} };
+    Combat._test.redirectToMirrorback(boss, hit);
+    return parts.map((part) => part.getDamage());
+  };
+  const queued = (mob) => mob.getCombat().getHitQueue().pendingDamage.map((hit) => hit.getDamage());
+  const player = new Player(null);
+  player.setUsername("araxxor-veng");
+  const messages = [], said = [];
+  player.sendMessage = (text) => messages.push(text);
+  player.forceChat = (text) => said.push(text);
+  player.setHasVengeance(true);
+
+  assert.deepEqual(swing(player, [52]), [41], "four fifths reach Araxxor");
+  assert.deepEqual(queued(mirrorback), [10], "a fifth on the Mirrorback");
+  assert.deepEqual(messages, ["<col=3366ff>You reflect the Mirrorback's reflected damage!"]);
+  assert.deepEqual(said, ["Taste vengeance!"]);
+  assert.equal(player.hasVengeanceReturn(), false, "vengeance is spent");
+  assert.deepEqual(queued(player), [], "the player takes no recoil");
+  assert.deepEqual(queued(boss), [7], "75% of the Mirrorback's 10 rebounds onto Araxxor");
+
+  // Without vengeance the next swing recoils half of the Mirrorback's share as before.
+  swing(player, [35]);
+  assert.deepEqual(queued(mirrorback), [10, 7]);
+  assert.deepEqual(queued(player), [3], "half of 7");
+  assert.equal(messages.length, 1, "no message without vengeance");
+  assert.deepEqual(queued(boss), [7]);
+});
+
+// rsprox_transcripts/237/01156.txt tick 1353: a Leagues double hit puts 10 and 4 on the Mirrorback; Vengeance
+// rebounds 7 (75% of the first part) onto Araxxor and the second part still recoils 2 onto the player.
+// Tick 1351: without Vengeance four parts put 3, 1, 2 and 2 on the Mirrorback and 1, 0, 1 and 1 on the player.
+test("a multi-part hit on Araxxor redirects and recoils per part; Vengeance takes only the first part", async () => {
+  const path = require("node:path");
+  require("../dist/Server").Server.installProductionPathResolver();
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  const { NpcDefinitionLoader } = require("../dist/game/definition/loader/impl/NpcDefinitionLoader");
+  const { NPC } = require("../dist/game/entity/impl/npc/NPC");
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  await CachePipeline.initialize(path.resolve(__dirname, ".."));
+  new NpcDefinitionLoader().load();
+  const core = PluginManager.getCoreApi();
+  const Combat = require("../plugins/bosses/araxxor/Combat.Araxxor");
+  Combat.attach(new Proxy({ core, getPrayerHandler: () => ({}) }, { get: (t, k) => (k in t ? t[k] : () => {}) }));
+  const tile = new core.Location(Shared.SPAWN_TILE[0], Shared.SPAWN_TILE[1], Shared.SPAWN_TILE[2]);
+  const boss = new NPC(Shared.BOSS_ID, tile);
+  const mirrorback = new NPC(Shared.MINION_ID.mirrorback, new core.Location(3635, 9813, 0));
+  for (const npc of [boss, mirrorback]) npc.setRegistered(true);
+  boss.setAttribute(Shared.ATTR_ENCOUNTER, { minions: [mirrorback] });
+  const swing = (player, damages) => {
+    const parts = damages.map((damage) => new core.HitDamage(damage, core.HitMask.RED));
+    const hit = { getAttacker: () => player, getHits: () => parts, updateTotalDamage() {} };
+    Combat._test.redirectToMirrorback(boss, hit);
+    return parts.map((part) => part.getDamage());
+  };
+  const queued = (mob) => mob.getCombat().getHitQueue().pendingDamage.map((hit) => hit.getDamage());
+  const player = new Player(null);
+  player.setUsername("araxxor-veng-parts");
+  const messages = [], said = [];
+  player.sendMessage = (text) => messages.push(text);
+  player.forceChat = (text) => said.push(text);
+  player.setHasVengeance(true);
+
+  assert.deepEqual(swing(player, [52, 22]), [41, 17], "four fifths of each part reach Araxxor");
+  assert.deepEqual(queued(mirrorback), [10, 4], "each part's fifth is its own hit on the Mirrorback");
+  assert.deepEqual(messages, [Shared.MIRRORBACK_VENGEANCE_MESSAGE]);
+  assert.deepEqual(said, ["Taste vengeance!"]);
+  assert.equal(player.hasVengeanceReturn(), false, "vengeance is spent");
+  assert.deepEqual(queued(boss), [7], "75% of the first part's 10, not of the 14 total");
+  assert.deepEqual(queued(player), [2], "the second part's 4 still recoils half");
+
+  swing(player, [15, 8, 14, 14]);
+  assert.deepEqual(queued(mirrorback), [10, 4, 3, 1, 2, 2]);
+  assert.deepEqual(queued(player), [2, 1, 0, 1, 1], "half of each part's share, rounded down per part");
+  assert.equal(messages.length, 1, "no message without vengeance");
+  assert.deepEqual(queued(boss), [7]);
+});
+
+// rsprox_transcripts/237/01179.txt tick 223: a direct melee double hit of 13 and 6 on the Mirrorback sends the
+// message, spends vengeance ("Taste vengeance!"), rebounds 9 (75% of 13) onto it and leaves 3 recoil from the 6.
+// Wiki (Araxxor/Strategies): Vengeance at melee distance negates the reflected damage.
+test("vengeance on a direct melee hit takes the Mirrorback's recoil; later parts still recoil", async () => {
+  const path = require("node:path");
+  require("../dist/Server").Server.installProductionPathResolver();
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  const { NpcDefinitionLoader } = require("../dist/game/definition/loader/impl/NpcDefinitionLoader");
+  const { NPC } = require("../dist/game/entity/impl/npc/NPC");
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  await CachePipeline.initialize(path.resolve(__dirname, ".."));
+  new NpcDefinitionLoader().load();
+  const core = PluginManager.getCoreApi();
+  Minions.attach(new Proxy({ core, getBonusManager: () => null }, { get: (t, k) => (k in t ? t[k] : () => {}) }));
+  const mirrorback = new NPC(Shared.MINION_ID.mirrorback, new core.Location(3635, 9813, 0));
+  mirrorback.setRegistered(true);
+  const queued = (mob) => mob.getCombat().getHitQueue().pendingDamage.map((hit) => hit.getDamage());
+  const player = new Player(null);
+  player.setUsername("araxxor-veng-melee");
+  player.setLocation(new core.Location(3635 + mirrorback.getSize(), 9813, 0));
+  const messages = [], said = [];
+  player.sendMessage = (text) => messages.push(text);
+  player.forceChat = (text) => said.push(text);
+  const strike = (damages) => Minions.modifyHit({
+    npc: mirrorback,
+    hit: {
+      getAttacker: () => player,
+      getCombatType: () => core.CombatType.MELEE,
+      getHits: () => damages.map((damage) => new core.HitDamage(damage, core.HitMask.RED)),
+      updateTotalDamage() {},
+    },
+  });
+
+  player.setHasVengeance(true);
+  strike([13, 6]);
+  assert.deepEqual(messages, [Shared.MIRRORBACK_VENGEANCE_MESSAGE]);
+  assert.equal(Shared.MIRRORBACK_VENGEANCE_MESSAGE, "<col=3366ff>You reflect the Mirrorback's reflected damage!");
+  assert.deepEqual(said, ["Taste vengeance!"]);
+  assert.equal(player.hasVengeanceReturn(), false, "vengeance is spent");
+  assert.deepEqual(queued(mirrorback), [9], "75% of the first part rebounds onto the Mirrorback");
+  assert.deepEqual(queued(player), [3], "the second part still recoils half");
+
+  // Without vengeance a direct hit recoils half, with no message.
+  strike([20]);
+  assert.deepEqual(queued(player), [3, 10]);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(queued(mirrorback), [9]);
+});
+
+// Wiki (Araxxor, Drops): "The rate to receive any halberd piece is 1/200. Players will not receive
+// duplicate pieces until each full set is obtained." The export listed each piece as its own 1/200
+// roll, so any piece was 3/200 and one kill could hand out two or three (issue #5927).
+test("Araxxor's halberd pieces are one 1/200 roll, so a kill can hand over at most one", () => {
+  const path = require("node:path");
+  require("../dist/Server").Server.installProductionPathResolver();
+  const Drops = require("../plugins/npcs/NpcDrops.plugin");
+  Drops._test.loadDrops();
+  const table = Drops._test.tablesByNpc.get(Shared.BOSS_ID)[0];
+  const pieces = table.entries.filter((entry) => Shared.HALBERD_PIECES.includes(entry.item_id));
+  assert.equal(pieces.length, 3, "point, blade and pommel");
+  for (const piece of pieces) {
+    assert.equal(piece.separate_roll, true);
+    assert.equal(piece.roll_group, "araxxor_halberd_piece", "one roll chooses the piece, not three");
+    assert.equal(piece.weight, 1);
+    assert.equal(piece.out_of, 600);
+  }
+  const anyPiece = pieces.reduce((sum, piece) => sum + piece.weight, 0) / pieces[0].out_of;
+  assert.equal(anyPiece, 1 / 200, "any piece, once per kill");
+
+  const player = { getEquipment: () => ({ get: () => null, getItems: () => [] }), getAttribute: () => undefined };
+  const npc = {
+    getId: () => Shared.BOSS_ID,
+    getLocation: () => new (require("../dist/game/model/Location").Location)(3631, 9814, 0),
+    getCurrentDefinition: () => ({ getName: () => "Araxxor", getCombatLevel: () => 890 }),
+  };
+  const originalRandom = Math.random;
+  try {
+    Math.random = () => 0; // every separate roll hits
+    const hit = Drops.__internals.rollTable(table, player, npc);
+    assert.equal(hit.filter((drop) => Shared.HALBERD_PIECES.includes(drop.itemId)).length, 1, "one piece at most");
+    Math.random = () => 0.999999; // none does
+    const miss = Drops.__internals.rollTable(table, player, npc);
+    assert.equal(miss.filter((drop) => Shared.HALBERD_PIECES.includes(drop.itemId)).length, 0, "no piece");
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test("each halberd piece drop is the next piece the player lacks; a new set starts after all three", () => {
+  const Corpse = require("../plugins/bosses/araxxor/Corpse.Araxxor");
+  Corpse.attach({
+    core: {
+      Bank: { TOTAL_BANK_TABS: 11, BANK_SEARCH_TAB_INDEX: 10 },
+      Animation: class {},
+      Item: class {},
+      ItemDefinition: { forId: () => ({ getNoteId: () => -1, isNoted: () => false, isStackable: () => false }) },
+      World: { getRemoveNPCQueue: () => ({ push() {} }), getProcessCycle: () => 0 },
+      Task: class { stop() {} },
+      TaskManager: { submit: (task) => task.execute() },
+      ChatType: { SPAM: 105 },
+    },
+    persistAttribute() {}, onNpcBeforeDeath() {}, onNpcDeath() {}, onCustomEvent() {}, onNpcInteraction() {},
+    emitCustomEvent() {}, getItemOnGroundManager: () => ({ registerLocation() {} }),
+  });
+  const attrs = new Map();
+  const player = {
+    performAnimation() {},
+    getAttribute: (key) => attrs.get(key),
+    setAttribute: (key, value) => attrs.set(key, value),
+    getInventory: () => ({ getAmount: () => 0 }),
+    getBank: () => ({ getAmount: () => 0 }),
+  };
+  const originalRandom = Math.random;
+  Math.random = () => 0; // the first of those still missing
+  try {
+    const set = [1, 2, 3].map(() => Corpse.nextHalberdPiece(player));
+    assert.deepEqual(set, Shared.HALBERD_PIECES, "each of the three once, in order");
+    assert.equal(Corpse.nextHalberdPiece(player), Shared.HALBERD_PIECES[0], "the fourth starts a new set");
+
+    const drops = Corpse.resolveHalberdPieces(player, [{ itemId: 29790, amount: 1 }, { itemId: 1434, amount: 2 }]);
+    assert.deepEqual(drops.map((drop) => drop.itemId), [Shared.HALBERD_PIECES[1], 1434], "the rolled piece becomes the next one lacked");
+    assert.deepEqual(drops.map((drop) => drop.amount), [1, 2], "the rest of the loot is untouched");
+
+    // An account that looted before the counter existed starts from what it holds.
+    const holder = {
+      getAttribute: () => undefined,
+      setAttribute() {},
+      getInventory: () => ({ getAmount: (id) => (id === Shared.HALBERD_PIECES[0] ? 2 : 0) }),
+      getBank: () => ({ getAmount: () => 0 }),
+    };
+    assert.equal(Corpse.nextHalberdPiece(holder), Shared.HALBERD_PIECES[1], "already-held point is not handed out again");
+  } finally {
+    Math.random = originalRandom;
+  }
+});
+
+test("the mirrorback recoils melee only from melee distance", () => {
+  const recoiled = [];
+  const fakeCore = {
+    CombatType: { MELEE: 0, RANGED: 1, MAGIC: 2 },
+    HitDamage: class { constructor(damage, mask) { this.damage = damage; this.mask = mask; } },
+    HitMask: { RED: 1 },
+    NpcIdentifiers: { EGG_10: 1, EGG_11: 2, EGG_12: 3, MIRRORBACK_ARAXYTE: 4, RUPTURA_ARAXYTE: 5, ACIDIC_ARAXYTE: 6 },
+    CombatMethod: class {},
+  };
+  Minions.attach({
+    core: fakeCore,
+    onNpcHitModify: () => {},
+    onCustomEvent: () => {},
+    registerNpcCombatMethodProvider: () => {},
+    getBonusManager: () => null,
+  });
+
+  const at = (x, y) => ({ getX: () => x, getY: () => y, getZ: () => 0 });
+  const mirrorback = { getId: () => Shared.MINION_ID.mirrorback, getLocation: () => at(100, 100), getSize: () => 2 };
+  const playerAt = (x, y) => {
+    const player = {
+      isPlayer: () => true,
+      getAsPlayer: () => player,
+      getLocation: () => at(x, y),
+      getEquipment: () => ({ getWeapon: () => ({ getId: () => 1, getDefinition: () => ({ getName: () => "Scythe of vitur" }) }) }),
+      getCombat: () => ({ getHitQueue: () => ({ addPendingDamage: (hits) => recoiled.push(...hits) }) }),
+      getBonusManager: () => null,
+    };
+    return player;
+  };
+  const strike = (player, type = 0) => Minions.modifyHit({
+    npc: mirrorback,
+    hit: {
+      getAttacker: () => player,
+      getCombatType: () => type,
+      getHits: () => [{ getDamage: () => 20 }],
+      updateTotalDamage: () => {},
+    },
+  });
+
+  // The 2x2 body covers 100,100-101,101: 102,100 is edge-adjacent, 103,100 has a tile between.
+  strike(playerAt(102, 100));
+  assert.equal(recoiled.length, 1, "adjacent melee recoils");
+  assert.equal(recoiled[0].damage, 10, "half of the damage");
+  recoiled.length = 0;
+
+  strike(playerAt(103, 100));
+  assert.equal(recoiled.length, 0, "a tile between negates the recoil (Wiki)");
+  recoiled.length = 0;
+
+  strike(playerAt(102, 100), 1);
+  assert.equal(recoiled.length, 0, "ranged never recoils");
+});
+
+// The one-time seed counts what the player keeps anywhere: a looting bag's contents (LootingBag's
+// "storage:contents") and their Group Ironman group storage (GroupStorage's "group-storage:amount").
+test("the halberd seed counts pieces in a looting bag and in group storage", async () => {
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  require("../dist/Server").Server.installProductionPathResolver();
+  const { CachePipeline } = require("../dist/game/cache/CachePipeline");
+  const { PluginManager } = require("../dist/plugins/PluginManager");
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  await CachePipeline.initialize(path.resolve(__dirname, ".."));
+  const core = PluginManager.getCoreApi();
+  const GroupStorage = require("../plugins/interface/GroupStorage.plugin");
+  const { Store } = GroupStorage._test;
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "araxxor-seed-"));
+  const previousFile = process.env[Store.FILE_ENV];
+  process.env[Store.FILE_ENV] = path.join(dir, "group-storage.json");
+  Store.reset();
+  const handlers = new Map();
+  let groupOf = () => null;
+  const emit = (name, payload) => {
+    if (name === "grouping:get") payload.group = groupOf(payload.player);
+    for (const handler of handlers.get(name) ?? []) handler(payload);
+    return payload;
+  };
+  const api = new Proxy({
+    core,
+    onCustomEvent: (name, handler) => handlers.set(name, [...(handlers.get(name) ?? []), handler]),
+    emitCustomEvent: emit,
+  }, { get: (target, key) => (key in target ? target[key] : () => {}) });
+  require("../plugins/items/LootingBag.plugin").register(api);
+  GroupStorage.register(api);
+  const Corpse = require("../plugins/bosses/araxxor/Corpse.Araxxor");
+  Corpse.attach(api);
+  const [POINT, BLADE, POMMEL] = Shared.HALBERD_PIECES;
+  const originalRandom = Math.random;
+  Math.random = () => 0; // the first of those still missing
+  try {
+    // The point in a looting bag in the pack, the blade in the bank: the pommel comes next.
+    const bagged = new Player(new Proxy({}, { get: (_t, key) => (key === "then" ? undefined : () => true) }));
+    bagged.setUsername("araxxor-bag");
+    const bag = new core.Item(core.ItemIdentifiers.LOOTING_BAG, 1);
+    bag.setMetaValue("lootingBag", [{ id: POINT, amount: 1 }]);
+    bagged.getInventory().add(bag);
+    bagged.getBank(0).add(new core.Item(BLADE, 1));
+    assert.equal(Corpse.nextHalberdPiece(bagged), POMMEL, "the bagged point and banked blade count");
+
+    // The point and blade in the group's storage: the pommel again; outside a group, the point.
+    const grouped = new Player(new Proxy({}, { get: (_t, key) => (key === "then" ? undefined : () => true) }));
+    grouped.setUsername("araxxor-group");
+    Store.commit(7, [{ id: POINT, amount: 1 }, null, { id: BLADE, amount: 1 }]);
+    groupOf = (player) => (player === grouped ? { id: 7, ironman: true } : null);
+    assert.equal(Corpse.nextHalberdPiece(grouped), POMMEL, "group storage counts");
+    const loner = new Player(new Proxy({}, { get: (_t, key) => (key === "then" ? undefined : () => true) }));
+    loner.setUsername("araxxor-loner");
+    assert.equal(Corpse.nextHalberdPiece(loner), POINT, "nothing held anywhere: the first piece");
+  } finally {
+    Math.random = originalRandom;
+    Store.reset();
+    if (previousFile === undefined) delete process.env[Store.FILE_ENV];
+    else process.env[Store.FILE_ENV] = previousFile;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a lost task is told once, the tick after, with the captured reason", () => {
+  const CombatAchievements = require("../plugins/bosses/araxxor/CombatAchievements.Araxxor");
+  let cycle = 100;
+  const failed = [];
+  CombatAchievements.attach({
+    core: { World: { getProcessCycle: () => cycle } },
+    getPrayerHandler: () => ({}),
+    onCombatHitResolved() {},
+    onNpcDeath() {},
+    onCustomEvent() {},
+    emitCustomEvent(name, payload) { if (name === "combat-achievements:failed") failed.push([payload.task, payload.reason]); },
+  });
+  const player = { getCombat: () => ({ getPoisonImmunityTimer: () => ({ finished: () => true }) }) };
+  let bossX = 3631;
+  const boss = {
+    isRegistered: () => true,
+    getAttribute: () => false,
+    getLocation: () => ({ getX: () => bossX, getY: () => 9814 }),
+  };
+  CombatAchievements.spawned(player, boss);
+  CombatAchievements.avoidableDamage(player, 4, CombatAchievements.FAILURE.pool);
+  CombatAchievements.avoidableDamage(player, 9);
+  CombatAchievements.tick(player, boss);
+  assert.deepEqual(failed, [], "nothing on the tick it is lost");
+  cycle++;
+  bossX++;
+  CombatAchievements.tick(player, boss);
+  assert.deepEqual(failed, [["Perfect Araxxor", "You were hit by an Acid Pool."]], "the first reason, once");
+  cycle++;
+  CombatAchievements.tick(player, boss);
+  assert.deepEqual(failed.at(-1), ["Swimming in Venom", "Araxxor moved."]);
+  assert.equal(failed.length, 2);
+  CombatAchievements.left(player);
+});
+
+test("a task lost on the kill tick is still told", () => {
+  const CombatAchievements = require("../plugins/bosses/araxxor/CombatAchievements.Araxxor");
+  const cycle = 200;
+  const failed = [];
+  CombatAchievements.attach({
+    core: { World: { getProcessCycle: () => cycle } },
+    getPrayerHandler: () => ({}),
+    onCombatHitResolved() {},
+    onNpcDeath() {},
+    onCustomEvent() {},
+    emitCustomEvent(name, payload) { if (name === "combat-achievements:failed") failed.push(payload.task); },
+  });
+  const player = { getCombat: () => ({ getPoisonImmunityTimer: () => ({ finished: () => true }) }) };
+  const boss = { isRegistered: () => true, getAttribute: () => false, getLocation: () => ({ getX: () => 3631, getY: () => 9814 }) };
+  CombatAchievements.spawned(player, boss);
+  CombatAchievements.avoidableDamage(player, 4, CombatAchievements.FAILURE.pool);
+  CombatAchievements.killed(player, 1, () => {});
+  assert.deepEqual(failed, ["Perfect Araxxor"]);
+  CombatAchievements.left(player);
+});
+
+test("hit sounds play on the NPC's middle: Araxxor's 7x7 centre, a Mirrorback's own tile", () => {
+  const Shared = require("../plugins/bosses/araxxor/Shared.Araxxor");
+  let cycle = 300;
+  const sent = [];
+  const player = { isRegistered: () => true, getPacketSender: () => ({ sendAreaSound: (...args) => sent.push(args) }) };
+  const npcAt = (x, y, size) => ({
+    getSize: () => size,
+    getLocation: () => ({ getX: () => x, getY: () => y, getZ: () => 0 }),
+    getAttribute: (key) => (key === Shared.ATTR_ENCOUNTER ? { player } : undefined),
+  });
+  const core = { World: { getProcessCycle: () => cycle } };
+  Shared.playHitSound(core, npcAt(3631, 9814, 7), Shared.HIT_SOUND.boss);
+  Shared.playHitSound(core, npcAt(3624, 9816, 7), Shared.HIT_SOUND.boss);
+  cycle++;
+  Shared.playHitSound(core, npcAt(3625, 9810, 1), Shared.HIT_SOUND.mirrorback);
+  assert.deepEqual(sent.map((s) => s.slice(0, 3)), [[3609, 3634, 9817], [3609, 3627, 9819], [4020, 3625, 9810]]);
+});
+
+test("the fight duration is m:ss without precise timing and m:ss.cc with it", () => {
+  const Corpse = require("../plugins/bosses/araxxor/Corpse.Araxxor");
+  assert.equal(Corpse.formatTicks(176, false), "1:46");
+  assert.equal(Corpse.formatTicks(176, true), "1:45.60");
+  assert.equal(Corpse.formatTicks(176), "1:45.60");
 });

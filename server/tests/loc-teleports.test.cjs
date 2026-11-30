@@ -3,6 +3,8 @@
 // (scripts/loc-teleport-matching.cjs), the data against the cache, and the plugin playing an
 // entry as live OSRS does.
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { test, before } = require("node:test");
 
@@ -20,7 +22,7 @@ const { PlayerSession } = require("../dist/net/PlayerSession");
 const { encodeSound } = require("../dist/net/protocol/ClientProtocol");
 const npcSpawns = require("../data/definitions/npc-spawns.json");
 
-const { choose, isNetwork, refusals, toEntry, requirementFor } = require("../scripts/loc-teleport-matching.cjs");
+const { choose, isNetwork, refusals, toEntry, requirementFor, linesForExisting } = require("../scripts/loc-teleport-matching.cjs");
 const LocTeleports = require("../plugins/world/LocTeleports.plugin");
 const data = require("../plugins/world/data/loc-teleports.json");
 const decisions = require("../plugins/world/data/loc-teleport-sync.json");
@@ -34,6 +36,9 @@ const hooks = {};
 /** Quests the loc gates read as done (`quest:is-complete`). */
 const questsDone = new Set();
 PluginManager.createApi("LocQuestState").onCustomEvent("quest:is-complete", (query) => { if (questsDone.has(query.key)) query.complete = true; });
+/** Quests the loc gates read as started (`quest:is-started`). */
+const questsStarted = new Set();
+PluginManager.createApi("LocQuestStarted").onCustomEvent("quest:is-started", (query) => { if (questsStarted.has(query.key)) query.started = true; });
 const prompts = [];
 const emitted = [];
 
@@ -49,9 +54,13 @@ before(async () => {
     persistAttribute() {},
     onPlayerLogin: (handler) => (hooks.login = handler),
     onObjectInteraction: (handler) => { hooks.object = handler; native.onObjectInteraction(handler); },
+    onBeforeObjectInteraction: (handler) => { hooks.before = handler; native.onBeforeObjectInteraction(handler); },
     onObjectRoute: (handler) => (hooks.route = handler),
     onItemOnObject: (handler) => (hooks.itemOnObject = handler),
-    onCustomEvent: (name, handler) => (hooks[name] = handler),
+    onCustomEvent: (name, handler) => {
+      hooks[name] = handler;
+      if (name === "object:menu-options") native.onCustomEvent(name, handler);
+    },
     sendMultiChatboxPrompt: (player, title, ...pairs) => prompts.push({ title, options: pairs.filter((_, i) => i % 2 === 0), pick: (text) => pairs[pairs.indexOf(text) + 1]() }),
     emitCustomEvent: (name, payload) => { emitted.push([name, payload]); PluginManager.emitCustomEvent(name, payload); },
   });
@@ -97,6 +106,53 @@ test("an entry keeps the captured move, with whole ticks and a destination per s
   assert.deepEqual([entry.to, entry.anim, entry.animTick, entry.tick, entry.sound, entry.fade], [[50, 9000, 0], 11580, 2, 3, 2454, true]);
   const stairs = toEntry(captured({ destinations: [{ x: 1, y: 2, z: 1, from: [[3, 3, 0]] }, { x: 5, y: 6, z: 1, from: [[9, 9, 0]] }] }), { display: "Stairs", option: "Climb" });
   assert.deepEqual(stairs.sides, [{ from: [3, 3, 0], to: [1, 2, 1] }, { from: [9, 9, 0], to: [5, 6, 1] }]);
+});
+
+test("an entry takes the crossing's captured lines, each on its tick from the move, but no notifications", () => {
+  const lines = [
+    ["You climb down through the trapdoor...", "spam", 0, 4],
+    ["... and enter a dimly lit cavern area.", "spam", 1, 3],
+    ["<col=dc#c>Well done! You have completed an easy task in the Lumbridge & Draynor area.</col>", "gamemessage", 1, 3],
+    ["You have unlocked a new music track: <col=ff#>Monster Melee", "gamemessage", 1, 3],
+    ["You board the boat and wave to Mac.", "gamemessage", -2, 3],
+    ["You have # doses of potion left.", "gamemessage", 0, 3],
+  ];
+  const entry = toEntry(captured({ teleport_tick: 0, lines }), { display: "Trapdoor", option: "Climb-down" });
+  assert.deepEqual(entry.messages, [
+    { text: "You climb down through the trapdoor...", type: "spam" },
+    { text: "... and enter a dimly lit cavern area.", type: "spam", afterMove: 1 },
+    { text: "You board the boat and wave to Mac.", afterMove: -2 },
+  ]);
+  // A staircase's two sides may say different things: no lines.
+  const stairs = toEntry(captured({ lines, destinations: [{ x: 1, y: 2, z: 1, from: [[3, 3, 0]] }, { x: 5, y: 6, z: 1, from: [[9, 9, 0]] }] }), { display: "Stairs", option: "Climb" });
+  assert.equal(stairs.messages, undefined);
+  assert.equal(toEntry(captured({}), { display: "Cave", option: "Enter" }).messages, undefined);
+});
+
+test("the sync keeps an entry's lines when the export has none to give, and never over a hand-set message", () => {
+  const kept = [{ text: "You climb up the ladder.", type: "spam" }];
+  const entry = { name: "osf_ham_ladder", messages: kept };
+  // An export from before the `lines` field: nothing to say either way, so the lines stay.
+  assert.deepEqual(linesForExisting(entry, captured({})), kept);
+  assert.deepEqual(linesForExisting(entry, undefined), kept);
+  // A current export rewrites them, to none if none qualify.
+  assert.deepEqual(linesForExisting(entry, captured({ lines: [["You climb up the ladder.", "spam", 0, 2], ["You leave the HAM Fanatics' Camp.", "spam", 1, 2]] })),
+    [...kept, { text: "You leave the HAM Fanatics' Camp.", type: "spam", afterMove: 1 }]);
+  assert.deepEqual(linesForExisting(entry, captured({ lines: [] })), []);
+  // A hand-set `message` or a staircase's sides: untouched.
+  assert.deepEqual(linesForExisting({ message: "x" }, captured({ lines: [["y", "spam", 0, 2]] })), []);
+  assert.deepEqual(linesForExisting({ sides: [], messages: kept }, captured({ lines: [["y", "spam", 0, 2]] })), kept);
+});
+
+test("a crossing's line captured before the move is sent that many ticks before it, as early as the click's tick", () => {
+  // lost_tribe_cellar_wall: the squeeze animation two ticks after arriving, the move on tick 3, and "You squeeze
+  // through the hole." two ticks before the move (the click's own tick).
+  const entry = data.locs.find((loc) => loc.name === "lost_tribe_cellar_wall");
+  assert.deepEqual(entry.messages, [{ text: "You squeeze through the hole.", afterMove: -2 }]);
+  const ticks = climbWithMessages(locAt(entry.id, entry.x, entry.y, entry.z), [entry.x - 1, entry.y, entry.z], 3);
+  const moved = ticks.findIndex((tick) => tick.some((line) => line.startsWith("move ")));
+  const said = ticks.findIndex((tick) => tick.includes("message game You squeeze through the hole."));
+  assert.equal(moved - said, 2);
 });
 
 // The sync records the first sound a capture heard around the climb, and with a fight nearby that is the fight's
@@ -212,6 +268,75 @@ test("the SOTE supply cave Exit returns to a walkable tile beside its surface en
   const path = route.findRoute({ level: 0, srcX: 2200, srcY: 3261, srcSize: 1,
     destX: 2194, destY: 3258, privateArea: null, moveNear: true });
   assert.equal(path.success, true, 'the landing connects to the camp by ordinary walking');
+});
+
+test("Ynysdail's cave entrance and the cavern's exit lead to each other, onto walkable tiles beside them", () => {
+  const enter = data.locs.find((loc) => loc.name === "ynysdail_cave_entrance");
+  const exit = data.locs.find((loc) => loc.name === "ynysdail_cave_exit");
+  assert.deepEqual([enter.id, enter.x, enter.y, enter.z, enter.op], [CacheDefinitions.getLocId("ynysdail_cave_entrance"), 2218, 3478, 0, 1]);
+  assert.deepEqual([exit.id, exit.x, exit.y, exit.z, exit.op], [CacheDefinitions.getLocId("ynysdail_cave_exit"), 2293, 9913, 0, 1]);
+  assert.equal(CacheDefinitions.getObject(enter.id).actions[0], "Enter");
+  assert.equal(CacheDefinitions.getObject(exit.id).actions[0], "Exit");
+  assert.ok(locAt(enter.id, 2218, 3478, 0) && locAt(exit.id, 2293, 9913, 0), "both locs are placed where the entries say");
+  assert.deepEqual(enter.to, [2292, 9914, 0], "west of the 1x3 exit");
+  assert.deepEqual(exit.to, [2219, 3477, 0], "south of the 2x2 entrance");
+  for (const [x, y, z] of [enter.to, exit.to]) assert.equal(core.RegionManager.getClipping(x, y, z, null) & 0x1200100, 0, `${x},${y} is walkable`);
+});
+
+test("the Fremennik Slayer Dungeon's Tunnel leads back out to its Cave Entrance, and the entrance back in", () => {
+  const ways = [
+    { name: "slayer_dungeon_entrance", at: [2797, 3614, 0], from: [2796, 3615, 0], to: [2808, 10002, 0] },
+    { name: "slayer_dungeon_exit", at: [2809, 10001, 0], from: [2808, 10002, 0], to: [2796, 3615, 0] },
+  ];
+  for (const way of ways) {
+    const id = CacheDefinitions.getLocId(way.name);
+    assert.equal(CacheDefinitions.getObject(id).actions[0], "Enter");
+    const object = locAt(id, ...way.at);
+    assert.ok(object, `${way.name} is placed at ${way.at}`);
+    const visit = explorer(way.from);
+    const request = { player: visit.player, object, objectId: id, clickType: 1, handled: false };
+    hooks.object(request);
+    assert.equal(request.handled, true, `${way.name} is handled`);
+    runTicks(visit, 1);
+    const at = visit.player.getLocation();
+    assert.deepEqual([at.getX(), at.getY(), at.getZ()], way.to, `${way.name} lands on ${way.to}`);
+    assert.equal(core.RegionManager.getClipping(...way.to, null) & 0x1200100, 0, `${way.to} is walkable`);
+  }
+});
+
+test("Scrubfoot's cave (Goblin Village) is entered and left as captured, though it came with the 2020 Christmas event", () => {
+  const reason = (name) => choose(captured({ name }), nothing, "Cave entrance", decisions).reason;
+  assert.equal(reason("xmas20_goblin_cave_entrance"), undefined, "the cave stayed for Sled Racing (Wiki)");
+  assert.equal(reason("xmas20_goblin_cave_exit"), undefined);
+  assert.match(reason("xmas20_other_cave"), /holiday event/, "other event locs are still left out");
+  assert.match(reason("easter25_cave"), /holiday event/);
+
+  const walk = (id, [x, y, z], from, ticks) => {
+    const object = locAt(id, x, y, z);
+    const visit = explorer(from);
+    const request = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+    hooks.object(request);
+    assert.equal(request.handled, true);
+    runTicks(visit, ticks);
+    const at = visit.player.getLocation();
+    return { at: [at.getX(), at.getY(), at.getZ()], ticks: visit.ticks };
+  };
+  // Recordings 3243 and local 1001339: crawl 2796, sound 2454 and the fade two ticks after arriving,
+  // the move on tick 4 to (1975, 6220, 3); Exit crawls at once and lands at (2949, 3508, 0) on tick 3.
+  // The click is handled the tick after arriving, so each comes one tick earlier from the click.
+  const enter = walk(CacheDefinitions.getLocId("xmas20_goblin_cave_entrance"), [2947, 3506, 0], [2949, 3508, 0], 4);
+  assert.deepEqual(enter.at, [1975, 6220, 3]);
+  assert.deepEqual(enter.ticks, [
+    [],
+    ["anim 2796", "sound 2454", "open 174"],
+    ["varbit 6719=2"],
+    ["move 1975,6220,3"],
+    ["varbit 6719=0", "open 174"],
+  ]);
+  const exit = walk(CacheDefinitions.getLocId("xmas20_goblin_cave_exit"), [1976, 6218, 3], [1975, 6220, 3], 3);
+  assert.deepEqual(exit.at, [2949, 3508, 0]);
+  assert.deepEqual(exit.ticks.slice(0, 3), [["anim 2796", "sound 2454", "open 174"], ["varbit 6719=2"], ["move 2949,3508,0"]]);
+  for (const [x, y, z] of [[1975, 6220, 3], [2949, 3508, 0]]) assert.equal(core.RegionManager.getClipping(x, y, z, null) & 0x1200100, 0, `${x},${y},${z} is walkable`);
 });
 
 test("the Well of Voyage enters Iban's temple beside its real well and door", () => {
@@ -349,6 +474,53 @@ test("the Ancient Cavern whirlpool requires Barbarian firemaking and pyre-ship t
   click();
   runTicks(visit, 3);
   assert.deepEqual([visit.player.getLocation().getX(), visit.player.getLocation().getY(), visit.player.getLocation().getZ()], entry.to);
+});
+
+test("the Kalphite Lair tunnel needs Death to the Dorgeshuun, then links both ways with the South Dungeon's blocked tunnel", () => {
+  const where = (player) => [player.getLocation().getX(), player.getLocation().getY(), player.getLocation().getZ()];
+  const tunnel = data.locs.find((loc) => loc.name === "kalphite_hive_wall_update_entrance");
+  const blocked = ["dorgesh_caves_kalphite_l", "dorgesh_caves_kalphite_r"].map((name) => data.locs.find((loc) => loc.name === name));
+  assert.deepEqual([tunnel.id, tunnel.x, tunnel.y, tunnel.z], [CacheDefinitions.getLocId("kalphite_hive_wall_update_entrance"), 3515, 9520, 2]);
+  assert.deepEqual(blocked.map((loc) => [loc.id, loc.x, loc.y, loc.z]), [[22656, 2710, 5206, 0], [22657, 2710, 5207, 0]]);
+  for (const loc of [tunnel, ...blocked]) assert.equal(CacheDefinitions.getObject(loc.id).actions[0], "Enter");
+  const lands = [...tunnel.sides.map((side) => side.to), ...blocked.map((loc) => loc.to)];
+  for (const [x, y, z] of lands) assert.equal(core.RegionManager.getClipping(x, y, z, null) & 0x1200100, 0, `${x},${y},${z} is walkable`);
+  const gate = decisions.requirements.find((decision) => decision.name === tunnel.name);
+  assert.deepEqual(tunnel.requires, gate.requires, "the sync keeps the gate");
+
+  const object = locAt(tunnel.id, tunnel.x, tunnel.y, tunnel.z);
+  const click = (visit, loc) => {
+    const event = { player: visit.player, object: loc, objectId: loc.getId(), clickType: 1, handled: false };
+    hooks.object(event);
+    assert.equal(event.handled, true);
+  };
+  const visit = explorer([3514, 9521, 2]);
+  const messages = [];
+  visit.player.sendMessage = (message) => messages.push(message);
+  questsDone.delete("death_to_the_dorgeshuun");
+  click(visit, object);
+  runTicks(visit, 3);
+  assert.deepEqual(messages, ["It looks like the tunnel is blocked at the other end."], "captured refusal (rsprox local 1001685)");
+  assert.deepEqual(where(visit.player), [3514, 9521, 2]);
+
+  questsDone.add("death_to_the_dorgeshuun");
+  try {
+    click(visit, object);
+    runTicks(visit, 3);
+    assert.deepEqual(where(visit.player), [2711, 5206, 0]);
+    const south = explorer([3514, 9520, 2]);
+    click(south, object);
+    runTicks(south, 3);
+    assert.deepEqual(where(south.player), [2711, 5207, 0], "each tile of the 2-wide tunnel leads to the blocked tunnel tile opposite");
+    for (const [loc, to] of [[blocked[0], [3514, 9521, 2]], [blocked[1], [3514, 9520, 2]]]) {
+      const back = explorer([2711, loc.y, 0]);
+      click(back, locAt(loc.id, loc.x, loc.y, loc.z));
+      runTicks(back, 3);
+      assert.deepEqual(where(back.player), to);
+    }
+  } finally {
+    questsDone.delete("death_to_the_dorgeshuun");
+  }
 });
 
 test("the DS2 fleet rope ladder reaches the cache-backed upper wreckage route", () => {
@@ -555,7 +727,7 @@ function explorer(at) {
   const sender = new Proxy({}, {
     get: (target, key) => {
       if (key === "sendVarbit") return (id, value) => (log(`varbit ${id}=${value}`), sender);
-      if (key === "sendSound") return (id) => (log(`sound ${id}`), sender);
+      if (key === "sendSound") return (id, _volume, delay) => (log(delay ? `sound ${id} delay ${delay}` : `sound ${id}`), sender);
       if (key === "sendSubInterface") return (uid, id) => (log(`open ${id}`), sender);
       if (key === "closeSubInterface") return () => (log("close overlay"), sender);
       if (key === "getVarbit" || key === "getVarp") return () => 0;
@@ -684,7 +856,8 @@ test("a failed native H.A.M. attempt retries; an optional lockpick improves the 
   nativeTicks(player, 1);
   assert.equal(thievingXp(player), 0.5);
   assert.equal(player.getPacketSender().getVarbit(235), 0);
-  assert.equal(player.getSkillManager().getCurrentLevel(core.Skill.THIEVING), 1, "no invented numb-finger roll");
+  // #4523: each failure numbs the fingers (Wiki), but not below 1, so the attempt retries.
+  assert.equal(player.getSkillManager().getCurrentLevel(core.Skill.THIEVING), 1, "a level-one picker stays at 1");
   assert.deepEqual(sounds, [sound(2402), sound(2402), sound(2581)], "failure does not duplicate the next retry sound");
   player.getInventory().add(new core.Item(core.ItemIdentifiers.LOCKPICK, 1), false);
   nativeTicks(player, 1);
@@ -743,7 +916,9 @@ test("H.A.M. diary credit requires the exact entrance and landing, and a complet
     runTicks(visit, 3);
     assert.equal(done(visit), 0, "blocked, logged-out or interrupted travel gives no diary credit");
   }
-  const other = explorer([3077, 3492, 0]);
+  // Evil Dave's trapdoor, already open (varbit 1888), so option 1 is its Go-down.
+  const other = varbitExplorer([3077, 3492, 0]);
+  other.player.getPacketSender().sendVarbit(1888, 1);
   hooks.object({ player: other.player, object: locAt(12266, 3077, 3493, 0), clickType: 1, handled: false });
   runTicks(other, 6);
   assert.equal(other.player.getLocation().getY(), 9893, "another real trapdoor route still works");
@@ -796,6 +971,86 @@ test("the Tlati dragon nest cave plays as captured: crawl, sound and fade, then 
     [],
     ["close overlay"],
   ]);
+});
+
+test("Araxxor's lair web tunnel out crawls, fades and teleports out of the instance, then fades back in", () => {
+  // Captured: crawl (844), sound 2454 and the fade out a tick after arriving, the minimap off a tick
+  // later, the teleport to (3658, 9815) on tick 3, the fade back in a tick after it.
+  const object = locAt(54274, 3648, 9814, 0);
+  const visit = explorer([3649, 9815, 0]);
+  // The lair is the player's own instance, which the move takes them out of.
+  let area = {};
+  visit.player.getPrivateArea = () => area;
+  const moveTo = visit.player.moveTo;
+  visit.player.moveTo = (location) => { area = null; return moveTo(location); };
+  const event = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+  hooks.object(event);
+  assert.equal(event.handled, true);
+  runTicks(visit, 6);
+  assert.deepEqual(visit.ticks, [
+    ["anim 844", "sound 2454", "open 174"],
+    ["varbit 6719=2"],
+    ["move 3658,9815,0"],
+    ["varbit 6719=0", "open 174"],
+    [],
+    ["close overlay"],
+    [],
+  ]);
+  assert.equal(visit.player.getMovementQueue().isMovementBlocked(), false);
+});
+
+test("Araxxor's lair web tunnel in needs 92 Slayer, Priest in Peril and a spider task, then crawls in with its box", (t) => {
+  const object = locAt(54161, 3655, 9814, 0);
+  const entry = data.locs.find((loc) => loc.id === 54161);
+  const visit = explorer([3658, 9814, 0]);
+  const messages = [];
+  const boxes = [];
+  visit.player.sendMessage = (message) => messages.push(message);
+  visit.player.getDialogueManager().startDialogues = (chain) => boxes.push([...chain.getDialogues().values()].map((line) => line.text).join(" / "));
+  let task = null;
+  let answering = true;
+  const slayer = PluginManager.createApi("AraxxorTunnelSlayer");
+  slayer.onCustomEvent("slayer:current-task", (query) => { if (answering) query.task = task; });
+  t.after(() => { questsDone.delete("priest_in_peril"); answering = false; });
+  const click = () => {
+    const event = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+    hooks.object(event);
+    assert.equal(event.handled, true);
+  };
+  visit.player.getSkillManager().setCurrentLevel(core.Skill.SLAYER, 91, false);
+  click();
+  visit.player.getSkillManager().setCurrentLevel(core.Skill.SLAYER, 92, false);
+  click();
+  questsDone.add("priest_in_peril");
+  task = { name: "Kalphite" };
+  click();
+  assert.deepEqual(messages, entry.requires.map((gate) => gate.refuse.message));
+  assert.deepEqual(visit.ticks.flat(), [], "a refusal plays nothing");
+  task = { name: "Spiders" };
+  click();
+  runTicks(visit, 6);
+  assert.deepEqual(boxes, ["You crawl through the webbed tunnel."]);
+  assert.deepEqual(visit.ticks, [
+    ["anim 844", "sound 2454", "open 174"],
+    ["varbit 6719=2"],
+    ["move 3647,9815,0"],
+    ["varbit 6719=0", "open 174"],
+    [],
+    ["close overlay"],
+    [],
+  ]);
+});
+
+test("Araxxor's outer web tunnels crawl with sound 2454 both ways; only 54271 long-crawls", () => {
+  const tunnels = data.locs.filter((loc) => loc.name.startsWith("araxxor_cave_outer_tunnel_multi") && loc.id !== 54274);
+  assert.equal(tunnels.length, 6);
+  for (const tunnel of tunnels) {
+    assert.equal(tunnel.sound, 2454, `${tunnel.name} at ${tunnel.x},${tunnel.y}`);
+    assert.equal(tunnel.anim, tunnel.id === 54271 ? 2796 : 844, `${tunnel.name} at ${tunnel.x},${tunnel.y}`);
+  }
+  // The east link's reverse: crawl and sound two ticks after arriving, the move a tick later.
+  const eastBack = tunnels.find((tunnel) => tunnel.id === 54272 && tunnel.x === 3693);
+  assert.deepEqual([eastBack.animTick, eastBack.tick, eastBack.recordings], [2, 3, 1]);
 });
 
 test("a Climb that Ladders would ask about goes the captured way: the Arceuus library stairs go up", () => {
@@ -856,6 +1111,27 @@ test("the Wilderness Slayer Cave's exits lead out beside their surface stairs, a
   assert.deepEqual(walk(40389, 3384, 10050, [3385, 10052, 0], "object"), [3259, 3663, 0], "south exit");
   assert.deepEqual(walk(40391, 3405, 10146, [3406, 10145, 0], "object"), [3293, 3749, 0], "north exit");
   assert.deepEqual(walk(40390, 3293, 3746, [3293, 3749, 0], "ladders:climb"), [3406, 10145, 0], "north entrance");
+});
+
+test("the Isle of Souls tower basement ladders go down as captured and back up beside the trapdoor (#5838)", () => {
+  const climb = (id, x, y, from) => {
+    const object = locAt(id, x, y, 0);
+    const visit = explorer(from);
+    const request = { player: visit.player, object, objectId: id, clickType: 1, handled: false };
+    hooks["ladders:climb"](request);
+    assert.equal(request.handled, true, `loc ${id} is taken`);
+    runTicks(visit, 4);
+    const at = visit.player.getLocation();
+    return { at: [at.getX(), at.getY(), at.getZ()], log: visit.ticks };
+  };
+  const down = climb(40745, 2131, 2994, [2132, 2994, 0]);
+  assert.deepEqual(down.at, [1940, 9451, 0], "the captured landing beside the exit ladder");
+  // Captured (local 1000195): the climb two ticks after arriving, the move on tick 3. The click
+  // is handled the tick after arriving, so each comes one tick earlier from the click.
+  assert.deepEqual(down.log.slice(0, 3), [[], ["anim 827"], ["move 1940,9451,0"]]);
+  const up = climb(40746, 1941, 9451, [1940, 9451, 0]);
+  assert.deepEqual(up.at, [2132, 2994, 0], "back where the climb down was clicked from");
+  for (const [x, y, z] of [down.at, up.at]) assert.equal(core.RegionManager.getClipping(x, y, z, null) & 0x1200100, 0, `${x},${y} is walkable`);
 });
 
 test("another tile or option isn't claimed: the click falls through to whoever handles it", () => {
@@ -959,12 +1235,155 @@ test("a Cam Torum squeeze door says you squeeze through, as spam on the move's t
   ]);
 });
 
-test("trapdoor swaps: each loc has its option, and becomes the other state", () => {
+/** Plays a loc's option from `from` for `ticks` ticks, recording game and spam messages too. */
+function climbWithMessages(object, from, ticks) {
+  const visit = explorer(from);
+  const sender = visit.player.getPacketSender();
+  const said = new Proxy({}, {
+    get: (target, key) => key === "sendTypedMessage"
+      ? (type, text) => (visit.ticks[visit.ticks.length - 1].push(`message ${type} ${text}`), said)
+      : (...args) => (sender[key](...args), said),
+  });
+  visit.player.getPacketSender = () => said;
+  visit.player.sendMessage = (text) => visit.ticks[visit.ticks.length - 1].push(`message game ${text}`);
+  const event = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+  hooks.object(event);
+  assert.equal(event.handled, true);
+  runTicks(visit, ticks);
+  return visit.ticks;
+}
+
+test("the Troll Stronghold's roof ladder says where you clamber, both ways, as captured", (t) => {
+  // Ticks here count from the click, a tick after arriving (as Ladders' climbs).
+  // RSProx 233/739: Climb-up (tick 2381) plays human_reachforladder two ticks after arriving and
+  // moves to the roof on tick 3 with the spam line; Climb-down (tick 2397) plays
+  // human_pickupfloor on arriving and moves back inside a tick later with a game message.
+  questsStarted.add("my_arms_big_adventure");
+  t.after(() => questsStarted.delete("my_arms_big_adventure"));
+  assert.equal(requirementFor(data.locs.find((entry) => entry.name === "myarm_exit"), decisions), null);
+  assert.deepEqual(climbWithMessages(locAt(18834, 2831, 10077, 2), [2831, 10076, 2], 4).slice(0, 4), [
+    [],
+    ["anim 828"],
+    [`message ${core.ChatType.SPAM} You clamber onto the windswept roof of the Troll Stronghold.`, "move 2831,3676,0"],
+    [],
+  ]);
+  assert.deepEqual(climbWithMessages(locAt(18833, 2831, 3677, 0), [2831, 3676, 0], 2), [
+    ["anim 827"],
+    ["message game You clamber back inside the Troll Stronghold.", "move 2831,10076,2"],
+    [],
+  ]);
+});
+
+test("the H.A.M. Hideout's trapdoor and ladder say their captured lines, the second a tick after the move", () => {
+  // Captured (227/1723 ticks 8630-8631, 232/3199): "You climb down through the trapdoor..." with the move,
+  // "... and enter a dimly lit cavern area." a tick later; the ladder's "You climb up the ladder." with the
+  // move and "You leave the HAM Fanatics' Camp." a tick later, all spam.
+  const down = data.locs.find((entry) => entry.name === "ham_multi_trapdoor");
+  const up = data.locs.find((entry) => entry.name === "osf_ham_ladder");
+  assert.deepEqual(down.messages, [
+    { text: "You climb down through the trapdoor...", type: "spam" },
+    { text: "... and enter a dimly lit cavern area.", type: "spam", afterMove: 1 },
+  ]);
+  assert.deepEqual(up.messages, [
+    { text: "You climb up the ladder.", type: "spam" },
+    { text: "You leave the HAM Fanatics' Camp.", type: "spam", afterMove: 1 },
+  ]);
+  const spam = (text) => `message ${core.ChatType.SPAM} ${text}`;
+  const climbed = climbWithMessages(locAt(5493, 3149, 9653, 0), [3149, 9652, 0], 3);
+  const moved = climbed.findIndex((tick) => tick.includes("move 3165,3251,0"));
+  assert.ok(moved >= 0, "climbs up");
+  const linesAndMoves = (tick) => tick.filter((line) => line.startsWith("message") || line.startsWith("move"));
+  assert.deepEqual(linesAndMoves(climbed[moved]), [spam("You climb up the ladder."), "move 3165,3251,0"]);
+  assert.deepEqual(linesAndMoves(climbed[moved + 1]), [spam("You leave the HAM Fanatics' Camp.")]);
+  const descended = climbWithMessages(locAt(5492, 3166, 3252, 0), [3166, 3251, 0], 4);
+  const landed = descended.findIndex((tick) => tick.includes("move 3149,9652,0"));
+  assert.ok(landed >= 0, "climbs down");
+  const spamOn = (tick) => descended[tick].filter((line) => line.startsWith(`message ${core.ChatType.SPAM}`));
+  assert.deepEqual(spamOn(landed), [spam("You climb down through the trapdoor...")]);
+  assert.deepEqual(spamOn(landed + 1), [spam("... and enter a dimly lit cavern area.")]);
+});
+
+test("a crossing's lines after the move are not sent when the move didn't land", () => {
+  const visit = explorer([3149, 9652, 0]);
+  const said = [];
+  visit.player.getPacketSender().sendTypedMessage = () => {};
+  const sender = visit.player.getPacketSender();
+  visit.player.getPacketSender = () => new Proxy(sender, { get: (target, key) => (key === "sendTypedMessage" ? (type, text) => (said.push(text), target) : target[key]) });
+  visit.player.moveTo = () => visit.player; // something keeps the player where they are
+  const event = { player: visit.player, object: locAt(5493, 3149, 9653, 0), objectId: 5493, clickType: 1, handled: false };
+  hooks.object(event);
+  runTicks(visit, 3);
+  assert.deepEqual(said, ["You climb up the ladder."]);
+});
+
+test("the Troll Stronghold's roof ladder can't be climbed before My Arm's Big Adventure is started (Wiki)", () => {
+  const refused = climbWithMessages(locAt(18834, 2831, 10077, 2), [2831, 10076, 2], 4);
+  assert.deepEqual(refused.flat(), ["message game You need to have started My Arm's Big Adventure to climb onto the roof."]);
+});
+
+test("loc swaps: each loc has its option, and becomes the other state or only answers", () => {
   const swaps = require("../plugins/world/data/loc-swaps.json").swaps;
   for (const swap of swaps) {
     assert.equal(CacheDefinitions.getObject(swap.id)?.actions?.[swap.op - 1], swap.option, swap.name);
-    assert.ok(CacheDefinitions.getObject(swap.becomes)?.name, `${swap.name} becomes ${swap.becomes}`);
+    if (swap.becomes == null) assert.ok(swap.message, `${swap.name} ${swap.option} answers with a message`);
+    else assert.ok(CacheDefinitions.getObject(swap.becomes)?.name, `${swap.name} becomes ${swap.becomes}`);
   }
+});
+
+/** Clicks `object`'s option `clickType` as LocTeleports' generic hook; the ticks it logs, `count` ticks on. */
+function clickSwap(visit, object, clickType, count) {
+  const event = { player: visit.player, object, objectId: object.getId(), clickType, handled: false };
+  hooks.object(event);
+  assert.equal(event.handled, true, `${object.getId()} option ${clickType} is handled`);
+  runTicks(visit, count);
+  return visit.ticks.splice(0);
+}
+
+test("Varrock's house drawers open, are empty and close as captured", () => {
+  // Captured (rec 3219, rev 232, (3206, 3419, 1)): Open plays human_openchest (536) and synth
+  // sound 62 two ticks after arriving and the open drawers a tick later; Search answers "The
+  // drawers are empty." at once; Close plays human_closechest (535) and sound 60 at once and
+  // the closed drawers a tick later (ticks 9575, 9576). Recs 3213 and 3237 show the same for the posh Varrock and
+  // the Falador house drawers.
+  const at = new core.Location(3206, 3419, 1);
+  const closed = locAt(7194, 3206, 3419, 1);
+  const visit = explorer([3206, 3420, 1]);
+  visit.player.sendMessage = (text) => visit.ticks[visit.ticks.length - 1].push(`message ${text}`);
+  assert.deepEqual(clickSwap(visit, closed, 1, 2), [[], ["anim 536", "sound 62"], []]);
+  const open = MapObjects.get(7195, at, null);
+  assert.ok(open, "the open drawers are in place");
+  assert.equal(MapObjects.get(7194, at, null), null, "the closed ones are gone");
+  visit.ticks.push([]);
+  assert.deepEqual(clickSwap(visit, open, 1, 0), [["message The drawers are empty."]]);
+  assert.ok(MapObjects.get(7195, at, null), "searching leaves them open");
+  visit.ticks.push([]);
+  assert.deepEqual(clickSwap(visit, open, 2, 0), [["anim 535", "sound 60"]]);
+  assert.equal(MapObjects.get(7195, at, null), open, "still open on the click tick");
+  assert.equal(MapObjects.get(7194, at, null), null, "not closed yet on the click tick");
+  runTicks(visit, 1);
+  assert.ok(MapObjects.get(7194, at, null), "the closed drawers are back a tick later");
+  assert.equal(MapObjects.get(7195, at, null), null, "the open ones are gone");
+});
+
+test("the older drawers open with sound 64 and shut with 63, as captured", () => {
+  // Captured (rec 3170 at Al Kharid (3282, 3173, 0); rec 4283 at (2818, 3351, 0) and
+  // (2822, 3355, 0)): drawers2 Open plays 536 and sound 64, then drawers2open; its Search is
+  // "The drawers are empty."; Shut plays 535 and sound 63 at once, then drawers2 a tick later
+  // (rec 3170 ticks 5648, 5649). Rec 3178 shows the same for drawers4 at (3213, 3216, 1).
+  const at = new core.Location(3282, 3173, 0);
+  const closed = locAt(350, 3282, 3173, 0);
+  const visit = explorer([3281, 3173, 0]);
+  visit.player.sendMessage = (text) => visit.ticks[visit.ticks.length - 1].push(`message ${text}`);
+  assert.deepEqual(clickSwap(visit, closed, 1, 2), [[], ["anim 536", "sound 64"], []]);
+  const open = MapObjects.get(351, at, null);
+  assert.ok(open, "drawers2open is in place");
+  visit.ticks.push([]);
+  assert.deepEqual(clickSwap(visit, open, 2, 0), [["message The drawers are empty."]]);
+  visit.ticks.push([]);
+  assert.deepEqual(clickSwap(visit, open, 3, 0), [["anim 535", "sound 63"]]);
+  assert.equal(MapObjects.get(351, at, null), open, "still open on the click tick");
+  runTicks(visit, 1);
+  assert.ok(MapObjects.get(350, at, null), "drawers2 is back a tick later");
 });
 
 test("Draynor's trapdoor opens as captured, into the open trapdoor Ladders climbs down", () => {
@@ -981,6 +1400,101 @@ test("Draynor's trapdoor opens as captured, into the open trapdoor Ladders climb
   assert.deepEqual(visit.ticks, [["message You open the trapdoor."], ["anim 536", "sound 91"], []]);
   assert.ok(MapObjects.get(6435, new core.Location(3084, 3272, 0), null), "the open trapdoor is in place");
   assert.equal(MapObjects.get(6434, new core.Location(3084, 3272, 0), null), null, "the closed one is gone");
+});
+
+/** An explorer whose client varbits are kept, as a real PacketSender keeps them. */
+function varbitExplorer(at) {
+  const visit = explorer(at);
+  const varbits = new Map();
+  const sender = visit.player.getPacketSender();
+  visit.player.getPacketSender = () => new Proxy(sender, {
+    get: (target, key) => {
+      if (key === "sendVarbit") return (id, value) => (varbits.set(id, value), target.sendVarbit(id, value));
+      if (key === "getVarbit") return (id) => varbits.get(id) ?? 0;
+      return target[key];
+    },
+  });
+  return { ...visit, varbits };
+}
+
+test("Evil Dave's trapdoor opens and closes per player by its varbit, and only the open one goes down", () => {
+  // Captured (rec 3212, rev 232; the user's Edgeville capture): Open sets varbit 1888
+  // hundred_dave_trapdoor 0 -> 1 with synth sound 89, Close sets it back with 88, on the tick
+  // the open trapdoor's Go-down plays its animation. Going down leaves it open.
+  const varbit = CacheDefinitions.getVarbitId("hundred_dave_trapdoor");
+  assert.equal(varbit, 1888);
+  const trapdoor = locAt(12266, 3077, 3493, 0);
+  const click = (visit, clickType) => {
+    const event = { player: visit.player, object: trapdoor, objectId: trapdoor.getId(), clickType, handled: false };
+    hooks.object(event);
+    return event.handled;
+  };
+
+  const visit = varbitExplorer([3078, 3493, 0]);
+  assert.equal(click(visit, 2), false, "the closed trapdoor has no Close");
+  assert.equal(click(visit, 1), true);
+  runTicks(visit, 2);
+  assert.deepEqual(visit.ticks, [[], ["sound 89", "varbit 1888=1"], []], "Open opens it in place");
+  assert.equal(visit.varbits.get(varbit), 1);
+  assert.deepEqual(visit.player.getAttribute(LocTeleports._test.TOGGLED_ATTRIBUTE), { hundred_dave_trapdoor: 1 });
+  assert.deepEqual([visit.player.getLocation().getX(), visit.player.getLocation().getY()], [3078, 3493], "Open doesn't go down");
+
+  const closing = visit.ticks.length - 1;
+  assert.equal(click(visit, 2), true);
+  runTicks(visit, 2);
+  assert.deepEqual(visit.ticks.slice(closing), [[], ["sound 88", "varbit 1888=0"], []], "Close closes it");
+  assert.deepEqual(visit.player.getAttribute(LocTeleports._test.TOGGLED_ATTRIBUTE), { hundred_dave_trapdoor: 0 });
+
+  click(visit, 1);
+  runTicks(visit, 2);
+  const down = visit.ticks.length - 1;
+  assert.equal(click(visit, 1), true, "the open trapdoor's option 1 is Go-down");
+  runTicks(visit, 4);
+  assert.deepEqual(visit.ticks.slice(down), [[], ["anim 827"], [], ["move 3077,9893,0"], []]);
+  assert.equal(visit.varbits.get(varbit), 1, "it stays open");
+});
+
+test("a toggled trapdoor is sent again at login, as live sends varbit 1888 on login", () => {
+  const visit = varbitExplorer([3078, 3493, 0]);
+  visit.player.setAttribute(LocTeleports._test.TOGGLED_ATTRIBUTE, { hundred_dave_trapdoor: 1 });
+  hooks.login({ player: visit.player });
+  assert.deepEqual(visit.ticks[0], ["varbit 1888=1"]);
+});
+
+test("a custom warp publishes a new option and takes a normal click on unnamed ground scenery", (t) => {
+  const { normalizeWarp, updateWarps } = require("../plugins/world/MapWarps");
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "warp-click-"));
+  const previous = process.env.AGENT_MCP_MAP_WARPS_FILE;
+  process.env.AGENT_MCP_MAP_WARPS_FILE = path.join(directory, "map-warps.json");
+  const player = nativeHamPlayer();
+  const from = [3163, 3252, 0];
+  const to = [3167, 3252, 0];
+  const grass = 4735;
+  const scenery = new core.GameObject(grass, new core.Location(...from), 22, 0, null);
+  core.RegionManager.loadMapFiles(from[0], from[1]);
+  MapObjects.add(scenery);
+  const warp = normalizeWarp({ id: grass, op: 4, from, actionLabel: "Go through", destinations: [{ label: "Clearing", to }] });
+  t.after(() => {
+    MapObjects.remove(scenery);
+    updateWarps([warp], true);
+    if (previous === undefined) delete process.env.AGENT_MCP_MAP_WARPS_FILE;
+    else process.env.AGENT_MCP_MAP_WARPS_FILE = previous;
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+  assert.ok(!core.ObjectDefinition.forId(grass).getInteractions()?.some(Boolean));
+  updateWarps([warp]);
+  const content = [];
+  player.getPacketSender().sendContentData = (_id, datasets) => content.push(...datasets);
+  hooks.login({ player });
+  assert.deepEqual(content, [{ key: "mapWarpActions", rows: [{ id: grass, op: 4, from, actionLabel: "Go through" }] }]);
+  const execute = new ObjectActionPacketListener();
+  execute.executeAction(player, grass, from[0], from[1], 0, "Go through");
+  nativeTicks(player, 6);
+  assert.ok(player.getLocation().equals(new core.Location(...to)));
+  player.setLocation(new core.Location(...from));
+  execute.executeAction(player, grass, from[0], from[1], 4);
+  nativeTicks(player, 6);
+  assert.ok(player.getLocation().equals(new core.Location(...to)), "numbered client packets take the same link");
 });
 
 test("Monk's Friend keeps its cave ladder; other cellar ladders of that id go where the captures show", () => {
@@ -1064,8 +1578,10 @@ test("the Lumbridge Swamp Caves dark hole needs a rope tied once, as the game's 
     emitCustomEvent: (name, payload) => (listeners.get(name) ?? []).forEach((handler) => handler(payload)),
     onPlayerLogin: (handler) => logins.push(handler),
     getTaskManager: () => core.TaskManager,
-    sendMultiChatboxPrompt: () => true,
+    sendMultiChatboxPrompt: (player, title, ...pairs) => { ropePrompts.push({ title, pairs }); return true; },
+    onObjectRoute() {},
   };
+  const ropePrompts = [];
   require("../plugins/objects/Ladders.plugin").register(api);
   const Misthalin = require("../plugins/areas/Misthalin.plugin");
   Misthalin.register(api);
@@ -1094,6 +1610,19 @@ test("the Lumbridge Swamp Caves dark hole needs a rope tied once, as the game's 
   const rope = { player: visit.player, object, objectId: 5947, itemId: 954, location: { x: 3169, y: 3172, z: 0 }, handled: false };
   assert.equal(itemOnObject.get("Rope:Dark hole")(rope), true);
   assert.equal(rope.handled, true);
+  // rsprox 227/00075.txt:174556: the game asks first; No leaves the rope.
+  const [asked] = ropePrompts.splice(0);
+  assert.deepEqual([asked.title, asked.pairs[0], asked.pairs[2]], ["Attach a rope to the top of the hole?", "Yes.", "No."]);
+  asked.pairs[3]();
+  assert.ok(visit.player.getAttribute(Misthalin._test.SWAMP_CAVE_ROPED_ATTRIBUTE) !== true, "No: not tied");
+  assert.equal(visit.player.getInventory().getAmount(954), 1);
+  itemOnObject.get("Rope:Dark hole")(rope);
+  let box = null;
+  visit.player.getDialogueManager().startDialogues = (chain) => { box = [...chain.getDialogues().values()][0]; };
+  ropePrompts.splice(0)[0].pairs[1]();
+  assert.ok(box instanceof core.ItemStatementDialogue, "Yes: the line in an item box");
+  assert.ok(JSON.stringify(box).includes("You tie the rope to the top of the hole and throw it down."));
+  assert.ok(visit.ticks.flat().includes("anim 827") && visit.ticks.flat().includes("sound 1774"), JSON.stringify(visit.ticks.flat()));
   assert.equal(visit.player.getAttribute(Misthalin._test.SWAMP_CAVE_ROPED_ATTRIBUTE), true, "the rope stays tied");
   assert.equal(visit.player.getInventory().getAmount(954), 0, "the rope is used up");
   assert.ok(visit.ticks.flat().includes(`varbit ${Misthalin._test.SWAMP_CAVE_ROPED_VARBIT}=1`));
@@ -1186,6 +1715,30 @@ test("the Pandemonium cave's Opening exits as captured: crawl, sound and fade, t
   const flat = visit.ticks.flat();
   assert.ok(flat.includes("anim 11580") && flat.includes("sound 2454") && flat.includes("open 174"));
   assert.deepEqual([visit.player.getLocation().getX(), visit.player.getLocation().getY(), visit.player.getLocation().getZ()], [3046, 2996, 0]);
+});
+
+test("the Isle of Souls Dungeon's Opening exits as captured: crawl, sound and fade, then out on tick 4", () => {
+  // Captured (local 1000195, rev 227): clicked from 2167,9308, the crawl (2796) and sound 2454 two
+  // ticks after arriving with the fade, the move to 2310,2919 on tick 4: the way in's timing, back
+  // onto the tile its cave is used from. The click is handled the tick after arriving, so each
+  // comes one tick earlier from the click.
+  assert.ok(decisions.include.sw_dungeon_exit, "taken by name");
+  const object = locAt(40737, 2168, 9307, 0);
+  const visit = explorer([2167, 9308, 0]);
+  const event = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+  hooks.object(event);
+  assert.equal(event.handled, true);
+  runTicks(visit, 6);
+  assert.deepEqual(visit.ticks.slice(0, 5), [
+    [],
+    ["anim 2796", "sound 2454", "open 174"],
+    ["varbit 6719=2"],
+    ["move 2310,2919,0"],
+    ["varbit 6719=0", "open 174"],
+  ]);
+  const entrance = data.locs.find((loc) => loc.name === "sw_dungeon_entrance");
+  assert.deepEqual(entrance.to, [2167, 9308, 0], "the exit is clicked from where the way in lands");
+  assert.equal(core.RegionManager.getClipping(2310, 2919, 0, null) & 0x1200100, 0, "the landing is walkable");
 });
 
 test("the plain exits and entrances taken by name land where live OSRS does", () => {
@@ -1355,4 +1908,235 @@ test("the Mos Le'Harmless cave: Cavey Davey's warning, its toggle, and the way i
     runTicks(leaving, 2);
     assert.deepEqual(where(leaving), [3749, 2973, 0]);
   }
+});
+
+test("loc-swaps:states names an open drawer's closed state for its Search only", () => {
+  // Opening drawers swaps the loc for everyone; the clue rows list only the closed id.
+  for (const [open, closed, searchOp, closeOp] of [[7195, 7194, 1, 2], [351, 350, 2, 3], [5619, 5618, 2, 3], [7443, 7442, 1, 2], [23967, 23966, 1, 2]]) {
+    const search = { objectId: open, clickType: searchOp, states: [open] };
+    hooks["loc-swaps:states"](search);
+    assert.deepEqual(search.states, [open, closed], `${open} Search`);
+    const close = { objectId: open, clickType: closeOp, states: [open] };
+    hooks["loc-swaps:states"](close);
+    assert.deepEqual(close.states, [open], `${open} Close still closes the drawers`);
+  }
+  const closed = { objectId: 7194, clickType: 1, states: [7194] };
+  hooks["loc-swaps:states"](closed);
+  assert.deepEqual(closed.states, [7194]);
+  const other = { objectId: 1, clickType: 1, states: [1] };
+  hooks["loc-swaps:states"](other);
+  assert.deepEqual(other.states, [1]);
+});
+
+test("the Crypt of Tonali lifts play their sound with delay 48 and fade back in two ticks after the move", () => {
+  // Captured (233/03234.txt ticks 248-254 and 299-305, 232/03128.txt 4024-4028): synth_sound 9766 / 9764 delay=48 and
+  // the fade out, the minimap off a tick later, the move a tick after that, the fade back in two ticks after the move
+  // and the overlay closed two ticks on.
+  for (const [id, x, y, z, from, sound, to] of [
+    [CacheDefinitions.getLocId("vmq4_crypt_lift_surface"), 1310, 3103, 0, [1310, 3104, 0], 9766, "move 1311,9430,2"],
+    [CacheDefinitions.getLocId("vmq4_crypt_lift"), 1311, 9428, 2, [1311, 9429, 2], 9764, "move 1311,3102,0"],
+  ]) {
+    const object = locAt(id, x, y, z);
+    const visit = varbitExplorer(from);
+    visit.player.getPacketSender().sendVarbit(CacheDefinitions.getVarbitId("vmq4_lift_activated"), 1);
+    visit.ticks.length = 0;
+    visit.nextTick();
+    const event = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+    hooks.object(event);
+    assert.equal(event.handled, true);
+    const blocked = [visit.player.getMovementQueue().isMovementBlocked()];
+    for (let i = 0; i < 8; i++) {
+      runTicks(visit, 1);
+      blocked.push(visit.player.getMovementQueue().isMovementBlocked());
+    }
+    // Free to walk a tick after the fade back in (233/03234.txt: fade in 303, the first run step 304), before the
+    // overlay closes.
+    const at0 = (entry) => visit.ticks.findIndex((tick) => tick.includes(entry));
+    const fadeIn = at0("varbit 6719=0");
+    // blocked[n]: after tick n's tasks.
+    assert.ok(blocked.slice(0, fadeIn + 1).every(Boolean), "held from the click through the fade back in");
+    assert.equal(blocked[fadeIn + 1], false, "free on the tick after it, while the overlay is still open");
+    assert.equal(at0("close overlay"), fadeIn + 2);
+    assert.deepEqual(visit.ticks.filter((tick) => tick.length), [
+      [`sound ${sound} delay 48`, "open 174"],
+      ["varbit 6719=2"],
+      [to],
+      ["varbit 6719=0", "open 174"],
+      ["close overlay"],
+    ]);
+    const at = (entry) => visit.ticks.findIndex((tick) => tick.includes(entry));
+    assert.equal(at(to) - at("varbit 6719=2"), 1, "the move a tick after the minimap goes off");
+    assert.equal(at("varbit 6719=0") - at(to), 2, "the fade back in two ticks after the move");
+    assert.equal(at("close overlay") - at("varbit 6719=0"), 2);
+  }
+});
+
+test("a house robbery's window asks before the warning whistle and goes straight out after it (rsprox 1102, 1104, 1105)", () => {
+  const HouseRobbery = require("../plugins/skills/thieving/HouseRobbery.Thieving");
+  const object = locAt(52998, 1670, 3088, 0);
+  const visit = explorer([1670, 3088, 0]);
+  prompts.length = 0;
+  const event = { player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false };
+  hooks.object(event);
+  assert.equal(event.handled, true);
+  assert.deepEqual(prompts.map((prompt) => prompt.title), ["Climb out of the window?"]);
+  // Warned: the content's "loc-teleports:ask" answer skips the question.
+  HouseRobbery._test.visits.set(visit.player, { house: { key: "lavinia" }, warned: true, stolen: 0 });
+  prompts.length = 0;
+  hooks.object({ player: visit.player, object, objectId: object.getId(), clickType: 1, handled: false });
+  runTicks(visit, 6);
+  assert.deepEqual(prompts, []);
+  assert.ok(visit.ticks.flat().includes("move 1670,3087,0"), JSON.stringify(visit.ticks));
+  assert.equal(HouseRobbery._test.visits.has(visit.player), false, "out of the window: the visit is over");
+});
+
+// The 2026-11-15 run (docs/loc-teleports.md): locs that did nothing in tsps, or that Ladders sent
+// to the wrong tile, from the tile each capture clicked from to where live OSRS put the player.
+const NOVEMBER_RUN = [
+  ["burgh_ivandis_tomb_exit", [3492, 9862, 0], [3513, 9811, 0]],
+  ["dagannoth_ladder_base_ext2", [2545, 10143, 0], [2544, 3741, 0], 2],
+  ["dagexp_entrance_ladder", [1799, 4406, 3], [2545, 10143, 0]],
+  ["enakh_temple_ladderup", [3079, 9305, 0], [3079, 9307, 1]],
+  ["ikov_darkstairs", [2640, 9765, 0], [2649, 9805, 0]],
+  ["ikov_darkstairsdown", [2649, 9805, 0], [2641, 9764, 0]],
+  ["ladder_from_cellar", [2572, 9632, 0], [2572, 3232, 0]],
+  ["last_light_spiralstairs_base", [2863, 2324, 0], [2863, 2327, 1]],
+  ["lovaquest_spiral_stairs", [1385, 3824, 0], [1387, 3826, 1]],
+  ["lovaquest_spiral_stairs_top", [1386, 3826, 1], [1386, 3823, 0]],
+  ["mcannonladder", [2571, 3443, 1], [2569, 3443, 2]],
+  ["mm2_maze_exit_hole", [2508, 9159, 1], [2316, 9159, 1]],
+  ["mm2_maze_exit_rope", [2316, 9160, 1], [2508, 9160, 1]],
+  ["rantzogrecaveentrance", [2629, 2997, 0], [2647, 9378, 0]],
+  ["rantzogrecaveexitl", [2647, 9378, 0], [2629, 2997, 0]],
+  ["slayer_cave_exit_left", [2429, 9825, 0], [2430, 3424, 0]],
+  ["sos_fam_rope_up", [2041, 5208, 0], [2042, 5245, 0]],
+  ["trollromance_piste_exit_tunnel_exit", [2795, 3719, 0], [2799, 10134, 0]],
+];
+
+test("the 2026-11-15 run's locs land where the captures show, from the tile each was clicked from", () => {
+  for (const [name, from, to, op = null] of NOVEMBER_RUN) {
+    const entries = data.locs.filter((loc) => loc.name === name && (op === null || loc.op === op) && Math.abs(loc.x - from[0]) <= 3 && Math.abs(loc.y - from[1]) <= 3 && loc.z === from[2]);
+    assert.equal(entries.length, 1, `${name}: one entry by the click tile`);
+    const [entry] = entries;
+    const object = locAt(entry.id, entry.x, entry.y, entry.z);
+    const visit = explorer(from);
+    const request = { player: visit.player, object, objectId: entry.id, clickType: entry.op, handled: false };
+    hooks.object(request);
+    if (!request.handled) hooks["ladders:climb"](request);
+    assert.equal(request.handled, true, `${name} is taken`);
+    runTicks(visit, entry.tick + 2);
+    const at = visit.player.getLocation();
+    assert.deepEqual([at.getX(), at.getY(), at.getZ()], to, name);
+  }
+  // Both Slayer cave tunnels crawl to tightrope 2495 (rev 242 captures name the sound:
+  // "id=tightrope (2495)"; local 1002067 tick 34936).
+  for (const name of ["slayer_cave_exit_left", "slayer_cave_exit_right"]) {
+    assert.equal(data.locs.find((loc) => loc.name === name).sound, 2495, name);
+  }
+});
+
+test("one-way captures and a quest's own staircase are skipped, so no entry strands a player", () => {
+  const skipped = [
+    ["brimhaven_slayer_dragon_tunnel", "Crevice", /Slayer-only/],
+    ["viking_warrior_ladder", "Ladder", /strand/],
+    ["ardougne_prison_entry", "Staircase", /Song of the Elves/],
+  ];
+  for (const [name, display, why] of skipped) {
+    assert.match(choose(captured({ name }), nothing, display, decisions).reason, why, name);
+    assert.equal(data.locs.some((loc) => loc.name === name), false, `${name} has no entry`);
+  }
+});
+
+test("a dialogue decided for one option doesn't ask on the loc's other options", () => {
+  const { dialogueFor } = require("../scripts/loc-teleport-matching.cjs");
+  const ladder = { name: "dagannoth_ladder_base_ext2", x: 2546, y: 10143, z: 0 };
+  assert.ok(dialogueFor({ ...ladder, op: 1 }, decisions), "Climb asks up or down");
+  assert.equal(dialogueFor({ ...ladder, op: 2 }, decisions), null, "Climb-up goes up without asking");
+  const climbUp = data.locs.find((loc) => loc.name === ladder.name && loc.op === 2);
+  assert.equal(climbUp.ask, undefined);
+  assert.deepEqual(climbUp.to, [2544, 3741, 0]);
+});
+
+test("the Waterbirth cave entrance shows warning screen 1 first, and Yes goes in on its click (rsprox 86, 91, 1768, local 1000243)", () => {
+  const attachScreens = require("../plugins/world/warningscreens/Screens.WarningScreens");
+  const screenClicks = [];
+  const screensApi = PluginManager.createApi("WaterbirthWarningScreens");
+  attachScreens({
+    persistAttribute() {},
+    onCustomEvent: (name, handler) => screensApi.onCustomEvent(name, handler),
+    onInterfaceActionClick: (handler) => screenClicks.push(handler),
+    onPlayerLogin() {},
+  });
+  const where = (visit) => { const at = visit.player.getLocation(); return [at.getX(), at.getY(), at.getZ()]; };
+  const cave = locAt(8929, 2519, 3738, 0);
+  assert.equal(CacheDefinitions.getObject(8929).actions[0], "Enter");
+  assert.equal(CacheDefinitions.getVarbitId("cws_warning_1"), 3851);
+  const entrant = () => {
+    const visit = explorer([2523, 3739, 0]);
+    visit.opened = [];
+    const sender = visit.player.getPacketSender();
+    const watched = new Proxy(sender, {
+      get: (target, key) => (key === "sendInterface" ? (id) => (visit.opened.push(id), watched) : target[key]),
+    });
+    visit.player.getPacketSender = () => watched;
+    return visit;
+  };
+  const enter = (visit) => {
+    const request = { player: visit.player, object: cave, objectId: 8929, clickType: 1, handled: false };
+    hooks.object(request);
+    return request.handled;
+  };
+  const answer = (visit, childId) => screenClicks.forEach((handler) => handler({ player: visit.player, groupId: 574, childId }));
+
+  // Captured: the screen (574) opens on the arrival's handler tick and nothing moves until Yes.
+  const wary = entrant();
+  assert.equal(enter(wary), true, "the cave entrance takes the click");
+  assert.deepEqual(wary.opened, [574], "cws_warning_1 opens");
+  assert.equal(wary.player.getAttribute("warning-screens:warning-1"), 1, "the showing is counted (0->1)");
+  runTicks(wary, 4);
+  assert.deepEqual(where(wary), [2523, 3739, 0], "nobody goes in while the warning is open");
+  answer(wary, 18);
+  runTicks(wary, 4);
+  assert.deepEqual(where(wary), [2523, 3739, 0], "No stays outside");
+  enter(wary);
+  assert.equal(wary.player.getAttribute("warning-screens:warning-1"), 2, "1->2, as captured");
+  answer(wary, 17);
+  assert.deepEqual(where(wary), [2442, 10146, 0], "Yes goes in on its own tick (91, 1000243)");
+
+  // Turned off (7, from the screen's checkbox or the Doomsayer): Enter goes straight in on the entry's tick.
+  const bold = entrant();
+  bold.player.setAttribute("warning-screens:warning-1", 7);
+  enter(bold);
+  assert.deepEqual(bold.opened, [], "no screen once it is off");
+  assert.deepEqual(where(bold), [2523, 3739, 0]);
+  // Tick 2 from arriving is a tick after the click, which is handled the tick after arriving.
+  runTicks(bold, 1);
+  assert.deepEqual(where(bold), [2442, 10146, 0], "in on the captured tick");
+  assert.equal(data.locs.filter((loc) => loc.warningScreen !== undefined).every((loc) => Number.isInteger(loc.warningScreen)), true);
+});
+
+test("the Wizards' Guild Sorcerer's Tower Portal says both spam lines and teleports on the tick after arriving (local 1001616)", () => {
+  // Captured (rev 241, ticks 362-364): the player arrives beside the west portal on the top floor, and on
+  // the next tick gets "You enter the magic portal..." and "You teleport to the Sorcerer's Tower." (spam)
+  // and lands at (2703, 3406, 0), with no animation, sound or fade. The click is handled on that tick.
+  assert.equal(CacheDefinitions.getObject(2158).actions[0], "Enter");
+  const portal = locAt(2158, 2585, 3087, 2);
+  const visit = explorer([2586, 3087, 2]);
+  const lines = [];
+  const sender = visit.player.getPacketSender();
+  const watched = new Proxy(sender, {
+    get: (target, key) => (key === "sendTypedMessage" ? (type, text) => (lines.push([type, text, visit.ticks.length - 1]), watched) : target[key]),
+  });
+  visit.player.getPacketSender = () => watched;
+  const event = { player: visit.player, object: portal, objectId: 2158, clickType: 1, handled: false };
+  hooks.object(event);
+  assert.equal(event.handled, true);
+  runTicks(visit, 2);
+  assert.deepEqual(visit.ticks, [["move 2703,3406,0"], [], []], "on the click's own tick, nothing played first");
+  assert.deepEqual(lines, [
+    [core.ChatType.SPAM, "You enter the magic portal...", 0],
+    [core.ChatType.SPAM, "You teleport to the Sorcerer's Tower.", 0],
+  ]);
+  const at = visit.player.getLocation();
+  assert.equal(core.RegionManager.getClipping(at.getX(), at.getY(), at.getZ(), null) & 0x1200100, 0, "the landing is walkable");
 });

@@ -25,6 +25,7 @@ const MAX_CACHED = 2000;
 const MAX_HOPS = 3;
 // Within this, a path (doors allowed) must exist; further is the long-route planner's job.
 const LOCAL_TILES = 60;
+const PATH_EXISTS_EXPANSIONS = 8000;
 const UP_OPTIONS = ["climb-up", "climb up", "walk-up", "ascend", "top-floor"];
 const DOWN_OPTIONS = ["climb-down", "climb down", "walk-down", "descend", "bottom-floor"];
 
@@ -53,8 +54,10 @@ function pathExists(from, to) {
     const loc = object.getLocation();
     return loc.getX() === x && loc.getY() === y && isClosedDoor(object, null);
   });
+  // Server custom (kofi, 2026-11-23): bounded. Within LOCAL_TILES a building is a few thousand tiles; an
+  // unbounded search from a roof (an agility course, no stairs down) ran 120k tiles per staircase.
   return planRoute({
-    from, to: { x: to.x, y: to.y }, exactOnly: true,
+    from, to: { x: to.x, y: to.y }, exactOnly: true, maxExpansions: PATH_EXISTS_EXPANSIONS,
     getFlag: (x, y, z) => RegionManager.getClipping(x, y, z, null), isDoor,
   }) !== null;
 }

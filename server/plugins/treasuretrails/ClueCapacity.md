@@ -13,12 +13,30 @@ Office and the implemented item retrieval services. The generic
 owner without changing that storage. Current owners: Zulrah, Nightmare, Yama,
 Theatre of Blood and Hespori.
 
+An opened box swaps one box for the tier's clue scroll and shows that clue in an
+item box (objectbox) reading "You open the clue box and find a clue scroll
+inside!", with the same line copied to the chat as a message-box line. Live
+recordings show this on normal and Leagues worlds; the Wiki gives
+no wording for it. The Wiki confirms the already-have-a-clue refusal; neither
+source gives wording for the full-inventory refusal, which is ours.
+
 Vessel opening reserves every output before consuming the clicked nest, bottle
 or geode. Outputs have no metadata: a tagged box stack needs a separate slot,
 and a matching stack must have capacity below the item limit. A nest also
 needs room for its empty-nest output on members worlds. Reservation counts the
 slot freed by consuming a single vessel, and rechecks the clicked source after
 quest/storage callbacks. Failed reservation preserves the complete inventory.
+
+Low or High Level Alchemy on a clue scroll (any tier; the clicked form, not a
+scroll box, bottle, nest or geode) asks first: the clue in the item box with
+"Wouldn't you rather solve the clue?" on its own, the same line in the chat,
+then a "Clue scroll (<tier>)" menu of "Proceed to cast <spell> on it." and
+"Cancel the alchemy spell."; proceeding alchs it as any untradeable item
+(rsprox captures, recording 1000473, ticks 21505-21508, a hard clue). It
+listens to `magic:alchemy-warning` and sets `box`, the question shown in place
+of the untradeable line and "Really cast ..." line. Ours: it asks whatever the
+All Settings untradeable alchemy row says, and on every tier although only a
+hard clue was recorded.
 
 Custom events:
 

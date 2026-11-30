@@ -48,7 +48,8 @@ const XPDROPS_SETUP_DROPDOWNS = new Map([
   [58, 4722], // speed
   [59, 8120], // fake drops
 ].map(([component, varbit]) => [(XPDROPS_SETUP_INTERFACE_ID << 16) | component, varbit]));
-const XPDROPS_SETUP_MAX_ROW = 31;
+// CS2 1032 uses value 31 for Most recent, at dynamic child 31 + 1.
+const XPDROPS_SETUP_MAX_ROW = 32;
 // The varps behind them, saved as whole values: the browser transmits them, the official client
 // only reports the row it chose.
 const XPDROPS_SETUP_ATTRIBUTE = "settings:xpdrops-setup";
@@ -103,9 +104,11 @@ const UNMUTED_DEFAULT_VOLUME = 100;
 // (encodeGameframeFlags sends them).
 const DISPLAY_LAYOUT_DROPDOWN = DISPLAY_SETTINGS_DROPDOWN_BUTTONS_UID;
 // Enum 3509 order: Fixed, Resizable Classic, Resizable Modern, Resizable 317, Fixed 317. The cache
-// has the first three; our client adds the two 317 layouts, to both dropdowns.
+// has the first three; our client adds the two 317 layouts, to both dropdowns. Classic is
+// toplevel_osrs_stretch (161) and Modern toplevel_pre_eoc (164): RSProx recording 100 opens 161 for
+// row 2 (Resizable - Classic) and 164 for row 3 (Resizable - Modern).
 const GAMEFRAME_LAYOUT_ENUM = 3509;
-const GAMEFRAME_LAYOUT_ROOTS = [548, 164, 161, 161, 548];
+const GAMEFRAME_LAYOUT_ROOTS = [548, 161, 164, 161, 548];
 const GAMEFRAME_317_OPTION = 3;
 const GAMEFRAME_317_FIXED_OPTION = 4;
 const GAMEFRAME_317_VARP = 7995; // mirrors client/common/ui/gameframeLayout.ts
@@ -116,10 +119,11 @@ const ORBS_PANE_UID = (ROOT_INTERFACE << 16) | 33;
 // panel's, and "Show data orbs" (8), a toggle on varbit 4084 orbs_disabled.
 const GAME_CLIENT_LAYOUT_SETTING = 12;
 const SHOW_DATA_ORBS_SETTING = 8;
-// world.json "gameframe" -> the dropdown option (enum 3509 index) it forces on login.
+// world.json "gameframe" -> the dropdown option (enum 3509 index) it forces on login. "modern"
+// means the OSRS gameframe rather than the 317 one; its resizable world boots the default 161.
 const WORLD_GAMEFRAME_OPTIONS = {
   "modern-fixed": 0,
-  "modern-resizable": 2,
+  "modern-resizable": 1,
   "317-resizable": GAMEFRAME_317_OPTION,
   "317-fixed": GAMEFRAME_317_FIXED_OPTION,
 };
@@ -128,8 +132,8 @@ const WORLD_GAMEFRAME_OPTIONS = {
 // Like the layout dropdown, an option's row is at slot option + 1 (live sends op1 on 1..5 / 1..4).
 const PLAYER_ATTACK_OPTIONS_SETTING = 55;
 const NPC_ATTACK_OPTIONS_SETTING = 56;
-// Cache script 3962 reads this to pick the selected dropdown row; 4607 is only
-// a display mirror of the layout (no rendering effect in this revision).
+// Cache script 3962 reads this to pick the selected dropdown row (resizable: 0 Classic, 1 Modern);
+// 4607 is only a display mirror of the layout (no rendering effect in this revision).
 const GAMEFRAME_STONE_VARBIT = 4607;
 // The enhanced client's mouseover text setting (All Settings row 147; cache script 4582 toggles
 // it), from rev 241 mouseover_text_disabled (it was 12377, mouseover_text_enabled). Our client
@@ -173,7 +177,12 @@ const SETTINGS_VALUES_ATTRIBUTE = "settings:values";
 // (127) with no click at all. The Minimenu rows (4503) flip there too, and the spacing slider
 // changes its varbit with no click at all. The rows saved from them are the settings.json rows on
 // these varps; other bits (the collection-log notifications on 2856) belong to their own plugins.
-const TRANSMITTED_SETTING_VARPS = new Set([1224, 1734, 2856, 4503]);
+const TRANSMITTED_SETTING_VARPS = new Set([1224, 1734, 2856, 4503, 3075]);
+// Of varp 3075 only World Switcher confirmation (row 347, varbit 4100) is taken from a
+// transmit. The client's World Switcher asks before a hop with "Yes, and don't ask again", which
+// turns it off in the client and sends the varp (client/game/worldswitcher/WorldSwitcher.ts). The
+// varp's other rows change by their clicks alone, as before.
+const TRANSMITTED_SETTING_VARBITS_ONLY = new Map([[3075, new Set([4100])]]);
 // Cache 241 settings structs3107..3755/4286/2735 and reader script6716.
 /** questlist_hide_in_progress and questlist_hide_completed: toggles before rev 242, dropdowns since. */
 const QUEST_LIST_SHOW_VARBITS = [13775, 13777];
@@ -186,6 +195,8 @@ const GRAVESTONE_CONFIRM_KEY = "varbit:13113";
 const GRAVESTONE_CONFIRM_MIGRATED_ATTRIBUTE = "settings:gravestone-confirm-192";
 const QUEST_SETTINGS = { 214:13772, 215:13778, 216:13779, 217:13776, 218:13775, 219:13777, 220:13773, 221:13774, 222:13780, 223:13781, 239:13889, 240:13890 };
 const SETTINGS = { ...require("./data/settings.json").settings, ...Object.fromEntries(Object.entries(QUEST_SETTINGS).map(([id, varbit]) => [id, { varbit }])) };
+const SETTINGS_SEARCH_OVERRIDE_SCRIPT = 5968;
+const QUEST_LIST_SEARCH = "Quest List";
 const QUEST_LIST_SETTINGS_BUTTON = (399 << 16) | 11;
 // Colour rows: the varp holding the colour + 1 (0 for the default) and the default colour.
 // The varps are cache script 4181's, the defaults each row's struct (param 1230).
@@ -233,8 +244,6 @@ const pendingColours = new WeakMap();
 // Rows and dropdown options that may reach us (0..512). Search
 // results number rows across every category, so they run far past one category's length.
 const ALL_SETTINGS_LAST_SLOT = 511;
-// The settings list's rows, as live enables them (RSProx captures); a search lists more than 512.
-const ALL_SETTINGS_LAST_ROW = 538;
 // The All Settings window's volume sliders (scripts 9260, 9266, 9272, 9278) trigger the list's
 // row with the setting and the new volume; live gives the list the transmit-trigger event for it.
 const ALL_SETTINGS_VOLUME_VARPS = new Map([
@@ -317,6 +326,34 @@ const PARAM_SETTING_OPTIONS = 1091;
 const SETTING_TYPE_TOGGLE = 0;
 const SETTING_TYPE_DROPDOWN = 2;
 const SEARCH_VIEW = -1;
+const CHAT_SETTINGS_ENUM = 1561;
+const DIALOGUE_DISPLAY_SETTING = 303;
+const DIALOGUE_DISPLAY_STRUCT = 4452;
+const SETTINGS_CATALOG_SOURCE = "settings:catalog";
+
+/** Only the browser receives the extra Chat row; native clients keep their actual cache order. */
+function settingsEnumEntries(enumId, native = false) {
+  const entries = [...CacheDefinitions.getEnumValues(enumId)].sort(([a], [b]) => a - b);
+  if (enumId !== CHAT_SETTINGS_ENUM || native) return entries;
+  const definition = CacheDefinitions.getStructParams(DIALOGUE_DISPLAY_STRUCT);
+  if (definition.get(PARAM_SETTING_ID) !== DIALOGUE_DISPLAY_SETTING
+      || definition.get(PARAM_SETTING_TYPE) !== SETTING_TYPE_TOGGLE) {
+    throw new Error("Unsupported native dialogue-display setting definition");
+  }
+  const matches = entries.filter(([, id]) => CacheDefinitions.getStructParams(Number(id)).get(PARAM_SETTING_ID) === DIALOGUE_DISPLAY_SETTING);
+  if (matches.length > 1 || (matches.length === 1 && Number(matches[0][1]) !== DIALOGUE_DISPLAY_STRUCT)) {
+    throw new Error("Ambiguous native dialogue-display setting row");
+  }
+  if (!matches.length) entries.push([Math.max(-1, ...entries.map(([key]) => key)) + 1, DIALOGUE_DISPLAY_STRUCT]);
+  return entries;
+}
+
+function sendSettingsCatalog({ player }) {
+  if (player.getAttribute(NATIVE_CLIENT_ATTRIBUTE) === true) return;
+  player.getPacketSender().sendContentData(SETTINGS_CATALOG_SOURCE, [{ key: "enumOverrides", rows: [{
+    enumId: CHAT_SETTINGS_ENUM, valueType: "J", defaultValue: -1, entries: settingsEnumEntries(CHAT_SETTINGS_ENUM),
+  }] }]);
+}
 
 // Row locks. A setting struct with param 1115 set can be locked, and param 1116 is the text a
 // locked row shows. The cache's settings scripts grey the row out while script 2520 says it is
@@ -349,7 +386,7 @@ const ROW_UNLOCKS = new Map([
  * click, a dropdown option, a value the client transmits) goes through this first.
  */
 function refuseLockedSetting(player, settingId) {
-  const lockedText = catalog().settings.get(settingId)?.lockedText;
+  const lockedText = catalog(player).settings.get(settingId)?.lockedText;
   const unlocked = ROW_UNLOCKS.get(settingId);
   if (lockedText === undefined || !unlocked || unlocked(player)) return false;
   player.sendMessage(lockedText);
@@ -366,15 +403,16 @@ const KEYBIND_VARBIT_BY_SETTING = new Map([
   [23, 4684], [24, 4683], [25, 4678], [26, 6517], [27, 4688], [28, 4679], [29, 4689],
 ]);
 
-let settingsCatalog = null;
+const settingsCatalogs = new Map();
 let pluginApi = null;
 
 /**
  * { byCategory: Map<category id, setting ids in row order>, all: every setting id in turn,
  *   settings: Map<setting id, { category, type, optionCount }> }.
  */
-function catalog() {
-  if (settingsCatalog) return settingsCatalog;
+function catalog(player) {
+  const native = player.getAttribute(NATIVE_CLIENT_ATTRIBUTE) === true;
+  if (settingsCatalogs.has(native)) return settingsCatalogs.get(native);
   const byCategory = new Map();
   const all = [];
   const settings = new Map();
@@ -383,7 +421,7 @@ function catalog() {
     const category = CacheDefinitions.getStructParams(Number(structId));
     const categoryId = Number(category.get(PARAM_CATEGORY_ID));
     const rows = [];
-    for (const [, settingStruct] of [...CacheDefinitions.getEnumValues(Number(category.get(PARAM_CATEGORY_SETTINGS)))].sort(([a], [b]) => a - b)) {
+    for (const [, settingStruct] of settingsEnumEntries(Number(category.get(PARAM_CATEGORY_SETTINGS)), native)) {
       const params = CacheDefinitions.getStructParams(Number(settingStruct));
       const settingId = params.get(PARAM_SETTING_ID);
       const options = params.get(PARAM_SETTING_OPTIONS);
@@ -400,14 +438,15 @@ function catalog() {
     byCategory.set(categoryId, rows);
     all.push(...rows);
   }
-  settingsCatalog = { byCategory, all, settings };
-  return settingsCatalog;
+  const result = { byCategory, all, settings };
+  settingsCatalogs.set(native, result);
+  return result;
 }
 
 /** The setting a clicked row is, or -1: a row is read in the category shown, or search. */
 function settingForRow(player, slot) {
   const view = player.getAttribute("settings-view");
-  const rows = view === SEARCH_VIEW ? catalog().all : catalog().byCategory.get(Number.isInteger(view) ? view : 0);
+  const rows = view === SEARCH_VIEW ? catalog(player).all : catalog(player).byCategory.get(Number.isInteger(view) ? view : 0);
   const settingId = Number(rows?.[slot]);
   return Number.isInteger(settingId) ? settingId : -1;
 }
@@ -495,7 +534,7 @@ function getSettingVar(player, row) {
 /** A toggle row clicked: flip its var (and run its script). False for anything else. */
 function toggleSetting(player, settingId) {
   const row = SETTINGS[settingId];
-  if (!row || catalog().settings.get(settingId)?.type !== SETTING_TYPE_TOGGLE) return false;
+  if (!row || catalog(player).settings.get(settingId)?.type !== SETTING_TYPE_TOGGLE) return false;
   if (consumeTransmittedSettingVarp(player, row)) return true;
   setSettingVar(player, varKey(row), getSettingVar(player, row) ? 0 : 1);
   if (row.script !== undefined) player.getPacketSender().sendClientScript(row.script);
@@ -514,7 +553,7 @@ function setSettingValue({ player, settingId, value }) {
 /** A dropdown option chosen: set the option's vars, or the one var to the option's index. */
 function chooseSettingOption(player, settingId, option) {
   const row = SETTINGS[settingId];
-  const setting = catalog().settings.get(settingId);
+  const setting = catalog(player).settings.get(settingId);
   if (setting?.type !== SETTING_TYPE_DROPDOWN || !Number.isInteger(option) || option < 0 || option >= setting.optionCount) return false;
   if (refuseLockedSetting(player, settingId)) return true;
   const request = { player, settingId, option, handled: false };
@@ -572,7 +611,7 @@ function clickSetting({ player, slot, argsData, scriptTrigger }) {
     return true;
   }
   if (player.getAttribute("settings-view") === SEARCH_VIEW) {
-    setSettingVar(player, `varbit:${SETTINGS_CATEGORY_VARBIT}`, catalog().settings.get(settingId).category);
+    setSettingVar(player, `varbit:${SETTINGS_CATEGORY_VARBIT}`, catalog(player).settings.get(settingId).category);
   }
   const request = { player, settingId, handled: false };
   pluginApi.emitCustomEvent("settings:setting-clicked", request);
@@ -711,10 +750,10 @@ function syncGameframeVarbit(player) {
   const root = getGameframeRoot(player);
   player.getPacketSender()
     .sendConfig(GAMEFRAME_317_VARP, !isMobileClient(player) && (root === 161 || root === 548) && player.getAttribute(CLIENT_LAYOUT_317_ATTRIBUTE) === true ? 1 : 0)
-    .sendVarbit(GAMEFRAME_STONE_VARBIT, root === 164 ? 0 : 1);
+    .sendVarbit(GAMEFRAME_STONE_VARBIT, root === 164 ? 1 : 0);
 }
 
-// Switches the client's gameframe to `root` (548 fixed / 164 classic / 161
+// Switches the client's gameframe to `root` (548 fixed / 161 classic / 164
 // modern). The client moves every server-mounted sub-interface onto the new
 // layout's components; flags have to be re-sent because set_root clears them.
 // Mobile clients stay on the stock mobile toplevel (601) and never persist the
@@ -805,23 +844,36 @@ function chooseNpcAttackOption({ player, slot }) {
   return Number.isInteger(slot) && chooseSettingOption(player, NPC_ATTACK_OPTIONS_SETTING, slot - 1);
 }
 
-function openAllSettings(player) {
+function openAllSettings(player, searching = false) {
+  sendSettingsCatalog({ player });
   player.setInterfaceId(ALL_SETTINGS_INTERFACE_ID);
   const sender = player.getPacketSender();
   sender.sendSubInterface(MAIN_MODAL_UID, ALL_SETTINGS_INTERFACE_ID, 0);
+  if (searching) sender.sendClientScript(CHATDEFAULT_STOPINPUT_SCRIPT); // live: after the mount, before the flags
   // The settings/controls are dynamic children created client-side; without
   // these transmit flags their ops never reach us. Op1 over the used slot range.
   sender.sendInterfaceFlagsRange(ALL_SETTINGS_CATEGORIES_CLICKZONE, 0, 15, TRANSMIT_OP1);
-  sender.sendInterfaceFlagsRange(ALL_SETTINGS_SETTINGS_CLICKZONE, 0, ALL_SETTINGS_LAST_ROW, TRANSMIT_OP1 | TRANSMIT_TRIGGER);
+  sender.sendInterfaceFlagsRange(ALL_SETTINGS_SETTINGS_CLICKZONE, 0, catalog(player).all.length - 1, TRANSMIT_OP1 | TRANSMIT_TRIGGER);
   sender.sendInterfaceFlagsRange(ALL_SETTINGS_DROPDOWN_BUTTONS, 0, ALL_SETTINGS_LAST_SLOT, TRANSMIT_OP1);
   // It opens on the category shown last; live sends nothing for it.
   player.setAttribute("settings-view", sender.getVarbit(SETTINGS_CATEGORY_VARBIT));
   return true;
 }
 
+/**
+ * The quest list's settings button. Capture (rsprox_transcripts/242/900308.txt lines 1974-1991,
+ * 242/900231.txt lines 35465-35503): the search varbits turn on, clientscript 5968
+ * settings_search_override("Quest List") runs, All Settings opens, chatdefault_stopinput runs, then the flags.
+ * Closing All Settings turns both varbits off (endSettingsSearch).
+ */
 function openQuestSettings({ player }) {
-  showCategory(player, 6); // Interfaces, cache enum422 category3621.
-  return openAllSettings(player);
+  player.getPacketSender()
+    .sendVarbit(FLOATER_IS_SEARCHING_VARBIT, 1)
+    .sendVarbit(FLOATER_SEARCH_LISTEN_FOR_KEYBOARD_VARBIT, 1)
+    .sendClientScript(SETTINGS_SEARCH_OVERRIDE_SCRIPT, QUEST_LIST_SEARCH);
+  openAllSettings(player, true);
+  player.setAttribute("settings-view", SEARCH_VIEW); // rows are read from the whole list while searched
+  return true;
 }
 
 function openColour(player, settingId) {
@@ -984,6 +1036,22 @@ function releaseVolumeSlider({ player, buttonId, argsData, scriptTrigger }) {
   return true;
 }
 
+const settingRowMasks = new Map();
+
+/** The bits of a varp that settings.json rows keep as varbits. */
+function settingRowBits(varp) {
+  if (!settingRowMasks.has(varp)) {
+    let mask = 0;
+    for (const row of Object.values(SETTINGS)) {
+      if (row.varbit === undefined) continue;
+      const { baseVar, startBit, endBit } = CacheDefinitions.getVarbit(row.varbit);
+      if (baseVar === varp) mask |= (endBit - startBit >= 31 ? -1 : ((1 << (endBit - startBit + 1)) - 1)) << startBit;
+    }
+    settingRowMasks.set(varp, mask);
+  }
+  return settingRowMasks.get(varp);
+}
+
 function toggleMute({ player, buttonId }) {
   const mute = VOLUME_MUTE_BUTTONS.get(buttonId);
   const settings = player.getAudioSettings?.();
@@ -992,7 +1060,12 @@ function toggleMute({ player, buttonId }) {
   const packed = settings[mute.savedVarp] ?? 0;
   const volume = settings[mute.volumeVarp] ?? 0;
   if (volume > 0) {
-    player.setAudioSetting(mute.savedVarp, (packed & ~mask) | (volume << mute.shift));
+    // The varp also holds All Settings rows (3109 bit 31: "Make-X for darts and bolts"), which the
+    // server sets as varbits without touching the audio copy: their bits come from the varp as sent,
+    // the levels from the audio copy (only this button writes them; no client transmits 3109).
+    const rows = settingRowBits(mute.savedVarp);
+    const current = (packed & ~rows) | (player.getPacketSender().getVarp(mute.savedVarp) & rows);
+    player.setAudioSetting(mute.savedVarp, (current & ~mask) | (volume << mute.shift));
     player.getPacketSender().sendConfig(mute.savedVarp, player.getAudioSettings()[mute.savedVarp]);
     player.applyAudioSettingFromClient(mute.volumeVarp, 0);
   } else {
@@ -1135,6 +1208,7 @@ function transmittedSettingRows(varpId) {
     for (const [settingId, row] of Object.entries(SETTINGS)) {
       if (row.varp !== undefined || row.varbit === undefined || row.options) continue;
       const { baseVar, startBit, endBit } = CacheDefinitions.getVarbit(row.varbit);
+      if (TRANSMITTED_SETTING_VARBITS_ONLY.get(baseVar)?.has(row.varbit) === false) continue;
       transmittedRows.get(baseVar)?.push({ settingId: Number(settingId), row, key: varKey(row), startBit, mask: 2 ** (endBit - startBit + 1) - 1 });
     }
   }
@@ -1154,7 +1228,7 @@ function saveTransmittedSettings(transmission) {
     const next = (value >>> startBit) & mask;
     if (next === (saved[key] ?? row.default ?? 0)) continue;
     // Only a toggle's click follows its transmission (a slider or dropdown change has none to stand for).
-    if (catalog().settings.get(settingId)?.type === SETTING_TYPE_TOGGLE) changed = true;
+    if (catalog(player).settings.get(settingId)?.type === SETTING_TYPE_TOGGLE) changed = true;
     if (!refuseLockedSetting(player, settingId)) setSettingVar(player, key, next);
   }
   if (varpId === ESC_CLOSES_VARP) {
@@ -1184,6 +1258,7 @@ function consumeTransmittedSettingVarp(player, row) {
   if (row.varp !== undefined || row.varbit === undefined) return false;
   const { baseVar } = CacheDefinitions.getVarbit(row.varbit);
   if (!TRANSMITTED_SETTING_VARPS.has(baseVar)) return false;
+  if (TRANSMITTED_SETTING_VARBITS_ONLY.get(baseVar)?.has(row.varbit) === false) return false;
   return SettingVarpTransmit.take(player, baseVar, settingVarpTick()) !== undefined;
 }
 
@@ -1225,6 +1300,7 @@ module.exports = {
   applyDefaultKeybindings,
   syncPlayerKeybindings,
   openAllSettings,
+  settingsEnumEntries,
   openKeybindings,
   keybindVarbitForRow,
   refuseLockedSetting,
@@ -1260,6 +1336,7 @@ module.exports = {
     api.persistAttribute(QUEST_LIST_SHOW_MIGRATED_ATTRIBUTE, false);
     api.persistAttribute(GRAVESTONE_CONFIRM_MIGRATED_ATTRIBUTE, false);
     api.onPlayerLogin(restoreSettings);
+    api.onPlayerLogin(sendSettingsCatalog);
     api.onPlayerLogin(sendMouseoverText);
     // Changing category, or searching, changes what a row's slot means.
     api.onInterfaceActionButton(ALL_SETTINGS_CATEGORIES_CLICKZONE, clickCategory);

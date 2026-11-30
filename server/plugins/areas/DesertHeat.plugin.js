@@ -101,9 +101,9 @@ function startTimer(player) {
   }
 }
 
-/** Wiki: the heat holds off while a dialogue box is open; captures show interfaces do too. */
+/** The heat holds off while the player is busy or an interface blocks gameplay. */
 function busy(player) {
-  return player.busy() || player.getDialogueManager().isActive() || player.getPacketSender().hasInterruptibleInterface();
+  return player.busy() || player.hasBlockingInterface();
 }
 
 function spam(player, message) {
@@ -120,7 +120,7 @@ function drinkWaterskin(player) {
   for (let doses = 1; doses < WATERSKINS.length; doses++) {
     const slot = inventory.getSlotForItemId(WATERSKINS[doses]);
     if (slot < 0) continue;
-    inventory.setItem(slot, new core.Item(WATERSKINS[doses - 1], 1)).refreshItems();
+    inventory.setItem(slot, new core.Item(WATERSKINS[doses - 1], 1, inventory.getItems()[slot].getMeta())).refreshItems();
     spam(player, DRINK_MESSAGE);
     drinkAnimation(player);
     player.getPacketSender().sendSoundEffect(DRINK_SOUND, 1, 0);

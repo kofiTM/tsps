@@ -104,7 +104,7 @@ function areaClass() {
 }
 
 class Game {
-  constructor(players) {
+  constructor(players, teamPreference = () => null) {
     this.area = new (areaClass())(this);
     this.teams = new Map();
     this.members = { blue: new Set(), red: new Set() };
@@ -114,20 +114,35 @@ class Game {
     this.elapsed = 0;
     this.over = false;
     this.npcs = new Set();
-    this.balance(players);
+    this.barricades = new Set();
+    this.balance(players, teamPreference);
   }
 
   /** Teams by combat level: strongest first, each to the smaller side, else the weaker one. */
-  balance(players) {
+  balance(players, teamPreference = () => null) {
     const combat = (player) => player.getSkillManager().getCombatLevel?.() ?? 3;
     const sorted = [...players].sort((a, b) => combat(b) - combat(a));
     const strength = { blue: 0, red: 0 };
+    const counts = { blue: 0, red: 0 };
+    const assigned = new Map();
+    const assign = (player, side) => {
+      assigned.set(player, side);
+      counts[side]++;
+      strength[side] += combat(player);
+    };
     for (const player of sorted) {
-      const { blue, red } = this.members;
-      const side = blue.size !== red.size ? (blue.size < red.size ? "blue" : "red") : (strength.blue <= strength.red ? "blue" : "red");
+      const side = teamPreference(player);
+      if (side === "blue" || side === "red") assign(player, side);
+    }
+    for (const player of sorted) {
+      if (assigned.has(player)) continue;
+      const { blue, red } = counts;
+      assign(player, blue !== red ? (blue < red ? "blue" : "red") : (strength.blue <= strength.red ? "blue" : "red"));
+    }
+    for (const player of sorted) {
+      const side = assigned.get(player);
       this.members[side].add(player);
       this.teams.set(player, side);
-      strength[side] += combat(player);
     }
     this.starters = { blue: this.members.blue.size, red: this.members.red.size };
   }
@@ -158,7 +173,21 @@ class Game {
   despawn(npc) {
     if (!npc) return;
     this.npcs.delete(npc);
+    this.barricades.delete(npc);
     Common.core.World.getRemoveNPCQueue().push(npc);
+  }
+
+  trackBarricade(npc, team) {
+    npc.soulWarsTeam = team;
+    this.barricades.add(npc);
+  }
+
+  teamBarricadeCount(team) {
+    return [...this.barricades].filter((npc) => npc.soulWarsTeam === team).length;
+  }
+
+  releaseBarricade(npc) {
+    this.barricades.delete(npc);
   }
 
   start() {
@@ -345,8 +374,9 @@ class Game {
 /** Every Soul Wars item goes when a game ends or is left (Wiki: bandages vanish; recorded: cleared slots). */
 function clearGameItems(player) {
   player.setAttribute(IN_GAME_ATTRIBUTE, false);
-  const { items } = Common.data;
-  const ids = [items.fragment, items.bones, items.bandages, ...items.potions, items.capes.blue, items.capes.red];
+  const { items, barricades } = Common.data;
+  const ids = [items.fragment, items.bones, items.bandages, ...items.potions, items.capes.blue, items.capes.red,
+    barricades.items.blue, barricades.items.red];
   const inventory = player.getInventory();
   for (const id of ids) {
     const amount = inventory.getAmount(id);

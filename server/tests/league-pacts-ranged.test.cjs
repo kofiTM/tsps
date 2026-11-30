@@ -176,6 +176,12 @@ function npc() {
 
 const RANGED = () => core.CombatType.RANGED;
 const rollEvent = (attacker, target, combatType = RANGED()) => ({ attacker, target, combatType, forceAccurate: false, forceMaxHit: false, bypassProtectionPrayer: false });
+
+test("chinchompas count as thrown weapons for the thrown pacts", () => {
+  const [pacts] = pair("chinchompa", []);
+  wield(pacts, 10033, "CHINCHOMPA");
+  assert.equal(Ranged._test.weaponKind(pacts), "thrown");
+});
 const fakeHit = (overrides = {}) => ({ getCombatType: () => RANGED(), isAccurate: () => true, getTotalDamage: () => 5, ...overrides });
 
 test("bows attack a tick faster and crossbows two slower (ballistae too), for a Demonic Pacts character only", () => {
@@ -224,6 +230,18 @@ test("ranged prayers are 30% more effective: Rigour's 20% accuracy and 23% stren
   assert.equal(level(pacts, "damage"), 1000 + Math.floor((99 * 1299) / 1000) - Math.floor(99 * 1.23));
   assert.equal(level(main, "accuracy"), 1000);
   assert.equal(EquipmentEffects.applyCombatEffectiveLevelModifiers(pacts, 1000, { combatType: core.CombatType.MELEE, purpose: "accuracy" }), 1000, "ranged only");
+});
+
+test("buffed ranged prayers boost Deadeye's 18%, not Eagle Eye's 15%, once its scroll is read", () => {
+  const [pacts] = pair("prayers", nodesOf("talent_buffed_ranged_prayers"));
+  stub(core.PrayerHandler, "isActivated", (player, prayer) => prayer === core.PrayerHandler.EAGLE_EYE);
+  const level = (purpose) => EquipmentEffects.applyCombatEffectiveLevelModifiers(pacts, 1000, { combatType: RANGED(), purpose });
+  stub(core.PrayerHandler, "deadeyeActive", () => false);
+  assert.equal(level("accuracy"), 1000 + Math.floor(99 * 1.195) - Math.floor(99 * 1.15), "Eagle Eye");
+  stub(core.PrayerHandler, "deadeyeActive", () => true);
+  for (const purpose of ["accuracy", "damage"]) {
+    assert.equal(level(purpose), 1000 + Math.floor(99 * 1.234) - Math.floor(99 * 1.18), `Deadeye ${purpose}`);
+  }
 });
 
 test("thrown weapons: +60 ranged accuracy and 80% of the melee strength as ranged strength, the atlatl included", () => {
@@ -389,7 +407,7 @@ test("Regenerated ammo fires an echo at the pact's chance (5% a small node), not
   assert.equal(target.queued.length, 1, "ammo only, never a special, only a Demonic Pacts character");
 });
 
-test("a melee echo rolls the melee stats against the ranged defence, with the bow pact as if a bow were wielded", () => {
+test("a melee echo rolls against the ranged defence, with the bow pact as if a bow were wielded", () => {
   const [pacts] = pair("melee-echo", nodesOf("talent_bow_echo_pass_accuracy"));
   wield(pacts, TWO_HANDED_SWORD, "TWO_HANDED_SWORD");
   const target = npc();
@@ -399,11 +417,32 @@ test("a melee echo rolls the melee stats against the ranged defence, with the bo
   const echo = target.queued[0];
   assert.ok(Ranged.isEcho(echo));
   assert.equal(echo.getCombatType(), core.CombatType.MELEE);
+  assert.deepEqual(echo.getSkills(), [Skill.RANGED.getIndex()], "a melee echo pays Ranged XP");
   assert.equal(echo.getCombatMethod().accuracyDefenceType(core.CombatType.MELEE), RANGED());
   assert.equal(rolls.at(-1).forceAccurate, true);
   assert.ok(echo.isAccurate());
   custom["league:pact-ranged-echo"].forEach((handler) => handler({ player: pacts, target: character("melee-echo-victim", "main"), source: "melee" }));
   assert.equal(target.queued.length, 1, "no echo against a player");
+});
+
+test("a melee echo rolls ranged accuracy (the Wiki's Ranged echo), not melee accuracy, with the melee max hit", () => {
+  const [pacts] = pair("melee-echo-accuracy", []);
+  wield(pacts, TWO_HANDED_SWORD, "TWO_HANDED_SWORD");
+  // Ranged far below Attack, so the two attack rolls differ.
+  pacts.getSkillManager().setCurrentLevel(Skill.RANGED, 1, false);
+  core.CombatFactory.clearHitRollCache(pacts);
+  const accuracy = [];
+  custom["combat:accuracy-rolled"] = (custom["combat:accuracy-rolled"] ?? []).concat((rolled) => accuracy.push(rolled));
+  restore.push(() => (custom["combat:accuracy-rolled"] = custom["combat:accuracy-rolled"].slice(0, -1)));
+  const target = npc();
+  custom["league:pact-ranged-echo"].forEach((handler) => handler({ player: pacts, target, source: "melee" }));
+  assert.equal(target.queued.length, 1);
+  const echo = target.queued[0];
+  assert.equal(echo.getCombatType(), core.CombatType.MELEE, "the max hit stays the melee one");
+  assert.equal(accuracy.length, 1, "one accuracy roll");
+  assert.equal(accuracy[0].combatType, RANGED());
+  assert.equal(accuracy[0].attack, core.AccuracyFormulasDpsCalc.attackRangedRoll(pacts));
+  assert.notEqual(accuracy[0].attack, core.AccuracyFormulasDpsCalc.attackMeleeRoll(pacts));
 });
 
 test("bow hits stack the min and max hit by one up to 15% of the max hit, sent to the client and halved by unprayed damage", () => {

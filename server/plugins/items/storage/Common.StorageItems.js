@@ -16,6 +16,10 @@ const GATHER_EVENT = "storage:gather";
 const AMOUNT_EVENT = "storage:amount";
 /** `storage:take` `{ player, itemId, amount, taken }`: takes up to `amount` from carried containers. */
 const TAKE_EVENT = "storage:take";
+/** `storage:empty-to-bank` `{ player, key, moved, left }`: a carried or worn container of family `key` empties into the bank. */
+const BANK_EMPTY_EVENT = "storage:empty-to-bank";
+/** `storage:owned` `{ player, itemId, owned }`: whether the player owns a container of the item's family in any form (open or closed), carried, worn or banked. */
+const OWNED_EVENT = "storage:owned";
 
 const DATA = require("../data/storage-items.json");
 
@@ -110,14 +114,17 @@ function hasOpen(player, family) {
   return carried(player, family).some((item) => isOpen(family, item));
 }
 
-/** Whether the player owns one anywhere: carried, worn or banked. */
+/**
+ * Whether the player owns one anywhere: carried, worn or banked. A bank placeholder (the item at
+ * amount 0, which a bank's getValidItems keeps) owns nothing.
+ */
 function owns(player, family) {
   if (carried(player, family).length) return true;
   if (player.getEquipment().getValidItems().some((item) => family.names.includes(nameOf(item)))) return true;
   const { Bank } = core;
   for (let tab = 0; tab < Bank.TOTAL_BANK_TABS; tab++) {
     if (tab === Bank.BANK_SEARCH_TAB_INDEX) continue;
-    if (player.getBank(tab).getValidItems().some((item) => family.names.includes(nameOf(item)))) return true;
+    if (player.getBank(tab).getValidItems().some((item) => item.getAmount() > 0 && family.names.includes(nameOf(item)))) return true;
   }
   return false;
 }
@@ -261,6 +268,58 @@ function showBox(player, lines) {
   player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0, lines.join("<br>"))));
 }
 
+// ------------------------------------------------------------------ ground pickup
+
+const pickupItems = new WeakSet();
+const pickupPlayers = new WeakSet();
+
+/**
+ * A ground pickup straight into an open container (gem bag, reagent pouch). `choose(player, itemId)`
+ * returns `{ family, message }` for the container that takes it, or null for the ordinary pickup.
+ * Only single, plain items go in; metadata and stacks keep the ordinary path, which preserves them.
+ */
+function pickupInto(event, choose) {
+  if (event.handled) return;
+  const { player, groundItem } = event;
+  const item = groundItem.getItem();
+  if (pickupItems.has(groundItem) || pickupPlayers.has(player)) { event.handled = true; return; }
+  if (item.getMeta() != null || item.getAmount() !== 1) return;
+  const target = choose(player, item.getId());
+  if (!target || target.family.room(player, item.getId(), contents(player, target.family)) < 1) return;
+  const { family, message } = target;
+  const manager = core.ItemOnGroundManager;
+  const itemId = item.getId(), position = groundItem.getPosition().clone(), owner = groundItem.getOwner();
+  const area = groundItem.getPrivateArea(), state = groundItem.getState();
+  pickupItems.add(groundItem);
+  pickupPlayers.add(player);
+  event.handled = true;
+  try {
+    // This hook runs before Ironman; ask its guard before any storage or take policy.
+    const permission = { player, groundItem, allow: true };
+    api.emitCustomEvent("ground-item:can-store", permission);
+    if (!permission.allow) return;
+    const request = { player, groundItem, source: "pickup", itemId, amount: 1, discard: 0, allow: true, error: null };
+    api.emitCustomEvent("ground-items:take", request);
+    if (request.allow !== true || request.error != null || request.amount !== 1 || request.discard !== 0) return;
+    if (!core.World.getItems().includes(groundItem) || !manager.canSee(player, groundItem)
+      || groundItem.getItem() !== item || item.getId() !== itemId || item.getAmount() !== 1 || item.getMeta() != null
+      || !groundItem.getPosition().equals(position) || groundItem.getOwner() !== owner
+      || groundItem.getPrivateArea() !== area || groundItem.getState() !== state
+      || !hasOpen(player, family) || family.room(player, itemId, contents(player, family)) < 1) return;
+    // Through the export, so a test can make the store fail (tests/gem-bag-pickup.test.cjs).
+    if (module.exports.store(player, family, itemId, 1) !== 1) return;
+    manager.deregister(groundItem);
+    api.emitCustomEvent("ground-items:taken", { player, groundItem, source: "pickup", itemId, amount: 1, discarded: 0 });
+    // The ordinary ground pickup's sound (2582; the reagent pouch's is captured, rsprox 4220 t4079).
+    core.Sounds.sendSound(player, core.Sound.PICK_UP_ITEM);
+    player.getLastItemPickup().reset();
+    player.sendMessage(typeof message === "function" ? message(itemId) : message);
+  } finally {
+    pickupItems.delete(groundItem);
+    pickupPlayers.delete(player);
+  }
+}
+
 // ------------------------------------------------------------------ events
 
 /** `storage:room`: an open container of any family with room answers yes. */
@@ -314,6 +373,20 @@ function destroyed({ player, itemId }) {
   if (family && !owns(player, family)) setContents(player, family, []);
 }
 
+/** `storage:owned`: another form of the container (the Knapsack closed for the open one) is the same container. */
+function answerOwned(event) {
+  const family = familyOf(new core.Item(event.itemId, 1));
+  if (family && owns(event.player, family)) event.owned = true;
+}
+
+/** `storage:empty-to-bank`: what a carried or worn container of the family holds goes into the bank, as far as it fits. */
+function answerBankEmpty(event) {
+  const family = FAMILIES.get(event.key);
+  if (!family || !carried(event.player, family).length) return;
+  event.moved += emptyToBank(event.player, family);
+  event.left += total(event.player, family);
+}
+
 /** Read-only contents of the requested container, including gear not usable in place. */
 function answerContents(event) {
   const family = familyOf(event.item);
@@ -327,6 +400,8 @@ module.exports = {
   GATHER_EVENT,
   AMOUNT_EVENT,
   TAKE_EVENT,
+  BANK_EMPTY_EVENT,
+  OWNED_EVENT,
   DATA,
   FAMILIES,
   init,
@@ -363,7 +438,10 @@ module.exports = {
   refreshBank,
   describe,
   showBox,
+  pickupInto,
   answerContents,
+  answerBankEmpty,
+  answerOwned,
   answerRoom,
   answerGather,
   answerAmount,

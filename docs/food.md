@@ -32,10 +32,24 @@ The full-plugin decoded Eat tests for same-name cabbage variants, energy restora
   in the same tick.
 - **Messages (rsprox):** "You eat the <name>." unless the food has its own line, then "It heals
   some health." when it healed (not at full Hitpoints). Multi-bite foods have a line per bite
-  ("You eat part of the cake.", "You eat half the Wild pie.").
+  ("You eat part of the cake.", "You eat half the Wild pie.", "You eat half of the pineapple
+  pizza."). The eat line and every line after it (the heal line, kebab outcomes, drains) are
+  spam messages, which the chat's game filter hides: the rsprox.net index has them as type=spam,
+  "It heals some health." alone 38,575 times. The exceptions are the Araxyte venom sac's line
+  (865 sends, all game messages) and the Bottle of wine's two lines (game messages, rec
+  20261111T225402-5ab63b4 tick 26), both marked `"messageType": "game"`. Refusals ("You cannot eat here.", the
+  blighted and area lines) stay game messages.
+- **Pizzas and baked potatoes (rsprox.net index):** a pizza's first bite is "You eat half of the
+  pineapple pizza." (recs 1751, 1827, 1000276-1000352, rev 227) or "You eat half of the meat
+  pizza." (rec 1000195), the second "You eat the remaining pineapple pizza.". The topped potatoes
+  say "You eat a baked potato with tuna and sweetcorn." (recs 1001400-1001646, rev 241), "... with
+  chilli con carne." (recs 1000381, 1000402) and "... with mushroom and onion." (recs 1863,
+  1000233, 1000241), each followed by "It heals some health.".
 - **Refusals:** "You cannot eat here." where a plugin bars food (`onCanEat`), "You're currently
-  stunned!", the blighted foods outside the Wilderness ("The blighted manta ray can be eaten only
-  in the Wilderness."), and a whole pineapple ("You can't eat it whole; maybe you should cut it
+  stunned!", the blighted foods (any item the cache names "Blighted ...") where blighted items are not
+  allowed ("The blighted manta ray can be eaten only in the Wilderness."; the rule is
+  `plugins/items/BlightedItems.js`: the Wilderness, Ferox Enclave, the Mage Arena bank, PvP worlds,
+  Castle Wars, Clan Wars and Soul Wars), and a whole pineapple ("You can't eat it whole; maybe you should cut it
   up.").
 - **Events:** `food:eaten` (`{ player, itemId, heal }`) after every bite.
 
@@ -50,7 +64,9 @@ The full-plugin decoded Eat tests for same-name cabbage variants, energy restora
 | `eatDelay` | Ticks until the next bite, per bite or for all (default 3). |
 | `combo` | A combo food. |
 | `leaves` | The item left after the last bite (`Pie dish`, `Bowl`). |
+| `leavesInFreeSlot` | `true`: that item goes to the first free slot once the food is gone, rather than its slot (the fruit blast and pineapple punch's cocktail glass). |
 | `boost`, `drain`, `restore` | Skills by name and amount: a boost to base + amount, a drain from it, a restore up to base. Boost and restore amounts may be `{ "flat", "percent" }` of the base level; percent is a fraction (for example, `0.02` for 2%). |
+| `refusedIn` | `{ "<area name>": "<message>" }`: refused with that message while the eater is in an area of that name (purple sweets in the Doom of Mokhaiotl, Fortis Colosseum and the Inferno; Wiki: Purple sweets, Inferno line from rsprox 227/00200). |
 | `stamina`, `area`, `option` | Apply the shared stamina effect, require a `food:area` scene check (its owner may set the refusal `message`), or consume via a cache action other than Eat. |
 | `runEnergy`, `curePoison`, `cureVenom`, `poisonImmunity` | Run energy restored; ordinary poison cured/venom converted to poison; explicit full poison-and-venom cure; seconds of poison immunity. |
 | `poisonDose`, `venomDamage` | Seconds started on the shared poison clock unless a longer dose is running (the venom immunity ends on the clock's next 18-second step, with the "venom resistance has worn off" message); damage dealt to the eater once. |
@@ -95,9 +111,11 @@ separate audits; this correction does not establish complete food/potion parity.
 | `outcomes` | A table of results by `weight`, each with its heal, boosts, drains, `drainRandom` (a random skill but Hitpoints) and messages (kebabs). |
 | `overheal` | `{ "percent", "max" }`: Hitpoints may rise above the base level by that share of it (rounded down), at most `max` (haddock: 20% or 10, whichever is lower; Wiki: Haddock). Like the anglerfish, not while in combat in a PvP area. |
 | `special` | `anglerfish`: its heal from the eater's Hitpoints level (the level levelled up to, not the health left) and its overheal (not in combat in a PvP area). |
-| `wildernessOnly` | Can only be eaten in the Wilderness (blighted food). |
 | `message`, `messages`, `healMessage`, `afterMessage` | The eat line (or one per bite), the heal line (`null` for none), and a line after it. |
-| `say` | A line the player says overhead as they eat it. With it, the eat line is sent as a spam message (the cup of tea). |
+| `fullHealthMessage` | The line sent in place of the heal line when the bite heals nothing (cooked mystery meat). |
+| `messageType` | `"game"`: the eat line and the lines after it are game messages, not spam (the Araxyte venom sac; the Bottle of wine, rec 20261111T225402-5ab63b4 tick 26). |
+| `say` | A line the player says overhead as they eat it, on the same tick as the (spam) eat line (the cup of tea). |
+| `countsEaten` | `false`: eating it leaves the `tracking_food_eaten` varp alone (the Halloween 2020 candies). |
 | `refuse` | The item can't be eaten; this is the message. |
 
 ## Ours, not live
@@ -107,12 +125,29 @@ separate audits; this correction does not establish complete food/potion parity.
   comparison; calibrate them when a numerical prison capture is available.
 
 - **Inferred messages:** the pies, pizzas and cakes with no recording use the pattern of the
-  recorded ones ("You eat half the meat pie.", "You eat the remaining Wild pie."); the
+  recorded ones ("You eat half the meat pie.", "You eat the remaining Wild pie."; the plain and
+  anchovy pizzas follow the pineapple and meat pizzas' "You eat half of the ... pizza."); the
   capitalised pie names (Garden, Admiral, Summer) follow Wild and Fish pie, the ones recorded
   capitalised.
 - **Bowls:** the Wiki says an empty bowl remains for stew, curry and banana stew; the other bowl
   foods ("a bowl of ...") leave one the same way.
 - Mackerel's "You eat the cod." is live's own text (recorded).
+
+## Darkmeyer's blood pint and mystery meat
+
+Tests: `server/tests/darkmeyer-blood-pint.test.cjs`.
+
+- **Cooked mystery meat** heals 5 ([Wiki](https://oldschool.runescape.wiki/w/Cooked_mystery_meat)).
+  rsprox.net recs 3056 (tick 944) and 3052, both at full Hitpoints, send "You eat the meat." and "It
+  tastes concerningly nice." (spam). When it heals, the second line is the Wiki's "It heals some
+  health, and tastes concerningly nice." (no recording eats one while hurt).
+- **Blood pint** is drunk in `plugins/items/Potions.plugin.js` like the other ales
+  ([Wiki](https://oldschool.runescape.wiki/w/Blood_pint)): Attack and Strength +(4% + 2), Magic and
+  Prayer -(4% + 2), no heal, a beer glass left. rsprox.net rec 3056 (rev 231) tick 948 at 99s:
+  `human_eat`, sound 2401, "You drink the Blood Pint." and "It tastes unsurprisingly awful and makes
+  you feel a bit sick." (spam; the Wiki prints them as one), Attack and Strength 104, Prayer and Magic
+  94; no `tracking_food_eaten` change. The drain is of the base level: rec 1864 (rev 227) tick 3825
+  takes a boosted Magic 103 to 98, where 4% of 103 would take 6.
 
 ## Drinks eaten as food
 
@@ -121,8 +156,10 @@ leave their vessel. Checked 7 November 2026 against the Wiki pages
 [Jug of wine](https://oldschool.runescape.wiki/w/Jug_of_wine),
 [Half full wine jug](https://oldschool.runescape.wiki/w/Half_full_wine_jug),
 [Cup of tea](https://oldschool.runescape.wiki/w/Cup_of_tea),
-[Fruit blast](https://oldschool.runescape.wiki/w/Fruit_blast) and
-[Pineapple punch](https://oldschool.runescape.wiki/w/Pineapple_punch):
+[Fruit blast](https://oldschool.runescape.wiki/w/Fruit_blast),
+[Pineapple punch](https://oldschool.runescape.wiki/w/Pineapple_punch),
+[Premade fr' blast](https://oldschool.runescape.wiki/w/Premade_fr%27_blast) and
+[Premade p' punch](https://oldschool.runescape.wiki/w/Premade_p%27_punch):
 
 - A jug of wine heals 11 and lowers Attack by 2; a half full wine jug heals 7 and lowers Attack
   by 2. Both leave a jug (the Wiki states the leftover only for the cocktails and the tea, so the
@@ -133,11 +170,36 @@ leave their vessel. Checked 7 November 2026 against the Wiki pages
   sends "You drink the tea." as a spam message and the player says "Aaah, nothing like a nice
   cuppa tea!" overhead, on the same tick (rsprox 237/01104.txt tick 1286, 237/04101.txt:114871;
   the Wiki quotes the exclamation).
-- Fruit blast and pineapple punch heal 9, leave a cocktail glass and print "You drink the
-  cocktail. It tastes great.".
+- The Halloween 2020 candies (black, blue, brown, green, orange, pink, purple, red and white candy)
+  heal nothing (Wiki: Blue candy, Purple candy). Eating one sends "You eat the candy. Yum!" as a spam
+  message, the player says "Ooh piece of candy." overhead (the Wiki quotes it), with human_eat and
+  sound 2393 on the same tick, and the `tracking_food_eaten` varp doesn't change (rsprox 229/00245,
+  blue, pink and purple at ticks 510, 603 and 607; 229/02530). Ours: the other six colours follow
+  the three recorded ones, and the eat delay is the default 3 ticks (no source gives one).
+- Fruit blast, pineapple punch and their Blurberry Bar premades (premade fr' blast, premade p'
+  punch) heal 9, leave a cocktail glass and print "You drink the cocktail. It tastes great." (Wiki
+  pages of each). rsprox captures: the line is spam, with sound 2401 and human_eat; a pineapple
+  punch adds a second spam line, "You feel slightly reinvigorated.", even at full health (rsprox
+  948 tick 18256), and a fruit blast sends none (local 20261111T225402-5ab63b4 tick 37). The glass
+  goes to the first free slot once the drink is gone (`leavesInFreeSlot`): the fruit blast drunk
+  from slot 14 left the glass in slot 8, the first free one, and the punch's glass took its own
+  slot 11, the first free once drunk. Ours: the premades follow their cocktails' captured lines and
+  glass slot (no capture drinks a premade).
 
-Not covered, because the Wiki gives only formulas for their stat changes or no figures: the dizzy cocktails (wizard blizzard, short green guy, drunk dragon,
-choc saturday, blurberry special), chocolatey milk, the other teas and the tea flask, and
+The dizzy gnome cocktails and their Blurberry Bar premades are drinks in
+`plugins/items/Potions.plugin.js` (tests: `server/tests/alcohol-drinks.test.cjs`). From the Wiki
+pages of each (a premade drinks the same as its cocktail): wizard blizzard heals 5 and boosts
+Strength by 1 + 6% of the level; short green guy heals 5, Strength 1 + 5%; choc saturday heals 5,
+Strength 2 + 5%; blurberry special heals 7, Strength 2 + 5%. All lower Attack by 3 + 2% of the
+current level and leave a cocktail glass. rsprox captures (rec 3467 tick 20092, short green guy;
+rec 940 tick 10008, drunk dragon): sound 2401, the spam lines "You drink the cocktail. It tastes
+great, " (with the trailing space) and "although you feel slightly dizzy.", and at 99 Attack and
+Strength, Attack 95 with Strength 104 (short green guy) or 106 (drunk dragon). The Wiki's 2 + 5%
+for the drunk dragon gives 105, so ours fits its Strength boost as 2 + 6%; other levels are not
+captured. They register through `registerDrink`, so a cocktail is no potion sip (neither capture changes
+`tracking_potions_sipped`). The Gnome Restaurant delivery versions (the ones with an Empty option) still do nothing.
+
+Not covered, because the Wiki gives only formulas for their stat changes or no figures: chocolatey milk, the other teas and the tea flask, and
 the other spirits and quest drinks, which still do nothing.
 
 ## Not food here
@@ -153,7 +215,9 @@ area (Vampyrium); unobtainable items; and the whole watermelon, which is sliced 
 `plugins/items/RockCake.plugin.js` (members). The cake from Recipe for Disaster's Freeing the
 Mountain Dwarf heals nothing and is never used up; it takes no eat delay, so it can be clicked
 every tick (rsprox recording 3250, rev 233). Both versions (hot 7509, cooled 7510) hit through
-the eating animation (`human_eat`) on the click tick.
+the eating animation (`human_eat`) on the click tick. A click whose bite shows a tick later
+(hot Eat 8025, cooled clicks 8149, 8263, 8417) is input arrival, not a rule: the hot Eat at tick
+8949 and the hot Guzzle at 8892 land on their click tick.
 
 - **Eat, cooled:** 1 Hitpoint, only above 2 Hitpoints (Wiki, Dwarven rock cake). Sound 1018 and
   the messages "Ow! You nearly broke a tooth!" and "The rock cake resists all attempts to eat
@@ -165,8 +229,11 @@ the eating animation (`human_eat`) on the click tick.
   to 1 as Hitpoints drop, then a 0 at 1; the formula is the Wiki's.)
 - **Eat, hot:** 1 Hitpoint under the same rule, with "Ow! Ow! That's hot!" and "You burn your
   mouth on the hot rock cake." The recording shows no 1018 sound for it.
-- **Not done:** Guzzle on a hot cake (nothing recorded; the Wiki gives the same damage but no
-  messages) and the ogre Rock cake (2379), which has no recording and whose Wiki page does not
+- **Guzzle, hot:** the cooled cake's damage and sound 1018, with "You bite hard into the hot
+  rock cake to guzzle it down." and "OW! A terrible shock jars through your skull, and you burn
+  your mouth too." (recording 3250, tick 8892: sounds 1018 and 519, a 1 hit taking 5 Hitpoints
+  to 4; the Wiki gives the same damage as the cooled cake).
+- **Not done:** the ogre Rock cake (2379), which has no recording and whose Wiki page does not
   give a damage fraction for Eat.
 
 ## Guthix rest recipe permission
@@ -298,6 +365,44 @@ Foods whose option is Drink now send sound 2401, as the wine and the Fruit blast
 keep the eating sound.
 
 Coverage: `server/tests/alcohol-drinks.test.cjs`.
+
+### Varlamore wines, ales and liquor
+
+They drink through the same potion path (`Potions.plugin.js`). Effects and lines come from each
+item's Wiki page.
+
+From [rsprox captures](https://rsprox.net/database): rec 4101 (rev 237), tick 1138, drinks a
+Blackbird red at 99s. It shows `human_eat`, sound 2401 and two spam lines, "You drink the
+Blackbird red." / "Rich flavours flutter across your tongue.". The glass is gone with nothing
+left. Attack goes 99→94, Slayer 99→98 and Hunter 99→100. The same recording drinks a Chilhuac
+red (tick 2837: Attack 94, Cooking 98, Firemaking 100) and a Tonameyo white (tick 3413: Attack
+89→84, a flat 5 rather than 5% of current; Thieving 98; no Prayer change at full Prayer). Both send
+the same two-line pattern.
+
+| Drink | Heals | Boost | Drain | Second line |
+| --- | --- | --- | --- | --- |
+| Blackbird red | 16 | Hunter +1 | Attack -5, Slayer -1 | "Rich flavours flutter across your tongue." |
+| Chilhuac red | 16 | Firemaking +1 | Attack -5, Cooking -1 | "You feel a warmth spreading through you." |
+| Eclipse red | 16 | Woodcutting +1 | Attack -5, Fletching -1 | "It tastes great, but maybe not 1,000 coins great." |
+| Ixcoztic white | 16 | Farming +1 | Attack -5, Herblore -1 | "The citrusy profile perfectly energises your palate." |
+| Metztonalli white | 16 | Runecraft +1 | Attack -5, Firemaking -1 | "You find yourself feeling refreshed." |
+| Tonameyo white | 16 | restores 1 Prayer | Attack -5, Thieving -1 | "You feel a divine warmth surround you." |
+| Chichilihui rosé | 16 | Herblore +1 | Attack -5, Farming -1 | "A graceful calmness settles over you." |
+| Imperial rosé | 16 | Slayer +1 | Attack -5, Agility -1 | "You find yourself captivated by the complex flavours." |
+| Sunbeam ale | 1 | Agility, Strength +1 | Attack -(1 + 5% of current) | "It tastes wonderful and leaves you feeling energised." |
+| Steamforge brew | 1 | Mining, Magic +1 | Attack, Defence -(2 + 5% of current) | "It has an odd metallic taste to it." |
+| Trapper's tipple | 1 | Hunter +2 | Strength -1, Attack -2 | "You feel less able to fight said creatures." (first line "You drink the Trapper's Tipple and feel ready to catch some creatures.") |
+| Moon-lite | 5 | Strength +(1 + 5%) | Attack -(1 + 5% of current) | "It's very strong and leaves you feeling a bit dizzy." (first line "You drink the Moonlite.") |
+| Sun-shine | 5 | Strength +(1 + 5%) | Attack -4 | "It's got quite the kick to it!" (first line "You drink the Sunshine.") |
+
+Ours:
+- The ales (Trapper's tipple included), Moon-lite and Sun-shine aren't captured. Their Wiki line is split into two spam messages, as the
+  wines' are.
+- The ales, Moon-lite and Sun-shine leave nothing, as the captured wines do.
+- Principum red, Fortis ash white and Xochipaltic rosé have a Drink op but no documented effect.
+  The Wiki says they aren't obtainable, so they're left unhandled.
+
+Coverage: `server/tests/varlamore-drinks.test.cjs`.
 
 ## Draynor cabbage
 

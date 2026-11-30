@@ -13,7 +13,11 @@
  *   click; a teleport, death or logging out ends the copy, and a player logging out on the roof
  *   comes back by the entrance;
  * - weapons: Dusk only takes melee, Dawn takes ranged, magic or a halberd's melee; neither can be
- *   hurt while the fight says so (Fight.GrotesqueGuardians.js).
+ *   hurt while the fight says so (Fight.GrotesqueGuardians.js);
+ * - left idle (no fight) for five minutes the copy closes: warned with a minute and 30 seconds
+ *   left, then "The instance has closed." and back to the tower's top floor; the timer runs from
+ *   arriving or the statues going back after a kill, and the bell stops it (Wiki; rsprox
+ *   227/910264, 910266).
  */
 const Common = require("./Common.GrotesqueGuardians");
 const { Fight } = require("./Fight.GrotesqueGuardians");
@@ -21,10 +25,17 @@ const { Fight } = require("./Fight.GrotesqueGuardians");
 const ROOF_ATTRIBUTE = "grotesque-guardians:roof";
 
 let RoofClass = null;
+/** The Echo role (EchoBosses) of each normal Guardian form. */
+const ECHO_ROLES = Object.freeze({
+  dawnPhase1: "dawn", dawnFlying: "dawn", dawnPhase3: "dawn",
+  duskPhase1: "dusk", duskToPhase2: "dusk", duskPhase2: "dusk", duskPhase3: "dusk",
+  duskPhase4Spawn: "dusk-final", duskPhase4: "dusk-final",
+});
 
 class Roof {
-  constructor(player) {
+  constructor(player, echo = null) {
     this.player = player;
+    this.echo = echo;
     const [minX, maxX, minY, maxY] = Common.data.roof.floor;
     this.floor = { minX, maxX, minY, maxY };
     this.area = new RoofClass(this);
@@ -34,6 +45,32 @@ class Roof {
     /** The bell rung, the statues not down yet. */
     this.waking = false;
     this.startedAt = -1;
+    this.idle();
+  }
+
+  /** The inactivity timer starts (again) now. */
+  idle() {
+    this.idleSince = Common.core.World.getProcessCycle();
+    this.warned = 0;
+  }
+
+  /** No fight: the inactivity warnings, then the copy closes. */
+  tickIdle() {
+    if (this.waking || this.idleSince === null) return;
+    const { warnings, closeTicks } = Common.data.inactivity;
+    const elapsed = Common.core.World.getProcessCycle() - this.idleSince;
+    if (elapsed >= closeTicks) {
+      const player = this.player;
+      this.idleSince = null;
+      Common.box(player, Common.message("closed"));
+      player.moveTo(Common.toLocation(Common.data.roof.outside));
+      leaveRoof(player);
+      return;
+    }
+    while (this.warned < warnings.length && elapsed >= warnings[this.warned][0]) {
+      this.player.sendMessage(Common.message(warnings[this.warned][1]));
+      this.warned += 1;
+    }
   }
 
   /** Whether a tile is on the walkable roof (where hazards can fall). */
@@ -48,7 +85,7 @@ class Roof {
     return this.player.isRegistered?.() !== false && this.area.getPlayers().includes(this.player) ? [this.player] : [];
   }
 
-  spawn(id, tile) {
+  spawn(id, tile, role) {
     const { NPC, World } = Common.core;
     const npc = NPC.create(id, Common.toLocation(tile));
     npc.__skipDefaultRespawn = true;
@@ -57,21 +94,44 @@ class Roof {
     npc.getMovementCoordinator?.().setRadius?.(10);
     this.area.add(npc);
     World.getAddNPCQueue().push(npc);
+    if (this.echo) this.dressEcho(npc, role);
     return npc;
+  }
+
+  /** An Echo roof's Guardian takes the Echo form of `role` (EchoBosses), once per role change. */
+  dressEcho(npc, role) {
+    if (npc.__ggRole === role) return;
+    const request = { player: this.player, boss: "grotesque-guardians", role, npc, token: this.echo.token, configured: false };
+    Common.api.emitCustomEvent("echo-boss:configure", request);
+    if (!request.configured) throw new Error(`Echo Guardians: ${role} could not be configured`);
+    npc.__ggRole = role;
+  }
+
+  /** Every phase is the normal form; an Echo roof re-dresses it when the Echo role changes. */
+  form(npc, ordinary) {
+    npc.setNpcTransformationId(Common.ids.npcs[ordinary]);
+    if (this.echo) this.dressEcho(npc, ECHO_ROLES[ordinary]);
   }
 
   /** The bell: both statues come down and the fight starts. */
   start() {
+    if (this.echo && !this.echo.token) {
+      const claim = { player: this.player, boss: "grotesque-guardians", token: null };
+      Common.api.emitCustomEvent("echo-boss:claim", claim);
+      if (!claim.token) return;
+      this.echo.token = claim.token;
+    }
     const { ids, data } = Common;
     const sender = this.player.getPacketSender();
     sender.sendVarbit(ids.varbits.duskStatueHidden, 1);
     sender.sendVarbit(ids.varbits.dawnStatueHidden, 1);
-    this.dusk = this.spawn(ids.npcs.duskPhase1, data.roof.dusk);
-    this.dawn = this.spawn(ids.npcs.dawnPhase1, data.roof.dawn);
+    this.dusk = this.spawn(ids.npcs.duskPhase1, data.roof.dusk, "dusk");
+    this.dawn = this.spawn(ids.npcs.dawnPhase1, data.roof.dawn, "dawn");
     this.dusk.performAnimation(new Common.core.Animation(ids.seqs.duskSpawn));
     this.dawn.performAnimation(new Common.core.Animation(ids.seqs.dawnSpawn));
     this.fight = new Fight(this, this.dusk, this.dawn);
     this.startedAt = Common.core.World.getProcessCycle();
+    this.idleSince = null;
   }
 
   fighting() {
@@ -98,6 +158,7 @@ class Roof {
   reset() {
     this.fight?.stop();
     this.fight = null;
+    this.idle();
     const sender = this.player.getPacketSender();
     sender.sendVarbit(Common.ids.varbits.duskStatueHidden, 0);
     sender.sendVarbit(Common.ids.varbits.dawnStatueHidden, 0);
@@ -106,6 +167,7 @@ class Roof {
   destroy() {
     this.fight?.stop();
     this.fight = null;
+    if (this.echo?.token) Common.api.emitCustomEvent("echo-boss:release", { player: this.player, token: this.echo.token });
     this.area.destroy();
   }
 }
@@ -121,6 +183,11 @@ function defineAreaClass() {
 
     getName() {
       return "Grotesque Guardians";
+    }
+
+    /** Tempest from the Guardians coming down until the statues are back after the kill; silence otherwise. */
+    getMusicTrack() {
+      return this.roof.fight ? Common.data.music.fight : Common.core.Music.SILENCE_TRACK;
     }
 
     destroy() {
@@ -139,7 +206,11 @@ function defineAreaClass() {
     process(mobile) {
       const roof = this.roof;
       // The fight runs on the player's tick: an idle NPC isn't processed until something wakes it.
-      if (mobile !== roof.player || !roof.fighting()) return;
+      if (mobile !== roof.player) return;
+      if (!roof.fighting()) {
+        roof.tickIdle();
+        return;
+      }
       const players = roof.players();
       for (const guardian of [roof.dusk, roof.dawn]) {
         // Dawn in the sky (phase 2) doesn't chase the player round the roof.
@@ -192,9 +263,9 @@ function travel(player, ticks, messageKey, move) {
   });
 }
 
-function goUp(player) {
+function goUp(player, echo = null) {
   leaveRoof(player);
-  const roof = new Roof(player);
+  const roof = new Roof(player, echo);
   player.setAttribute(ROOF_ATTRIBUTE, roof);
   player.moveTo(Common.toLocation(Common.data.roof.arrive));
   const current = player.getArea?.();
@@ -216,15 +287,24 @@ function sendUnlocked(player) {
 /** The Roof Entrance: locked until the key is used on it; then up, for a player on task. */
 function entrance({ player, objectId }) {
   if (objectId !== Common.ids.locs.entrance) return false;
+  if (!unlocked(player)) { player.sendMessage(Common.message("locked")); return true; }
+  // A league character carrying the echo orb is asked first ("echo-boss:entry"); its No comes later, so it asks again.
+  const entry = { player, boss: "grotesque-guardians", enter: () => mayGoUp(player) && travel(player, Common.data.travel.upTicks, "goUp", () => goUp(player)), handled: false };
+  Common.api.emitCustomEvent("echo-boss:entry", entry);
+  if (!entry.handled) entry.enter();
+  return true;
+}
+
+/** Whether the entrance lets this player up now: unlocked and on task, else the refusal. */
+function mayGoUp(player) {
   if (!unlocked(player)) {
     player.sendMessage(Common.message("locked"));
-    return true;
+    return false;
   }
   if (!Common.onTask(player)) {
     Common.box(player, Common.message("noTask"));
-    return true;
+    return false;
   }
-  travel(player, Common.data.travel.upTicks, "goUp", () => goUp(player));
   return true;
 }
 
@@ -315,7 +395,7 @@ function guardianHit({ npc, hit }) {
     return;
   }
   // A hit stops at the phase's threshold: Dawn flies up, or Dusk turns defensive, at 225.
-  const floor = (dawn && fight.phase === 1) || (dusk && fight.phase === 2) ? Common.data.phases.dawnFliesBelow : 0;
+  const floor = (dawn && fight.phase === 1) || (dusk && fight.phase === 2) ? fight.phaseThreshold(npc) : 0;
   if (floor <= 0) return;
   let over = parts.reduce((sum, part) => sum + part.getDamage(), 0) - Math.max(0, npc.getHitpoints() - floor);
   for (const part of [...parts].reverse()) {

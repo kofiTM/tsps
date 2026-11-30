@@ -17,7 +17,7 @@
  *   down to even. Only the best run counts, and dying keeps a run's Glory; teleporting out doesn't.
  * - Wave 12's pet roll (Smol Heredit, 1/200).
  * rsprox 1227 and 4117: the rewards modal, item withdrawal, banking and discard confirmation.
- * Offline_Scape: the chest's and Minimus's tiles.
+ * RSProx 237/01150 t25440-25449 and t14991-15002: the chest's and Minimus's tiles and timing.
  * RuneLite (gameval): the chest's appearing animation 10825.
  */
 
@@ -30,6 +30,7 @@ const INVENTORY = { REWARDS: 843, FUTURE: 844, PREVIOUS: 845 };
 const INVENTORY_SIZE = 28;
 const CHEST = { id: 50741, x: 1829, y: 3105, rotation: 1, appear: 10825 };
 const MINIMUS_BY_CHEST = { x: 1830, y: 3103 };
+const VICTORY_JINGLE = 305;
 const VARP_CURRENT_GLORY = 4132;
 
 const CHEST_INTERFACE = 864;
@@ -140,14 +141,22 @@ function lost(run) {
   run.player.getPacketSender().sendString("Total Value: 0", VALUE_UID);
 }
 
-/** The run is over with loot to claim: the chest comes out, with Minimus beside it. */
+function bringOutMinimus(run, options) {
+  run.spawnMinimus(MINIMUS_BY_CHEST, options);
+}
+
+function announceVictory(run) {
+  bringOutMinimus(run, { face: Shared.core().Direction.WEST.getId() });
+  run.player.getPacketSender().sendJingle(VICTORY_JINGLE, 0);
+}
+
+/** The run is over with loot to claim: bring out the rewards chest. */
 function bringOutChest(run) {
   const { Animation, GameObject, ObjectManager } = Shared.core();
   const chest = new GameObject(CHEST.id, Shared.loc(CHEST), 10, CHEST.rotation, run.area);
   ObjectManager.register(chest, true);
   run.player.getPacketSender().sendObjectAnimation?.(chest, new Animation(CHEST.appear));
   run.chest = chest;
-  run.spawnMinimus(MINIMUS_BY_CHEST);
 }
 
 function removeChest(run) {
@@ -216,36 +225,44 @@ function take(player, entry, amount, destination) {
   if (wanted === 0) return 0;
   if (destination === "bank") {
     const bank = bankFor(player, entry.id);
-    if (!bank) {
-      player.sendMessage("You need more space in your bank.");
-      return 0;
-    }
-    const banked = bank.getAddableAmount(new Item(entry.id, wanted));
-    if (banked <= 0) {
-      player.sendMessage("You need more space in your bank.");
-      return 0;
-    }
+    const banked = bank ? bank.getAddableAmount(new Item(entry.id, wanted)) : 0;
+    if (banked <= 0) return 0;
     bank.add(new Item(entry.id, banked), false);
     return banked;
   }
   const inventory = player.getInventory();
   const moved = inventory.getAddableAmount(new Item(entry.id, wanted));
-  if (moved <= 0) {
-    player.sendMessage("You don't have enough inventory space.");
-    return 0;
-  }
+  if (moved <= 0) return 0;
   inventory.add(new Item(entry.id, moved), false);
   inventory.refreshItems();
   return moved;
 }
 
+const TAKE_ALL_REFUSAL = {
+  bank: "Your bank cannot hold your items.",
+  inventory: "You don't have enough space to take anything.",
+};
+
+/**
+ * Takes or banks everything that fits, with one line if nothing does.
+ * Bank-all on an empty chest: "You have nothing to deposit." Either way the value line is resent.
+ */
 function takeAll(player, destination) {
   if (player.getInterfaceId() !== CHEST_INTERFACE) return;
   const rewards = rewardsOf(player);
   if (!rewards) return;
-  for (const entry of [...rewards]) {
-    entry.amount -= take(player, entry, entry.amount, destination);
-    if (entry.amount <= 0) rewards.splice(rewards.indexOf(entry), 1);
+  if (rewards.length === 0) {
+    if (destination === "bank") player.sendMessage("You have nothing to deposit.");
+  } else {
+    let moved = 0;
+    for (const entry of [...rewards]) {
+      const taken = take(player, entry, entry.amount, destination);
+      moved += taken;
+      entry.amount -= taken;
+      if (entry.amount <= 0) rewards.splice(rewards.indexOf(entry), 1);
+    }
+    // Ours: when only some of the rewards fit, the rest stay in the chest without a line.
+    if (moved === 0) player.sendMessage(TAKE_ALL_REFUSAL[destination]);
   }
   refreshChest(player, rewards);
 }
@@ -282,7 +299,9 @@ function clickItem(event) {
   const op = event.opId ?? event.action;
   const withdraw = (amount) => {
     if (player.getInterfaceId() !== CHEST_INTERFACE || rewardsOf(player) !== rewards || !rewards.includes(entry) || !Number.isSafeInteger(amount) || amount <= 0) return;
-    entry.amount -= take(player, entry, amount, "inventory");
+    const moved = take(player, entry, amount, "inventory");
+    if (moved === 0) player.sendMessage("You don't have enough inventory space to take any.");
+    entry.amount -= moved;
     if (entry.amount <= 0) rewards.splice(rewards.indexOf(entry), 1);
     refreshChest(player, rewards);
   };
@@ -312,6 +331,6 @@ module.exports = function registerColosseumRewards(api) {
 
 Object.assign(module.exports, {
   INVENTORY, CHEST, MINIMUS_BY_CHEST, VARP_CURRENT_GLORY,
-  start, intermission, gloryFor, waveCompleted, keepGlory, lost, bringOutChest, removeChest,
+  start, intermission, gloryFor, waveCompleted, keepGlory, lost, bringOutChest, bringOutMinimus, announceVictory, removeChest,
   openChest, valueOf, rewardsOf,
 });

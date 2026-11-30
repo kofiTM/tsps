@@ -76,7 +76,6 @@ class Session {
     npc.setNpcTransformationId(Common.data.npcs.boss);
     npc.setMaxHitpoints(900);
     npc.setHitpoints(900);
-    npc.setFlag('combat:freezable', true);
     this.fight = new Fight(this, npc);
     const known = { player: this.player, monster: Common.MONSTER, total: 0 };
     Common.api.emitCustomEvent('combat-achievements:count', known);
@@ -128,11 +127,14 @@ function fragments() {
 function hasFragment(player) {
   return fragments().some(id => player.getInventory().contains(id));
 }
-/** Held, or in any bank tab but the search tab: a banked fragment is owned, so Ketla doesn't give another. */
+/**
+ * Held, or in any bank tab but the search tab: a banked fragment is owned, so Ketla doesn't give another. A bank
+ * placeholder keeps the id at amount 0 and owns nothing.
+ */
 function ownsFragment(player) {
   const searchTab = Common.core.Bank.BANK_SEARCH_TAB_INDEX;
   return hasFragment(player) || (player.getBanks?.() ?? [])
-    .some((bank, tab) => tab !== searchTab && fragments().some(id => bank?.contains?.(id)));
+    .some((bank, tab) => tab !== searchTab && fragments().some(id => bank?.getAmount?.(id) > 0));
 }
 function disturb({ player, npc }) {
   if (npc?.getId() !== Common.data.npcs.figure && npc?.getContentId?.(player) !== Common.data.npcs.figure)
@@ -216,6 +218,7 @@ function respawn(session) {
   const [x, y] = Common.data.site.boss;
   session.figure = session.spawn(Common.data.npcs.boss, x, y);
   session.figure?.setNpcTransformationId(Common.data.npcs.figure);
+  session.figure?.performAnimation(new Common.core.Animation(Common.data.animations.figureIdle));
   Common.api.emitCustomEvent('boss-hud:hide', { player: session.player, fade: false, afterTicks: 0 });
 }
 function recover({ player }) {

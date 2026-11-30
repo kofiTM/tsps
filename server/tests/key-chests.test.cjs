@@ -18,12 +18,19 @@ const CrystalKey = require("../plugins/objects/keychests/CrystalKey.KeyChests");
 const core = PluginManager.getCoreApi();
 const objects = new Map();
 const itemOnItem = [];
+const itemOnObject = [];
+const events = [];
+/** Handlers a test adds for an event the chests emit ("drops:rolled"); the rest are only recorded. */
+const handlers = new Map();
 KeyChests.register({
   core,
   persistAttribute() {},
-  emitCustomEvent() {},
+  emitCustomEvent: (name, payload) => {
+    events.push([name, payload]);
+    for (const handler of handlers.get(name) ?? []) handler(payload);
+  },
   onObjectInteraction: (name, options) => objects.set(name, { ...objects.get(name), ...options }),
-  onItemOnObject() {},
+  onItemOnObject: (item, object) => itemOnObject.push([item, object]),
   onItemOnItem: (a, b, fn) => itemOnItem.push([a, b, fn]),
 });
 
@@ -169,4 +176,279 @@ test("the Grubby Chest's box shows the transcript's two pictures (Wiki Transcrip
     [[obj("shark"), obj("dragonhide_red")], "You find treasure and supplies within the chest."]);
   assert.deepEqual(box([{ itemId: obj("coins"), amount: 1 }, { itemId: obj("hosdun_blue_egg_sac"), amount: 1, bonus: true }]),
     [[obj("hosdun_orange_egg_sac"), obj("hosdun_blue_egg_sac")], "You find treasure, supplies, and a weirdly coloured egg sac within the chest."]);
+});
+
+// The Zombie Pirate's Locker (Wiki: Zombie Pirate's Locker; docs/key-chests.md).
+const Chests = require("../plugins/objects/keychests/Chests.KeyChests");
+const OPENED = "key-chests:zombie-pirate-locker-opened";
+const locker = () => chest("zombiePirateLocker");
+
+function createLockerPlayer({ key = 1, free = 27, amulet = null } = {}) {
+  const inventory = new Map(key ? [[obj("zombie_pirate_wildy_key"), key]] : []);
+  const player = {
+    inventory,
+    added: [],
+    messages: [],
+    sounds: [],
+    animations: [],
+    attributes: new Map(),
+    sendMessage: (message) => player.messages.push(message),
+    performAnimation: (animation) => player.animations.push(animation.getId()),
+    getAttribute: (name) => player.attributes.get(name),
+    setAttribute: (name, value) => player.attributes.set(name, value),
+    getPacketSender: () => ({ sendSound: (id) => player.sounds.push(id), sendVarbit() {} }),
+    getEquipment: () => ({ getItems: () => [null, null, amulet == null ? null : { getId: () => amulet }] }),
+    getSkillManager: () => ({ getMaxLevel: () => 99 }),
+    getInventory: () => ({
+      contains: (id) => (inventory.get(id) ?? 0) > 0,
+      deleteNumber: (id, amount) => inventory.set(id, (inventory.get(id) ?? 0) - amount),
+      getFreeSlots: () => free,
+      forceAdd: (_player, item) => player.added.push([item.getId(), item.getAmount()]),
+      refreshItems() {},
+    }),
+  };
+  return player;
+}
+
+function lockerObject() {
+  const location = new core.Location(3368, 3637, 0);
+  return { getLocation: () => location, getType: () => 10, getFace: () => 0 };
+}
+
+/** Runs the server's tasks for n ticks, recording the locker's loc swaps instead of placing them. */
+function ticks(n, registered = []) {
+  const real = core.ObjectManager.register;
+  core.ObjectManager.register = (object) => registered.push(object.getId());
+  try {
+    for (let i = 0; i < n; i++) core.TaskManager.process();
+  } finally {
+    core.ObjectManager.register = real;
+  }
+}
+
+/** Math.random as these numbers, then 0.5, while `fn` runs. */
+function withRandom(values, fn) {
+  const real = Math.random;
+  Math.random = randoms(...values);
+  try {
+    fn();
+  } finally {
+    Math.random = real;
+  }
+}
+
+test("the locker's table is the Wiki's 173, after a 1/275 teleport anchoring scroll", () => {
+  const entry = locker();
+  assert.deepEqual([entry.locId, entry.openLocId, entry.keyId], [53222, 53223, 29449]);
+  assert.equal(CacheDefinitions.getObject(entry.locId).name, "Zombie Pirate's Locker");
+  assert.equal(entry.loot.main.reduce((sum, row) => sum + row.weight, 0), 173);
+  assert.equal(entry.loot.outOf, 173);
+  assert.ok(objects.get("Zombie Pirate's Locker")?.Open);
+  assert.ok(itemOnObject.some(([item, object]) => item === "Zombie pirate key" && object === "Zombie Pirate's Locker"));
+  assert.deepEqual(Loot.roll(entry, 99, randoms(0)), [{ itemId: obj("wilderness_blip_blocking_scroll"), amount: 1, noted: false, preRoll: true }]);
+  assert.equal(Loot.roll(entry, 99, randoms(1 / 275))[0].preRoll, undefined, "1/275 exactly");
+  // Past the scroll: the first row (60-120 blood runes), the last (10-20 adamant seeds), a noted row.
+  assert.deepEqual(Loot.roll(entry, 99, randoms(0.5, 0, 0)).map((drop) => [drop.itemId, drop.amount]), [[obj("bloodrune"), 60]]);
+  assert.deepEqual(Loot.roll(entry, 99, randoms(0.5, 172.5 / 173, 0.99)).map((drop) => [drop.itemId, drop.amount]), [[obj("adamant_seed"), 20]]);
+  assert.deepEqual(Loot.roll(entry, 99, randoms(0.5, 120.5 / 173, 0)).map((drop) => [drop.itemId, drop.amount, drop.noted]), [[obj("blighted_4dose2restore"), 2, true]]);
+});
+
+test("a league's boosted drops raise a pre-roll's chance by the rule's multiplier", () => {
+  const entry = locker();
+  const scroll = [{ pattern: /^Teleport anchoring scroll$/i, multiplier: 5 }];
+  assert.equal(Loot.roll(entry, 99, randoms(4.9 / 275), scroll)[0].preRoll, true);
+  assert.equal(Loot.roll(entry, 99, randoms(4.9 / 275))[0].preRoll, undefined);
+  assert.equal(Loot.roll(entry, 99, randoms(4.9 / 275), [{ pattern: /^Coins$/, multiplier: 5 }])[0].preRoll, undefined);
+});
+
+test("the locker's lines: the loot, and the count in red, once and N times", () => {
+  const entry = locker();
+  assert.equal(Chests.lootMessage(entry, [{ itemId: obj("coins"), amount: 11714 }]), "You loot the locker and receive <col=ef1020>11,714 x Coins</col>.");
+  const player = createLockerPlayer();
+  player.attributes.set(OPENED, 1);
+  assert.equal(Chests.countMessage(entry, player), "You've opened the Zombie Pirate's locker <col=ef1020>once</col>.");
+  player.attributes.set(OPENED, 3);
+  assert.equal(Chests.countMessage(entry, player), "You've opened the Zombie Pirate's locker <col=ef1020>3</col> times.");
+  assert.equal(Chests.countMessage(chest("brimstone"), player), "You have opened the Brimstone chest 0 times.", "the other chests keep their plain count");
+});
+
+test("the locker refuses without a key, and with under two free slots keeps the key", () => {
+  const none = createLockerPlayer({ key: 0 });
+  Chests.openChest(locker(), none, lockerObject());
+  assert.deepEqual([none.messages, none.sounds, none.animations], [["You don't have the key for this locker."], [], []]);
+  const full = createLockerPlayer({ free: 1 });
+  Chests.openChest(locker(), full, lockerObject());
+  ticks(3);
+  assert.deepEqual([full.messages, full.sounds, full.animations], [["You'll need two free inventory slots to loot the locker."], [], []]);
+  assert.equal(full.inventory.get(obj("zombie_pirate_wildy_key")), 1);
+});
+
+test("opening the locker: animation and sound 58, the key and the open locker, the animation again, then sound 51 and the loot", () => {
+  const player = createLockerPlayer({ key: 2 });
+  const registered = [];
+  const openchest = CacheDefinitions.getSeqId("human_openchest");
+  events.length = 0;
+  withRandom([0.5, 0, 0], () => {
+    Chests.openChest(locker(), player, lockerObject());
+    assert.deepEqual([player.animations, player.sounds, player.messages], [[openchest], [58], []]);
+    ticks(1, registered);
+    assert.equal(player.inventory.get(obj("zombie_pirate_wildy_key")), 1, "one key goes");
+    assert.deepEqual(registered, [53223]);
+    ticks(1, registered);
+    assert.deepEqual([player.animations, player.added], [[openchest, openchest], []]);
+    ticks(1, registered);
+  });
+  assert.deepEqual(player.sounds, [58, 51]);
+  assert.deepEqual(registered, [53223, 53222]);
+  assert.deepEqual(player.added, [[obj("bloodrune"), 60]]);
+  assert.deepEqual(player.messages, [
+    "You loot the locker and receive <col=ef1020>60 x Blood rune</col>.",
+    "You've opened the Zombie Pirate's locker <col=ef1020>once</col>.",
+  ]);
+  assert.equal(player.attributes.get(OPENED), 1);
+  assert.equal(player.attributes.get(Chests.OPENING_ATTRIBUTE), false);
+  const event = (name) => events.find(([emitted]) => emitted === name)?.[1];
+  assert.equal(event("drops:chance").source, "Zombie Pirate's Locker");
+  assert.equal(event("chests:opened").chest, "Zombie Pirate's Locker");
+  assert.deepEqual(event("drops:received").drops.map((drop) => drop.itemId), [obj("bloodrune")]);
+});
+
+test("the amulet of avarice notes the locker's loot, but not the scroll", () => {
+  const avarice = obj("wild_cave_amulet");
+  const player = createLockerPlayer({ amulet: avarice });
+  // Past the scroll, onto the Rune battleaxe row (2 x, which the amulet notes).
+  withRandom([0.5, 44.5 / 173], () => {
+    Chests.openChest(locker(), player, lockerObject());
+    ticks(3);
+  });
+  assert.deepEqual(player.added, [[core.ItemDefinition.forId(obj("rune_battleaxe")).getNoteId(), 2]]);
+  const plain = createLockerPlayer();
+  withRandom([0.5, 44.5 / 173], () => {
+    Chests.openChest(locker(), plain, lockerObject());
+    ticks(3);
+  });
+  assert.deepEqual(plain.added, [[obj("rune_battleaxe"), 1], [obj("rune_battleaxe"), 1]], "unnoted, one per slot");
+  const scroll = createLockerPlayer({ amulet: avarice });
+  withRandom([0], () => {
+    Chests.openChest(locker(), scroll, lockerObject());
+    ticks(3);
+  });
+  assert.deepEqual(scroll.added, [[obj("wilderness_blip_blocking_scroll"), 1]]);
+});
+
+// The moon key chest in the Ruins of Tapoyauik (Wiki: Chest (moon key); rsprox local 1001308).
+const moon = () => chest("moon");
+
+function createMoonPlayer({ key = 1 } = {}) {
+  const player = createLockerPlayer({ key: 0 });
+  if (key) player.inventory.set(obj("varlamore_key"), key);
+  player.performAnimation = (animation) => player.animations.push([animation.getId(), animation.getDelay?.() ?? animation.delay]);
+  player.getPacketSender = () => ({ sendSound: (id, _loops, delay) => player.sounds.push([id, delay]), sendVarbit() {} });
+  return player;
+}
+
+test("the moon key chest: the Wiki's 107-part table, 1/5,000 onyx then 1/500 helmet, splinters every time", () => {
+  assert.equal(moon().locId, CacheDefinitions.getLocId("varlamore_moon_chestclosed"));
+  assert.equal(moon().loot.main.reduce((sum, row) => sum + row.weight, 0), 107);
+  const onyx = Loot.roll(moon(), 1, randoms(0));
+  assert.deepEqual(onyx.map((drop) => [drop.itemId, drop.amount]), [[obj("sunfiresplinter"), 250], [obj("uncut_onyx"), 1]]);
+  const helmet = Loot.roll(moon(), 1, randoms(0.5, 0));
+  assert.deepEqual(helmet.map((drop) => drop.itemId), [obj("sunfiresplinter"), obj("moon_helmet")]);
+  const main = Loot.roll(moon(), 1, randoms(0.5, 0.5, 0));
+  assert.deepEqual(main.map((drop) => [drop.itemId, drop.amount]), [[obj("sunfiresplinter"), 250], [obj("dragonstone"), 1]]);
+  const legs = Loot.roll(moon(), 1, randoms(0.5, 0.5, 20 / 107));
+  assert.deepEqual(legs.slice(1).map((drop) => [drop.itemId, drop.amount, drop.noted]), [[obj("dragon_platelegs"), 2, true]]);
+  const last = Loot.roll(moon(), 1, randoms(0.5, 0.5, 106 / 107));
+  assert.deepEqual(last.slice(1).map((drop) => drop.itemId), [obj("spinach_roll")]);
+  assert.equal(Loot.roll(chest("elven"), 1, randoms(0)).length, 1, "other chests' pre-rolls stay the whole reward");
+});
+
+test("opening the moon key chest: sound 77 and the unlock line, then sound 76, the key, the loot, and the chest open for two ticks", () => {
+  const player = createMoonPlayer({ key: 2 });
+  const registered = [];
+  const openchest = CacheDefinitions.getSeqId("human_openchest");
+  const closed = CacheDefinitions.getLocId("varlamore_moon_chestclosed");
+  const openLoc = CacheDefinitions.getLocId("varlamore_moon_chestopen");
+  withRandom([0.5, 0.5, 0], () => {
+    Chests.openChest(moon(), player, lockerObject());
+    assert.deepEqual([player.animations, player.sounds, player.messages], [[[openchest, 10]], [[77, 10]], ["You unlock the chest with your key."]]);
+    ticks(1, registered);
+  });
+  assert.equal(player.inventory.get(obj("varlamore_key")), 1, "one key goes");
+  assert.deepEqual(player.sounds, [[77, 10], [76, 45]]);
+  assert.deepEqual(player.added, [[obj("sunfiresplinter"), 250], [obj("dragonstone"), 1]]);
+  assert.deepEqual(player.messages.slice(1), ["You find some treasure in the chest!"]);
+  assert.deepEqual(registered, [openLoc]);
+  ticks(1, registered);
+  assert.deepEqual(registered, [openLoc], "still open a tick later");
+  ticks(1, registered);
+  assert.deepEqual(registered, [openLoc, closed]);
+  assert.equal(player.attributes.get(Chests.OPENING_ATTRIBUTE), false);
+});
+
+test("the moon key chest's splinters and huasca seeds don't count towards the collection log; its other loot does", () => {
+  const logged = (random) => {
+    const player = createMoonPlayer({ key: 1 });
+    const from = events.length;
+    withRandom(random, () => {
+      Chests.openChest(moon(), player, lockerObject());
+      ticks(1, []);
+    });
+    const obtained = events.slice(from).filter(([name]) => name === "collection-log:obtain").map(([, { itemId }]) => itemId);
+    return { added: player.added.map(([itemId]) => itemId), obtained };
+  };
+  // Huasca seeds are 10 of the 107 after 40 (Wiki trivia: they "will not contribute towards the collection log").
+  const seeds = logged([0.5, 0.5, 40 / 107]);
+  assert.deepEqual(seeds.added, [obj("sunfiresplinter"), obj("huasca_seed")], "both still given");
+  assert.deepEqual(seeds.obtained, []);
+  const helmet = logged([0.5, 0]);
+  assert.deepEqual(helmet.added, [obj("sunfiresplinter"), obj("moon_helmet")]);
+  assert.deepEqual(helmet.obtained, [obj("moon_helmet")]);
+  const stone = logged([0.5, 0.5, 0]);
+  assert.deepEqual(stone.obtained, [obj("dragonstone")]);
+});
+
+test("the moon key chest without a key: the Wiki's locked line, no sound; Open, the key and other chests", () => {
+  const player = createMoonPlayer({ key: 0 });
+  Chests.openChest(moon(), player, lockerObject());
+  assert.deepEqual([player.messages, player.sounds, player.animations], [["The chest is securely locked."], [], []]);
+  assert.ok(objects.get("Chest")?.Open, "Chest Open is hooked");
+  assert.ok(itemOnObject.some(([item, object]) => item === "Moon key" && object === "Chest"));
+  const other = CacheDefinitions.getLocId("chestclosed");
+  assert.equal(objects.get("Chest").Open({ player, objectId: other, object: lockerObject() }), false, "other chests fall through");
+  assert.equal(objects.get("Chest").Check({ player, objectId: moon().locId, object: lockerObject() }), false, "no count to check");
+});
+
+test("the moon key halves join into a moon key; a crystal half and a moon half don't", () => {
+  const player = createPlayer();
+  const sounds = [];
+  player.getPacketSender = () => ({ sendSound: (id) => sounds.push(id) });
+  assert.equal(CrystalKey.joinHalves({ player, usedItemId: obj("keyhalf1"), usedWithItemId: obj("varlamore_key_half_2") }), false);
+  CrystalKey.joinHalves({ player, usedItemId: obj("varlamore_key_half_2"), usedWithItemId: obj("varlamore_key_half_1"), usedItemSlot: 3, usedWithItemSlot: 1 });
+  assert.equal(player.inventory.get(obj("varlamore_key")), 1);
+  assert.equal(player.inventory.get(obj("crystal_key")), undefined);
+  assert.deepEqual([player.messages, sounds], [["You join the two halves of the key together."], []]);
+});
+
+test("a chest's loot passes through \"drops:rolled\" with the chest's name, and the chest gives what it holds after", () => {
+  const player = createMoonPlayer({ key: 1 });
+  const seen = [];
+  // A content change in place (a league's finished items): the helmet becomes an uncut onyx.
+  handlers.set("drops:rolled", [(event) => {
+    seen.push(event.source);
+    for (const drop of event.drops) if (drop.itemId === obj("moon_helmet")) drop.itemId = obj("uncut_onyx");
+  }]);
+  const from = events.length;
+  try {
+    withRandom([0.5, 0], () => {
+      Chests.openChest(moon(), player, lockerObject());
+      ticks(1, []);
+    });
+  } finally {
+    handlers.delete("drops:rolled");
+  }
+  assert.deepEqual(seen, ["Chest"]);
+  assert.deepEqual(player.added.map(([itemId]) => itemId), [obj("sunfiresplinter"), obj("uncut_onyx")]);
+  const obtained = events.slice(from).filter(([name]) => name === "collection-log:obtain").map(([, { itemId }]) => itemId);
+  assert.ok(obtained.includes(obj("uncut_onyx")), "the collection log gets the item given");
 });

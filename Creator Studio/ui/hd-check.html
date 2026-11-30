@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>117 HD self-check</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; background: #1e2327; color: #d8d4c8; margin: 0; padding: 20px 24px; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  p { max-width: 70ch; margin: 0 0 14px; color: #a9a595; }
+  canvas { width: 320px; height: 320px; display: block; background: #000; margin-bottom: 14px; }
+  pre { font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; margin: 0; }
+  .ok { color: #8fcf6a; } .bad { color: #ff7a6b; }
+</style>
+</head>
+<body>
+<h1>117 HD self-check</h1>
+<p>This page draws flat squares with the viewer's 117 HD shaders and compares the pixels with the same rules worked
+out in plain code (<code>ui/hd.js</code>). Every line should say "ok". It tests this browser and graphics card, not
+the game.</p>
+<canvas id="view"></canvas>
+<pre id="out">working...</pre>
+<script src="/lib/model.js"></script>
+<script src="/lib/anim.js"></script>
+<script src="/ui/hd-environments.js"></script>
+<script src="/ui/hd.js"></script>
+<script src="/ui/viewer.js"></script>
+<script>
+(async function () {
+  'use strict';
+  const out = document.getElementById('out'), lines = []; let failed = 0;
+  const say = (ok, text) => { if (!ok) failed++; lines.push(`<span class="${ok ? 'ok' : 'bad'}">${ok ? 'ok  ' : 'FAIL'}</span> ${text}`); out.innerHTML = lines.join('\n'); };
+  const frame = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  try {
+    const M = window.Model, HD = window.HD, canvas = document.getElementById('view'), v = new Viewer(canvas);
+    v.showGrid = false; v.bg = [0, 0, 0];
+    // a square lying flat, its drawn side up; the game draws a face from the side its normal points to
+    const quad = (x0, z0, x1, z1, y) => ({ v: [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]], f: [[0, 1, 2], [0, 2, 3]] });
+    const mesh = (parts, col) => { const vs = [], fs = [], cs = []; for (const p of parts) { const o = vs.length; vs.push(...p.v); fs.push(...p.f.map((t) => t.map((i) => i + o))); p.f.forEach(() => cs.push(col)); } return M.fromArrays(vs, fs, cs); };
+    const centrePixel = () => { const gl = v.gl, px = new Uint8Array(4); gl.readPixels(canvas.width >> 1, canvas.height >> 1, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return [px[0], px[1], px[2]]; };
+    const close = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2])) <= 3;
+    const look = (target) => { v.cam = { yaw: -0.6, pitch: 0.9, dist: 500, target }; v.dirty = true; };
+    const colours = [['grey', (0 << 10) | (0 << 7) | 64], ['red', (2 << 10) | (6 << 7) | 50], ['green', (22 << 10) | (5 << 7) | 40], ['blue', (42 << 10) | (7 << 7) | 70], ['near black', (0 << 10) | (0 << 7) | 6], ['near white', (10 << 10) | (1 << 7) | 122]];
+    const up = HD.unpackNormal(HD.packNormal(0, -1, 0));
+
+    if (!v.setHd(true)) { say(false, 'this browser could not start 117 HD: ' + v.hdProblem); }
+    else {
+      // 1. a player or NPC face in the open: every colour, every renderer, three areas
+      for (const light of ['default', 'GOD_WARS_DUNGEON', 'THE_INFERNO']) for (const [renderer] of HD.RENDERERS) {
+        const env = HD.environment(light); let ok = true, worst = '';
+        for (const [name, hsl] of colours) {
+          v.setParts([{ tag: 't', mesh: mesh([quad(-100, -100, 100, 100, -10)], hsl) }], { fit: false }); v.setHdLight(light); v.setHdRenderer(renderer); look([0, -10, 0]); await frame();
+          const got = centrePixel(), want = HD.shade(HD.surface(hsl), up, 1, env, renderer).map((q) => Math.round(q * 255));
+          if (!close(got, want)) { ok = false; worst = `${name}: drawn ${got}, worked out ${want}`; }
+        }
+        say(ok, `open ground, ${light}, ${renderer}` + (ok ? '' : '  ' + worst));
+      }
+      // 2. the same face under something: the shadow map, its bias and its 3 x 3 filter
+      for (const [renderer] of HD.RENDERERS) {
+        const env = HD.environment('default'), hsl = colours[0][1], m = mesh([quad(-100, -100, 100, 100, -10), quad(-30, -30, 30, 30, -110)], hsl), t = 100 / -env.dir[1], spot = [-env.dir[0] * t, -10, -env.dir[2] * t];
+        v.setParts([{ tag: 't', mesh: m }], { fit: false }); v.setHdLight('default'); v.setHdRenderer(renderer); look(spot); await frame();
+        const N = HD.actorNormals(m), b = M.bounds(m), centre = [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2); let reach = 1;
+        for (let i = 0; i < m.nv; i++) reach = Math.max(reach, Math.hypot(m.vx[i] - centre[0], m.vy[i] - centre[1], m.vz[i] - centre[2]));
+        const setup = HD.shadowSetup(env, centre, reach, { depth: reach * 4 }), map = HD.shadowMap(m, null, N.faces, null, setup), sh = HD.shadowAt(map, setup, spot, [0, -1, 0]);
+        const got = centrePixel(), want = HD.shade(HD.surface(hsl), up, sh, env, renderer).map((q) => Math.round(q * 255)), lit = HD.shade(HD.surface(hsl), up, 1, env, renderer).map((q) => Math.round(q * 255));
+        say(close(got, want) && sh < 0.6, `in the shadow of a square overhead, ${renderer}: drawn ${got}, worked out ${want} (in the open it would be ${lit}; sun reaching it ${sh.toFixed(2)})`);
+      }
+      // 3. scenery (an item on the floor): the game's own shading stays, and the face's own normal lights it
+      for (const [renderer] of HD.RENDERERS) {
+        const env = HD.environment('default'), hsl = colours[1][1], m = mesh([quad(-100, -100, 100, 100, -10)], hsl);
+        v.setParts([{ tag: 't', mesh: m }], { fit: false, hdKind: 'scenery' }); v.setHdRenderer(renderer); look([0, -10, 0]); await frame();
+        const L = v.lighting, lit = M.light(m, L[0], L[1], L[2], L[3], L[4]), rgb = M.hslToRgb(lit[0]), surf = [rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255].map((q) => q / 255);
+        const got = centrePixel(), want = HD.shade(surf, [0, -1, 0], 1, env, renderer).map((q) => Math.round(q * 255));
+        say(close(got, want), `an item on the floor, ${renderer}: drawn ${got}, worked out ${want}`);
+      }
+      // 4. switching it off gives the standard picture back
+      { const hsl = colours[1][1], m = mesh([quad(-100, -100, 100, 100, -10)], hsl); v.setParts([{ tag: 't', mesh: m }], { fit: false }); v.setHd(false); look([0, -10, 0]); await frame();
+        const L = v.lighting, lit = M.light(m, L[0], L[1], L[2], L[3], L[4]), rgb = M.hslToRgb(lit[0]), want = [rgb >> 16 & 255, rgb >> 8 & 255, rgb & 255], got = centrePixel();
+        say(close(got, want), `117 HD off: the standard light is back (drawn ${got}, worked out ${want})`); }
+    }
+  } catch (e) { say(false, 'the check itself broke: ' + (e && e.stack ? e.stack : e)); }
+  lines.push('', failed ? `<span class="bad">${failed} line(s) failed.</span>` : '<span class="ok">Everything matches.</span>'); out.innerHTML = lines.join('\n');
+  document.title = failed ? '117 HD self-check: FAILED' : '117 HD self-check: passed';
+})();
+</script>
+</body>
+</html>

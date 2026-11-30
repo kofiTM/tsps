@@ -16,11 +16,16 @@
  *
  * Instance scenes play in a copy of the map, as live's rebuild_region does: pass
  * `{ instance: { sourceChunk: [chunkX, chunkY], size }, at, exit }` to `open`. The copy takes
- * `size` x `size` chunks of every plane, unturned, from the source chunk; the player is moved to
+ * `size` x `size` chunks of every plane, unturned, from the source chunk (with `fill: true`, every ground
+ * chunk is a copy of the source chunk itself, and tiles count on from it); the player is moved to
  * `at`. Everything stays in source coordinates: tiles given as `[x, y, z]` arrays to `actor`,
  * `loc`, `face`, `camera`, `place` and `walk` are translated into the copy, while a `Location`
  * (a mobile's own position) is used as it is. Walking out of `bounds` ends the scene on the
- * matching real tile. A logout, a death or a server stop inside it all come back to `exit`: a
+ * matching real tile. `{ instance: { layout: { size: [w, h], filler: [chunkX, chunkY, plane], chunks } } }` builds the copy
+ * as live's rebuild_region lays it out (Daddy's Home's lecture rooms): every ground chunk a copy of `filler`, then each
+ * `[x, y, plane, sourceChunkX, sourceChunkY, sourcePlane]` of `chunks` at its slot. A layout has no one source, so its tiles
+ * are offsets from the copy's south-west corner, as the capture's raw coordinates are from the instance's. `swap` replaces a
+ * scene's copy with a new one, as a second rebuild_region does, without ending the scene. A logout, a death or a server stop inside it all come back to `exit`: a
  * factory given `recoveryAttribute` saves the exit while the scene plays and restores it at login.
  */
 const FADE_UID = (161 << 16) | 1;
@@ -38,6 +43,57 @@ const CAMERA_RATES = { rate: 232, rate2: 100 };
 /** Live's quest instances copy 13 x 13 chunks (104 x 104 tiles) of every plane. */
 const INSTANCE_CHUNKS = 13;
 const PLANES = 4;
+/** Toplevel 161's side-tab slots and the groups they hold (a cutscene closes these; Making History, Vale Totems). */
+const TOPLEVEL = 161;
+const COMBAT_TAB = [76, 593];
+const MAGIC_TAB = 82;
+const TABS = [[77, 320], [78, 629], [79, 149], [80, 387], [81, 541], [87, 116], [88, 216]];
+
+/**
+ * cutscene_status and the gravestone marker, with NPC and ground item menus hidden while it is on.
+ * Live toggles hidenpcops, hidelocops and hideobjops with cutscene_status in the same tick
+ * (capture facts in the PR); loc ops remain a separate change.
+ */
+function cinematicState(player, on) {
+  const cinematic = on ? 1 : 0;
+  player.getPacketSender().sendVarbit(CUTSCENE_STATUS_VARBIT, cinematic);
+  player.getPacketSender().sendVarbit(GRAVESTONE_TLI_HIDE_VARBIT, cinematic);
+  player.getPacketSender().sendHideNpcOps(cinematic === 1);
+  player.getPacketSender().sendHideObjOps(cinematic === 1);
+}
+
+/** The side tabs a captured cutscene closes as it starts: combat, stats, journal, inventory, worn, prayer, magic, settings, emotes. */
+function hideSideTabs(player) {
+  const sender = player.getPacketSender();
+  for (const slot of [COMBAT_TAB[0], MAGIC_TAB, ...TABS.map(([tab]) => tab)]) sender.closeSubInterface((TOPLEVEL << 16) | slot);
+}
+
+/**
+ * Every side tab goes back, as live reopens them all (Goblin Diplomacy capture ticks 216, 288), each with its login
+ * setup: the client drops a closed tab's op events, so without it the inventory's item options did nothing until a relog
+ * (see Scenes.ValeTotems). The login gameframe mounts them as raw packets, so the sender cannot say which were up.
+ */
+function restoreSideTabs(player) {
+  const sender = player.getPacketSender();
+  const spellbook = player.getSpellbook().getInterfaceId();
+  sender.sendTabInterface(0, COMBAT_TAB[1]).sendGameframeTabSetup(COMBAT_TAB[1]);
+  sender.sendTabInterface(6, spellbook).sendGameframeTabSetup(spellbook);
+  for (const [slot, group] of TABS) sender.sendTabInterface(slot, group).sendGameframeTabSetup(group);
+  player.getInventory().refreshItems();
+  player.getEquipment().refreshItems();
+}
+
+/**
+ * The client side of a cutscene for a quest that runs its own scene areas (Below Ice Mountain):
+ * cutscene_status, the minimap, hidden menus and the side tabs, on as the scene starts and off as
+ * it ends, the way createQuestScenes' `cutscene` scenes do.
+ */
+function setCutsceneInterface(player, on) {
+  player.getPacketSender().sendVarbit(MINIMAP_STATE_VARBIT, on ? MINIMAP_OFF : 0);
+  cinematicState(player, on);
+  if (on) hideSideTabs(player);
+  else restoreSideTabs(player);
+}
 
 function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
   const {
@@ -47,12 +103,22 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
   const scenes = new Map();
   const playerKeys = new WeakMap();
 
-  /** A scene's `rules` ({ canTeleport, process, npcAggression, canAttack, multi, allowSummonPet, barsFollowers }) answer for its area. */
+  /**
+   * A scene's `rules` ({ canTeleport, process, npcAggression, canAttack, multi, allowSummonPet, barsFollowers }) answer for its area.
+   * With no canTeleport or npcAggression rule the scene refuses teleports and aggression; a rule that answers null leaves them
+   * to the normal checks (a copy of an ordinary dungeon).
+   */
   function sceneRules(Base) {
     return class extends Base {
-      canTeleport() { return scenes.get(this.owner)?.rules?.canTeleport?.() ?? false; }
+      canTeleport() {
+        const rule = scenes.get(this.owner)?.rules?.canTeleport;
+        return rule ? rule() ?? null : false;
+      }
       process(mobile) { scenes.get(this.owner)?.rules?.process?.(mobile); }
-      npcAggression(player, npc) { return scenes.get(this.owner)?.rules?.npcAggression?.(player, npc) ?? false; }
+      npcAggression(player, npc) {
+        const rule = scenes.get(this.owner)?.rules?.npcAggression;
+        return rule ? rule(player, npc) ?? null : false;
+      }
       canAttack(attacker, target, method) { return scenes.get(this.owner)?.rules?.canAttack?.(attacker, target, method) ?? null; }
       isMulti() { return scenes.get(this.owner)?.rules?.multi === true; }
       /** `rules.allowSummonPet: false`: no pet is dropped in the scene. */
@@ -85,12 +151,33 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
   let QuestInstanceScene = null;
   // Built on first use, so a factory whose core has no instances (a test's stub) still works.
   const instanceScene = () => QuestInstanceScene ??= class extends sceneRules(TemplatedInstanceArea) {
-    constructor(owner, bounds, { sourceChunk: [chunkX, chunkY], size }) {
-      super(size, size);
+    constructor(owner, bounds, { sourceChunk: [chunkX, chunkY] = [0, 0], size, fill = false, layout = null }) {
+      super(...(layout ? layout.size : [size, size]));
       this.owner = owner;
       this.bounds = bounds;
       this.sourceX = chunkX * 8;
       this.sourceY = chunkY * 8;
+      this.layout = layout;
+      if (layout) {
+        // `layout`: live's rebuild_region grid, every ground chunk a filler copy and the rooms at their slots.
+        const [width, height] = layout.size;
+        const [fillX, fillY, fillPlane] = layout.filler;
+        for (let x = 0; x < width; x++) for (let y = 0; y < height; y++) {
+          this.setChunk(0, x, y, { sourceChunkX: fillX, sourceChunkY: fillY, sourcePlane: fillPlane, rotation: 0 });
+        }
+        for (const [x, y, plane, sourceChunkX, sourceChunkY, sourcePlane] of layout.chunks) {
+          this.setChunk(plane, x, y, { sourceChunkX, sourceChunkY, sourcePlane, rotation: 0 });
+        }
+        return;
+      }
+      if (fill) {
+        // `fill`: every chunk of the ground plane is a copy of the one source chunk, as live tiles open
+        // sea around a view (The Corsair Curse's telescope). Tiles still count on from the source chunk.
+        for (let x = 0; x < size; x++) for (let y = 0; y < size; y++) {
+          this.setChunk(0, x, y, { sourceChunkX: chunkX, sourceChunkY: chunkY, sourcePlane: 0, rotation: 0 });
+        }
+        return;
+      }
       for (let z = 0; z < PLANES; z++) this.copySquare(size, chunkX, chunkY, z, 0, 0, z, 0);
     }
     getName() { return `${scenes.get(this.owner)?.name ?? "quest"} scene`; }
@@ -144,13 +231,18 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     player.moveTo(tileFor(player, target));
   }
 
-  /** Walks a mobile to a source tile, inside its scene's instance when it has one. */
+  /**
+   * Walks a mobile to a source tile, inside its scene's instance when it has one. Like a live walk,
+   * it heads for the tile each step (diagonal, then x, then y), so it goes round what blocks the
+   * straight line: a size-4 NPC slides along a cave wall rather than stopping at the first rock.
+   */
   function walk(mobile, target) {
-    mobile?.getMovementQueue().addSteps(tileFor(mobile, target));
+    mobile?.getMovementQueue().addCheckpoint(tileFor(mobile, target));
   }
 
   /** Runs `callback` after `ticks`; keyed tasks die with their scene (or their player). */
   function later(key, ticks, callback) {
+    let run = callback;
     if (key?.isPlayer?.()) {
       const player = key;
       key = playerKeys.get(player);
@@ -158,8 +250,14 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
         key = {};
         playerKeys.set(player, key);
       }
+      // A player's task never runs for them once they have logged out (it would open a scene for
+      // an offline player that nothing ends).
+      run = () => {
+        if (player.isRegistered?.() === false) return;
+        callback();
+      };
     }
-    TaskManager.submit(new CountdownTask(key, ticks, callback));
+    TaskManager.submit(new CountdownTask(key, ticks, run));
   }
 
   function cancel(player) {
@@ -167,10 +265,14 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     if (key) TaskManager.cancelTasks(key);
   }
 
-  function fade(player, out) {
+  /**
+   * `cycles` is how long script 948 takes (client cycles); most captured scenes take 50. `alpha` is
+   * the darkness faded to or from: 255 black, less for a scene that only dims.
+   */
+  function fade(player, out, cycles = FADE_CYCLES, alpha = 255) {
     const sender = player.getPacketSender();
     const mount = sender.mountSubInterface(FADE_UID, FADE_INTERFACE, 1, {
-      postScripts: [{ scriptId: FADE_SCRIPT, args: out ? [0, 255, 0, 0, FADE_CYCLES] : [0, 0, 0, 255, FADE_CYCLES] }],
+      postScripts: [{ scriptId: FADE_SCRIPT, args: out ? [0, alpha, 0, 0, cycles] : [0, 0, 0, alpha, cycles] }],
     });
     if (!out) TaskManager.submit(new CountdownTask(player, 3, () => sender.closeSubInterfaceMount(mount)));
   }
@@ -184,16 +286,11 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     player.getMovementQueue().reset().setBlockMovement(active);
     player.setUntargetable(active && cutscene);
     player.getPacketSender().sendVarbit(MINIMAP_STATE_VARBIT, active ? MINIMAP_OFF : 0);
-    if (cutscene || !active) {
-      const cinematic = active && cutscene ? 1 : 0;
-      player.getPacketSender().sendVarbit(CUTSCENE_STATUS_VARBIT, cinematic);
-      player.getPacketSender().sendVarbit(GRAVESTONE_TLI_HIDE_VARBIT, cinematic);
-      // Live toggles hidenpcops, hidelocops and hideobjops with cutscene_status in the same tick
-      // (capture facts in the PR); loc ops remain a separate change.
-      player.getPacketSender().sendHideNpcOps(cinematic === 1);
-      player.getPacketSender().sendHideObjOps(cinematic === 1);
-    }
+    if (cutscene || !active) cinematicState(player, active && cutscene);
   }
+
+  const hideTabs = hideSideTabs;
+  const restoreTabs = restoreSideTabs;
 
   /** An empty chatbox the player cannot continue: the capture's held moments. */
   function hold(player) {
@@ -212,10 +309,10 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     mobile.setPositionToFace(tileFor(mobile, [x, y, mobile.getLocation().getZ()]));
   }
 
-  /** Camera packets take scene tiles; heights stay as given. */
-  function camera(player, [mx, my, mh], [lx, ly, lh], rates = CAMERA_RATES) {
+  /** Camera packets take scene tiles; heights stay as given. `lookRates` default to the move's. */
+  function camera(player, [mx, my, mh], [lx, ly, lh], rates = CAMERA_RATES, lookRates = rates) {
     const move = tileFor(player, [mx, my, 0]), look = tileFor(player, [lx, ly, 0]);
-    player.getPacketSender().sendCameraMoveTo(move.getX(), move.getY(), mh, rates).sendCameraLookAt(look.getX(), look.getY(), lh, rates);
+    player.getPacketSender().sendCameraMoveTo(move.getX(), move.getY(), mh, rates).sendCameraLookAt(look.getX(), look.getY(), lh, lookRates);
   }
 
   function open(player, name, bounds, rules = {}, { instance, at, exit } = {}) {
@@ -224,7 +321,7 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     end(player, false);
     const scene = { name, owner: player, actors: [], locs: [], rules, exit: exit ?? null, area: null };
     scene.area = instance
-      ? new (instanceScene())(player, bounds, { sourceChunk: instance.sourceChunk, size: instance.size ?? INSTANCE_CHUNKS })
+      ? newCopy(player, bounds, instance)
       : new QuestScene(player, bounds);
     scenes.set(player, scene);
     scene.area.enter(player);
@@ -233,13 +330,43 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     return scene;
   }
 
+  function newCopy(player, bounds, instance) {
+    return new (instanceScene())(player, bounds, {
+      sourceChunk: instance.sourceChunk, size: instance.size ?? INSTANCE_CHUNKS, fill: instance.fill === true, layout: instance.layout ?? null,
+    });
+  }
+
+  /**
+   * A second rebuild_region inside one scene: the owner moves to `at` in a new copy and the old copy goes with its actors
+   * and locs (live drops them with the rebuild); the scene plays on with its tasks, rules and exit.
+   */
+  function swap(scene, instance, at) {
+    const player = scene.owner;
+    const old = instanceOf(scene);
+    if (!old || scenes.get(player) !== scene) return null;
+    for (const npc of scene.actors.splice(0)) if (npc?.isRegistered?.()) api.removeNpc(npc);
+    scene.locs.length = 0;
+    const copy = newCopy(player, old.bounds, instance);
+    // Set first, so leaving the old copy is not the scene's end (postLeave checks scene.area).
+    scene.area = copy;
+    if (player.getArea?.() === old) old.leave(player, false);
+    copy.enter(player);
+    place(player, at);
+    old.destroy();
+    return copy;
+  }
+
   function get(player) {
     return scenes.get(player) ?? null;
   }
 
-  function actor(scene, id, [x, y, z = 0], faceTile) {
+  /**
+   * An NPC only the owner sees, standing still unless `wanderRadius` lets it walk about its tile; `direction` is
+   * a spawn facing (a Direction id) for an actor with no tile to face.
+   */
+  function actor(scene, id, [x, y, z = 0], faceTile, { wanderRadius = 0, direction } = {}) {
     const at = tileFor(scene, [x, y, z]);
-    const npc = api.spawnNpc({ id, x: at.getX(), y: at.getY(), z, owner: scene.owner, ownerOnly: true, wanderRadius: 0 });
+    const npc = api.spawnNpc({ id, x: at.getX(), y: at.getY(), z, owner: scene.owner, ownerOnly: true, wanderRadius, face: direction });
     if (!npc) return null;
     npc.__skipDefaultRespawn = true;
     npc.__questSceneOwner = scene.owner;
@@ -265,14 +392,19 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
     return object;
   }
 
-  function end(player, logout) {
+  /**
+   * `release: false` keeps the controls and camera as the scene left them, for a way out whose caller hands them back
+   * later (Daddy's Home's lecture: the real map two ticks after the last continue, the controls three ticks after that).
+   */
+  function end(player, logout, { release = true } = {}) {
     const scene = scenes.get(player);
     if (!scene) return;
     scene.rules?.beforeEnd?.(player, scene);
     const copy = instanceOf(scene);
     // Out of a copy before it goes: a logout is saved at the exit, otherwise the player stands on
     // the real tile their copy's tile stands for (a caller's own move comes after this).
-    const from = copy?.contains(player.getLocation()) ? copy.toSource(player.getLocation()) : null;
+    // A layout's offsets stand for no real tile; its caller moves the player out.
+    const from = copy?.contains(player.getLocation()) && !copy.layout ? copy.toSource(player.getLocation()) : null;
     if (copy && logout && scene.exit) player.setLocation(new Location(...scene.exit));
     if (copy && recoveryAttribute) player.setAttribute(recoveryAttribute, null);
     scenes.delete(player);
@@ -287,8 +419,10 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
       copy.destroy();
       if (!logout && from && copy.contains(player.getLocation())) player.moveTo(from);
     }
-    controls(player, false);
-    player.getPacketSender().sendCameraReset();
+    if (release || logout) {
+      controls(player, false);
+      player.getPacketSender().sendCameraReset();
+    }
     onEnd?.(player, scene, logout);
   }
 
@@ -320,9 +454,9 @@ function createQuestScenes(api, { onEnd, recoveryAttribute } = {}) {
   }
 
   return {
-    CAMERA_RATES, later, cancel, fade, closeFade, controls, hold, face, camera, open, get, actor, removeActor, loc, end,
-    chatOpen, place, walk, toSource,
+    CAMERA_RATES, later, cancel, fade, closeFade, controls, hold, face, camera, open, swap, get, actor, removeActor, loc, end,
+    chatOpen, place, walk, toSource, tileFor, hideTabs, restoreTabs,
   };
 }
 
-module.exports = { createQuestScenes, CAMERA_RATES };
+module.exports = { createQuestScenes, CAMERA_RATES, setCutsceneInterface, hideSideTabs, restoreSideTabs };

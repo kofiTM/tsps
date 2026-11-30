@@ -1,3 +1,4 @@
+const { ownsStoredKey } = require("../../items/KeyAvailability");
 /**
  * Making History (members).
  *
@@ -43,8 +44,10 @@
  * from the silver merchant for 500 coins (the wiki's own post-quest conversation).
  *
  * Gaps: the requirements (Priest in Peril and The Restless Ghost) are checked
- * through public quest queries; the key's post-quest treasure digs (The
- * Enchanted Key miniquest) are not implemented; the master-clue condition is
+ * through public quest queries; post-quest treasures are attached in
+ * makinghistory/EnchantedKey.MakingHistory; reading the journal and studying the
+ * museum's displays and bookcase are makinghistory/Museum.MakingHistory (Wiki text,
+ * no capture); the master-clue condition is
  * answered false; Dron's "North West side of town" wrong answer is a transcript
  * "unavailable" marker and closes silently; the hot/cold Feel messages and a key
  * lost before the journal are not in the capture (transcript and Quest Helper);
@@ -206,7 +209,6 @@ module.exports = function registerMakingHistoryQuest(api) {
   /** The fade around a pause in Jorral's talk: out on the continue, in 3 ticks on, the next line 3 after. */
   const PAUSE_FADE_IN_TICKS = 3;
   const PAUSE_RESUME_TICKS = 6;
-  const VARBIT_ENCHANTED_KEY = 13717; // enchantedkey, set on completion (capture tick 1529)
   const MESSAGE_BOX_STEPS = new Set([
     JOURNAL_READ_STEP, SCROLL_READ_STEP, KING_READS_LETTER_STEP, JORRAL_READS_LETTER_STEP,
   ]);
@@ -241,9 +243,9 @@ module.exports = function registerMakingHistoryQuest(api) {
   const held = (player, itemId, amount = 1) => player.getInventory().getAmount(itemId) >= amount;
 
   const bankedKey = (player) => (player.getBanks?.() ?? []).some(
-    (bank) => (bank?.getAmount(ENCHANTED_KEY) ?? 0) > 0
+    (bank, tab) => tab !== api.core.Bank.BANK_SEARCH_TAB_INDEX && (bank?.getAmount(ENCHANTED_KEY) ?? 0) > 0
   );
-  const ownsKey = (player) => held(player, ENCHANTED_KEY) || bankedKey(player);
+  const ownsKey = (player) => held(player, ENCHANTED_KEY) || bankedKey(player) || ownsStoredKey(api, player, ENCHANTED_KEY);
 
   function freeSlots(player) {
     const inventory = player.getInventory();
@@ -341,7 +343,7 @@ module.exports = function registerMakingHistoryQuest(api) {
     packet.sendVarbit(VARBIT_MELINA_PRESENT, ghost(player) >= GHOST_AMULET ? 1 : 0);
     packet.sendVarbit(VARBIT_DROALAK_PRESENT, hasBit(player, BIT_DROALAK_GONE) ? 1 : 0);
     packet.sendVarbit(VARBIT_MUSEUM, quest.isComplete(player) ? 1 : 0);
-    if (quest.isComplete(player)) packet.sendVarbit(VARBIT_ENCHANTED_KEY, 1);
+    if (quest.isComplete(player)) api.emitCustomEvent("enchanted-key:sync", { player });
   }
 
   function wearingGhostspeak(player) {
@@ -619,6 +621,12 @@ module.exports = function registerMakingHistoryQuest(api) {
     }
   }
 
+  function enchantedKeyComplete(player) {
+    const request = { player, complete: false };
+    api.emitCustomEvent("enchanted-key:is-complete", request);
+    return request.complete === true;
+  }
+
   function answerErinCondition(player, stepId) {
     switch (stepId) {
       case "ZWK7Se":
@@ -630,7 +638,7 @@ module.exports = function registerMakingHistoryQuest(api) {
       // The silver merchant's post-quest conversation: without the key he
       // sells it back for 500 coins, with it he only comments on it.
       case "q_Kz9y":
-        return !ownsKey(player);
+        return !enchantedKeyComplete(player) && !ownsKey(player);
       case "9kVLlg":
         return held(player, ENCHANTED_KEY);
       case "PaZHfR":
@@ -638,13 +646,13 @@ module.exports = function registerMakingHistoryQuest(api) {
       case "PkuYso":
         return freeSlots(player) < 1;
       case "q4Kcl6":
-        return freeSlots(player) >= 1 && player.getInventory().getAmount(COINS) >= KEY_PRICE;
+        return !enchantedKeyComplete(player) && freeSlots(player) >= 1 && player.getInventory().getAmount(COINS) >= KEY_PRICE;
       case "hiIg7x":
         return bankedKey(player);
       case "07rNIp":
+        return ownsStoredKey(api, player, ENCHANTED_KEY);
       case "APjFg8":
-        // No steel-key-ring owner or Enchanted Key miniquest exists yet.
-        return false;
+        return enchantedKeyComplete(player);
       case "7eJupI":
       case "mNP0yr":
       case "CKCM76":
@@ -1065,7 +1073,7 @@ module.exports = function registerMakingHistoryQuest(api) {
     }
     if (stepId === RECEIVE_ENCHANTED_KEY_STEP) {
       event.handled = true;
-      if (!quest.isComplete(player) || ownsKey(player)) return;
+      if (!quest.isComplete(player) || enchantedKeyComplete(player) || ownsKey(player)) return;
       const inventory = player.getInventory();
       if (freeSlots(player) < 1 || inventory.getAmount(COINS) < KEY_PRICE) return;
       const before = inventory.getAmount(ENCHANTED_KEY);
@@ -1093,7 +1101,8 @@ module.exports = function registerMakingHistoryQuest(api) {
       removeKingLathas(player);
       if (!quest.isComplete(player)) quest.complete(player);
       // The outpost becomes the museum (native objloc switch, set at the finale's fade in).
-      player.getPacketSender().sendVarbit(VARBIT_MUSEUM, 1).sendVarbit(VARBIT_ENCHANTED_KEY, 1);
+      player.getPacketSender().sendVarbit(VARBIT_MUSEUM, 1);
+      api.emitCustomEvent("enchanted-key:sync", { player });
       return;
     }
     if (WRONG_ANSWER_STEP_IDS.has(stepId)) {
@@ -1536,4 +1545,6 @@ module.exports = function registerMakingHistoryQuest(api) {
   api.onItemOnNpc(handleItemOnNpc);
   api.onPlayerLogin(handleLogin);
   api.onPlayerLogout(handleLogout);
+  require("../makinghistory/EnchantedKey.MakingHistory")(api, quest);
+  require("../makinghistory/Museum.MakingHistory")(api);
 };

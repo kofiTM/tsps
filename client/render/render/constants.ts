@@ -199,6 +199,12 @@ export interface NpcHighlightTarget {
     plane: number;
 }
 
+export interface CosmeticNpcHighlightTarget {
+    kind: "cosmetic-npc";
+    key: string;
+    plane: number;
+}
+
 /** A ground item: the outline is the model of the stack its menu entry names. */
 export interface ItemHighlightTarget {
     kind: "item";
@@ -209,7 +215,7 @@ export interface ItemHighlightTarget {
     plane: number;
 }
 
-export type InteractHighlightTarget = LocHighlightTarget | NpcHighlightTarget | ItemHighlightTarget;
+export type InteractHighlightTarget = LocHighlightTarget | NpcHighlightTarget | CosmeticNpcHighlightTarget | ItemHighlightTarget;
 
 export type LocReloadBatchState = {
     id: number;
@@ -247,7 +253,7 @@ export function getMaxAnisotropy(mode: TextureFilterMode): number {
     }
 }
 
-export type BrowserQualityProfileKey = "desktop" | "mobile-touch" | "ios-safari" | "low-end";
+export type BrowserQualityProfileKey = "desktop" | "medium" | "mobile-touch" | "ios-safari" | "low-end";
 
 export interface BrowserQualityProfile {
     key: BrowserQualityProfileKey;
@@ -269,14 +275,22 @@ export const DESKTOP_QUALITY_PROFILE: BrowserQualityProfile = {
     label: "Desktop",
     defaultSceneScale: 1,
     fxaaEnabled: false,
-    renderDistanceCap: 90,
-    lodThresholdCap: 90,
+    renderDistanceCap: 160,
+    lodThresholdCap: 160,
     groundItemOverlayMaxEntries: 40,
     groundItemOverlayRadius: 12,
     hitsplatMaxEntries: MAX_HIT_ENTRIES,
     healthBarMaxEntries: 256,
     overheadTextMaxEntries: 256,
     overheadPrayerMaxEntries: 256,
+};
+
+export const MEDIUM_QUALITY_PROFILE: BrowserQualityProfile = {
+    ...DESKTOP_QUALITY_PROFILE,
+    key: "medium",
+    label: "Medium",
+    renderDistanceCap: 20,
+    lodThresholdCap: 20,
 };
 
 export const MOBILE_TOUCH_QUALITY_PROFILE: BrowserQualityProfile = {
@@ -382,6 +396,13 @@ export const RENDER_CONSTANTS = {
     MOBILE_PORTRAIT_MIN_LAYOUT_WIDTH: 523,
     /** Shortest portrait mobile gameframe: chat (165) + main modal (334) + bottom HUD (~300). */
     MOBILE_PORTRAIT_MIN_LAYOUT_HEIGHT: 800,
+    /**
+     * Widest useful landscape mobile gameframe: the stock 765px frame plus the right-hand
+     * side-panel and tab-stone column (~51px). The All Settings window (512px) does not fit
+     * beside an open side panel at this width (iPad at 400%), so fitAllSettingsBesideSidePanel
+     * closes the panel there.
+     */
+    MOBILE_LANDSCAPE_MIN_LAYOUT_WIDTH: 816,
     PLAYER_FOOTPRINT_RADIUS: (0.4 * 128) | 0,
     /**
      * Base hitsplat sprite/text scale before UI/render scale multiply: 1:1 on players and NPCs

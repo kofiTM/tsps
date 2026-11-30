@@ -152,6 +152,39 @@ function loadItemPrices() {
   return { filePath, loaded };
 }
 
+// The official guide prices (yarn fetch:prices, from the Wiki's Module:GEPrices) onto ItemDefinition.
+// Only examine and trade values read them; Grand Exchange offers keep the latest high/low quotes above.
+function loadItemGuidePrices() {
+  const ItemDefinition = getItemDefinition();
+  const filePath = path.resolve(
+    process.cwd(),
+    getGameConstants().DEFINITIONS_DIRECTORY,
+    "item-guide-prices.json"
+  );
+  if (!fs.existsSync(filePath)) {
+    return { filePath, loaded: 0 };
+  }
+  const { data } = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new Error("Invalid item-guide-prices.json: expected a data object");
+  }
+  let loaded = 0;
+  for (const [key, price] of Object.entries(data)) {
+    const id = Number(key);
+    if (!Number.isInteger(id) || id < 0 || !Number.isSafeInteger(price) || price <= 0) continue;
+    const definition = ItemDefinition.forId(id);
+    if (definition === ItemDefinition.DEFAULT) continue;
+    definition.guidePrice = price;
+    const noteId = definition.getNoteId();
+    if (!definition.isNoted() && noteId >= 0) {
+      const note = ItemDefinition.forId(noteId);
+      if (note.isNoted() && note.getNoteId() === id) note.guidePrice = price;
+    }
+    loaded += 1;
+  }
+  return { filePath, loaded };
+}
+
 // High/low alchemy values from osrsreboxed-db's item-alch.json.
 // Applied after item-gameplay.json so the cache-derived values win over the old export.
 function loadItemAlch() {
@@ -224,6 +257,13 @@ function applyItemOverrides(overrides) {
         continue;
       }
       definition[field] = Array.isArray(value) ? [...value] : value;
+      // A world's tradeable override decides player trading too (isPlayerTradeable), not only the Exchange flag.
+      if (field === "tradeable") {
+        definition.untradeable = !value;
+        definition.playerTradeable = value;
+      }
+      // The world's price is the one examine and trade values show too, over the official guide price.
+      if (field === "grandExchangeValue") definition.guidePrice = value;
     }
     loaded += 1;
   }
@@ -236,14 +276,72 @@ function loadItemOverrides() {
   return { filePath, loaded: applyItemOverrides(JSON.parse(fs.readFileSync(filePath, "utf8"))) };
 }
 
+/** Validate the required policy before replacing any last-known definitions or sourced fields. */
+function readItemPlayerTradeability() {
+  const filePath = path.resolve(process.cwd(), getGameConstants().DEFINITIONS_DIRECTORY, "item-player-tradeability.json");
+  const data = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (data?.schema !== 1 || !Array.isArray(data.rows) || !/^[a-f0-9]{64}$/.test(data.input_sha256 ?? "")) {
+    throw new Error("Invalid required item-player-tradeability.json source contract");
+  }
+  const normalize = value => value.normalize("NFKC").replace(/_/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+  const explicit = new Map();
+  for (const row of data.rows) {
+    if (!Number.isSafeInteger(row?.id) || row.id < 0 || row.id >= CacheDefinitions.getCounts().items
+        || explicit.has(row.id) || typeof row.name !== "string" || !row.name.trim()
+        || typeof row.playerTradeable !== "boolean" || !(row.noteable === null || typeof row.noteable === "boolean")) {
+      throw new Error("Invalid or duplicate required item-player-tradeability row");
+    }
+    const cached = CacheDefinitions.getItem(row.id);
+    if (cached.placeholderTemplate !== -1 || normalize(cached.name) !== normalize(row.name)) {
+      throw new Error("Required item-player-tradeability row does not match the active cache");
+    }
+    explicit.set(row.id, row);
+  }
+  return explicit;
+}
+
+function applyItemPlayerTradeability(explicit) {
+  const ItemDefinition = getItemDefinition();
+  let inheritedNotes = 0;
+  for (const row of explicit.values()) ItemDefinition.forId(row.id).playerTradeable = row.playerTradeable;
+  for (const row of explicit.values()) {
+    const def = ItemDefinition.forId(row.id);
+    if (def.isNoted() || row.noteable !== true) continue;
+    const noteId = def.getNoteId();
+    if (noteId < 0 || explicit.has(noteId)) continue;
+    const note = ItemDefinition.forId(noteId);
+    if (note.isNoted() && note.getNoteId() === row.id) {
+      note.playerTradeable = row.playerTradeable;
+      inheritedNotes++;
+    }
+  }
+  return { loaded: explicit.size, inheritedNotes, skipped: 0 };
+}
+
 function loadItemDefinitions() {
+  const ItemDefinition = getItemDefinition();
+  const policy = readItemPlayerTradeability();
+  const previousDefinitions = ItemDefinition.definitions;
+  const previousReady = ItemDefinition.playerTradeabilityReady;
+  ItemDefinition.definitions = new Map();
+  ItemDefinition.playerTradeabilityReady = false;
+  try {
+    const result = buildItemDefinitions(policy);
+    ItemDefinition.playerTradeabilityReady = true;
+    return result;
+  } catch (error) {
+    ItemDefinition.definitions = previousDefinitions;
+    ItemDefinition.playerTradeabilityReady = previousReady;
+    throw error;
+  }
+}
+
+function buildItemDefinitions(policy) {
   const ItemDefinition = getItemDefinition();
   const filePath = getItemDefinitionsPath();
   const content = fs.readFileSync(filePath, "utf8");
   const rawDefs = JSON.parse(content);
   const defs = Array.isArray(rawDefs) ? rawDefs : Object.values(rawDefs);
-
-  ItemDefinition.definitions.clear();
 
   let loaded = 0;
   let unresolvedWeaponInterfaces = 0;
@@ -301,6 +399,8 @@ function loadItemDefinitions() {
     }
   }
 
+  const playerTradeability = applyItemPlayerTradeability(policy);
+
   const customPath = path.resolve(process.cwd(), getGameConstants().DEFINITIONS_DIRECTORY, "custom-items.json");
   let customRows = [];
   if (fs.existsSync(customPath)) {
@@ -324,6 +424,27 @@ function loadItemDefinitions() {
       const model = { id: modelId, data: data.toString("base64") };
       if (encodeContentData("server", [{ key: "customModels", rows: [model] }]).length > 0xffff) {
         throw new Error(`[custom-items] model packet ${modelId} exceeds protocol limit`);
+      }
+      customModels.push(model);
+    }
+  }
+  // Models that belong to no item (e.g. custom NPC bodies): data/definitions/custom-models.json,
+  // { "<model id>": "<file under data/models>" }.
+  const extraModelsPath = path.resolve(process.cwd(), getGameConstants().DEFINITIONS_DIRECTORY, "custom-models.json");
+  if (fs.existsSync(extraModelsPath)) {
+    for (const [rawId, rawFile] of Object.entries(JSON.parse(fs.readFileSync(extraModelsPath, "utf8")))) {
+      const modelId = Number(rawId);
+      if (!Number.isInteger(modelId) || modelId < 1000000 || modelIds.has(modelId) || typeof rawFile !== "string" || !/^[a-zA-Z0-9._/-]+\.dat$/.test(rawFile)) {
+        throw new Error(`[custom-models] invalid model ${String(rawId)}`);
+      }
+      modelIds.add(modelId);
+      const filePath = fs.realpathSync(path.resolve(modelRoot, rawFile));
+      if (!filePath.startsWith(`${modelRoot}${path.sep}`)) throw new Error(`[custom-models] model path escapes data/models: ${rawFile}`);
+      const data = fs.readFileSync(filePath);
+      if (data.length < 18 || data.length > 1024 * 1024) throw new Error(`[custom-models] model ${filePath} must be 18 bytes..1 MiB`);
+      const model = { id: modelId, data: data.toString("base64") };
+      if (encodeContentData("server", [{ key: "customModels", rows: [model] }]).length > 0xffff) {
+        throw new Error(`[custom-models] model packet ${modelId} exceeds protocol limit`);
       }
       customModels.push(model);
     }
@@ -353,12 +474,33 @@ function loadItemDefinitions() {
     }
     if (row.specialAttack !== undefined) validateSpecialAttack(row);
   }
-  // ponytail: one compressed packet per model/definition list; use chunked delivery if these outgrow 64 KiB.
-  if (encodeContentData("server", [{ key: "customItems", rows: customRows }]).length > 0xffff) {
-    throw new Error("[custom-items] definitions exceed the transport limit");
-  }
   CacheDefinitions.registerCustomItems(customRows);
   CacheDefinitions.setCustomModels(customModels);
+  // Custom spot animations: a cache spot anim with its model swapped for a custom model
+  // (data/definitions/custom-spotanims.json: [{ id: 60000..65535, baseId, modelId, widthScale?, heightScale? }];
+  // the scales, 128 = normal size, replace the base's when given).
+  const spotPath = path.resolve(process.cwd(), getGameConstants().DEFINITIONS_DIRECTORY, "custom-spotanims.json");
+  customSpotAnims = [];
+  if (fs.existsSync(spotPath)) {
+    for (const row of JSON.parse(fs.readFileSync(spotPath, "utf8"))) {
+      if (!Number.isInteger(row.id) || row.id < 60000 || row.id > 65535 || !Number.isInteger(row.baseId) ||
+          !Number.isInteger(row.modelId) || (row.modelId >= 1000000 && !modelIds.has(row.modelId))) {
+        throw new Error(`[custom-spotanims] invalid row ${JSON.stringify(row)}`);
+      }
+      const scales = {};
+      for (const key of ["widthScale", "heightScale"]) if (Number.isInteger(row[key]) && row[key] > 0) scales[key] = row[key];
+      // Optional recolour (HSL16 pairs, as an item's): the Eldritch crossbow's purple soul.
+      if (row.recolorFrom !== undefined || row.recolorTo !== undefined) {
+        const ok = (list) => Array.isArray(list) && list.every((v) => Number.isInteger(v) && v >= 0 && v <= 0xffff);
+        if (!ok(row.recolorFrom) || !ok(row.recolorTo) || row.recolorFrom.length !== row.recolorTo.length) {
+          throw new Error(`[custom-spotanims] invalid recolour in ${JSON.stringify(row)}`);
+        }
+        scales.recolorFrom = row.recolorFrom;
+        scales.recolorTo = row.recolorTo;
+      }
+      customSpotAnims.push({ id: row.id, baseId: row.baseId, modelId: row.modelId, ...scales });
+    }
+  }
   for (const row of CacheDefinitions.getCustomItems()) {
     const props = { ...(row.itemDef ?? {}) };
     if (typeof props.equipmentType === "string") props.equipmentType = hydrateEquipmentType(props.equipmentType);
@@ -368,6 +510,12 @@ function loadItemDefinitions() {
       getCombatSpecial().setItemSpecial(row.id, { from: row.specialAttack.from, drainAmount: row.specialAttack.energy });
     }
   }
+  // Opt-in: `"aliasBase": true` makes a custom item behave as its base item wherever it has no
+  // entry of its own (special attacks, ranged weapon/ammo tables, weapon profiles) - see ItemAliases.
+  const { ItemAliases } = requireGameModule(path.join("game", "model", "ItemAliases"));
+  for (const row of customRows) {
+    if (row.aliasBase === true && Number.isInteger(row.baseItemId)) ItemAliases.register(row.id, row.baseItemId);
+  }
 
   return {
     filePath,
@@ -375,13 +523,17 @@ function loadItemDefinitions() {
     total: ItemDefinition.definitions.size,
     unresolvedWeaponInterfaces,
     mismatched,
+    playerTradeability,
     prices: loadItemPrices(),
+    guidePrices: loadItemGuidePrices(),
     alch: loadItemAlch(),
     overrides: loadItemOverrides(),
   };
 }
 
-function customItemsResource() { return CacheDefinitions.getCustomItems(); }
+let customSpotAnims = [];
+
+function customItemsResource() { return CacheDefinitions.getCustomItems().map(withSpecialAttackEnergy); }
 
 let alchemyValues;
 /**
@@ -406,19 +558,39 @@ function customModelsResource(_query, segments) {
   return segments.length ? models.find((model) => String(model.id) === segments[0]) : models;
 }
 
+/**
+ * A custom item's row with the energy of the special it has (its own, or its base item's through
+ * ItemAliases), so the client can draw the spec bar: cache enum 906 has no custom ids.
+ */
+function withSpecialAttackEnergy(row) {
+  const { CombatSpecial } = requireGameModule(path.join("game", "content", "combat", "CombatSpecial"));
+  const special = CombatSpecial.getForWeaponId(row.id);
+  return special ? { ...row, specialAttackEnergy: special.getDrainAmountForWeaponId(row.id) } : row;
+}
+
 function sendCustomItems({ player }) {
+  // Bots render nothing: encoding every custom model for each of the tournament's bots overran ticks.
+  if (player.isPlayerBot?.()) return;
   const sender = player.getPacketSender();
+  for (const datasets of CacheDefinitions.getSampledAnimationPackets()) {
+    sender.sendContentData("server", datasets);
+  }
   sender.sendContentData("server", [{ key: "customModels", rows: [] }]);
   for (const model of CacheDefinitions.getCustomModels()) {
     sender.sendContentData("server", [{ key: "customModels", rows: [model] }]);
   }
-  sender.sendContentData("server", [{ key: "customItems", rows: CacheDefinitions.getCustomItems() }]);
+  sender.sendContentData("server", [{ key: "customSpotAnims", rows: customSpotAnims }]);
+  for (const dataset of CacheDefinitions.getCustomItemPackets()) {
+    // kofi: custom weapons carry their special attack energy for the client's spec bar.
+    const rows = dataset.key === "customItems" ? dataset.rows.map(withSpecialAttackEnergy) : dataset.rows;
+    sender.sendContentData("server", [{ ...dataset, rows }]);
+  }
 }
 
 module.exports = {
   name: "ItemDefinitionLoader",
   description: "Loads custom item definitions and models from the custom-items and custom-models content files and sends the custom items to players at login.",
-  _test: { loadItemPrices, loadItemAlch, applyItemOverrides, validateSpecialAttack, itemAlchemyResource },
+  _test: { loadItemPrices, loadItemGuidePrices, loadItemAlch, applyItemOverrides, validateSpecialAttack, itemAlchemyResource },
   register(api) {
     const startedAt = Date.now();
     const result = loadItemDefinitions();
@@ -428,7 +600,9 @@ module.exports = {
       total: result.total,
       unresolvedWeaponInterfaces: result.unresolvedWeaponInterfaces,
       mismatched: result.mismatched,
+      playerTradeability: result.playerTradeability,
       prices: result.prices.loaded,
+      guidePrices: result.guidePrices.loaded,
       alch: result.alch.loaded,
       overrides: result.overrides.loaded,
       elapsedMs: Date.now() - startedAt,

@@ -42,6 +42,7 @@ function harness(name) {
   const itemOnObjectNamed = new Map();
   const hooks = {}, events = {}, tasks = [], areas = [], npcs = [], removed = [], objects = [], ground = [], clicks = new Map(), buttons = new Map(), namedNpcs = new Map(), namedObjects = new Map(), persisted = new Map();
   const objectManager = { register: object => objects.push(object), deregister: object => { const i = objects.indexOf(object); if (i >= 0) objects.splice(i, 1); } };
+  objectManager.replaceInPlace = (outgoing, incoming) => { objectManager.deregister(outgoing); objectManager.register(incoming); };
   const api = new Proxy({ core: { ...core, PathFinder: { calculateWalkRoute: noop }, ObjectManager: objectManager, World: { ...core.World, getNpcsNear: () => npcs }, TaskManager: {
     submit(task) { task.setRunning(true); tasks.push(task); },
     cancelTasks(key) { tasks.filter(task => task.key === key).forEach(task => task.stop()); },
@@ -172,6 +173,7 @@ function player() {
     getMovementQueue: () => ({ reset() { return this; }, setBlockMovement(value) { p.blocked = value; return this; }, addSteps(to) { location = to; return this; }, requestWalk(to) { location = to; return this; }, isBlockMovement: () => Boolean(p.blocked) }),
     setUntargetable: value => { p.untargetable = value; }, setForceMovement: movement => { p.forceMovement = movement; }, getLocation: () => location, moveTo: to => { location = to; },
     getArea: () => area, getPrivateArea: () => area, setArea: value => { area = value; }, getIndex: () => p.index, getInterfaceId: () => -1,
+    setRunEnergy: value => { p.runEnergy = value; },
     isPlayer: () => true, isNpc: () => false, getAsPlayer: () => p, isRegistered: () => true,
     getCombat: () => ({ getHitQueue: () => ({ addPendingDamage: damage => { p.damage = damage; } }) }),
     getUsername: () => 'Parity', getDisplayName: () => 'Parity', getAppearance: () => ({ isMale: () => true }), setPositionToFace: noop, forceChat: noop,
@@ -867,8 +869,15 @@ test('Perilous Moons completes naturally from Attala to the Moons on the real st
   h.object(p, O.BUILDING_SUPPLIES_3, { x: 1436, y: 9637, z: 1 }, 1, ['Take-from']);
   finish();
   assert.ok(p.items.get(I.BUILDING_SUPPLIES) >= 3);
-  for (const [x, y] of [[1349, 9580], [1374, 9710], [1510, 9693]]) {
-    h.itemOnObject(p, I.BUILDING_SUPPLIES, O.COOKING_STOVE, { x, y, z: 0 });
+  // Rec 1693: each cavern is the player's own copy in the camp phase, its camp a camp spot to Build.
+  for (const [entrance, spot] of [[[1421, 9613, 1], [1348, 9580]], [[1421, 9650, 1], [1373, 9710]], [[1458, 9650, 1], [1509, 9693]]]) {
+    h.object(p, O.ENTRANCE_16, { x: entrance[0], y: entrance[1], z: entrance[2] }, 1, ['Pass-through']);
+    h.tick(6);
+    const copy = p.getPrivateArea();
+    assert.ok(copy instanceof core.TemplatedInstanceArea, `the cavern behind ${entrance} is a copy`);
+    const at = copy.sourceTile(spot[0], spot[1], 0);
+    h.namedObjects.get('Camp spot').Build({ player: p, objectId: O.CAMP_SPOT, location: at, clickType: 1 });
+    h.tick(6);
   }
   assert.equal(stage(), 12);
 
@@ -885,7 +894,8 @@ test('Perilous Moons completes naturally from Attala to the Moons on the real st
   h.talk(p, N.ATTALA); finish();
   assert.equal(stage(), 18);
 
-  p.moveTo(new core.Location(1483, 9692, 0));
+  // Rec 1693: Locate finds Eyatlalli from 1484,9694 (the target's 3x3 is around 1485,9694).
+  p.moveTo(new core.Location(1484, 9694, 0));
   h.itemAction(p, I.INFUSED_WATER_TALISMAN, 'Locate');
   h.finish(p);
   assert.equal(stage(), 19);
@@ -893,13 +903,15 @@ test('Perilous Moons completes naturally from Attala to the Moons on the real st
   assert.equal(stage(), 23);
   assert.ok(p.log.some(row => row[0] === 'sendCameraShake' && row[1] === 0 && row[2] === 8), 'Eyatlalli earthquake shake');
 
-  h.object(p, O.SUPPLY_CRATES, { x: 1511, y: 9695, z: 0 }, 1, ['Take-from']);
-  h.object(p, O.GRUBBY_SAPLING, { x: 1517, y: 9690, z: 0 }, 1, ['Collect-from']);
-  h.object(p, 62193, { x: 1521, y: 9689, z: 0 }, 1, ['Fish']);
+  // The crates, saplings and river spots are the MoonsOfPeril plugin's from the camps on (its own
+  // tests: perilous-moons-camp-instance, moons-of-peril-river); the quest's harness holds what they give.
+  // The lizard traps are the Hunter plugin's too (tests/moss-lizard-traps.test.cjs).
+  for (const [x, y, id, option] of [[1511, 9695, O.SUPPLY_CRATES, 'Take-from'], [1517, 9690, O.GRUBBY_SAPLING, 'Collect-from'], [1521, 9689, 62193, 'Fish'],
+    [1377, 9682, O.ROCK_167, 'Trap'], [1380, 9684, O.BUSH_63, 'Rustle']]) {
+    assert.ok(!h.object(p, id, { x, y, z: 0 }, 1, [option]).handled, `${option} at ${x},${y} is left to the plugin`);
+  }
+  p.items.set(I.RAW_BREAM, 1);
   h.itemOnItem(p, I.KNIFE, I.RAW_BREAM);
-  h.object(p, O.ROCK_167, { x: 1377, y: 9682, z: 0 }, 1, ['Trap']);
-  h.object(p, O.ROCK_167, { x: 1379, y: 9682, z: 0 }, 1, ['Trap']);
-  h.object(p, O.BUSH_63, { x: 1380, y: 9684, z: 0 }, 1, ['Rustle']);
   p.items.set(I.RAW_MOSS_LIZARD, 1);
   h.itemOnItem(p, I.KNIFE, I.RAW_MOSS_LIZARD);
   p.items.set(I.MOONLIGHT_GRUB_PASTE, 1);
@@ -1519,5 +1531,43 @@ test('cache placements prove Perilous tunnel gates are real Pass-through objects
     assert.equal(object.getDefinition().getInteractions()[0], 'Pass-through');
     assert.ok(object.getFace() >= 0);
     assert.equal(RegionManager.blocked(new core.Location(lx, ly, lz), null), false, `landing ${lx},${ly},${lz}`);
+  }
+});
+
+// River spot 62193 also stands at Vampyrium's leechfin spots (plugins/bosses/data/moons-of-peril.json river.spots with a `method`).
+// Perilous Moons' quest bream is for Neypotzli's own two spots only: a click anywhere else is left to the river fishing plugin.
+const RIVER_SPOTS = require('../plugins/bosses/data/moons-of-peril.json').river.spots;
+const NEYPOTZLI_SPOTS = RIVER_SPOTS.filter(spot => !spot.method).map(spot => spot.tile);
+const VAMPYRIUM_SPOTS = RIVER_SPOTS.filter(spot => spot.method).map(spot => spot.tile);
+
+test('Perilous Moons river fishing acts only at Neypotzli: a Fish click at a Vampyrium spot gives no bream, no transcript and stays unhandled', () => {
+  assert.equal(NEYPOTZLI_SPOTS.length, 2);
+  assert.ok(VAMPYRIUM_SPOTS.some(([x, y]) => x === 2710 && y === 7819), 'the Vampyrium spot of the maintainer repro');
+  for (const stage of [5, 10]) {
+    for (const [x, y] of VAMPYRIUM_SPOTS) {
+      const h = harness('PerilousMoons'), p = player();
+      h.quest.setStage(p, stage);
+      p.items.set(I.BIG_FISHING_NET, 1);
+      const event = h.object(p, 62193, { x, y, z: 0 }, 1, ['Fish']);
+      assert.ok(!event.handled, `stage ${stage} at ${x},${y}: the click is left to the river fishing plugin`);
+      assert.deepEqual(p.messages, [], `stage ${stage} at ${x},${y}: no message (not 'You catch a raw bream.')`);
+      assert.equal(p.items.get(I.RAW_BREAM) ?? 0, 0, `stage ${stage} at ${x},${y}: no raw bream`);
+      assert.ok(!p.manager.getCurrent(), `stage ${stage} at ${x},${y}: no Jessamine guard transcript`);
+    }
+  }
+});
+
+test('Perilous Moons river fishing at each Neypotzli spot belongs to the Moons plugin from stage 10, with the Jessamine guard before it', () => {
+  for (const [x, y] of NEYPOTZLI_SPOTS) {
+    const h = harness('PerilousMoons'), p = player();
+    h.quest.setStage(p, 10);
+    p.items.set(I.BIG_FISHING_NET, 1);
+    const event = h.object(p, 62193, { x, y, z: 0 }, 1, ['Fish']);
+    assert.ok(!event.handled, `${x},${y} is left to the MoonsOfPeril river fishing`);
+    assert.deepEqual(p.messages, [], 'the quest no longer hands out a bream itself');
+    assert.equal(p.items.get(I.RAW_BREAM) ?? 0, 0);
+    const early = harness('PerilousMoons'), q = player();
+    early.quest.setStage(q, 9);
+    assert.ok(early.object(q, 62193, { x, y, z: 0 }, 1, ['Fish']).handled, 'before the camps the guard answers');
   }
 });

@@ -16,7 +16,8 @@ const RECENT_ATTRIBUTE = "teleports:recent";
 const SKIP_WILDERNESS_WARNING_ATTRIBUTE = "teleports:skip-wilderness-warning";
 const RECENT_LIMIT = 5;
 const DATA_PART_BYTES = 40000;
-const OP = { SELECT: 1, TELEPORT: 2, FAVOURITE: 3 };
+// In ROW_ACTIONS order (Layout.TeleportInterface.js): left-click is Teleport.
+const OP = { TELEPORT: 1, SELECT: 2, FAVOURITE: 3 };
 const SEARCH_MAX_LENGTH = 40;
 const TAB_UIDS = TAB_ORDER.map((_, index) => uid(COMPONENT.TAB_START + index));
 const ROW_UIDS = Array.from({ length: Layout.ROW_SLOTS }, (_, slot) => uid(COMPONENT.ROW_LABEL_START + slot));
@@ -134,16 +135,23 @@ function rememberTeleport(player, entry) {
 
 /** Messages for a destination's admission check ("entrana:check-items": the monks' and the balloon's rule). */
 const ADMISSION_REFUSED = { "entrana:check-items": "You cannot take weapons, armour or other forbidden items to Entrana." };
+const ADMISSION_UNANSWERED = "You can't go there right now.";
 
 function go(player, entry, tile) {
   const destination = Destinations.location(tile);
   if (!core.TeleportHandler.checkReqs(player, destination)) return;
-  // A destination with its own entry rule asks it first: Entrana takes no weapons or armour by any route.
+  // A destination with its own entry rule asks it first: Entrana takes no weapons or armour by any route. With
+  // nothing to answer (the rule's plugin is off, as on a free-to-play world) the player can't be checked, so the
+  // destination is refused rather than let anything through.
   if (entry.admission) {
     const request = { player, allowed: false, reason: null, handled: false };
     pluginApi.emitCustomEvent(entry.admission, request);
-    if (request.handled && request.allowed === false) {
-      player.getPacketSender().sendMessage(ADMISSION_REFUSED[entry.admission] ?? "You can't go there right now.");
+    if (!request.handled) {
+      player.getPacketSender().sendMessage(ADMISSION_UNANSWERED);
+      return;
+    }
+    if (request.allowed === false) {
+      player.getPacketSender().sendMessage(ADMISSION_REFUSED[entry.admission] ?? ADMISSION_UNANSWERED);
       return;
     }
   }
@@ -239,6 +247,44 @@ function clickTeleportButton({ player }) {
   return true;
 }
 
+/** teleport-interface:open { player } - another plugin (the Lumbridge Home Teleport) opens the menu. */
+function openFromEvent(request) {
+  if (!request?.player) return;
+  open(request.player);
+  request.opened = true;
+}
+
+/**
+ * teleports:admin-catalog { entries } - every destination for the ::admin panel, with the tab
+ * it comes from as its `source`.
+ */
+function adminCatalog(request) {
+  if (!request) return;
+  request.entries = Destinations.DESTINATIONS.map((entry) => ({
+    key: entry.key, name: entry.name, source: TAB_LABELS[entry.tabs[0]] ?? entry.tabs[0], group: entry.group ?? null,
+    tile: entry.tile ?? null, icon: Destinations.iconId(entry), terms: entry.terms ?? "", description: entry.description ?? "",
+  }));
+}
+
+/**
+ * teleports:admin-teleport { player, key } - an admin moves someone straight to a destination:
+ * no requirements, no Wilderness warning, no admission rule. Answers `moved` and `tile`, or a
+ * `reason` it couldn't.
+ */
+function adminTeleport(request) {
+  const entry = Destinations.byKey(request?.key);
+  if (!entry || !request.player) return;
+  if (entry.arrival) pluginApi.emitCustomEvent(entry.arrival, { player: request.player });
+  const tile = tileOf(request.player, entry);
+  if (!tile) {
+    request.reason = entry.unavailable ?? `${entry.name} isn't available right now.`;
+    return;
+  }
+  request.player.moveTo(Destinations.location(tile));
+  request.moved = true;
+  request.tile = tile;
+}
+
 function clickFavouriteButton({ player }) {
   const entry = selected(player);
   if (entry) toggleFavourite(player, entry);
@@ -256,8 +302,14 @@ module.exports = {
     api.persistAttribute(FAVOURITES_ATTRIBUTE, []);
     api.persistAttribute(RECENT_ATTRIBUTE, []);
     api.persistAttribute(SKIP_WILDERNESS_WARNING_ATTRIBUTE, false);
-    api.registerCommand("teleports", openTeleports, undefined, "Browse teleport destinations (Ctrl+;, optional search text, or 'last')");
+    // The client's build reads this plugin with a bare api (no core): the rank is only there in-game.
+    const staff = api.core?.PlayerRights?.MODERATOR;
+    api.registerCommand("teleports", openTeleports, staff, "Browse teleport destinations (Ctrl+;, optional search text, or 'last')");
+    api.registerCommand("t", openTeleports, staff, "Shortcut for ::teleports");
+    api.onCustomEvent("teleport-interface:open", openFromEvent);
     api.onCustomEvent("teleports:open", openTeleports);
+    api.onCustomEvent("teleports:admin-catalog", adminCatalog);
+    api.onCustomEvent("teleports:admin-teleport", adminTeleport);
     api.onInterfaceActionButton(TAB_UIDS, clickTab);
     api.onInterfaceActionButton(ROW_UIDS, clickRow);
     api.onInterfaceActionButton([uid(COMPONENT.TELEPORT_BUTTON), uid(COMPONENT.TELEPORT_LABEL)], clickTeleportButton);

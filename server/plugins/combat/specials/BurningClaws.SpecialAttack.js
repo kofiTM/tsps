@@ -1,11 +1,11 @@
 // TODO: ported from xrsps-typescript; untested.
+const { mechanicSchema, mechanicSettings } = require("./Mechanics.SpecialAttack");
 module.exports = function registerBurningClawsSpecialAttack(api) {
   const { Animation, CombatSpecial, Graphic, ItemIdentifiers, MeleeCombatMethod, Sound, Sounds } = api.core;
 
   const DRAIN = 35;
   const SPECIAL_ANIMATION = new Animation(11140);
   const SPECIAL_VFX = new Graphic(2814);
-  const SLASH_DEFENCE_BONUS_INDEX = 1;
   const ACCURACY_ROLLS = 3;
   // Wiki (Burning claws): a burn deals 10 damage over 40 ticks, up to five at once. Each hitsplat
   // burns with the chance of the accuracy roll that landed (1st, 2nd, 3rd); a full miss never burns.
@@ -23,14 +23,18 @@ module.exports = function registerBurningClawsSpecialAttack(api) {
     }
 
     handleAfterHitEffects(hit) {
-      const chance = BURN_CHANCE_BY_ROLL[hit.getFirstSuccessfulRangeIndex()];
+      const config = mechanicSettings(this, "burn-rolls", { damage: BURN_TOTAL_DAMAGE, firstChance: BURN_CHANCE_BY_ROLL[0] * 100, secondChance: BURN_CHANCE_BY_ROLL[1] * 100, thirdChance: BURN_CHANCE_BY_ROLL[2] * 100, perHit: true, strong: false });
+      if (!config.enabled) return;
+      let index = hit.getFirstSuccessfulRangeIndex?.() ?? -1;
+      if (index < 0) { if (hit.isAccurate?.() !== true) return; index = 0; }
+      const chance = [config.firstChance, config.secondChance, config.thirdChance][index] / 100;
       if (!chance) {
         return;
       }
-      for (let i = 0; i < hit.getHits().length; i++) {
+      for (let i = 0; i < (config.perHit ? hit.getHits().length : 1); i++) {
         if (Math.random() < chance) {
           api.emitCustomEvent("combat:burn", {
-            attacker: hit.getAttacker(), target: hit.getTarget(), damage: BURN_TOTAL_DAMAGE, severity: "normal",
+            attacker: hit.getAttacker(), target: hit.getTarget(), damage: config.damage, severity: config.strong ? "strong" : "normal",
           });
         }
       }
@@ -43,9 +47,9 @@ module.exports = function registerBurningClawsSpecialAttack(api) {
     drainAmount: DRAIN,
     strengthMultiplier: 1,
     accuracyMultiplier: 1,
+    metadata: { editorMechanics: mechanicSchema("burn-rolls", { damage: BURN_TOTAL_DAMAGE, firstChance: BURN_CHANCE_BY_ROLL[0] * 100, secondChance: BURN_CHANCE_BY_ROLL[1] * 100, thirdChance: BURN_CHANCE_BY_ROLL[2] * 100, perHit: true, strong: false }) },
     traits: {
       hitCount: 3,
-      meleeDefenceBonusIndex: SLASH_DEFENCE_BONUS_INDEX,
       accuracyRollCount: ACCURACY_ROLLS,
       firstSuccessfulAccuracyDamageRanges: [
         { minimumDamageMultiplier: 0.75, maximumDamageMultiplier: 1.75, hitDamageMultipliers: [0.25, 0.25, 0.5] },

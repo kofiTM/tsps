@@ -106,6 +106,12 @@ function later(player, ticks, fn) {
   core.TaskManager.submit(own.task);
 }
 
+function interfaceOpen(player) {
+  const sender = player.getPacketSender?.();
+  return player.getDialogueManager?.()?.isActive?.() === true || sender?.hasInterruptibleInterface?.() === true
+    || sender?.hasInputPrompt?.() === true;
+}
+
 function lowestTier(player, itemId) {
   const { ItemStatementDialogue, DialogueChainBuilder } = core;
   const chain = new DialogueChainBuilder();
@@ -122,15 +128,24 @@ function plan(player, item, productId) {
   const held = stack ? item.getAmount() : plainAmount(inventory, itemId);
   const amount = Math.min(effect.perCast, held);
   if (stack && Toggles.on(player, effect.bankToggle) && Common.bankHasRoom(player, unnoted(productId))) {
-    return { stack, amount, bank: true };
+    const bank = player.getBank(core.Bank.getTabForItem(player, unnoted(productId)));
+    if (bank.getAddableAmount(new core.Item(unnoted(productId), amount)) >= amount) {
+      return { stack, amount, bank: true };
+    }
   }
   // Loose: the cast empties the slots it takes before the products go in, so all of them held
   // (10 or fewer) always fit; more held than one cast takes needs a free slot for each product.
   // A stack's product is plain, so it merges only into a plain stack of it (a preset stack of the
   // same id does not count), or takes a free slot.
-  const room = stack
-    ? amount === held || inventory.getAddableAmount(new core.Item(productId, amount)) >= amount
-    : amount === held || inventory.getFreeSlots() >= amount;
+  let room;
+  if (stack) {
+    // Reclaim the selected input slot, but still respect a matching product stack's cap.
+    const preview = new core.Inventory(player).setItems(inventory.getCopiedItems());
+    preview.deleteAtSlot(inventory.getItems().indexOf(item), amount, false);
+    room = preview.getAddableAmount(new core.Item(productId, amount)) >= amount;
+  } else {
+    room = amount === held || inventory.getFreeSlots() >= amount;
+  }
   return room ? { stack, amount, bank: false } : null;
 }
 
@@ -140,7 +155,12 @@ function cast(player, spellName, slot, itemId, clicked) {
   const now = core.World.getProcessCycle();
   const own = state(player);
   if (now < own.readyAt) {
-    later(player, own.readyAt - now, () => cast(player, spellName, slot, itemId, clicked));
+    later(player, own.readyAt - now, () => {
+      // A click waiting for the cast is dropped if a dialogue, menu or prompt opened meanwhile (as core's queued
+      // alch): under a hand-in's dialogue it would convert the item the dialogue had checked.
+      if (clicked && interfaceOpen(player)) return;
+      cast(player, spellName, slot, itemId, clicked);
+    });
     return;
   }
   const inventory = player.getInventory();

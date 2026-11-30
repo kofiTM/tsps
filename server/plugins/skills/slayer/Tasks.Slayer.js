@@ -13,6 +13,9 @@
  *   cape), if the player could still get it.
  * - The "Boss" task picks one of the boss tasks the player qualifies for. Konar picks one of the
  *   task's areas (varp slayer_area).
+ * - Content may take a task, a boss task or one of Konar's areas out of the assignment
+ *   ("slayer:task-available", a league's locked areas: Wiki, "assign their standard task list,
+ *   taking into account unlocked areas").
  * - A kill counts when the NPC counts for the task (Data.npcCountsFor); Konar's must be in her
  *   area, Krystilia's in the Wilderness. Slayer XP is the monster's hitpoints.
  * - Content may offer a choice of tasks with a kill count the player picks (Offer.Slayer.js,
@@ -185,10 +188,34 @@ function eligible(player, master, entry, blocked) {
   if (entry.unlockRow != null && !hasUnlock(player, entry.unlockRow)) return false;
   if (task.blockedByUnlockRow != null && unlockActive(player, task.blockedByUnlockRow)) return false;
   if (blocked.has(task.id)) return false;
-  if (task.id === Data.BOSS_TASK_ID) return bossChoices(player).length > 0;
+  if (task.id === Data.BOSS_TASK_ID) return bossChoices(player, master).length > 0;
   if (player.getSkillManager().getMaxLevel(core.Skill.SLAYER) < Data.taskLevel(task.id)) return false;
   if (checksCombat(player, master) && player.getSkillManager().getCombatLevel() < task.minCombat) return false;
-  return meetsStats(player, task) && meetsQuests(player, task.id);
+  return meetsStats(player, task) && meetsQuests(player, task.id) && available(player, master, task, null)
+    && (!master.locations || openAreas(player, master, entry).length > 0);
+}
+
+/** Konar's areas for this row that content leaves open (all of them when the row has none to pick). */
+function openAreas(player, master, entry) {
+  const all = entry.areaRows.map((row) => Data.get().areas.get(row)).filter(Boolean);
+  if (!all.length) return [null];
+  return all.filter((area) => available(player, master, entry.task, null, area));
+}
+
+/**
+ * "slayer:task-available" { player, master, task, bossId, area, wilderness, counts(npcId, name), available }:
+ * whether content lets this master give the task (a boss task with `bossId`, or one of Konar's
+ * `area`s for it). `counts` says whether an NPC counts for it; `wilderness` when only kills in the
+ * Wilderness count (Krystilia). Available unless a handler answers false.
+ */
+function available(player, master, task, bossId, area = null) {
+  const request = {
+    player, master: master?.id ?? null, task, bossId, area, wilderness: master?.id === KRYSTILIA,
+    counts: (npcId, name) => (bossId ? Data.isBossNpc(bossId, name) : Data.npcCountsFor(task.id, npcId, name)),
+    available: true,
+  };
+  api.emitCustomEvent("slayer:task-available", request);
+  return request.available !== false;
 }
 
 /**
@@ -209,16 +236,23 @@ function meetsQuests(player, taskId) {
   return answers.every((answer) => answer == null);
 }
 
-/** The boss tasks the player has the levels for (their Slayer levels are stat requirements). */
-function bossChoices(player) {
-  return [...Data.get().bosses.entries()].filter(([, task]) => meetsStats(player, task));
+/**
+ * The boss tasks the player has the levels for (their Slayer levels are stat requirements), and
+ * only the master's own when it has a list (slayer-masters.json `bosses`: Krystilia's Wilderness bosses).
+ */
+function bossChoices(player, master = null) {
+  const own = Array.isArray(master?.bosses) ? new Set(master.bosses) : null;
+  return [...Data.get().bosses.entries()].filter(([bossId, task]) => (!own || own.has(bossId)) && meetsStats(player, task)
+    && available(player, master, task, bossId));
 }
 
 /** Whether a player may get tasks from this master at all (the master's own levels). */
 function meetsMaster(player, master) {
   const skills = player.getSkillManager();
   const combat = skills.getCombatLevel() >= master.combat || hasSlayerCape(player, false);
-  return combat && skills.getMaxLevel(core.Skill.SLAYER) >= master.slayer;
+  const request = { player, master, allowed: combat && skills.getMaxLevel(core.Skill.SLAYER) >= master.slayer };
+  api.emitCustomEvent("slayer:master-access", request);
+  return request.allowed;
 }
 
 // --- Assigning
@@ -246,7 +280,7 @@ function assign(player, master, random = Math.random) {
   const previous = choices.find((entry) => entry.task.id === player.getAttribute(PREVIOUS_TASK_ATTRIBUTE));
   const repeat = previous && hasSlayerCape(player, true) && random() < CAPE_REPEAT_CHANCE;
   const entry = repeat ? previous : weightedPick(choices, random);
-  const bossId = entry.task.id === Data.BOSS_TASK_ID ? rollBoss(player, random) : 0;
+  const bossId = entry.task.id === Data.BOSS_TASK_ID ? rollBoss(player, random, null, master) : 0;
   return { line: assignLine(player, master, entry, bossId, null, random) };
 }
 
@@ -255,7 +289,7 @@ function assign(player, master, random = Math.random) {
  * is a kill count the player chose (Offer.Slayer.js); without it the count is rolled.
  */
 function assignLine(player, master, entry, bossId, amount, random) {
-  const area = master.locations ? pickArea(entry, random) : null;
+  const area = master.locations ? pickArea(entry, random, player, master) : null;
   const set = setTask(player, master, entry, bossId, area, null, random, amount);
   const name = set.task.displayName;
   return area
@@ -268,15 +302,44 @@ function assignPicked(player, master, entry, bossId, amount, random = Math.rando
   return assignLine(player, master, entry, bossId, amount, random);
 }
 
-/** One of the boss tasks the player qualifies for (and `allowed` lets through), by boss id. */
-function rollBoss(player, random = Math.random, allowed = null) {
-  const bosses = bossChoices(player).filter(([, task]) => !allowed || allowed(task));
+/** One of the boss tasks the player qualifies for from this master (and `allowed` lets through), by boss id. */
+function rollBoss(player, random = Math.random, allowed = null, master = null) {
+  const bosses = bossChoices(player, master).filter(([, task]) => !allowed || allowed(task));
   return bosses.length ? bosses[Math.floor(random() * bosses.length)][0] : 0;
+}
+
+/**
+ * How many Combat Achievement tiers' rewards the player has claimed and still holds the points
+ * for (Easy 1 ... Grandmaster 6), as the God Wars key perk reads them: tier perks need the
+ * current threshold (Wiki, Combat Achievements: rewards "become unequippable until the new
+ * point requirement is met").
+ */
+function combatAchievementTier(player) {
+  let reached = 0;
+  for (const [index, tier] of CA_TIERS.entries()) if (combatAchievementClaimed(player, tier)) reached = index + 1;
+  return reached;
+}
+
+/** Whether the player claimed `tier`'s Combat Achievement rewards and still holds its points. */
+function combatAchievementClaimed(player, tier) {
+  const request = { player, tier, claimed: false, currentThresholdMet: false };
+  api.emitCustomEvent("combat-achievements:tier", request);
+  return request.claimed === true && request.currentThresholdMet === true;
+}
+
+/** Wiki, Boss task: 3-35 kills (3-36 for Barrows), each claimed tier adding 5 (6 for Barrows). */
+function bossAmountRange(player, bossId) {
+  const tiers = combatAchievementTier(player);
+  const barrows = bossId === BARROWS_BOSS_ID;
+  return { min: BOSS_AMOUNT.min, max: (barrows ? BARROWS_BOSS_MAX : BOSS_AMOUNT.max) + tiers * (barrows ? 6 : 5) };
 }
 
 /** A task's amount: the boss range, min..max, or the extension range with its unlock. */
 function rollAmount(player, entry, bossId, random) {
-  if (bossId) return between(BOSS_AMOUNT.min, BOSS_AMOUNT.max, random);
+  if (bossId) {
+    const { min, max } = bossAmountRange(player, bossId);
+    return between(min, max, random);
+  }
   const extension = entry.task.extension;
   const extended = extension && unlockActive(player, extension.unlockRow);
   if (extended && !extension.additive) return between(extension.min, extension.max, random);
@@ -307,6 +370,11 @@ function setTask(player, master, entry, bossId, area, chosenModifier, random, ch
     amount = Math.max(1, base + (chosenModifier.negative ? -chosenModifier.value : chosenModifier.value));
     State.setVarp(player, "slayer_count", amount);
   }
+  // Ours (no capture sets it): her first Wilderness task, given after its warning, unlocks Krystilia's NPC Contact
+  // entry (cs2 9733 reads wilderness_master_warning; Wiki, Astral Contact: after the first Wilderness assignment).
+  if (master.id === KRYSTILIA && State.varbit(player, "wilderness_master_warning") === 0) {
+    State.setVarbit(player, "wilderness_master_warning", 1);
+  }
   api.emitCustomEvent("slayer:task-assigned", { player, master: master.id, task: task.name, taskId: entry.task.id });
   return { task, amount };
 }
@@ -318,9 +386,16 @@ function assignChosen(player, master, entry, bossId, chosenModifier, random = Ma
 
 /** Wiki, Boss task: 3-35 kills (the player's choice in OSRS; here rolled in that range). */
 const BOSS_AMOUNT = { min: 3, max: 35 };
+/** The Barrows brothers' boss task (slayer_task_sublist id 17): 3-36 kills (Wiki, Boss task). */
+const BARROWS_BOSS_ID = 17;
+const BARROWS_BOSS_MAX = 36;
+const CA_TIERS = ["Easy", "Medium", "Hard", "Elite", "Master", "Grandmaster"];
 
-function pickArea(entry, random) {
-  const areas = entry.areaRows.map((row) => Data.get().areas.get(row)).filter(Boolean);
+function pickArea(entry, random, player = null, master = null) {
+  const all = entry.areaRows.map((row) => Data.get().areas.get(row)).filter(Boolean);
+  // The areas content leaves open (eligible made sure there is one); all of them without a player.
+  const open = player ? openAreas(player, master, entry).filter(Boolean) : all;
+  const areas = open.length ? open : all;
   return areas.length ? areas[Math.floor(random() * areas.length)] : null;
 }
 
@@ -346,15 +421,34 @@ function npcName(npc) {
   return (npc.getCurrentDefinition?.() ?? npc.getDefinition?.())?.getName?.() ?? "";
 }
 
-/** Whether a kill of this NPC (where it died) counts for the player's task. */
-function countsFor(task, npc, player = null) {
+/**
+ * What a dying NPC was killed as: the id the death event read before any death handler ran, with
+ * its definition. A handler may already have transformed the NPC (the Royal Titans become their
+ * corpses, which no task counts and which have less hitpoints); without an event id, the NPC as it is.
+ */
+function killedAs(npc, npcId) {
+  if (Number.isInteger(npcId) && npcId >= 0 && npcId !== npc.getId()) {
+    const definition = core.NpcDefinition.forId(npcId);
+    if (definition) return { id: npcId, name: definition.getName?.() ?? npcName(npc), definition };
+  }
+  return { id: npc.getId(), name: npcName(npc), definition: npc.getCurrentDefinition?.() ?? npc.getDefinition() };
+}
+
+/**
+ * Whether a kill of this NPC (where it died) counts for the player's task; `as` is what it was
+ * killed as (killedAs), when that is not the NPC as it is now.
+ */
+function countsFor(task, npc, player = null, as = null) {
   if (!task || !npc) return false;
-  // An encounter can exclude this exact NPC instance (for example an alternate mode)
-  // from task credit and all equipment bonuses that ask slayer:on-task.
+  if (!targetEligible(player, npc)) return false;
+  return countsForTarget(task, { id: as?.id ?? npc.getId(), name: as?.name ?? npcName(npc), location: npc.getLocation(), npc, player });
+}
+
+/** An encounter can exclude its exact NPC instance, including queries about a future form. */
+function targetEligible(player, npc) {
   const query = { player, npc, eligible: true };
   api.emitCustomEvent("slayer:target-eligible", query);
-  if (query.eligible === false) return false;
-  return countsForTarget(task, { id: npc.getId(), name: npcName(npc), location: npc.getLocation(), npc, player });
+  return query.eligible !== false;
 }
 
 /**
@@ -393,9 +487,7 @@ function alwaysOnTask(player, npc, npcId, name) {
   if (!player || !Data.isTaskMonster(npcId, name)) return false;
   if (npc) {
     // An encounter's excluded NPC (an alternate mode) is never on task, as countsFor has it.
-    const query = { player, npc, eligible: true };
-    api.emitCustomEvent("slayer:target-eligible", query);
-    if (query.eligible === false) return false;
+    if (!targetEligible(player, npc)) return false;
   }
   const request = { player, npc, npcId, name, onTask: false };
   api.emitCustomEvent("slayer:always-on-task", request);
@@ -405,32 +497,44 @@ function alwaysOnTask(player, npc, npcId, name) {
 /**
  * "slayer:on-task": is this NPC the player's current assignment (or counted as one,
  * "slayer:always-on-task")? Either { npc } (a live NPC) or { npcId, location } for an NPC by id,
- * such as a form it isn't in yet.
+ * such as a form it isn't in yet. Set requireCurrentTask:true when selecting targets that
+ * must count down the assignment: an always-on-task combat/XP bonus is not task credit.
+ * Supplying a live NPC alongside npcId preserves that instance's eligibility veto.
  */
 function onTaskEvent(request) {
   const task = current(request.player);
   if (Number.isInteger(request.npcId)) {
+    if (request.npc && !targetEligible(request.player, request.npc)) {
+      request.onTask = false;
+      return;
+    }
     const name = core.NpcDefinition.forId(request.npcId)?.getName?.() ?? "";
     const location = request.location ?? request.npc?.getLocation?.();
-    request.onTask = countsForTarget(task, { id: request.npcId, name, location, npc: request.npc ?? null, player: request.player }) || alwaysOnTask(request.player, request.npc ?? null, request.npcId, name);
+    request.onTask = countsForTarget(task, { id: request.npcId, name, location, npc: request.npc ?? null, player: request.player })
+      || (request.requireCurrentTask !== true && alwaysOnTask(request.player, request.npc ?? null, request.npcId, name));
     return;
   }
   request.onTask = countsFor(task, request.npc, request.player)
-    || (!!request.npc && alwaysOnTask(request.player, request.npc, request.npc.getId(), npcName(request.npc)));
+    || (request.requireCurrentTask !== true && !!request.npc && alwaysOnTask(request.player, request.npc, request.npc.getId(), npcName(request.npc)));
 }
 
-function npcKilled({ killer, npc }) {
+function npcKilled({ killer, npc, npcId }) {
   if (!killer?.isPlayer?.() || !npc) return;
   const player = killer;
   const task = current(player);
-  if (!countsFor(task, npc, player)) {
-    offTaskKill(player, npc);
+  const killed = killedAs(npc, npcId);
+  if (!countsFor(task, npc, player, killed)) {
+    offTaskKill(player, npc, killed);
     return;
   }
-  const hitpoints = (npc.getCurrentDefinition?.() ?? npc.getDefinition()).getHitpoints();
-  // Superiors.Slayer.js may spawn a superior, or zero this for a superior's own XP.
-  const kill = { player, npc, xp: hitpoints };
+  const hitpoints = killed.definition.getHitpoints();
+  // Superiors.Slayer.js may spawn a superior, or zero this for a superior's own XP. A boss with its own
+  // Slayer XP sets it here; `npcId` is the id it died as (`npc` may have turned into its corpse since).
+  const kill = { player, npc, npcId: killed.id, xp: hitpoints };
   api.emitCustomEvent("slayer:task-kill", kill);
+  // `slayer:on-task-kill` { player, npcName }: a kill that counts for the player's own task (not an always-on-task
+  // kill without one), the NPC's name flat for triggers ("Slay 250 creatures", "Kill an Abyssal Demon on task").
+  api.emitCustomEvent("slayer:on-task-kill", { player, npcName: killed.name });
   // Mortimer's Slayer XP modifier counts superiors too (Wiki).
   // The Morytania Diary adds to a kill in the Slayer Tower (MorytaniaDiary.Slayer.js).
   const boost = modifierBoost(task, MODIFIER.XP) * MorytaniaDiary.boost(player, npc);
@@ -439,18 +543,29 @@ function npcKilled({ killer, npc }) {
   player.setAttribute(TASK_XP_ATTRIBUTE, (Number(player.getAttribute(TASK_XP_ATTRIBUTE)) || 0) + (kill.taskXp ?? kill.xp) * boost);
   if (task.modifier) killModifiers.set(npc, { player, modifier: task.modifier });
   if (SlaughterBracelet.preventsDecrement(player, npc)) return;
-  // An expeditious bracelet credits a second kill; a task cannot go below zero.
-  const remaining = Math.max(0, task.count - 1 - ExpeditiousBracelet.extraKills(player, npc));
+  // An unlock (Double Trouble) or an expeditious bracelet credits more kills; a task cannot go below zero.
+  const remaining = Math.max(0, task.count - unlockKills(player, npc) - ExpeditiousBracelet.extraKills(player, npc));
   State.setVarp(player, "slayer_count", remaining);
   if (remaining > 0) return;
   complete(player, task);
 }
 
+/** How many kills a counted kill of this NPC is worth: an unlock's (slayer-masters.json `unlockKills`), else 1. */
+function unlockKills(player, npc) {
+  const name = npcName(npc);
+  for (const rule of Data.config.unlockKills ?? []) {
+    if (!rule.names.includes(name)) continue;
+    const unlock = [...Data.get().unlocks.values()].find((entry) => entry.name === rule.unlock);
+    if (unlock && hasUnlockBit(player, unlock.bit)) return rule.kills;
+  }
+  return 1;
+}
+
 /** A kill counted as on task with no task covering it ("slayer:always-on-task"): its XP and superior, no count. */
-function offTaskKill(player, npc) {
-  if (!alwaysOnTask(player, npc, npc.getId(), npcName(npc))) return;
-  const hitpoints = (npc.getCurrentDefinition?.() ?? npc.getDefinition()).getHitpoints();
-  const kill = { player, npc, xp: hitpoints, offTask: true };
+function offTaskKill(player, npc, killed = killedAs(npc)) {
+  if (!alwaysOnTask(player, npc, killed.id, killed.name)) return;
+  const hitpoints = killed.definition.getHitpoints();
+  const kill = { player, npc, npcId: killed.id, xp: hitpoints, offTask: true };
   api.emitCustomEvent("slayer:task-kill", kill);
   // The Morytania Diary counts it too (not Mortimer's modifier: there is no task).
   const xp = kill.xp * MorytaniaDiary.boost(player, npc);
@@ -471,7 +586,7 @@ function complete(player, task) {
   const streakVarbit = task.masterId === KRYSTILIA ? "slayer_wilderness_tasks_completed" : "slayer_tasks_completed";
   const streak = State.varbit(player, streakVarbit) + 1;
   State.setVarbit(player, streakVarbit, streak);
-  const base = master?.points ?? 0;
+  const base = basePoints(player, master);
   if (base === NO_POINTS) {
     player.sendMessage(fill(NO_POINTS_MASTER, { streak }));
     return;
@@ -485,6 +600,20 @@ function complete(player, task) {
   const points = Math.floor(base * multiplier(streak) * reward.multiplier);
   grantPoints(player, points);
   player.sendMessage(fill(POINTS, { streak, points, total: State.varbit(player, "slayer_points") }));
+}
+
+/**
+ * A master's points per task: slayer-masters.json's `diaryPoints` replace them once its diary
+ * tier is complete (Wiki, Slayer reward point: Nieve/Steve 15 with the elite Western Provinces
+ * Diary, Konar 20 with the elite Kourend & Kebos Diary).
+ */
+function basePoints(player, master) {
+  const base = master?.points ?? 0;
+  const bonus = master?.diaryPoints;
+  if (!bonus) return base;
+  const request = { player, diary: bonus.diary, tier: bonus.tier, complete: false };
+  api?.emitCustomEvent?.("diary:is-complete", request);
+  return request.complete ? bonus.points : base;
 }
 
 /** The task's amount: the original roll, changed by a quantity modifier. */
@@ -534,14 +663,16 @@ function grantPoints(player, points) {
 const POINTS_CAP = (1 << 17) - 1;
 
 /**
- * "slayer:current-task" { player, task: null, points: 0 }: fills points and task with { master, taskId, name, count,
- * area } (name lowercase, as "kalphites"; area the slayer_area row's text) or leaves it null.
+ * "slayer:current-task" { player, task: null, points: 0 }: fills points and task with { master, taskId, bossId, name,
+ * count, area } (bossId null for ordinary tasks; name lowercase, as "kalphites";
+ * area the slayer_area row's text) or leaves it null.
  */
 function currentTaskEvent(request) {
   request.points = request.player ? State.varbit(request.player, "slayer_points") : 0;
   const task = request?.player ? current(request.player) : null;
   if (!task) return;
-  request.task = { master: task.masterId, taskId: task.taskId, name: taskName(task.task), count: task.count, area: task.area?.text ?? null };
+  request.task = { master: task.masterId, taskId: task.taskId, bossId: task.taskId === Data.BOSS_TASK_ID ? task.bossId : null,
+    name: taskName(task.task), count: task.count, area: task.area?.text ?? null };
 }
 
 /**
@@ -584,12 +715,29 @@ function grantPointsEvent({ player, points }) {
   if (player && Number.isFinite(points)) grantPoints(player, points);
 }
 
+/**
+ * Server custom (kofi, 2026-11-25): a Living World bot's background Slayer put on its account at login (Bossing.Living.js):
+ * its points set, and the unlocks it bought with them (by name, "Like a boss") switched on. Bots only.
+ */
+function botSyncEvent({ player, points, unlocks }) {
+  if (!player || player.isPlayerBot?.() !== true) return;
+  if (Number.isFinite(points)) State.setVarbit(player, "slayer_points", Math.max(0, Math.min(POINTS_CAP, Math.floor(points))));
+  for (const name of unlocks ?? []) {
+    for (const unlock of Data.get().unlocks.values()) {
+      if (unlock.name !== name || hasUnlockBit(player, unlock.bit)) continue;
+      const varp = ["slayer_rewards_unlocks", "slayer_rewards_unlocks1", "slayer_rewards_unlocks2"][unlock.bit >> 5];
+      if (varp) State.setVarp(player, varp, State.varp(player, varp) | (1 << (unlock.bit & 31)));
+    }
+  }
+}
+
 function attach(pluginApi) {
   pluginApi.persistAttribute(TASK_XP_ATTRIBUTE);
   pluginApi.persistAttribute(PREVIOUS_TASK_ATTRIBUTE, 0);
   pluginApi.onNpcDeath(npcKilled);
   pluginApi.onCustomEvent("slayer:on-task", onTaskEvent);
   pluginApi.onCustomEvent("slayer:grant-points", grantPointsEvent);
+  pluginApi.onCustomEvent("slayer:bot-sync", botSyncEvent);
   pluginApi.onCustomEvent("slayer:current-task", currentTaskEvent);
   pluginApi.onCustomEvent("slayer:has-unlock", hasUnlockEvent);
   pluginApi.onCustomEvent("npc-drops:tertiary-chance", clueChance);
@@ -597,6 +745,7 @@ function attach(pluginApi) {
 }
 
 module.exports = {
+  TASK_XP_ATTRIBUTE,
   TOGGLES,
   unlockActive,
   init,
@@ -613,6 +762,9 @@ module.exports = {
   blockedTaskIds,
   weightedPick,
   rollAmount,
+  bossAmountRange,
+  combatAchievementTier,
+  combatAchievementClaimed,
   rollBoss,
   stillHunting,
   clear,

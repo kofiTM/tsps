@@ -45,6 +45,23 @@ let core = null;
 const COMPONENT = {};
 const VARP = {};
 
+/** Torfinn's after-Dragon Slayer II talk asks whether he holds anything for the player. */
+function answerCondition({ player, text }) {
+  const value = String(text ?? "");
+  if (!/items in Torfinn's collection/.test(value)) return null;
+  const has = held(player) !== null;
+  return /does not have items/.test(value) ? !has : has;
+}
+
+/** "Torfinn's Item Retrieval Service" in that talk opens it. */
+function openService(request) {
+  if (request.action !== "open_interface" || !/^Torfinn's Item Retrieval Service/.test(request.target ?? "")) return;
+  request.handled = true;
+  // The talk only reaches it when he holds something (the condition above).
+  if (held(request.player)) open(request.player);
+  else request.player.getPacketSender().sendInterfaceRemoval();
+}
+
 function held(player) {
   const value = player.getAttribute?.(ATTR);
   return Array.isArray(value?.items) && value.items.length > 0 ? value : null;
@@ -224,9 +241,35 @@ function collect({ player, npc, definition }) {
   return true;
 }
 
+/**
+ * Logging in with items at Torfinn (Wiki, Item Retrieval Service: "Players with items stored in an Item Retrieval
+ * Service will now be told of this when logging in"), as recorded (234/00833.txt:27, 234/03283.txt:27), unless
+ * All Settings' retrieval warning is turned off (option_item_retrieval_warning_disabled, as the gravestones' is).
+ */
+const LOGIN_REMINDER = "<col=ff3045>You have items stored in an item retrieval service. Please visit Torfinn in Rellekka. If you die again before retrieving them, they will be lost.</col>";
+
+function loginReminder({ player }) {
+  if (!held(player)) return;
+  const varbit = core.CacheDefinitions.getVarbitId?.("option_item_retrieval_warning_disabled");
+  if (varbit != null && varbit >= 0 && player.getPacketSender().getVarbit?.(varbit) === 1) return;
+  player.sendMessage(LOGIN_REMINDER);
+}
+
 /** Generic read-only view of what Torfinn holds (clue capacity and the like). */
 function retrievalItems(request) {
   for (const { id, amount } of held(request.player)?.items ?? []) request.items.push({ itemId: id, amount });
+}
+
+/**
+ * "group-ironman:wipe-tradeables" { player, lost(id, amount) }: a leaver who stays a ranked Group
+ * Ironman loses what Torfinn holds that they lose (Wiki, Group Ironman Mode: "Items in an Item
+ * Retrieval Service").
+ */
+function wipeForGroupIronman({ player, lost }) {
+  const lot = held(player);
+  if (!lot || typeof lost !== "function") return;
+  const left = lot.items.filter((entry) => !(entry && lost(entry.id, entry.amount)));
+  if (left.length !== lot.items.length) setHeld(player, { ...lot, items: left });
 }
 
 function attach(pluginApi) {
@@ -246,6 +289,10 @@ function attach(pluginApi) {
   pluginApi.onInterfaceActionButton(COMPONENT.button, button);
   pluginApi.onInterfaceActionButton(COMPONENT.items, clickItem);
   pluginApi.onCustomEvent("item-retrieval:items", retrievalItems);
+  pluginApi.onCustomEvent("group-ironman:wipe-tradeables", wipeForGroupIronman);
+  pluginApi.onPlayerLogin(loginReminder);
+  pluginApi.onNpcDialogueCondition(answerCondition);
+  pluginApi.onCustomEvent("npc-dialogue:action", openService);
 }
 
-module.exports = { attach, held, open, collect, button, clickItem, deathDrops, announce, summary, FEE, ATTR };
+module.exports = { attach, held, open, collect, button, clickItem, deathDrops, announce, summary, wipeForGroupIronman, FEE, ATTR };

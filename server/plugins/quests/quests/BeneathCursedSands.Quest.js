@@ -587,7 +587,9 @@ module.exports = function registerBeneathCursedSandsQuest(api) {
 
   /** Drops this player's own same-id NPC copies on a tile (relog leaves them behind). */
   function cullOwnedNpcs(player, npcId, x, y, z) {
-    for (const other of api.getWorld?.()?.getNpcs?.() ?? []) {
+    const world = api.getWorld?.();
+    // The owner index (World.getNpcsOwnedBy) instead of scanning every NPC per call.
+    for (const other of world?.getNpcsOwnedBy?.(player) ?? world?.getNpcs?.() ?? []) {
       if (other?.getOwner?.() !== player || other.getId?.() !== npcId) continue;
       const at = other.getLocation?.();
       if (at && (at.getX?.() !== x || at.getY?.() !== y || at.getZ?.() !== z)) continue;
@@ -2231,6 +2233,7 @@ module.exports = function registerBeneathCursedSandsQuest(api) {
   api.persistAttribute(OWED_CIRCLET_ATTRIBUTE);
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [MENAPHITE_AKH, SCARAB_MAGE, CHAMPION_OF_SCABARAS, HEAD_MENAPHITE_GUARD],
     key: "beneath_cursed_sands",
     name: "Beneath Cursed Sands",
     varpId: 3421, // bcs_primary

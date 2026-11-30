@@ -11,8 +11,11 @@ const Resurrection = require("./tzhaar/Resurrection.TzhaarFightCaves");
 
 const ATTR_WAVE = "tzhaar:fight-cave-wave";
 const ATTR_ROTATION = "tzhaar:fight-cave-rotation";
+/** ::fightcavewave outside a run: the wave the next run starts at (not saved). */
+const ATTR_START_WAVE = "tzhaar:fight-cave-start-wave";
 const WAVE_MESSAGE_COLOUR = "ef1020";
 const FINAL_WAVE = 63;
+const DEFEATED_MESSAGE = "You have been defeated!";
 const WAVE_DELAY_TICKS = 6;
 const EXIT_DELAY_TICKS = 8;
 const JAD_KILL_BONUS = 4000;
@@ -24,9 +27,13 @@ const HEALER_LOSES_PLAYER_AT = 10;
 const HEALER_LOSES_PLAYER_TICKS = 9;
 const ATTR_HEALER_LAST_HIT = "tzhaar:healer-last-hit";
 const HEAL_GRAPHIC = 444; // TZHAAR_HEAL
+// Combat lets a target go at 40 tiles (CombatFactory.validTarget); a little inside it.
+const TARGET_DROP_DISTANCE = 36;
 const TZREK_JAD = /^TzRek-Jad$/;
-const LOGOUT_PAUSED = "Your logout request has been received. The minigame will be paused at the end of this wave. "
-  + "If you try to log out before that, you will have to repeat this wave.";
+// rsprox 236/03960.txt:6017, 227/02118.txt:4620 (the Inferno's identical request line).
+const LOGOUT_PAUSED = "<col=ef1020>Your logout request has been received. The minigame will be paused at the end of this wave."
+  + "<br><col=ef1020>If you try to log out before that, you will have to repeat this wave.";
+const LOGOUT_VARBIT = 1548; // tzhaar_fightcave_logout: 1 once a logout is requested
 
 const BOUNDS = { minX: 2368, maxX: 2431, minY: 5056, maxY: 5119 };
 const ENTRY = { x: 2413, y: 5117 };
@@ -56,7 +63,20 @@ function waveMonsters(wave) {
   for (const [id, value] of values) {
     for (; points >= value; points -= value) monsters.push(id);
   }
-  return monsters;
+  // Wave 62's second Ket-Zek is the recoloured 3126 (cache recolour pair), the one retail adds on Jad's spawn point: it
+  // marks where Jad appears next round (RSProx 1151 rev 237.1 lines 81757; 551 and 83 rev 227.1).
+  let ketZeks = 0;
+  return monsters.map((id) => (id === Npcs.KET_ZEK && ketZeks++ === 1 ? Npcs.KET_ZEK_2 : id));
+}
+
+// Where each monster of a wave spawns: index i takes SPAWN_CYCLE[(rotation + wave + i) % 15].
+function waveSpawns(wave, rotation) {
+  return waveMonsters(wave).map((id, index) => ({ id, at: SPAWNS[SPAWN_CYCLE[(rotation + wave + index) % SPAWN_CYCLE.length]] }));
+}
+
+// Jad's point: SPAWN_CYCLE[(rotation + 63) % 15], the point wave 62's index 1 stands on.
+function jadSpawn(rotation) {
+  return SPAWNS[SPAWN_CYCLE[(rotation + FINAL_WAVE) % SPAWN_CYCLE.length]];
 }
 
 function inCave(player) {
@@ -151,12 +171,10 @@ function spawnWave(player, session) {
   player.sendMessage(`<col=${WAVE_MESSAGE_COLOUR}>Wave: ${session.wave}</col>`);
   if (session.wave === FINAL_WAVE) {
     say(player, "Look out, here comes TzTok-Jad!");
-    session.jad = spawn(session, player, Npcs.TZTOK_JAD, SPAWNS[SPAWN_CYCLE[(session.rotation + FINAL_WAVE) % SPAWN_CYCLE.length]]);
+    session.jad = spawn(session, player, Npcs.TZTOK_JAD, jadSpawn(session.rotation));
     return;
   }
-  waveMonsters(session.wave).forEach((id, index) => {
-    spawn(session, player, id, SPAWNS[SPAWN_CYCLE[(session.rotation + session.wave + index) % SPAWN_CYCLE.length]]);
-  });
+  for (const { id, at } of waveSpawns(session.wave, session.rotation)) spawn(session, player, id, at);
 }
 
 // Yt-HurKot come at half health. If they heal Jad back to full, a fresh set comes the next
@@ -201,6 +219,31 @@ function tendJad(player, session) {
   }
 }
 
+/**
+ * The cave is 64 tiles across, and combat drops a target 40 or more tiles off, so a monster that
+ * spawns at the far end from the player (the south spawn is 50 tiles from the entrance) let go
+ * at once and stood there, holding up the wave. Wave monsters never lose the player: one without
+ * a target walks towards them until it is close enough to take them on again. Healers have their
+ * own rules (tendJad).
+ */
+function keepAfterPlayer(player, npc) {
+  if (npc.getId() === core.NpcIdentifiers.YT_HURKOT || !npc.hasFlag("combat:keep-target")) return;
+  const combat = npc.getCombat();
+  if (combat.getTarget() != null) {
+    // The engine refills an NPC not hit for 20 seconds by a tenth a tick, fighting or not: Jad,
+    // left alone while his healers were dealt with, was back to full in a few ticks. One still
+    // after the player is in combat.
+    combat.getLastAttack().reset();
+    return;
+  }
+  const at = player.getLocation();
+  if (npc.getLocation().getDistance(at) < TARGET_DROP_DISTANCE) {
+    combat.attack(player);
+  } else if (npc.getMovementQueue().size() === 0) {
+    core.PathFinder.calculateWalkRoute(npc, at.getX(), at.getY());
+  }
+}
+
 function healerHit({ target }) {
   if (target?.isNpc?.() && target.getId() === core.NpcIdentifiers.YT_HURKOT) {
     target.setAttribute(ATTR_HEALER_LAST_HIT, core.World.getProcessCycle());
@@ -217,15 +260,19 @@ function processRun({ player }) {
   const cycle = core.World.getProcessCycle();
   if (session.exitAt !== -1) {
     if (cycle >= session.exitAt) {
+      const logout = session.logoutRequested;
       finishRun(player, FINAL_WAVE, true);
-      if (session.logoutRequested) player.getSession().logout();
+      if (logout) player.getSession().logout();
     }
     return;
   }
   tendJad(player, session);
   CombatAchievements.tick(player);
   for (const npc of session.npcs) {
-    if (npc.getHitpoints() > 0) continue;
+    if (npc.getHitpoints() > 0) {
+      keepAfterPlayer(player, npc);
+      continue;
+    }
     session.npcs.delete(npc);
     splitTzKek(player, session, npc);
   }
@@ -236,11 +283,13 @@ function processRun({ player }) {
     return;
   }
   if (session.nextWaveAt === -1 && session.npcs.size === 0 && session.wave < FINAL_WAVE) {
-    session.wave++;
+    session.wave = session.nextWave ?? session.wave + 1;
+    session.nextWave = null;
     player.setAttribute(ATTR_WAVE, session.wave);
     session.nextWaveAt = cycle + WAVE_DELAY_TICKS;
     if (session.logoutRequested) {
       session.logoutRequested = false;
+      player.getPacketSender().sendVarbit(LOGOUT_VARBIT, 0);
       player.getSession().logout();
       return;
     }
@@ -263,6 +312,11 @@ function finishRun(player, wavesCleared, wonJad) {
   player.setAttribute(ATTR_WAVE, null);
   player.setAttribute(ATTR_ROTATION, null);
   if (session) {
+    // A pending logout request ends with the run (death, the exit, Jad's win), so its varbit goes too.
+    if (session.logoutRequested) {
+      session.logoutRequested = false;
+      player.getPacketSender().sendVarbit(LOGOUT_VARBIT, 0);
+    }
     rescueGroundItems(player, session.area);
     session.area.leave(player, false);
     if (player.getArea() === session.area) player.setArea(null);
@@ -292,13 +346,41 @@ function rescueGroundItems(player, area) {
     // A stack picked up this tick is only marked pending until the next ground-item pass: it is in the inventory
     // already, and moving it to the exit as well gave it twice (Gallery.ChampionsChallenge skips these too).
     if (item.isPendingRemoval?.() || item.getPrivateArea() !== area) continue;
-    ItemOnGroundManager.deregister(item);
-    ItemOnGroundManager.registerLocation(player, item.getItem(), tile(EXIT), null);
+    // Moved as the same stack: its despawn timer carries on rather than restarting at the exit.
+    ItemOnGroundManager.relocate(item, tile(EXIT), null);
   }
 }
 
+/**
+ * ::fightcavewave <n> (developer): the next wave to spawn is n. In a run, a wave under way is
+ * finished first; outside, the next run starts at it. As ::infernowave does for the Inferno.
+ */
+function setNextWave({ player, parts }) {
+  const wave = Number(parts?.[1]);
+  if (!Number.isInteger(wave) || wave < 1 || wave > FINAL_WAVE) {
+    player.sendMessage(`Usage: ::fightcavewave <1-${FINAL_WAVE}>`);
+    return;
+  }
+  const session = sessions.get(player);
+  if (!session) {
+    player.setAttribute(ATTR_START_WAVE, wave);
+    player.sendMessage(`Your next Fight Cave run starts at wave ${wave}.`);
+    return;
+  }
+  if (session.nextWaveAt !== -1) {
+    session.wave = wave;
+    player.setAttribute(ATTR_WAVE, wave);
+    player.sendMessage(`The next wave is wave ${wave}.`);
+    return;
+  }
+  session.nextWave = wave;
+  player.sendMessage(`Once this wave is cleared, the next is wave ${wave}.`);
+}
+
 function enterCave({ player }) {
-  startRun(player, 1, core.Misc.getRandom(SPAWN_CYCLE.length - 1), ENTRY);
+  const wave = Number(player.getAttribute(ATTR_START_WAVE) ?? 1);
+  player.setAttribute(ATTR_START_WAVE, null);
+  startRun(player, wave, core.Misc.getRandom(SPAWN_CYCLE.length - 1), ENTRY);
   api.emitCustomEvent("fight-caves:entered", { player });
   say(player, "You're on your own now JalYt, prepare to fight for your life!");
   return true;
@@ -308,6 +390,14 @@ function leaveCave({ player }) {
   const session = sessions.get(player);
   finishRun(player, session ? session.wave - 1 : 0, false);
   return true;
+}
+
+/**
+ * A death in here prints "You have been defeated!" instead of "Oh dear, you are dead!", with the
+ * usual jingle (rsprox_transcripts/227/00075.txt, 227/00551.txt, 234/03276.txt).
+ */
+function defeatedLine(event) {
+  if (sessions.has(event.player)) event.message = DEFEATED_MESSAGE;
 }
 
 function caveDeath(event) {
@@ -342,12 +432,17 @@ function noTeleportOut(event) {
 }
 
 // The logout button mid-wave (or with Jad down) waits for the wave to end, then logs out with
-// the next wave saved; between waves it goes straight through. A dropped connection can't wait,
-// so it restarts the wave it happened in.
+// the next wave saved; between waves it goes straight through. A second click in the same wave
+// logs out at once (Wiki: "clicking the logout button twice during the same wave"; rsprox
+// 236/03959.txt:5305-5348 logs out the tick after it), and like a dropped connection it restarts
+// the wave it happened in. Once Jad is down there is no wave left to repeat: every click waits
+// for the exit, which pays the run and then logs out.
 function holdLogout(event) {
   const session = sessions.get(event.player);
   if (!session || (session.nextWaveAt !== -1 && session.exitAt === -1)) return;
+  if (session.logoutRequested && session.exitAt === -1) return;
   session.logoutRequested = true;
+  event.player.getPacketSender().sendVarbit(LOGOUT_VARBIT, 1);
   event.allow = false;
   event.reason = LOGOUT_PAUSED;
 }
@@ -377,6 +472,13 @@ function splitTzKek(player, session, npc) {
   spawn(session, player, Npcs.TZ_KEK_5, { x: at.x + 1, y: at.y });
 }
 
+/** Playable encounter IDs, read without starting a run or rolling rewards. */
+function describeEncounters({ npcIds }) {
+  for (let wave = 1; wave < FINAL_WAVE; wave++) for (const id of waveMonsters(wave)) npcIds.add(id);
+  const N = core.NpcIdentifiers;
+  for (const id of [N.TZTOK_JAD, N.YT_HURKOT, N.TZ_KEK_5]) npcIds.add(id);
+}
+
 module.exports = {
   name: "TzhaarFightCaves",
   description: "Adds the TzHaar Fight Cave: 63 waves ending with TzTok-Jad, healers, wave resume on logout and the cave's entry and exit.",
@@ -387,6 +489,7 @@ module.exports = {
     require("./tzhaar/Monsters.TzhaarFightCaves")(pluginApi);
     CombatAchievements(pluginApi);
     Resurrection(pluginApi, { inRun });
+    require("./tzhaar/FireCapeExchange.TzhaarFightCaves")(pluginApi);
     pluginApi.persistAttribute(ATTR_WAVE, null);
     pluginApi.persistAttribute(ATTR_ROTATION, null);
     pluginApi.onObjectFirstClick(core.ObjectIdentifiers.CAVE_ENTRANCE_44, enterCave);
@@ -395,11 +498,17 @@ module.exports = {
     pluginApi.onPlayerLogin(resumeRun);
     pluginApi.onPlayerProcess(processRun);
     pluginApi.onCombatHitResolved(healerHit);
+    pluginApi.onPlayerBeforeDeath(defeatedLine);
     pluginApi.onPlayerDeath(caveDeath);
     pluginApi.onShouldDropItemsOnDeath(keepItemsInCave);
     pluginApi.onCanTeleport(noTeleportOut);
     pluginApi.onCanLogout(holdLogout);
     pluginApi.onCustomEvent("npc-drops:tertiary-chance", jadPetChance);
+    pluginApi.onCustomEvent("bestiary:encounters", describeEncounters);
+    pluginApi.registerCommand("fightcavewave", setNextWave, core.PlayerRights.DEVELOPER, "Set the next Fight Cave wave");
   },
   waveMonsters,
+  waveSpawns,
+  jadSpawn,
+  setNextWave,
 };

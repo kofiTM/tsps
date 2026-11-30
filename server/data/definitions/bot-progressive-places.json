@@ -1,0 +1,1204 @@
+{
+ "_about": "Places offered by ::progbot for each task (generated 2026-11-22 from the bots' object index and npc-spawns.json, F2P fence, biggest groups first). The bot walks or teleports there, then does the task at the nearest spot, as any progressive bot would.",
+ "places": {
+  "normal_trees": [
+   {
+    "name": "Karamja (Musa Point) (2896,3153)",
+    "x": 2896,
+    "y": 3153,
+    "z": 0,
+    "count": 46
+   },
+   {
+    "name": "Cooks' Guild",
+    "x": 3151,
+    "y": 3405,
+    "z": 0,
+    "count": 36
+   },
+   {
+    "name": "Falador farm/south",
+    "x": 2994,
+    "y": 3251,
+    "z": 0,
+    "count": 36
+   },
+   {
+    "name": "Karamja (Musa Point) (2861,3153)",
+    "x": 2861,
+    "y": 3153,
+    "z": 0,
+    "count": 36
+   },
+   {
+    "name": "Draynor Village (3121,3218)",
+    "x": 3121,
+    "y": 3218,
+    "z": 0,
+    "count": 34
+   },
+   {
+    "name": "Varrock east mine",
+    "x": 3312,
+    "y": 3374,
+    "z": 0,
+    "count": 34
+   },
+   {
+    "name": "Port Sarim",
+    "x": 2994,
+    "y": 3215,
+    "z": 0,
+    "count": 32
+   },
+   {
+    "name": "near Wizards' Tower",
+    "x": 3117,
+    "y": 3087,
+    "z": 0,
+    "count": 32
+   },
+   {
+    "name": "Fred's farm/chickens",
+    "x": 3185,
+    "y": 3246,
+    "z": 0,
+    "count": 31
+   },
+   {
+    "name": "Lumber yard",
+    "x": 3308,
+    "y": 3471,
+    "z": 0,
+    "count": 31
+   },
+   {
+    "name": "Lumbridge",
+    "x": 3183,
+    "y": 3219,
+    "z": 0,
+    "count": 31
+   },
+   {
+    "name": "Draynor Village (3119,3248)",
+    "x": 3119,
+    "y": 3248,
+    "z": 0,
+    "count": 29
+   }
+  ],
+  "oak_trees": [
+   {
+    "name": "near Wizards' Tower (3120,3082)",
+    "x": 3120,
+    "y": 3082,
+    "z": 0,
+    "count": 11
+   },
+   {
+    "name": "Champions' Guild",
+    "x": 3206,
+    "y": 3366,
+    "z": 0,
+    "count": 9
+   },
+   {
+    "name": "Draynor Manor",
+    "x": 3060,
+    "y": 3342,
+    "z": 0,
+    "count": 9
+   },
+   {
+    "name": "Falador farm/south",
+    "x": 3056,
+    "y": 3314,
+    "z": 0,
+    "count": 8
+   },
+   {
+    "name": "Draynor Village (3118,3250)",
+    "x": 3118,
+    "y": 3250,
+    "z": 0,
+    "count": 7
+   },
+   {
+    "name": "near Wizards' Tower (3091,3087)",
+    "x": 3091,
+    "y": 3087,
+    "z": 0,
+    "count": 7
+   },
+   {
+    "name": "Cooks' Guild",
+    "x": 3152,
+    "y": 3410,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Lumber yard",
+    "x": 3278,
+    "y": 3476,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Varrock east mine",
+    "x": 3290,
+    "y": 3339,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Draynor Village (3092,3290)",
+    "x": 3092,
+    "y": 3290,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Draynor Village (3120,3219)",
+    "x": 3120,
+    "y": 3219,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Falador",
+    "x": 3017,
+    "y": 3408,
+    "z": 0,
+    "count": 5
+   }
+  ],
+  "willow_trees": [
+   {
+    "name": "Rimmington",
+    "x": 2966,
+    "y": 3194,
+    "z": 0,
+    "count": 8
+   },
+   {
+    "name": "Port Sarim (2992,3181)",
+    "x": 2992,
+    "y": 3181,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Port Sarim (3020,3172)",
+    "x": 3020,
+    "y": 3172,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "near Crandor",
+    "x": 2915,
+    "y": 3300,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Draynor Village (3059,3253)",
+    "x": 3059,
+    "y": 3253,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Fred's farm/chickens (3164,3268)",
+    "x": 3164,
+    "y": 3268,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Draynor Village (3085,3235)",
+    "x": 3085,
+    "y": 3235,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Fred's farm/chickens (3220,3305)",
+    "x": 3220,
+    "y": 3305,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Port Sarim (3001,3165)",
+    "x": 3001,
+    "y": 3165,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Champions' Guild",
+    "x": 3208,
+    "y": 3356,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Draynor Village (3088,3229)",
+    "x": 3088,
+    "y": 3229,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Fred's farm/chickens (3178,3272)",
+    "x": 3178,
+    "y": 3272,
+    "z": 0,
+    "count": 2
+   }
+  ],
+  "yew_trees": [
+   {
+    "name": "Edgeville",
+    "x": 3085,
+    "y": 3474,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Lumbridge (3158,3224)",
+    "x": 3158,
+    "y": 3224,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Rimmington (2934,3227)",
+    "x": 2934,
+    "y": 3227,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Rimmington (2936,3232)",
+    "x": 2936,
+    "y": 3232,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Falador farm/south (2996,3311)",
+    "x": 2996,
+    "y": 3311,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Falador farm/south (3019,3315)",
+    "x": 3019,
+    "y": 3315,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Falador farm/south (3041,3319)",
+    "x": 3041,
+    "y": 3319,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Fred's farm/chickens",
+    "x": 3146,
+    "y": 3254,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Lumber yard (3266,3493)",
+    "x": 3266,
+    "y": 3493,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Lumber yard (3270,3470)",
+    "x": 3270,
+    "y": 3470,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Lumber yard (3304,3469)",
+    "x": 3304,
+    "y": 3469,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Lumbridge (3184,3226)",
+    "x": 3184,
+    "y": 3226,
+    "z": 0,
+    "count": 1
+   }
+  ],
+  "copper_tin_rocks": [
+   {
+    "name": "Varrock east mine (3285,3364)",
+    "x": 3285,
+    "y": 3364,
+    "z": 0,
+    "count": 15
+   },
+   {
+    "name": "Lumbridge Swamp",
+    "x": 3226,
+    "y": 3146,
+    "z": 0,
+    "count": 10
+   },
+   {
+    "name": "Varrock west mine",
+    "x": 3178,
+    "y": 3371,
+    "z": 0,
+    "count": 8
+   },
+   {
+    "name": "Rimmington",
+    "x": 2980,
+    "y": 3244,
+    "z": 0,
+    "count": 7
+   },
+   {
+    "name": "Dwarven Mine (3052,9781)",
+    "x": 3052,
+    "y": 9781,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Barbarian Village",
+    "x": 3080,
+    "y": 3420,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Dwarven Mine (3026,9805)",
+    "x": 3026,
+    "y": 9805,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Falador (2908,3361)",
+    "x": 2908,
+    "y": 3361,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Dwarven Mine (3032,9826)",
+    "x": 3032,
+    "y": 9826,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Varrock east mine (3299,3316)",
+    "x": 3299,
+    "y": 3316,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Falador (2905,3358)",
+    "x": 2905,
+    "y": 3358,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Varrock sewers",
+    "x": 3142,
+    "y": 9875,
+    "z": 0,
+    "count": 3
+   }
+  ],
+  "iron_rocks": [
+   {
+    "name": "Dwarven Mine (3033,9738)",
+    "x": 3033,
+    "y": 9738,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Lumbridge cows/farm east",
+    "x": 3304,
+    "y": 3306,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Rimmington (2969,3240)",
+    "x": 2969,
+    "y": 3240,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Varrock east mine (3286,3369)",
+    "x": 3286,
+    "y": 3369,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Dwarven Mine (3037,9776)",
+    "x": 3037,
+    "y": 9776,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Falador",
+    "x": 2904,
+    "y": 3354,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Varrock east mine (3295,3310)",
+    "x": 3295,
+    "y": 3310,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Varrock sewers",
+    "x": 3141,
+    "y": 9874,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Varrock west mine",
+    "x": 3177,
+    "y": 3369,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Dwarven Mine (3032,9826)",
+    "x": 3032,
+    "y": 9826,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Kharid desert/Duel Arena",
+    "x": 3302,
+    "y": 3284,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Rimmington (2982,3234)",
+    "x": 2982,
+    "y": 3234,
+    "z": 0,
+    "count": 2
+   }
+  ],
+  "coal_rocks": [
+   {
+    "name": "Dwarven Mine (3047,9741)",
+    "x": 3047,
+    "y": 9741,
+    "z": 0,
+    "count": 20
+   },
+   {
+    "name": "Dwarven Mine (3034,9739)",
+    "x": 3034,
+    "y": 9739,
+    "z": 0,
+    "count": 15
+   },
+   {
+    "name": "Crandor (2834,3291)",
+    "x": 2834,
+    "y": 3291,
+    "z": 0,
+    "count": 7
+   },
+   {
+    "name": "Wizards' Tower",
+    "x": 3145,
+    "y": 3151,
+    "z": 0,
+    "count": 7
+   },
+   {
+    "name": "Dwarven Mine (3049,9770)",
+    "x": 3049,
+    "y": 9770,
+    "z": 0,
+    "count": 6
+   },
+   {
+    "name": "Barbarian Village",
+    "x": 3082,
+    "y": 3421,
+    "z": 0,
+    "count": 4
+   },
+   {
+    "name": "Crandor (2836,3245)",
+    "x": 2836,
+    "y": 3245,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Lumbridge cows/farm east",
+    "x": 3303,
+    "y": 3305,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Varrock sewers",
+    "x": 3138,
+    "y": 9868,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Falador",
+    "x": 2910,
+    "y": 3364,
+    "z": 0,
+    "count": 2
+   }
+  ],
+  "mithril_rocks": [
+   {
+    "name": "Crandor (2821,3245)",
+    "x": 2821,
+    "y": 3245,
+    "z": 0,
+    "count": 7
+   },
+   {
+    "name": "Dwarven Mine (3050,9736)",
+    "x": 3050,
+    "y": 9736,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Wizards' Tower",
+    "x": 3145,
+    "y": 3145,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Dwarven Mine (3036,9772)",
+    "x": 3036,
+    "y": 9772,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Lumbridge cows/farm east",
+    "x": 3304,
+    "y": 3304,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Crandor (2832,3297)",
+    "x": 2832,
+    "y": 3297,
+    "z": 0,
+    "count": 1
+   }
+  ],
+  "net_fishing": [
+   {
+    "name": "Lumbridge Swamp",
+    "x": 3243,
+    "y": 3150,
+    "z": 0,
+    "count": 5
+   },
+   {
+    "name": "Karamja (Musa Point)",
+    "x": 2924,
+    "y": 3180,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "near Wizards' Tower",
+    "x": 3101,
+    "y": 3091,
+    "z": 0,
+    "count": 3
+   },
+   {
+    "name": "Al Kharid",
+    "x": 3272,
+    "y": 3144,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Draynor Village",
+    "x": 3086,
+    "y": 3228,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Mudskipper Point",
+    "x": 2996,
+    "y": 3158,
+    "z": 0,
+    "count": 1
+   },
+   {
+    "name": "Rimmington",
+    "x": 2986,
+    "y": 3176,
+    "z": 0,
+    "count": 1
+   }
+  ],
+  "fly_fishing": [
+   {
+    "name": "Barbarian Village",
+    "x": 3107,
+    "y": 3429,
+    "z": 0,
+    "count": 2
+   },
+   {
+    "name": "Lumbridge cows/farm east",
+    "x": 3238,
+    "y": 3246,
+    "z": 0,
+    "count": 2
+   }
+  ],
+  "lobster_fishing": [
+   {
+    "name": "Karamja (Musa Point)",
+    "x": 2925,
+    "y": 3180,
+    "z": 0,
+    "count": 3
+   }
+  ],
+  "harpoon_fishing": [
+   {
+    "name": "Karamja (Musa Point)",
+    "x": 2925,
+    "y": 3180,
+    "z": 0,
+    "count": 3
+   }
+  ],
+  "combat:beginner": [
+   {
+    "name": "Lumbridge cows/farm east (3250,3246)",
+    "x": 3250,
+    "y": 3246,
+    "z": 0,
+    "count": 47,
+    "npcs": "Goblin, Giant spider, Cow"
+   },
+   {
+    "name": "Fred's farm/chickens (3182,3307)",
+    "x": 3182,
+    "y": 3307,
+    "z": 0,
+    "count": 39,
+    "npcs": "Chicken, Cow, Cow calf"
+   },
+   {
+    "name": "Fred's farm/chickens (3185,3285)",
+    "x": 3185,
+    "y": 3285,
+    "z": 0,
+    "count": 34,
+    "npcs": "Chicken, Goblin, Cow"
+   },
+   {
+    "name": "Fred's farm/chickens (3150,3307)",
+    "x": 3150,
+    "y": 3307,
+    "z": 0,
+    "count": 29,
+    "npcs": "Goblin, Cow, Cow calf"
+   },
+   {
+    "name": "Lumbridge cows/farm east (3253,3283)",
+    "x": 3253,
+    "y": 3283,
+    "z": 0,
+    "count": 26,
+    "npcs": "Cow, Cow calf, Chicken"
+   },
+   {
+    "name": "Stronghold of Security (1871,5198)",
+    "x": 1871,
+    "y": 5198,
+    "z": 0,
+    "count": 25,
+    "npcs": "Rat, Goblin"
+   },
+   {
+    "name": "Champions' Guild",
+    "x": 3185,
+    "y": 3339,
+    "z": 0,
+    "count": 23,
+    "npcs": "Cow, Chicken, Cow calf"
+   },
+   {
+    "name": "Stronghold of Security (1875,5231)",
+    "x": 1875,
+    "y": 5231,
+    "z": 0,
+    "count": 22,
+    "npcs": "Rat, Goblin"
+   },
+   {
+    "name": "Lumbridge (3250,3221)",
+    "x": 3250,
+    "y": 3221,
+    "z": 0,
+    "count": 21,
+    "npcs": "Goblin, Woman, Rat"
+   },
+   {
+    "name": "Stronghold of Security (2001,5197)",
+    "x": 2001,
+    "y": 5197,
+    "z": 0,
+    "count": 21,
+    "npcs": "Rat"
+   },
+   {
+    "name": "Goblin Village",
+    "x": 2957,
+    "y": 3502,
+    "z": 0,
+    "count": 18,
+    "npcs": "Goblin"
+   },
+   {
+    "name": "Lumbridge (3213,3211)",
+    "x": 3213,
+    "y": 3211,
+    "z": 0,
+    "count": 16,
+    "npcs": "Rat, Man, Woman"
+   }
+  ],
+  "combat:novice": [
+   {
+    "name": "Lumbridge cows/farm east (3250,3246)",
+    "x": 3250,
+    "y": 3246,
+    "z": 0,
+    "count": 47,
+    "npcs": "Goblin, Giant spider, Cow"
+   },
+   {
+    "name": "Lumbridge Swamp (3212,3183)",
+    "x": 3212,
+    "y": 3183,
+    "z": 0,
+    "count": 35,
+    "npcs": "Big frog, Giant rat, Frog"
+   },
+   {
+    "name": "Fred's farm/chickens (3150,3307)",
+    "x": 3150,
+    "y": 3307,
+    "z": 0,
+    "count": 30,
+    "npcs": "Goblin, Cow, Cow calf"
+   },
+   {
+    "name": "Lumbridge Swamp (3186,3185)",
+    "x": 3186,
+    "y": 3185,
+    "z": 0,
+    "count": 27,
+    "npcs": "Frog, Big frog, Giant frog"
+   },
+   {
+    "name": "Lumbridge cows/farm east (3254,3283)",
+    "x": 3254,
+    "y": 3283,
+    "z": 0,
+    "count": 25,
+    "npcs": "Cow, Cow calf"
+   },
+   {
+    "name": "Fred's farm/chickens (3186,3313)",
+    "x": 3186,
+    "y": 3313,
+    "z": 0,
+    "count": 21,
+    "npcs": "Cow, Cow calf, Goblin"
+   },
+   {
+    "name": "Fred's farm/chickens (3188,3284)",
+    "x": 3188,
+    "y": 3284,
+    "z": 0,
+    "count": 21,
+    "npcs": "Goblin, Cow, Ram"
+   },
+   {
+    "name": "Champions' Guild",
+    "x": 3182,
+    "y": 3335,
+    "z": 0,
+    "count": 19,
+    "npcs": "Cow, Cow calf, Farmer"
+   },
+   {
+    "name": "Lumbridge",
+    "x": 3252,
+    "y": 3221,
+    "z": 0,
+    "count": 19,
+    "npcs": "Goblin, Woman, Man"
+   },
+   {
+    "name": "Stronghold of Security",
+    "x": 1870,
+    "y": 5223,
+    "z": 0,
+    "count": 19,
+    "npcs": "Minotaur, Goblin, Wolf"
+   },
+   {
+    "name": "Goblin Village",
+    "x": 2957,
+    "y": 3502,
+    "z": 0,
+    "count": 18,
+    "npcs": "Goblin"
+   },
+   {
+    "name": "Lumbridge Swamp (3184,3162)",
+    "x": 3184,
+    "y": 3162,
+    "z": 0,
+    "count": 17,
+    "npcs": "Frog, Giant rat, Big frog"
+   }
+  ],
+  "combat:intermediate": [
+   {
+    "name": "Stronghold of Security (1898,5234)",
+    "x": 1898,
+    "y": 5234,
+    "z": 0,
+    "count": 25,
+    "npcs": "Goblin, Minotaur, Wolf"
+   },
+   {
+    "name": "Stronghold of Security (1871,5225)",
+    "x": 1871,
+    "y": 5225,
+    "z": 0,
+    "count": 22,
+    "npcs": "Minotaur, Goblin, Wolf"
+   },
+   {
+    "name": "Stronghold of Security (2165,5259)",
+    "x": 2165,
+    "y": 5259,
+    "z": 0,
+    "count": 22,
+    "npcs": "Spider"
+   },
+   {
+    "name": "Lumbridge Swamp (3209,3181)",
+    "x": 3209,
+    "y": 3181,
+    "z": 0,
+    "count": 15,
+    "npcs": "Big frog, Giant frog"
+   },
+   {
+    "name": "Lumbridge Swamp (3186,3185)",
+    "x": 3186,
+    "y": 3185,
+    "z": 0,
+    "count": 14,
+    "npcs": "Big frog, Giant frog"
+   },
+   {
+    "name": "Barbarian Village",
+    "x": 3082,
+    "y": 3440,
+    "z": 0,
+    "count": 12,
+    "npcs": "Barbarian, Unicorn"
+   },
+   {
+    "name": "Ice Mountain/Dwarven mine",
+    "x": 3017,
+    "y": 3444,
+    "z": 0,
+    "count": 12,
+    "npcs": "Dwarf, Black Guard"
+   },
+   {
+    "name": "Grand Exchange",
+    "x": 3210,
+    "y": 3475,
+    "z": 2,
+    "count": 11,
+    "npcs": "Guard"
+   },
+   {
+    "name": "Varrock sewers",
+    "x": 3248,
+    "y": 9908,
+    "z": 0,
+    "count": 10,
+    "npcs": "Ghost, Skeleton, Zombie"
+   },
+   {
+    "name": "Asgarnian Ice Dungeon",
+    "x": 2993,
+    "y": 9577,
+    "z": 0,
+    "count": 9,
+    "npcs": "Pirate"
+   },
+   {
+    "name": "Champions' Guild",
+    "x": 3221,
+    "y": 3375,
+    "z": 0,
+    "count": 9,
+    "npcs": "Dark wizard, Guard, Thief"
+   },
+   {
+    "name": "Dwarven Mine",
+    "x": 3020,
+    "y": 9813,
+    "z": 0,
+    "count": 9,
+    "npcs": "Dwarf, Scorpion"
+   }
+  ],
+  "combat:advanced": [
+   {
+    "name": "Stronghold of Security (1998,5196)",
+    "x": 1998,
+    "y": 5196,
+    "z": 0,
+    "count": 28,
+    "npcs": "Zombie, Flesh Crawler, Giant rat"
+   },
+   {
+    "name": "Stronghold of Security (2165,5260)",
+    "x": 2165,
+    "y": 5260,
+    "z": 0,
+    "count": 24,
+    "npcs": "Spider, Scorpion"
+   },
+   {
+    "name": "Stronghold of Security (2031,5231)",
+    "x": 2031,
+    "y": 5231,
+    "z": 0,
+    "count": 18,
+    "npcs": "Zombie, Flesh Crawler, Giant rat"
+   },
+   {
+    "name": "Ice Mountain/Dwarven mine",
+    "x": 3022,
+    "y": 3512,
+    "z": 0,
+    "count": 15,
+    "npcs": "Black Knight, Fortress Guard"
+   },
+   {
+    "name": "Karamja volcano dungeon",
+    "x": 2838,
+    "y": 9648,
+    "z": 0,
+    "count": 12,
+    "npcs": "Skeleton"
+   },
+   {
+    "name": "Grand Exchange",
+    "x": 3210,
+    "y": 3475,
+    "z": 2,
+    "count": 11,
+    "npcs": "Guard"
+   },
+   {
+    "name": "Edgeville",
+    "x": 3120,
+    "y": 3474,
+    "z": 0,
+    "count": 10,
+    "npcs": "Outlaw"
+   },
+   {
+    "name": "Varrock sewers",
+    "x": 3150,
+    "y": 9875,
+    "z": 0,
+    "count": 10,
+    "npcs": "Skeleton, Moss giant"
+   },
+   {
+    "name": "Asgarnian Ice Dungeon",
+    "x": 2993,
+    "y": 9577,
+    "z": 0,
+    "count": 9,
+    "npcs": "Pirate"
+   },
+   {
+    "name": "Edgeville dungeon",
+    "x": 3124,
+    "y": 9869,
+    "z": 0,
+    "count": 9,
+    "npcs": "Hobgoblin, Zombie"
+   },
+   {
+    "name": "Champions' Guild",
+    "x": 3220,
+    "y": 3373,
+    "z": 0,
+    "count": 8,
+    "npcs": "Dark wizard, Guard"
+   },
+   {
+    "name": "Crandor",
+    "x": 2832,
+    "y": 3244,
+    "z": 0,
+    "count": 8,
+    "npcs": "Skeleton, Moss giant"
+   }
+  ],
+  "combat:expert": [
+   {
+    "name": "Stronghold of Security (2318,5231)",
+    "x": 2318,
+    "y": 5231,
+    "z": 0,
+    "count": 33,
+    "npcs": "Ghost, Ankou"
+   },
+   {
+    "name": "Stronghold of Security (2157,5300)",
+    "x": 2157,
+    "y": 5300,
+    "z": 0,
+    "count": 30,
+    "npcs": "Giant spider, Catablepon, Scorpion"
+   },
+   {
+    "name": "Stronghold of Security (2323,5198)",
+    "x": 2323,
+    "y": 5198,
+    "z": 0,
+    "count": 25,
+    "npcs": "Skeleton, Ankou"
+   },
+   {
+    "name": "Asgarnian Ice Dungeon",
+    "x": 3055,
+    "y": 9578,
+    "z": 0,
+    "count": 14,
+    "npcs": "Ice warrior, Ice giant"
+   },
+   {
+    "name": "Karamja volcano dungeon (2840,9615)",
+    "x": 2840,
+    "y": 9615,
+    "z": 0,
+    "count": 7,
+    "npcs": "Lesser demon, Skeleton"
+   },
+   {
+    "name": "Karamja volcano dungeon (2838,9559)",
+    "x": 2838,
+    "y": 9559,
+    "z": 0,
+    "count": 6,
+    "npcs": "Lesser demon"
+   },
+   {
+    "name": "Crandor (2834,3210)",
+    "x": 2834,
+    "y": 3210,
+    "z": 0,
+    "count": 5,
+    "npcs": "Bull shark"
+   },
+   {
+    "name": "Karamja volcano dungeon (2842,9639)",
+    "x": 2842,
+    "y": 9639,
+    "z": 0,
+    "count": 5,
+    "npcs": "Skeleton"
+   },
+   {
+    "name": "Crandor (2867,3204)",
+    "x": 2867,
+    "y": 3204,
+    "z": 0,
+    "count": 4,
+    "npcs": "Bull shark"
+   },
+   {
+    "name": "Crandor (2875,3244)",
+    "x": 2875,
+    "y": 3244,
+    "z": 0,
+    "count": 3,
+    "npcs": "Bull shark"
+   },
+   {
+    "name": "Wizards' Tower",
+    "x": 3110,
+    "y": 3157,
+    "z": 2,
+    "count": 1,
+    "npcs": "Lesser demon"
+   }
+  ]
+ }
+}

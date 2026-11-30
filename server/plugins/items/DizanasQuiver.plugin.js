@@ -86,6 +86,8 @@ const QUIVER_NAMES = [
 ];
 
 let pluginApi = null;
+/** Set while this plugin asks the can-equip rules itself, so wieldIntoQuiver does not answer. */
+let askingEquipRules = false;
 
 function core() {
   return pluginApi.core;
@@ -100,12 +102,21 @@ function stageOf(itemId) {
   if (itemId === I.DIZANAS_QUIVER_UNCHARGED_ || itemId === I.DIZANAS_QUIVER_L_UNCHARGED_) return "uncharged";
   if (itemId === I.DIZANAS_QUIVER || itemId === I.DIZANAS_QUIVER_L_) return "charged";
   if (itemId === I.BLESSED_DIZANAS_QUIVER || itemId === I.BLESSED_DIZANAS_QUIVER_L_) return "blessed";
+  // The max cape holds a blessed quiver: it saves ammo the same way.
+  if (itemId === I.DIZANAS_MAX_CAPE || itemId === I.DIZANAS_MAX_CAPE_2 || itemId === I.DIZANAS_MAX_CAPE_L_) return "blessed";
   return null;
+}
+
+/** The max cape keeps its own Wilderness rules (the capes plugin), only its ammo saving is the quiver's. */
+function isMaxCape(itemId) {
+  const I = itemIdentifiers();
+  return itemId === I.DIZANAS_MAX_CAPE || itemId === I.DIZANAS_MAX_CAPE_2 || itemId === I.DIZANAS_MAX_CAPE_L_;
 }
 
 /**
  * The stage of a worn quiver. Dizana's max cape "retains the perks of the blessed Dizana's
- * quiver" (Wiki), so it is one while worn; its death rules stay with broken-items.json.
+ * quiver" (Wiki), so it is one while worn; the cape's own death rules stay with broken-items.json, its stored
+ * ammo's with maxCapeDeathAmmo.
  */
 function wornStageOf(itemId) {
   const I = itemIdentifiers();
@@ -355,7 +366,8 @@ function name(itemId) {
 function fill(player) {
   const worn = wornAmmo(player);
   if (!worn) {
-    player.sendMessage("You have nothing in your worn quiver to fill your Dizana's Quiver with.");
+    // rsprox 238/04144.txt:23998, :24037 (and the Wiki): in red.
+    player.sendMessage("<col=ff3045>You have nothing in your worn quiver to fill your Dizana's Quiver with.");
     return;
   }
   if (!isArrowOrBolt(worn.getId())) {
@@ -398,21 +410,36 @@ function canWear(player, ammo) {
     player.sendMessage(EquipmentRequirements.message(unmet, `your ${name(ammo.id)}`));
     return false;
   }
-  return PluginManager.emitCanEquip(player, core().Equipment.AMMUNITION_SLOT, item) !== false;
+  askingEquipRules = true;
+  try {
+    return PluginManager.emitCanEquip(player, core().Equipment.AMMUNITION_SLOT, item) !== false;
+  } finally {
+    askingEquipRules = false;
+  }
 }
 
+/** Moves the stored ammo to the inventory; true when any moved. */
 function remove(player) {
   const ammo = stored(player);
-  if (!ammo) return;
+  if (!ammo) return false;
   const inventory = player.getInventory();
   const moved = inventory.getAddableAmount(new (core().Item)(ammo.id, ammo.amount));
   if (moved <= 0) {
     player.sendMessage("You don't have enough inventory space to do that.");
-    return;
+    return false;
   }
   inventory.adds(ammo.id, moved);
   inventory.refreshItems();
   store(player, { id: ammo.id, amount: ammo.amount - moved }, true);
+  return true;
+}
+
+/**
+ * The worn slot's Remove: rsprox (238/04144.txt:23330, 237/01156.txt:880383, 234/03299.txt:388259)
+ * follows it with this spam line. The item's own Empty isn't recorded, so it stays silent.
+ */
+function removeWorn(player) {
+  if (remove(player)) player.getPacketSender().sendTypedMessage(core().ChatType.SPAM, "You remove the ammo from Dizana's Quiver.");
 }
 
 function examine(player) {
@@ -424,7 +451,7 @@ function slotClicked(event) {
   if (event.groupId !== SLOT_COMPONENT.group || event.childId !== SLOT_COMPONENT.child) return;
   const op = Number(event.opId ?? event.action);
   event.handled = true;
-  if (op === OP.REMOVE) remove(event.player);
+  if (op === OP.REMOVE) removeWorn(event.player);
   else if (op === OP.FILL_OR_SWAP) (stored(event.player) ? swap : fill)(event.player);
   else if (op === OP.EXAMINE) examine(event.player);
 }
@@ -471,7 +498,8 @@ function renderOpen(player) {
   const ammo = stored(player);
   const quiver = wornQuiverItem(player) ?? [player.getInventory().getItems?.() ?? [], player.getEquipment().getItems?.() ?? []]
     .flat().find((item) => stageOf(item?.getId?.()));
-  const stage = quiver ? stageOf(quiver.getId()) : "uncharged";
+  // A worn Dizana's max cape is a blessed quiver (wornStageOf), so a carried quiver's Open shows its permanence.
+  const stage = quiver ? wornStageOf(quiver.getId()) : "uncharged";
   const charges = quiver ? itemCharges(quiver) : 0;
   const blessing = quiver ? blessingProgress(quiver) : 0;
   const sender = player.getPacketSender();
@@ -517,9 +545,16 @@ function decrementAmmo(player, pos, amount, delayTicks = 0) {
   const stack = player.getAttribute(ATTRIBUTE);
   const ammoId = stored(player).id;
   const dropChance = 80 - PluginManager.rangedAmmoRecovery(player);
+  // Content may keep some shots out of the roll altogether (a league relic), as the core asks for
+  // worn ammunition. `extra`: shots given back on top (Demonic Pacts' Regenerate above 100%),
+  // added to the same stack.
+  const saving = { player, itemId: ammoId, amount, saved: 0, extra: 0 };
+  pluginApi.emitCustomEvent("ranged:ammo-saving", saving);
+  const rolled = amount - Math.min(amount, Math.max(0, saving.saved | 0));
+  const extra = Math.max(0, saving.extra | 0);
   let used = 0;
   let dropped = 0;
-  for (let shot = 0; shot < amount; shot++) {
+  for (let shot = 0; shot < rolled; shot++) {
     const roll = Misc.getRandom(99);
     if (roll < BREAK_CHANCE) used++;
     else if (roll < BREAK_CHANCE + dropChance) dropped++;
@@ -529,7 +564,7 @@ function decrementAmmo(player, pos, amount, delayTicks = 0) {
     // Swapped or emptied mid-flight: leave the new contents alone.
     if (!ammo || ammo.id !== ammoId || player.getAttribute(ATTRIBUTE) !== stack) return;
     if (dropped > 0 && pos) ItemOnGroundManager.registerLocation(player, new Item(ammoId, dropped), pos);
-    const left = ammo.amount - used - dropped;
+    const left = ammo.amount - used - dropped + extra;
     // Emptied without a line, as worn ammo is (rsprox 227/00096:101682); the next attempt says so.
     store(player, { id: ammoId, amount: left }, true);
   };
@@ -605,7 +640,7 @@ function wildernessLevel(player) {
 }
 
 function shouldKeepQuiver({ player, item }) {
-  if (!stageOf(item?.getId?.())) return null;
+  if (!stageOf(item?.getId?.()) || isMaxCape(item.getId())) return null;
   const level = wildernessLevel(player);
   if (level <= 0) return null;
   if (level <= 20 || isLocked(item.getId())) return true;
@@ -626,9 +661,35 @@ function clearQuiverState(player, item) {
   store(player, null);
 }
 
+/**
+ * Dizana's max cape holds the quiver's ammo while worn, and its Wilderness death keeps the quiver's ammo rule (Wiki,
+ * Dizana's quiver: locking applies to "its max cape variant" too): up to level 20, or unlocked above it, the ammo
+ * drops where the player died; a locked cape above 20 loses it. The cape itself breaks by broken-items.json, which
+ * on a PvP death can change or destroy it before this plugin's death hook sees it, so that death comes through
+ * `broken-items:pvp-death`; other Wilderness deaths (to an NPC) through deathItemDrop.
+ */
+function maxCapeDeathAmmo(event) {
+  const { player, item } = event;
+  const I = itemIdentifiers();
+  if (item?.getId?.() !== I.DIZANAS_MAX_CAPE && item?.getId?.() !== I.DIZANAS_MAX_CAPE_L_) return;
+  const locked = item.getId() === I.DIZANAS_MAX_CAPE_L_;
+  const level = wildernessLevel(player);
+  const ammo = stored(player);
+  if (level <= 0 || !ammo || event.shouldDropItems === false) return;
+  if (event.location && (level <= 20 || !locked)) {
+    const { Item, ItemOnGroundManager } = core();
+    ItemOnGroundManager.registerLocation(PlayerDeathTask.lootOwner(player, event.killer), new Item(ammo.id, ammo.amount), event.location);
+  }
+  store(player, null);
+}
+
 function deathItemDrop(event) {
   const { player, item } = event;
-  if (!stageOf(item?.getId?.())) return;
+  if (!stageOf(item?.getId?.())) {
+    maxCapeDeathAmmo(event);
+    return;
+  }
+  if (isMaxCape(item.getId())) return;
   const level = wildernessLevel(player);
   if (level <= 0) return;
   const ammo = stored(player);
@@ -668,6 +729,44 @@ function pickupIntoQuiver(event) {
   });
 }
 
+/**
+ * Wielding arrows or bolts the worn quiver already holds adds them to its stack, unless the
+ * ammo slot holds the same item (the equip stacks there), so the worn ammo stays on and the
+ * same ammo never sits in both slots. The equip's own level checks have already passed; the
+ * other can-equip rules (duels, F2P) are asked before the ammo moves.
+ */
+function wieldIntoQuiver(event) {
+  const { player, slot, item } = event;
+  if (askingEquipRules || slot !== core().Equipment.AMMUNITION_SLOT || !wornQuiver(player)) return;
+  const ammo = stored(player);
+  const id = item?.getId?.() ?? -1;
+  if (!ammo || ammo.id !== id || wornAmmo(player)?.getId?.() === id) return;
+  const plain = (stack) => Object.keys(stack.getMeta?.() ?? {}).length === 0
+    && !stack.isPresetItem?.() && !stack.isUntradeable?.() && !stack.isUnbankable?.();
+  if (!plain(item)) return;
+  // The equip is of a whole inventory stack; a rule check of some other item (a preset's) is left alone.
+  const inventory = player.getInventory();
+  const from = inventory.getItems().findIndex((held) => held && held.getId() === id && held.getAmount() === item.getAmount() && plain(held));
+  if (from < 0) return;
+  askingEquipRules = true;
+  let allowed;
+  try {
+    allowed = PluginManager.emitCanEquip(player, slot, item) !== false;
+  } finally {
+    askingEquipRules = false;
+  }
+  event.allow = false;
+  if (!allowed) return;
+  const moved = Math.min(inventory.getItems()[from].getAmount(), MAX_AMOUNT - ammo.amount);
+  if (moved <= 0) {
+    player.sendMessage("Your quiver cannot hold any more of that ammunition.");
+    return;
+  }
+  inventory.deleteAtSlot(from, moved, false);
+  inventory.refreshItems();
+  store(player, { id, amount: ammo.amount + moved }, true);
+}
+
 function login({ player }) {
   sendSlot(player);
 }
@@ -682,11 +781,13 @@ module.exports = {
     api.persistAttribute(AVA_ATTRIBUTE, 0);
     api.onPlayerLogin(login);
     api.onGroundItemPickup(pickupIntoQuiver);
+    api.onCanEquip(wieldIntoQuiver);
     api.onInterfaceActionClick(slotClicked);
     api.onItemOnItem(itemOnItem, { noted: false });
     api.onCombatHitResolved(spendCharge);
     api.onShouldKeepItemOnDeath(shouldKeepQuiver);
     api.onPlayerDeathItemDrop(deathItemDrop);
+    api.onCustomEvent("broken-items:pvp-death", maxCapeDeathAmmo);
     api.registerCustomInterface(buildOpenInterface());
     for (const quiver of QUIVER_NAMES) {
       api.onItemAction(quiver, { Open: openQuiver, Empty: emptyQuiver, Uncharge: uncharge });
@@ -704,5 +805,5 @@ module.exports = {
   stored,
   firedAmmunition,
   slotClicked,
-  _test: { stageOf, idFor, itemCharges, blessingProgress, chargeWithSplinters, uncharge, blessAtShrine, upgradeWithAva, avaRecovery, hasSunfire, quiverBonuses, spendCharge, shouldKeepQuiver, deathItemDrop, openQuiver, renderOpen, activeAmmoId, brokenIdFor, pickupIntoQuiver },
+  _test: { stageOf, idFor, itemCharges, blessingProgress, chargeWithSplinters, uncharge, blessAtShrine, upgradeWithAva, avaRecovery, hasSunfire, quiverBonuses, spendCharge, shouldKeepQuiver, deathItemDrop, openQuiver, renderOpen, activeAmmoId, brokenIdFor, pickupIntoQuiver, wieldIntoQuiver },
 };

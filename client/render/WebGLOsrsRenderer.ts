@@ -201,6 +201,7 @@ import {
 import { KNOWN_WATER_TEXTURE_IDS } from "./water/WaterTextureIds";
 
 import * as render from "./render";
+import { getPerformancePolicy, type PerformancePolicy } from "../game/performance/PerformancePolicy";
 import { RENDER_CONSTANTS, TextureFilterMode, HD_SKY_COLOR_VEC4, HD_AUTO_FOG_DEPTH_FACTOR } from "./render/constants";
 import type {
     BrowserQualityProfile,
@@ -621,6 +622,8 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
     cullBackFace: boolean = true;
 
     msaaEnabled: boolean = false;
+    /** Exact sample count the Performance preset asks for when the GPU plugin is off. */
+    performanceMsaaSamples: number = 0;
     /** MSAA samples the scene framebuffer was last built for, before the GPU's cap. */
     msaaSamplesRequested: number = 0;
     fxaaEnabled: boolean = false;
@@ -706,6 +709,7 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
         map: WebGLMapSquare;
         ecsId: number;
         dataOffset: number;
+        cosmetic?: import("../game/plugins/ScenePresentation").CosmeticNpc;
     }> = [];
     // mirror sceneDrawCycleMarker/tileDrawCycleMarkers submission dedupe
     // for tile-centered single-tile actors.
@@ -1333,7 +1337,17 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
     }
 
     async init(): Promise<void> {
+        this.applyPerformancePolicy(getPerformancePolicy());
         return render.init(this);
+    }
+
+    /** Live part of the Performance preset; worker/cache changes are startup-only. */
+    public applyPerformancePolicy(policy: PerformancePolicy): void {
+        this.msaaEnabled = policy.sceneMsaaSamples > 0;
+        this.performanceMsaaSamples = policy.sceneMsaaSamples;
+        if (policy.fpsLimit !== null) this.fpsLimit = policy.fpsLimit;
+        this.autoFogDepthFactor = policy.autoFogDepthFactor;
+        this.colorBanding = policy.colorBanding;
     }
 
     public clearDynamicNpcAnimRuntimeState(): void {
@@ -1458,6 +1472,11 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
 
     override initCache(): void {
         return render.initCache(this);
+    }
+
+    override invalidateAnimationCaches(): void {
+        this.gfxRenderer?.clear();
+        this.clearDynamicNpcAnimRuntimeState();
     }
 
     override invalidateDefinitionCaches(): void {
@@ -2089,7 +2108,7 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
     }
 
     public resolveNpcHighlightTargetFromEntry(
-        entry: Pick<SimpleMenuEntry, "targetType" | "targetId" | "mapX" | "mapY" | "npcServerId"> | undefined,
+        entry: Pick<SimpleMenuEntry, "targetType" | "targetId" | "mapX" | "mapY" | "npcServerId" | "cosmeticNpcKey"> | undefined,
         fallbackTile?: { tileX: number; tileY: number; plane?: number },
     ): NpcHighlightTarget | undefined {
         return render.resolveNpcHighlightTargetFromEntry(this, entry, fallbackTile);
@@ -2102,7 +2121,7 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
     }
 
     public resolveInteractHighlightTargetFromEntry(
-        entry: Pick<SimpleMenuEntry, "targetType" | "targetId" | "mapX" | "mapY" | "npcServerId"> | undefined,
+        entry: Pick<SimpleMenuEntry, "targetType" | "targetId" | "mapX" | "mapY" | "npcServerId" | "cosmeticNpcKey"> | undefined,
         fallbackTile?: { tileX: number; tileY: number; plane?: number },
     ): InteractHighlightTarget | undefined {
         return render.resolveInteractHighlightTargetFromEntry(this, entry, fallbackTile);
@@ -2420,8 +2439,9 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
         roofPlaneLimit: number,
         map?: WebGLMapSquare,
         lod: boolean = false,
+        gearTexturesByOffset?: ReadonlyMap<number, readonly number[]>,
     ): void {
-        return render.drawWithRoofPlaneFilter(this, drawCall, drawRanges, drawRangePlanes, roofPlaneLimit, map, lod);
+        return render.drawWithRoofPlaneFilter(this, drawCall, drawRanges, drawRangePlanes, roofPlaneLimit, map, lod, gearTexturesByOffset);
     }
 
     public getMapTileDistanceFromPoint(map: WebGLMapSquare, tileX: number, tileY: number): number {
@@ -2583,9 +2603,10 @@ export class WebGLOsrsRenderer extends GameRenderer<WebGLMapSquare> {
             terrainData: Int8Array.from(payload.terrainData),
             objectData: payload.objectData?.length ? Int8Array.from(payload.objectData) : undefined,
         });
-        if (!payload.allowReload) return;
         const mapX = regionId >> 8;
         const mapY = regionId & 0xff;
+        this.mapManager.invalidMapIds.delete(getMapSquareId(mapX, mapY));
+        if (!payload.allowReload) return;
         if (!this.mapManager.getMap(mapX, mapY)) return;
         this.pendingLocUpdates.add(getMapSquareId(mapX, mapY));
         this.scheduleLocReload(mapX, mapY);

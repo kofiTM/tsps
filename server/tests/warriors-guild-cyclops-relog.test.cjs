@@ -103,6 +103,21 @@ function dropsFor(t, h, player) {
   return drops.map((drop) => drop.itemId);
 }
 
+test("the base drops distinguish upstairs and basement cyclopes", () => {
+  const { loadDrops, tableForNpc } = require("../plugins/npcs/NpcDrops.plugin").__internals;
+  loadDrops();
+  const upstairs = [2463, 2464, 2465, 2466, 2467, 2468];
+  const basement = [2137, 2138, 2139, 2140, 2141, 2142];
+  for (const id of [...upstairs, ...basement]) {
+    const { entries } = tableForNpc(id);
+    const bones = entries.filter((entry) => entry.item_id === I.BIG_BONES);
+    assert.equal(bones.length, 1, `cyclops ${id} has one Big bones row`);
+    assert.ok(bones[0].always);
+    assert.deepEqual(bones[0].quantity, [1, 1]);
+    assert.equal(entries.some((entry) => entry.item_id === I.DRAGON_DEFENDER), basement.includes(id));
+  }
+});
+
 test("tokens keep crumbling on the minute clock after a relog inside the room", (t) => {
   const h = cyclopesHandlers();
   const first = enterTopRoom(t, h, { tokens: 200 });
@@ -164,9 +179,13 @@ test("a player who logged out outside the room logs back in with no room state",
   first.p.setLocation(at(TOP_LOBBY_TILE));
   tick(h, first.p, ARRIVING_TICKS + 1); // the room clock notices they left
   const second = relog(t, h, first);
+  assert.deepEqual(second.p.getAttribute("warriors-guild:room"), {}, "no clock was resumed for someone who was outside");
+  // Put back in the room without the door, they are on a fresh clock from then (no entry fee, a minute to the first 10).
   second.p.setLocation(at(TOP_ROOM_TILE));
-  tick(h, second.p, ARRIVING_TICKS + MINUTE_TICKS);
-  assert.equal(tokensOf(second.p), 190, "no clock was resumed for someone who was outside");
+  tick(h, second.p, MINUTE_TICKS - 1);
+  assert.equal(tokensOf(second.p), 190, "not a stale clock");
+  tick(h, second.p, 1);
+  assert.equal(tokensOf(second.p), 180, "a fresh one");
 });
 
 /** Saves a player who is still online (autosave, shutdown or a crash: no logout hook) and loads a fresh Player at the same spot. */
@@ -206,9 +225,12 @@ test("a save taken after leaving the room carries no room state", (t) => {
   first.p.setLocation(at(TOP_LOBBY_TILE));
   tick(h, first.p, ARRIVING_TICKS + 1);
   const second = saveWithoutLogout(t, h, first);
+  assert.deepEqual(second.p.getAttribute("warriors-guild:room"), {});
   second.p.setLocation(at(TOP_ROOM_TILE));
-  tick(h, second.p, ARRIVING_TICKS + MINUTE_TICKS);
-  assert.equal(tokensOf(second.p), 190);
+  tick(h, second.p, MINUTE_TICKS - 1);
+  assert.equal(tokensOf(second.p), 190, "not a stale clock");
+  tick(h, second.p, 1);
+  assert.equal(tokensOf(second.p), 180, "a fresh one");
 });
 
 test("logging in inside a room with no saved state moves the player out", (t) => {
@@ -236,4 +258,22 @@ test("corrupt saved room state is treated as no state", (t) => {
     h.login({ player: f.p, username: f.p.getUsername(), isNewAccount: false });
     assert.equal(f.p.getLocation().getX(), TOP_DOOR_TILE.x - 1, JSON.stringify(state));
   }
+});
+
+test("a league character's boosted drops make the defender likelier (the Boosted drops page's Cyclops row)", (t) => {
+  const h = cyclopesHandlers();
+  // A roll of 3 in 50 is a defender only at 5x (Demonic Pacts from tier 4), never at the 1/50 base.
+  const rollAt3 = (f) => {
+    t.mock.method(Guild, "random", () => 3);
+    const drops = [];
+    h.drops({ player: f.p, npc: { getLocation: () => f.p.getLocation() }, npcId: core.NpcIdentifiers.CYCLOPS_10, drops });
+    return drops.map((drop) => drop.itemId);
+  };
+  const main = enterTopRoom(t, h, { tokens: 200, defender: I.BRONZE_DEFENDER });
+  assert.deepEqual(rollAt3(main), [], "a main character: 1/50");
+  const league = enterTopRoom(t, h, { tokens: 200, defender: I.BRONZE_DEFENDER });
+  league.p.setProfile("league");
+  league.p.setAttribute("league:type", 6);
+  league.p.setAttribute("league:relics", { 0: 1, 1: 1, 2: 1, 3: 1 });
+  assert.deepEqual(rollAt3(league), [I.IRON_DEFENDER], "Demonic Pacts tier 4: 5/50, the next defender");
 });

@@ -1,9 +1,10 @@
+const { hasKey } = require("../../items/KeyAvailability");
 /** Dragon Slayer I: revision240 RSProx stages, offerings, voyage and Elvarg proof. See docs/f2p-adventure-parity.md. */
 const CameraShake = require("../../interface/CameraShake.plugin");
 
 module.exports = function registerDragonSlayerQuest(api) {
   const { Skill, Item, Location, Animation, Graphic, GameObject, ForceMovement, TaskManager, CountdownTask, TemplatedInstanceArea, DialogueChainBuilder, Area, Boundary, ChatType, CombatSpells, CombatType, MagicCombatMethod, PendingHit, Projectile, ActionDialogue, StatementDialogue, ItemIdentifiers, NpcIdentifiers, ObjectIdentifiers } = api.core;
-  const { registerQuest, startTranscript, getRegisteredQuests, loadTranscripts } = require("../QuestRuntime");
+  const { registerQuest, startTranscript, getRegisteredQuests, loadTranscripts, questStartMessage } = require("../QuestRuntime");
 
   const GUILDMASTER_NPC_ID = NpcIdentifiers.GUILDMASTER;
   const DUKE_HORACIO_NPC_ID = NpcIdentifiers.DUKE_HORACIO;
@@ -288,7 +289,11 @@ module.exports = function registerDragonSlayerQuest(api) {
   const hasItem = (player, itemId, amount = 1) => player.getInventory().getAmount(itemId) >= amount;
   const hasCrandorMap = (player) => hasItem(player, ITEM.crandorMap);
   const hasAllMapPieces = (player) => MAP_PIECES.every((id) => hasItem(player, id));
-  const ownsMapPiece = (player, itemId) => hasItem(player, itemId) || hasCrandorMap(player);
+  /** Carried or banked (bank tabs only: the search tab repeats them, placeholders hold 0). */
+  const owns = (player, itemId) => hasItem(player, itemId) || (player.getBanks?.() ?? []).some((bank, tab) =>
+    tab !== api.core.Bank.BANK_SEARCH_TAB_INDEX && Number(bank?.getAmount(itemId) ?? 0) > 0);
+  /** A piece is owned on its own or inside the joined Crandor map, carried or banked. */
+  const ownsMapPiece = (player, itemId) => owns(player, itemId) || owns(player, ITEM.crandorMap);
   const questPoints = (player) => Number(player.getAttribute(QUEST_POINTS_ATTRIBUTE)) || 0;
   const oracleState = (player) => Number(player.getAttribute(ATTR_ORACLE)) || 0;
   const setOracleState = (player, value) => player.setAttribute(ATTR_ORACLE, value);
@@ -424,7 +429,7 @@ module.exports = function registerDragonSlayerQuest(api) {
   function fireAt(scene, source, target, delay) {
     const at = scene.sourceTile(...target), sender = scene.owner.getPacketSender();
     sender.sendProjectile(scene.sourceTile(...source), at, 0, 55, FIREBALL, 1000, 0, null, delay, 0);
-    sender.sendGraphic(new Graphic(FIRE_IMPACT_GRAPHIC, delay + 55), at).sendSoundEffect(3741, 1, delay + 55);
+    sender.sendGraphic(Graphic.delayed(FIRE_IMPACT_GRAPHIC, delay + 55), at).sendSoundEffect(3741, 1, delay + 55);
   }
   function sceneFire(scene, id, x, y, z = 1) {
     const object = new GameObject(id, scene.sourceTile(x, y, z), 10, 0, scene);
@@ -515,7 +520,7 @@ module.exports = function registerDragonSlayerQuest(api) {
     if (npcId === GUILDMASTER_NPC_ID && text.startsWith("You'll have to speak to Oziach")) request.before = () => {
       if (!pendingStart.has(player) || quest.getStage(player) !== 0 || questPoints(player) < REQUIRED_QUEST_POINTS) return;
       pendingStart.delete(player); quest.setStage(player, STAGE_GUILDMASTER);
-      player.sendMessage("You've started a new quest: <col=081190>Dragon Slayer I</col>");
+      player.sendMessage(questStartMessage(player, "Dragon Slayer I"));
     };
     if (npcId === OZIACH_NPC_ID && text === "Slay the dragon of Crandor!") request.before = () => {
       if (quest.getStage(player) !== STAGE_GUILDMASTER) return;
@@ -1062,7 +1067,7 @@ module.exports = function registerDragonSlayerQuest(api) {
       crossMazeDoor(player, event.object, at);
       return;
     }
-    if (quest.getStage(player) < STAGE_OZIACH || !hasItem(player, ITEM.mazeKey)) {
+    if (quest.getStage(player) < STAGE_OZIACH || !hasKey(api, player, ITEM.mazeKey)) {
       // RSProx 468 (ticks 6449 and 6732): this message and sound 2402 on the front door.
       player.sendMessage("This door is securely locked.");
       player.getPacketSender().sendSoundEffect(MELZAR_DOOR_LOCKED_SOUND, 1, 0);

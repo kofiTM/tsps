@@ -128,6 +128,29 @@ class EntityMirror(
     }
 
     /**
+     * tsps's type customisation (an Echo boss) as OSRS's body customisation, name change and level
+     * change, as live sends an Echo (rsprox 1158/1161). OSRS recolours are one destination per
+     * source colour of the type: a source tsps doesn't name maps to itself, so an empty tsps list
+     * clears the type's recolours. A customisation without fields resets all three.
+     */
+    private fun applyTypeCustomisation(info: NpcAvatarExtendedInfo, type: Int, custom: ActorBlock.TypeCustomisation) {
+        if (custom.isReset) {
+            info.resetBodyCustomisations()
+            info.setNameChange(null)
+            info.setCombatLevelChange(-1)
+            return
+        }
+        if (custom.models != null || custom.recolours != null) {
+            val destinations = custom.recolours?.let { pairs ->
+                npcTypes.recolourSources(type).map { source -> pairs.firstOrNull { it.first == source }?.second ?: source }
+            } ?: emptyList()
+            info.setBodyCustomisation(custom.models ?: npcTypes.models(type), destinations, emptyList())
+        }
+        custom.name?.let(info::setNameChange)
+        custom.combatLevel?.let(info::setCombatLevelChange)
+    }
+
+    /**
      * The other players are full rsprot observers too, so each tick computes info packets for
      * them that only their own sessions would send; release those so rsprot doesn't report them.
      */
@@ -172,6 +195,7 @@ class EntityMirror(
             }
         }
         block.movementType?.let(info::setMoveSpeed)
+        block.temporaryMoveSpeed?.let(info::setTempMoveSpeed)
         if (block.resetPath) info.setTempMoveSpeed(TELEPORT_MOVE_SPEED)
         // Relative to the end tile the player was just placed on (see applyPlayers).
         block.exactMove?.let { info.setExactMove(it.startX - it.endX, it.startZ - it.endZ, it.startCycle, 0, 0, it.endCycle, it.direction) }
@@ -184,10 +208,12 @@ class EntityMirror(
 
     private fun applyNpc(info: NpcAvatarExtendedInfo, block: ActorBlock, type: Int) {
         block.modelCustomisation?.let { applyModelCustomisation(info, type, it) }
+        block.typeCustomisation?.let { applyTypeCustomisation(info, type, it) }
         block.tint?.let { info.setTinting(it.start, it.end, it.hue, it.saturation, it.lightness, it.weight) }
         block.forcedChat?.let(info::setSay)
         block.faceEntity?.let(info::setFacePathingEntity)
         block.faceTile?.let { (x, z) -> info.setFaceCoordGrid(x, z, instant = false, walkMode = 0) }
+        block.faceAngle?.let { (angle, instant) -> info.setFaceAngle(angle, instant) }
         block.animation?.let { (id, delay) -> info.setSequence(id, delay) }
         for (hit in block.hits) info.addHitMark(-1, hit.type, hit.type, hit.damage, hit.delay)
         for (bar in block.headbars) {

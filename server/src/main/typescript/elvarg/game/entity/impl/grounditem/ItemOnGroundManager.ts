@@ -31,6 +31,11 @@ export class ItemOnGroundManager {
     // not aged this cycle (e.g. an NPC drop made by a task) still ages once more.
     private static finishedCycle = -1;
 
+    /** Whether this cycle's ground-item pass has run, so a stack added now is not aged again until the next. */
+    public static hasAgedCycle(cycle: number): boolean {
+        return this.finishedCycle === cycle;
+    }
+
     public static onRegionChange(player: Player): void {
         player.getPacketSender().sendGroundItems(
             World.getItems().filter((item) => this.canSee(player, item))
@@ -118,23 +123,33 @@ export class ItemOnGroundManager {
                 return;
         }
     }
-    public static register(item: ItemOnGround) {
+    /**
+     * `keepLifetime` leaves the stack's age as it is (a stack moved by {@link relocate}) instead of starting it now.
+     * Returns the stack that now holds the item: a stackable merged into a stack already on the tile is that
+     * stack, not `item`, which never reaches the floor (issue 6832: a laid bird snare's merged stack outlived it).
+     */
+    public static register(item: ItemOnGround, keepLifetime = false): ItemOnGround {
         const areaDelay = item.getPrivateArea()?.groundItemDespawnDelay?.();
         if (item.despawnDelay == null && areaDelay != null) item.setDespawnDelay(areaDelay);
-        // Check for merge with existing stackables..
-        if (item.getItem().getDefinition().isStackable()) {
-            if (this.merge(item)) {
-                return;
+        // Check for merge with existing stackables.. A moved stack stays its own: a merge would restart the
+        // other stack's timer and could make an owner-only stack public.
+        if (!keepLifetime && item.getItem().getDefinition().isStackable()) {
+            const merged = this.merge(item);
+            if (merged) {
+                return merged;
             }
         }
 
         // We didn't need to modify a previous item.
         // Simply register the given item to the world..
+        if (!keepLifetime) item.restartLifetime();
         World.getItems().push(item);
         ItemOnGroundManager.perform(item, OperationType.CREATE);
+        return item;
     }
 
-    public static merge(item: ItemOnGround): boolean {
+    /** The stack on `item`'s tile that took its amount, or null when none could. */
+    public static merge(item: ItemOnGround): ItemOnGround | null {
         let iterator = World.getItems().values();
         for (let item_ of iterator) {
             if (item_ == null || item_.isPendingRemoval() || item_ === item) {
@@ -183,12 +198,12 @@ export class ItemOnGroundManager {
                 item_.getItem().incrementAmountBy(item.getItem().getAmount());
                 if (recurring) item_.mergeRespawnAmount(item);
                 item_.setOldAmount(oldAmount);
-                item_.setTick(0);
+                item_.restartLifetime();
                 ItemOnGroundManager.perform(item_, OperationType.ALTER);
-                return true;
+                return item_;
             }
         }
-        return false;
+        return null;
     }
     public static deregister(item: ItemOnGround) {
         item.setPendingRemoval(true);
@@ -210,9 +225,10 @@ export class ItemOnGroundManager {
             const item = this.getGroundItemById(stackId, player);
             return item && matches(item) ? item : null;
         }
-        // Different owners' stacks of one item stay apart: prefer the clicker's own, so an Ironman's drop on a
-        // main's public pile is the one their Take picks up (an Ironman may not take the main's).
+        // Different owners' stacks of one item stay apart: prefer the clicker's own, then an unowned one (a
+        // static spawn), so an Ironman's Take picks up what it may take before a main's public pile.
         return World.getItems().find((item) => matches(item) && this.isOwner(player.getUsername(), item))
+            ?? World.getItems().find((item) => matches(item) && !item.getOwner())
             ?? World.getItems().find(matches) ?? null;
     }
 
@@ -285,6 +301,21 @@ export class ItemOnGroundManager {
             : inventory.getFreeSlots();
     }
 
+    /**
+     * The item a take credits: the spawn's pickup item, or its note when a "ground-items:reward"
+     * handler sets `noted` (a diary reward that notes a spawn, say). Items with no note stay as they are.
+     */
+    public static rewardItem(player: Player, groundItem: ItemOnGround, source: "pickup" | "telegrab" = "pickup"): Item {
+        const item = groundItem.getPickupItem();
+        const request = { player, groundItem, source, itemId: item.getId(), noted: false };
+        PluginManager.emitCustomEvent("ground-items:reward", request);
+        if (request.noted !== true) return item;
+        const definition = ItemDefinition.forId(item.getId());
+        const noteId = definition.isNoted() ? -1 : definition.getNoteId();
+        return noteId >= 0 && ItemDefinition.forId(noteId).isNoted()
+            ? new Item(noteId, item.getAmount(), item.getMeta()) : item;
+    }
+
     /** Generic credit/removal bookkeeping; callers retain their own reach and timing rules. */
     public static transferToInventory(player: Player, groundItem: ItemOnGround, source: "pickup" | "telegrab" = "pickup"): number {
         if (this.transfers.has(groundItem) || this.transferPlayers.has(player)
@@ -303,7 +334,7 @@ export class ItemOnGroundManager {
         const inventory = player.getInventory(), item = groundItem.getItem();
         const groundAmount = item.getAmount();
         if (!Number.isSafeInteger(groundAmount) || groundAmount <= 0) return 0;
-        const reward = groundItem.getPickupItem();
+        const reward = this.rewardItem(player, groundItem, source);
         const pickedUpAmount = Math.min(groundAmount, this.inventoryCapacity(player, reward));
         if (pickedUpAmount <= 0) {
             inventory.full();
@@ -358,8 +389,24 @@ export class ItemOnGroundManager {
             -1, privateArea);
         if (options.enabledOps != null) i.setEnabledOps(options.enabledOps);
         if (options.despawnDelay != null) i.setDespawnDelay(options.despawnDelay);
-        this.register(i);
-        return i;
+        return this.register(i);
+    }
+
+    /**
+     * Moves a floor stack to `position` (out of an instance that is closing) as the same stack: its owner,
+     * visibility, lifetime and the ticks it has already lain there carry over, so the move neither restarts
+     * its despawn nor its owner-only time (Wiki: Drops). It arrives as an ordinary stack in `privateArea`.
+     */
+    public static relocate(item: ItemOnGround, position: Location, privateArea: PrivateArea | null = null): ItemOnGround {
+        this.deregister(item);
+        const moved = new ItemOnGround(item.getState(), item.getOwner(), position, item.getItem(), item.getgoesGlobal(),
+            -1, privateArea, false, item.pickupReplacement);
+        moved.setDespawnDelay(item.getDespawnDelay());
+        moved.setEnabledOps(item.getEnabledOps());
+        moved.setTick(item.getTick());
+        moved.agedCycle = item.getAgedCycle();
+        this.register(moved, true);
+        return moved;
     }
 
     public static registerNonGlobal(player: Player, item: Item) {
@@ -439,7 +486,9 @@ export class ItemOnGroundManager {
         return this.isOwner(player.getUsername(), item)
             || item.isStaticSpawn()
             || item.getOwner() == null
-            || (item.getItem().isTradeable() && item.getItem().isDropable());
+            // Wiki (Drops): once revealed, "anyone will be able to see (and take) the item if it is tradeable":
+            // between players, so a ring of dueling(3) or burnt meat too, not only Grand Exchange items.
+            || (item.getItem().isPlayerTradeable() && item.getItem().isDropable());
     }
 
     /** Picking up stays same-floor; telegrab may reach visible lower floors within its 10-tile range. */

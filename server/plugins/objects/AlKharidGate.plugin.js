@@ -36,6 +36,9 @@ const INVISIBLE_WALL_ID = 38848;
 // The gate's swing sound, sent with the swing (rsprox 326, 1050, 1693).
 const GATE_SOUND = 69;
 const BORDER_GUARD_IDS = new Set([4287, 4288]);
+// Server custom (kofi, 2026-11-23): the toll is free for everyone (bots stood at the gate without 10gp).
+// FREE_TOLL false brings the 10 coins back.
+const FREE_TOLL = true;
 const TOLL = 10;
 // The gate shuts this long after it swings open (rsprox 326, 1050, 1051, 1693).
 const GATE_CLOSE_DELAY_TICKS = 2;
@@ -66,6 +69,7 @@ function questStage(player) {
 }
 
 function hasToll(player) {
+  if (FREE_TOLL) return true;
   return player.getInventory().getAmount(core.ItemIdentifiers.COINS) >= TOLL;
 }
 
@@ -99,7 +103,7 @@ function startGuardDialogue(player, object) {
 function interceptGate(event) {
   if (event.handled || !GATE_LEAF_IDS.has(event.objectId)) return;
   event.handled = true;
-  if (questStage(event.player) >= QUEST_FREE_PASS_STAGE) {
+  if (FREE_TOLL || questStage(event.player) >= QUEST_FREE_PASS_STAGE) {
     crossGate(event.player, gateTile(event.object), { fromClick: true });
     return;
   }
@@ -115,6 +119,7 @@ function answerCondition({ player, npcId, text }) {
 }
 
 function tryPay(player) {
+  if (FREE_TOLL) return true;
   if (!hasToll(player)) return false;
   player.getInventory().deleteNumber(core.ItemIdentifiers.COINS, TOLL);
   return true;
@@ -131,7 +136,7 @@ function payToll({ player, object }) {
     player.sendMessage("You don't have enough coins.");
     return;
   }
-  player.sendMessage("You pay the guard.");
+  player.sendMessage(FREE_TOLL ? "The guard waves you through: the toll is free." : "You pay the guard.");
   crossGate(player, gateTile(object), { fromClick: true });
 }
 
@@ -288,5 +293,7 @@ module.exports = {
     registry.onObjectInteraction("Gate", { "Pay-toll(10gp)": payToll });
     registry.onNpcDialogueCondition(answerCondition);
     registry.onCustomEvent("npc-dialogue:action", handleDialogueAction);
+    // Server custom (kofi, 2026-11-24): Auto-skill's walk asks what the toll costs; free on this server.
+    registry.onCustomEvent("travel:toll-fee", (request) => { if (FREE_TOLL && request) request.fee = 0; });
   },
 };

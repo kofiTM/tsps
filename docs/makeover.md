@@ -2,17 +2,22 @@
 
 `server/plugins/npcs/Makeover.plugin.js` runs the makeover interface (516 `makeover`) that clothes,
 hair and shoe providers open, and wires Thessalia's "Makeover" option (Varrock clothes shop,
-npc `thessalia` 534 shown as `thessalia_normal` 10477), plus the Falador Hairdresser's Haircut and
-Shave options and their canonical Talk-to branches. `openMakeover(player, type)` is exported
-for other providers.
+npc `thessalia` 534 shown as `thessalia_normal` 10477), plus the Haircut and Shave options and canonical
+Talk-to branches of the three hairdressers: the Falador Hairdresser (1305), Emma in the Varrock salon
+(`hairdresser_boutique` 12116) and Sonalo in Cam Torum (`cam_torum_shop_barber` 13042). `openMakeover(player, type)` is exported
+for other providers; a provider in another plugin emits `makeover:open` `{ player, category }` with a `TYPES` key
+("HAIR", "FACIAL_HAIR", ...) and reads `handled` back.
 
 Sources:
 - rsprox captures (<https://rsprox.net/database>):
   - Thessalia's Makeover option, her Talk-to makeover branch and the burger menu: recording 3219, rev 232;
   - the Cam Torum barber's haircut (item clicks, Confirm): recording 1098, rev 237;
   - the Falador hairdresser (hat refusal, haircut, shave): recording 3241, rev 233;
+  - Emma (Haircut opening hair, Haircut in a max hood refused with the objectbox): recording 3220, rev 232;
+    Sonalo's Haircut (type 0) and Shave (type 1): recording 1098, rev 237 (Leagues V);
   - the burger menu from the Makeover Mage, and the shoes/wristwear categories: recording 1552, rev 224;
   - Yrsa's shoes message: recording 102, rev 227;
+  - the POH oak shaving stand's Haircut and the shaving stands' and dressers' Preen menu: recording 2610, rev 229;
 - client scripts in the [pinned osrs-dumps](https://github.com/Joshua-F/osrs-dumps/tree/6e5033af6215963581a51b348f452320ff18f0f6/script):
   `makeover_init` (6776), `makeover_draw_items` (7072), `makeover_draw_item` (7073), `makeover_draw_colours` (7077),
   `makeover_create_dropdown` (7084), `makeover_draw_select_button` (7068); config `dump.enum` / `dump.dbrow` / `dump.dbtable`;
@@ -88,6 +93,11 @@ actions open the selected category after closing the dialogue. No generated dial
 Native Player/ClientConnection checks cover both routes, worn/removed helmets, preview cancellation
 and Confirm. These are offline checks, not a live browser playthrough.
 
+The player-owned house's oak shaving stand and dressers open type 0 through Haircut and through
+Preen's "Change hair", and type 1 through Shave and Preen's "Change facial hair" (rec 2610, the same
+open as the hairdressers'). Construction emits `makeover:open`; see docs/construction.md, "Bedroom
+mirrors".
+
 Yrsa type 6 still needs its own registration and the dialogue lines from its capture (rec 102).
 Thessalia's Talk-to branch ("I'd like to change my top please." etc., rec 3219) is still the transcript dialogue and
 does not open the interface.
@@ -121,3 +131,15 @@ authored dialogue without alternatives is unchanged.
 Behaviour: [OSRS Wiki, Gender](https://oldschool.runescape.wiki/w/Gender) and
 [Settings](https://oldschool.runescape.wiki/w/Settings). Pronouns can be changed
 through either interface without changing the character's body.
+
+## Hairdressers
+
+Haircut (op4) opens category 0 and Shave (op5) category 1, the same tick, from all three
+hairdressers; a worn head item gives the hat objectbox instead (rec 3220, 3241). Their Talk-to
+transcripts end in "open_interface Hairstyles" actions whose step ids tell hair from facial hair,
+and the "wearing an item on their head" conditions read the head slot.
+
+Emma and her sister Suzie (`tailor_boutique` 12117) are spawned where rec 3220 adds them
+(Emma at 3256,3462, from where she wanders; Suzie at 3261,3462). The Wiki's map puts both on 3258,3463.
+Sonalo is spawned where rec 1098 adds him, 1454,9554 on plane 1 (he wanders 1450-1454, 9554-9558);
+the Wiki's 1455,9556 is behind his shop's wall, where every option answered "I can't reach that!".

@@ -52,6 +52,57 @@ test("a staircase leads to the top of the stairs, not straight up (Juliet's hous
     assert.ok(downY === 3435 || downY === 3436);
 });
 
+test("Braindeath Island's brewery stairs land on the floor, not the walled pocket at their head (issue #6499; Rum Deal capture)", () => {
+    // Each stair head has a one-tile pocket beside it that a player cannot step off; the nearest
+    // usable tile to the climber used to be that pocket. RumDeal.bin: up from 2152,5088,0 lands on
+    // 2149,5089,1 (tick 1194), up from 2150,5109,0 on 2153,5108,1 (2998).
+    assert.deepEqual(lands(mapObject(2149, 5088, 0, 10136), ClimbLinks.UP, new Location(2152, 5088, 0)), [2149, 5089, 1]);
+    assert.deepEqual(lands(mapObject(2151, 5109, 0, 10136), ClimbLinks.UP, new Location(2150, 5109, 0)), [2153, 5108, 1]);
+    // Down: 2152,5088,0 (tick 711), 2166,5088,0 (3148), and the north stairs' own west tile (2986).
+    assert.deepEqual(lands(mapObject(2149, 5088, 1, 10137), ClimbLinks.DOWN, new Location(2149, 5089, 1)), [2152, 5088, 0]);
+    assert.deepEqual(lands(mapObject(2163, 5088, 1, 10137), ClimbLinks.DOWN, new Location(2163, 5089, 1)), [2166, 5088, 0]);
+    assert.deepEqual(lands(mapObject(2153, 5109, 1, 10137), ClimbLinks.DOWN, new Location(2153, 5108, 1)), [2151, 5109, 0]);
+});
+
+test("the Kebos Lowlands spiral staircase lands up on its north-east tile, as captured", () => {
+    // rsprox 1692 ticks 1007 and 1352: up from 1239,3684,0 lands on 1240,3687,1, not the climber's
+    // column; down from 1240,3687,1 lands on 1240,3684,0, which the search already picks.
+    assert.deepEqual(lands(mapObject(1239, 3685, 0, 34502), ClimbLinks.UP, new Location(1239, 3684, 0)), [1240, 3687, 1]);
+    assert.deepEqual(lands(mapObject(1239, 3685, 1, 34503), ClimbLinks.DOWN, new Location(1240, 3687, 1)), [1240, 3684, 0]);
+});
+
+test("the Ruins of Tapoyauik entrance stairs link both ways (the ruins pair sits at height z2, beyond the generic plane-0 underground search)", () => {
+    // Surface 54525 offers Climb-down at 1693,3230,0; the ruins 54526 offers Climb-up at
+    // 1693,9630,2 (+6400 underground plane, height z2). Declared landings: down on
+    // 1693,9633,2 (the recorded descent tile — rsprox tapoyauik_temple_entrance recordings
+    // 1695/1001302 — where the quest's Ruins.enter also places the player), up on
+    // 1692,3230,0 — both walkable, the north row of the ruins walled.
+    assert.deepEqual(lands(mapObject(1693, 3230, 0, 54525), ClimbLinks.DOWN, new Location(1693, 3231, 0)), [1693, 9633, 2]);
+    assert.deepEqual(lands(mapObject(1693, 9630, 2, 54526), ClimbLinks.UP, new Location(1694, 9630, 2)), [1692, 3230, 0]);
+    assert.equal(RegionManager.blocked(new Location(1693, 9633, 2), null), false, "the down landing is walkable");
+    assert.equal(RegionManager.blocked(new Location(1692, 3230, 0), null), false, "the up landing is walkable");
+});
+
+test("the Kualti underground staircase in Civitas illa Fortis lands on one tile each way, from either side", () => {
+    // rsprox 1098: down from 1641,3164,0 and 1640,3164,0 both land on 1640,9567,0; up from
+    // 1641,9567,0 and 1640,9567,0 both on 1640,3164,0.
+    for (const x of [1640, 1641]) {
+        assert.deepEqual(lands(mapObject(1640, 3165, 0, 52641), ClimbLinks.DOWN, new Location(x, 3164, 0)), [1640, 9567, 0]);
+        assert.deepEqual(lands(mapObject(1640, 9564, 0, 52642), ClimbLinks.UP, new Location(x, 9567, 0)), [1640, 3164, 0]);
+    }
+});
+
+test("Paterdomus temple's spiral staircases come down on their outer side, not the climber's tile", () => {
+    // rsprox local 1001683: down the north stairs from 3416,3493,1 lands on 3417,3494,0 (tick 11337);
+    // down the south stairs from 3416,3484,1 on 3417,3483,0 (tick 11609, and 1001965 tick 18786).
+    assert.deepEqual(lands(mapObject(3417, 3493, 1, 16673), ClimbLinks.DOWN, new Location(3416, 3493, 1)), [3417, 3494, 0]);
+    assert.deepEqual(lands(mapObject(3417, 3484, 1, 62173), ClimbLinks.DOWN, new Location(3416, 3484, 1)), [3417, 3483, 0]);
+    // Up is still the search's, which lands as captured: 3416,3492,0 -> 3416,3493,1 (1001683 tick
+    // 11144) and 3416,3485,0 -> 3416,3484,1 (1001965).
+    assert.deepEqual(lands(mapObject(3417, 3492, 0, 61189), ClimbLinks.UP, new Location(3416, 3492, 0)), [3416, 3493, 1]);
+    assert.deepEqual(lands(mapObject(3417, 3484, 0, 61190), ClimbLinks.UP, new Location(3416, 3485, 0)), [3416, 3484, 1]);
+});
+
 test("a trapdoor leads underground, 6400 tiles north, and the ladder there back up (Lumbridge castle)", () => {
     assert.deepEqual(lands(mapObject(3209, 3216, 0, 14880), ClimbLinks.DOWN, new Location(3209, 3217, 0)), [3209, 9617, 0]);
     assert.deepEqual(lands(mapObject(3209, 9616, 0, 17385), ClimbLinks.UP, new Location(3208, 9616, 0)), [3210, 3216, 0]);
@@ -268,4 +319,205 @@ test('Ardougne castle main staircase arrives on walkable landings in both direct
     assert.deepEqual(lands(down, ClimbLinks.DOWN, new Location(2571, 3294, 1)), [2571, 3298, 0]);
     assert.equal(RegionManager.blocked(new Location(2571, 3294, 1), null), false);
     assert.equal(RegionManager.blocked(new Location(2571, 3298, 0), null), false);
+});
+
+// Temple of Ikov route integration: real cache/World and decoded client inputs.
+// Start tile, torch and cutting tool are supplied fixtures; boots come from static stock.
+// No completion API, earned quest ending, authentication or rendered-scene claim.
+let bootsCore, bootsPM, bootsOriginalSubmit, bootsOriginalWarn, bootsOriginalError, bootsOriginalLog;
+const bootsTasks = new Set(), bootsErrors = [];
+let bootsSerial = 0;
+async function bootsSetup() {
+    if (bootsCore) return;
+    process.env.DISABLE_PLAYER_BOTS = "1";
+    const { NpcDefinitionLoader } = require('../dist/game/definition/loader/impl/NpcDefinitionLoader');
+    bootsPM = require('../dist/plugins/PluginManager').PluginManager;
+    bootsOriginalWarn = console.warn; bootsOriginalError = console.error; bootsOriginalLog = console.log;
+    console.warn = (...args) => {
+        if (/\[plugins\].*hook.*(?:threw|failed)/.test(args.map(String).join(' '))) bootsErrors.push(args.map(String).join(' '));
+        bootsOriginalWarn(...args);
+    };
+    console.error = (...args) => { bootsErrors.push(args.map(String).join(' ')); bootsOriginalError(...args); };
+    console.log = (...args) => {
+        if (args.some(value => value instanceof Error)) bootsErrors.push(args.map(String).join(' '));
+        bootsOriginalLog(...args);
+    };
+    new NpcDefinitionLoader().load();
+    bootsPM.loadFromDirectory(path.resolve(__dirname, '../plugins'));
+    bootsCore = bootsPM.getCoreApi();
+    bootsOriginalSubmit = bootsCore.TaskManager.submit;
+    bootsCore.TaskManager.submit = function(task, ...args) {
+        bootsTasks.add(task); return bootsOriginalSubmit.call(this, task, ...args);
+    };
+    for (const [x, y] of [[2651, 9805], [2639, 9764]]) bootsCore.RegionManager.loadMapFiles(x, y);
+    bootsPM.emitServerStartup({});
+    const { GroundItemSpawnDefinitionLoader } = require('../dist/game/definition/loader/impl/GroundItemSpawnDefinitionLoader');
+    assert.equal(new GroundItemSpawnDefinitionLoader().load(), true, 'canonical static-ground-stock producer');
+}
+require('node:test').after(() => {
+    if (!bootsOriginalWarn) return;
+    try {
+        if (bootsCore) bootsPM.emitServerShutdown({});
+        for (const task of bootsTasks) if (task.isRunning()) task.stop();
+        assert.deepEqual(bootsErrors, [], 'no swallowed route plugin/engine errors');
+    } finally {
+        console.warn = bootsOriginalWarn; console.error = bootsOriginalError; console.log = bootsOriginalLog;
+        if (bootsCore) bootsCore.TaskManager.submit = bootsOriginalSubmit;
+    }
+});
+function bootsTurns(count = 1) { for (let i = 0; i < count; i++) bootsCore.World.process(); }
+function bootsWhere(player) { return tileOf(player.getLocation()); }
+function bootsObject(id, x, y, player) {
+    bootsCore.RegionManager.loadMapFiles(x, y);
+    const object = bootsCore.MapObjects.getPrivateArea(player, id, new bootsCore.Location(x, y, 0));
+    assert.ok(object, `actual registered cache object ${id}@${x},${y},0`);
+    return object;
+}
+function bootsStand(object, player) {
+    const at = object.getLocation();
+    const stand = ClimbLinks.landingTile(object, { x: at.getX(), y: at.getY() - 1 }, player?.getPrivateArea() ?? null);
+    assert.ok(stand, 'existing cache geometry resolves a reachable stair stand');
+    return stand;
+}
+async function bootsActor(t) {
+    await bootsSetup();
+    const { Player } = require('../dist/game/entity/impl/player/Player');
+    const { PlayerSession } = require('../dist/net/PlayerSession');
+    const { ClientConnection } = require('../dist/net/NetworkBuilder');
+    const channel = { kind: 'test', remoteAddress: '127.0.0.1', isOpen: () => true, send: () => true,
+        close() {}, onData() {}, onError() {}, onClose() {} };
+    const session = new PlayerSession(channel), player = new Player(session), connection = new ClientConnection(channel);
+    connection.player = player; session.setPlayer(player); session.setTurnPacketProcessor(() => connection.processTurnPackets());
+    player.setUsername(`ikovboots${++bootsSerial}`);
+    player.setLongUsername(bootsCore.Misc.stringToLongBigInt(player.getUsername()));
+    player.setAttribute('bot-skip-persistence', true);
+    assert.equal(bootsCore.World.getPlayers().add(player), true);
+    const down = bootsObject(98, 2650, 9804, player), up = bootsObject(96, 2638, 9763, player);
+    // This is the only position grant: a disclosed settled start beside the real down stairs.
+    player.moveTo(bootsStand(down, player)); bootsTurns(4);
+    assert.equal(player.isNeedsPlacement(), false); assert.equal(player.isRegistered(), true); assert.ok(player.getHitpoints() > 0);
+    const messages = [], objectEvents = [], taken = [];
+    const send = player.sendMessage.bind(player); player.sendMessage = text => { messages.push(String(text)); return send(text); };
+    const sender = player.getPacketSender(), sendString = sender.sendString.bind(sender);
+    sender.sendString = (text, ...args) => { messages.push(String(text)); return sendString(text, ...args); };
+    const emitObject = bootsPM.emitObjectInteraction.bind(bootsPM), emitCustom = bootsPM.emitCustomEvent.bind(bootsPM);
+    t.mock.method(bootsPM, 'emitObjectInteraction', event => {
+        if (event.player === player) objectEvents.push(event); return emitObject(event);
+    });
+    t.mock.method(bootsPM, 'emitCustomEvent', (name, event) => {
+        if (name === 'ground-items:taken' && event.player === player) taken.push(event);
+        return emitCustom(name, event);
+    });
+    t.after(() => {
+        const index = player.getIndex();
+        bootsPM.emitPlayerDisconnect({ player, username: player.getUsername() });
+        bootsPM.emitPlayerLogout({ player, username: player.getUsername() });
+        player.closeInterruptibleInterfaces(); player.getMovementQueue().reset(); player.getMovementQueue().walkToReset();
+        bootsCore.TaskManager.cancelTasks(player); bootsCore.TaskManager.cancelTasks(index);
+        bootsCore.World.getPlayers().remove(player);
+        assert.equal(player.isRegistered(), false);
+        assert.equal(bootsCore.TaskManager.hasActiveTask(player), false);
+        assert.equal(bootsCore.TaskManager.hasActiveTask(index), false);
+    });
+    async function input(packet, turns = 4) { await connection.dispatch([packet]); bootsTurns(turns); }
+    async function click(object, action, turns = 8) {
+        const at = object.getLocation(), before = objectEvents.length;
+        await input({ type: 'object_option', id: object.getId(), x: at.getX(), y: at.getY(), action, clickType: 1 }, turns);
+        assert.ok(objectEvents.slice(before).some(event => event.object === object && event.definition?.id === object.getId()
+            && event.clickType === 1 && event.handled === true), 'decoded input is handled by the same actual registered object');
+    }
+    function add(id) {
+        const before = player.getInventory().getAmount(id); player.getInventory().adds(id, 1);
+        assert.equal(player.getInventory().getAmount(id), before + 1, 'declared fixture item supplied exactly once');
+    }
+    return { player, down, up, messages, taken, input, click, add, dispatch: packet => connection.dispatch([packet]) };
+}
+async function bootsWalkToReturn(f, requireDisplacement = false) {
+    const stand = bootsStand(f.up, f.player), before = bootsWhere(f.player), area = f.player.getPrivateArea();
+    const items = container => structuredClone(container.getItems().map(item => ({ id: item.getId(), amount: item.getAmount(), meta: item.getMeta() })));
+    const inventory = items(f.player.getInventory()), equipment = items(f.player.getEquipment()), trace = [];
+    await f.dispatch({ type: 'move', worldX: stand.getX(), worldY: stand.getY(), modifierFlags: 0, run: false });
+    for (let turn = 1; turn <= 32; turn++) {
+        bootsTurns();
+        assert.equal(f.player.isRegistered(), true); assert.ok(f.player.getHitpoints() > 0);
+        assert.equal(f.player.isNeedsPlacement(), false); assert.equal(f.player.hasFlag('movement:ignore-clipping'), false);
+        assert.equal(f.player.getPrivateArea(), area); assert.equal(f.player.getLocation().getZ(), stand.getZ());
+        assert.deepEqual(items(f.player.getInventory()), inventory); assert.deepEqual(items(f.player.getEquipment()), equipment);
+        trace.push({ turn, at: bootsWhere(f.player) });
+        if (f.player.getLocation().equals(stand) && f.player.getMovementQueue().size() === 0) break;
+    }
+    assert.deepEqual(bootsWhere(f.player), tileOf(stand), 'ordinary decoded walk reaches the return stairs without placement');
+    if (requireDisplacement) assert.notDeepEqual(before, bootsWhere(f.player), 'pickup-to-return approach actually displaced the player');
+    console.log('IKOV_BOOTS_RETURN_WALK', JSON.stringify({ username: f.player.getUsername(), before, target: tileOf(stand), trace,
+        positiveDisplacement: before.some((value, index) => value !== bootsWhere(f.player)[index]) }));
+    return stand;
+}
+
+test('Temple of Ikov down stairs refuse darkness and an unlit torch without changing held items', async t => {
+    const f = await bootsActor(t), before = bootsWhere(f.player);
+    const items = container => structuredClone(container.getItems().map(item => ({ id: item.getId(), amount: item.getAmount(), meta: item.getMeta() })));
+    let inventory = items(f.player.getInventory()), equipment = items(f.player.getEquipment());
+    await f.click(f.down, 'Climb-down', 4);
+    assert.deepEqual(bootsWhere(f.player), before, 'darkness refuses descent');
+    assert.deepEqual(items(f.player.getInventory()), inventory); assert.deepEqual(items(f.player.getEquipment()), equipment);
+    f.add(bootsCore.ItemIdentifiers.TORCH); // supplied unlit fixture, not an Extinguish action
+    inventory = items(f.player.getInventory()); equipment = items(f.player.getEquipment());
+    await f.click(f.down, 'Climb-down', 4);
+    assert.deepEqual(bootsWhere(f.player), before, 'an unlit torch still refuses descent');
+    assert.deepEqual(items(f.player.getInventory()), inventory); assert.deepEqual(items(f.player.getEquipment()), equipment);
+});
+
+test('Temple of Ikov lit descent, actual web Slash/static boots Take and ordinary return preserve the acquired pair', async t => {
+    const f = await bootsActor(t), boots = bootsCore.ItemIdentifiers.BOOTS_OF_LIGHTNESS;
+    f.add(bootsCore.ItemIdentifiers.LIT_TORCH);
+    f.add(bootsCore.ItemIdentifiers.WILDERNESS_SWORD_1); // existing Wilderness Web producer chance1, no RNG stub/retry
+    assert.equal(f.player.getInventory().getAmount(boots), 0);
+    await f.click(f.down, 'Climb-down');
+    const litDescent = bootsWhere(f.player);
+    assert.deepEqual(litDescent, [2641, 9764, 0], 'exact lit-descent landing');
+    const webs = [];
+    for (const list of bootsCore.MapObjects.mapObjects.values()) for (const object of list) {
+        const at = object.getLocation();
+        if (object.getId() === 733 && at.getZ() === 0 && at.getX() >= 2637 && at.getX() <= 2654
+            && at.getY() >= 9759 && at.getY() <= 9767) webs.push(object);
+    }
+    assert.equal(webs.length, 1, 'one actual standing web in the boots-room cache bounds');
+    const web = webs[0], at = web.getLocation();
+    assert.equal(bootsObject(733, at.getX(), at.getY(), f.player), web);
+    assert.equal(bootsCore.ObjectDefinition.forPlayer(web.getId(), f.player).getInteractions()[0], 'Slash');
+    const stock = bootsCore.World.getItems().filter(item => item.isStaticSpawn() && !item.isPendingRemoval()
+        && item.getItem().getId() === boots && item.getPosition().equals(new bootsCore.Location(2654, 9767, 0)));
+    assert.equal(stock.length, 1, 'canonical static boots stock, not an injected item');
+    const ground = stock[0];
+    assert.equal(ground.getPrivateArea(), f.player.getPrivateArea());
+    assert.equal(bootsCore.ItemOnGroundManager.canOperate(f.player, ground, bootsCore.ItemOnGroundManager.takeOperation(boots)), true);
+    await f.click(web, 'Slash', 32);
+    assert.ok(f.messages.includes('You slash the web apart.'));
+    const slashed = bootsCore.MapObjects.getPrivateArea(f.player, 734, at);
+    assert.ok(slashed); assert.equal(slashed.getType(), web.getType()); assert.equal(slashed.getFace(), web.getFace());
+    assert.equal(bootsCore.MapObjects.getPrivateArea(f.player, 733, at), null);
+    await f.input({ type: 'ground_item_action', itemId: boots, x: 2654, y: 9767, option: 'Take', stackId: ground.getId() }, 32);
+    assert.equal(f.player.getInventory().getAmount(boots), 1);
+    assert.ok(f.taken.some(event => event.groundItem === ground && event.itemId === boots && event.amount === 1 && event.source === 'pickup'));
+    assert.ok(ground.isPendingRemoval() || !bootsCore.World.getItems().includes(ground));
+    await bootsWalkToReturn(f, true);
+    const inventory = structuredClone(f.player.getInventory().getItems().map(item => ({ id: item.getId(), amount: item.getAmount(), meta: item.getMeta() })));
+    await f.click(f.up, 'Climb-up', 12);
+    assert.deepEqual(bootsWhere(f.player), [2649, 9805, 0], 'exact return landing');
+    assert.deepEqual(f.player.getInventory().getItems().map(item => ({ id: item.getId(), amount: item.getAmount(), meta: item.getMeta() })), inventory);
+    assert.equal(f.player.getInventory().getAmount(boots), 1, 'the physical acquired pair survives the ordinary return');
+    console.log('IKOV_BOOTS_ACCESS', JSON.stringify({ scope: 'supplied start/torch/tool; actual cache Slash/static Take/ordinary return, no completion API',
+        username: f.player.getUsername(), litDescent, down: tileOf(f.down.getLocation()), up: tileOf(f.up.getLocation()),
+        stock: { stackId: ground.getId(), at: tileOf(ground.getPosition()), actualTaken: f.taken.some(event => event.groundItem === ground) },
+        returned: bootsWhere(f.player), boots: f.player.getInventory().getAmount(boots) }));
+});
+
+test('Temple of Ikov ordinary return remains available after removing the supplied light', async t => {
+    const f = await bootsActor(t), torch = bootsCore.ItemIdentifiers.LIT_TORCH;
+    f.add(torch); await f.click(f.down, 'Climb-down');
+    assert.deepEqual(bootsWhere(f.player), [2641, 9764, 0], 'exact lit-descent landing');
+    f.player.getInventory().deleteNumber(torch, 1);
+    assert.equal(f.player.getInventory().getAmount(torch), 0);
+    await bootsWalkToReturn(f); await f.click(f.up, 'Climb-up', 12);
+    assert.deepEqual(bootsWhere(f.player), [2649, 9805, 0], 'exact return remains available without light');
 });

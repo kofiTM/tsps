@@ -18,6 +18,12 @@ const Items = require("./nex/Items.Nex");
 const Forge = require("./nex/Forge.Nex");
 const CombatAchievements = require("./nex/CombatAchievements.Nex");
 const Commands = require("./nex/Commands.Nex");
+const Bots = require("./nex/Bots.Nex");
+
+function describeEncounters({ npcIds }) {
+  const { nex, soulSplit, deflect } = Common.data.npcs;
+  for (const id of [nex, soulSplit, deflect]) npcIds.add(id);
+}
 
 module.exports = {
   name: "Nex",
@@ -25,6 +31,7 @@ module.exports = {
   members: true,
   register(api) {
     Common.init(api);
+    api.onCustomEvent("bestiary:encounters", describeEncounters);
     // The chamber's Area first: it lies inside the prison's, and the first match wins.
     Chamber.attachChamber(api);
     Prison.attachPrison(api);
@@ -38,5 +45,6 @@ module.exports = {
     Forge.attachForge(api);
     CombatAchievements.attachCombatAchievements(api);
     Commands.attachCommands(api);
+    Bots.attachBots(api);
   },
 };

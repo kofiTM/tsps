@@ -5,32 +5,34 @@
  * (28) while there, and the theatre's entrance.
  *
  * Captured: the interfaces (364 the list, 50 the party, 28 the HUD) and the scripts that fill
- * them (2340 a list row, 2317/2321 member and applicant lines, 2323 the footer), "Your
- * leader, <name>, must go first.". Estimates: the interfaces' buttons, the rest of the
- * entrance's warnings and questions, and leaving Ver Sinhaza taking a player out of their
- * party or application.
+ * them (2340 a list row, 2317/2321 member and applicant lines, 2323 the footer), the board's
+ * introduction and the messages for accepted applicants, lobby departures and stale parties.
  * The cache confirms each script's arguments. Wiki: escape crystals are the only way out of
  * the theatre and the Mysterious Stranger sells them, so the entrance offers his shop.
+ *
+ * Player groups (the Grouping plugin, docs/grouping.md; not an OSRS feature): a group's leader
+ * making a party brings the group members waiting in Ver Sinhaza, and a member applying to it is
+ * accepted at once. Without a group (or without that plugin) nothing changes.
  */
 
 const Shared = require("./Shared.TheatreOfBlood");
 const Parties = require("./Parties.TheatreOfBlood");
 const Raid = require("./RaidState.TheatreOfBlood");
-const Stats = require("./Stats.TheatreOfBlood");
 
 const { INTERFACE, SCRIPT, VARP, VARBIT } = Shared;
 const { RIGHTS } = Parties;
+const MESSAGE_BOX = 229;
+const CONFIRMATION_MENU = 219;
+const USED_NOTICE_BOARD_ATTRIBUTE = "tob:used-notice-board";
 
 const uid = (group, component) => (group << 16) | component;
 /**
- * The buttons on both interfaces are pause buttons: scripts 890/2319/2327/2330 resume a child
- * of a parent component, so a click arrives as RESUME_PAUSEBUTTON (an interface action click
- * with the child in `action`), never as a button op.
- * 364: Refresh, My/Make Party and Friends/Clan (components 64, 66, 67) resume children 0-2 of
- * component 3 (enum 1938). The rows are components 18-62 (enum 1937), each with a plain op
- * "View party" (script 5220).
+ * 364: Refresh, My/Make Party and Friends/Clan resume children 0-2 of component 3 (enum 1938).
+ * Scripts 5220 and 1568 give rows 18-62 (enum 1937) their View party option and resume the
+ * original row index on component 17.
  */
 const LIST_BUTTONS_UID = uid(INTERFACE.PARTIES_OVERVIEW, 3);
+const LIST_UID = uid(INTERFACE.PARTIES_OVERVIEW, 17);
 const LIST_ROW_FIRST = 18;
 const LIST_ROW_UIDS = Array.from({ length: Shared.LIST_ROWS }, (_, row) => uid(INTERFACE.PARTIES_OVERVIEW, LIST_ROW_FIRST + row));
 const LIST_BUTTON = { REFRESH: 0, MY_PARTY: 1, FILTER: 2 };
@@ -44,34 +46,43 @@ const INFO_BUTTON = {
   BACK: 0, REFRESH: 1, UNBLOCK: 2, SIZE: 3, COMBAT: 4, PRIMARY: 5, MODE: 6,
   MEMBER_FIRST: 7, ACCEPT_FIRST: 12, DECLINE_FIRST: 22,
 };
+// 237/1162 tick 15849: an up and down button for each of the five member rows.
+const INFO_ARROW_FIRST = 63;
+const INFO_ARROW_UIDS = Array.from({ length: Shared.MAX_PARTY_SIZE * 2 },
+  (_, index) => uid(INTERFACE.PARTY_INFORMATION, INFO_ARROW_FIRST + index));
+const PAUSEBUTTON = 1 << 0;
 const OP1 = 1 << 1;
 const MYSTERIOUS_STRANGER_SHOP = 1240;
 const ATTR = {
   VIEWING: "tob:viewing",
+  LISTED_PARTY_IDS: "tob:listed-party-ids",
   WARNED: "tob:death-warning",
   NO_CRYSTAL_PROMPT: "tob:no-crystal-prompt",
-  MET_STRANGER: "tob:met-stranger",
 };
 const ESCAPE_CRYSTALS = [Shared.ITEM.ESCAPE_CRYSTAL];
-const HARD_LOCKED = "Everyone in your party must have completed the Theatre of Blood in Normal Mode to attempt Hard Mode.";
+/** The name the Grouping plugin knows the theatre by. */
+const GROUPING_ACTIVITY = "Theatre of Blood";
+const pendingApplicantHud = new WeakMap();
+const pendingPartyHandover = new WeakMap();
 
 // ---------------------------------------------------------------- the HUD in Ver Sinhaza
 
 /** The HUD lists the party's names (component 12) and varbit 6440 (tob_client_partystatus) says 1. */
 function refreshHud(player) {
   const party = Parties.partyOf(player);
+  if (party && pendingApplicantHud.get(player) === party) return;
   const sender = player.getPacketSender();
   sender.sendSubInterface(Shared.OVERLAY_HUD_UID, INTERFACE.PARTY_HUD, 1);
   sender.sendVarbit(VARBIT.PARTY_STATE, party ? 1 : 0);
   const lines = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) =>
-    (party?.members[i] ? Shared.displayName(party.members[i]) : "-"));
-  sender.sendString(`${lines.join("<br>")}<br>`, uid(INTERFACE.PARTY_HUD, 12));
+    (party?.members[i] ? Shared.partyDisplayName(party.members[i]) : "-"));
+  sender.sendString(lines.join("<br>"), uid(INTERFACE.PARTY_HUD, 12));
 }
 
-function refreshParty(party) {
+function refreshParty(party, deferHudFor = null) {
   if (!party) return;
   for (const member of party.members) {
-    refreshHud(member);
+    if (member !== deferHudFor) refreshHud(member);
     if (isViewing(member, party)) openInformation(member, party);
   }
   for (const applicant of party.applicants) {
@@ -88,9 +99,9 @@ function enterVerSinhaza({ player }) {
 /** Leaving Ver Sinhaza (other than into the theatre) leaves a party or withdraws an application. */
 function leaveVerSinhaza({ player }) {
   if (Raid.raidOf(player)) return;
+  leaveParty(player, { leftLobby: true });
   player.getPacketSender().closeSubInterface(Shared.OVERLAY_HUD_UID);
   player.getPacketSender().sendVarbit(VARBIT.PARTY_STATE, 0);
-  leaveParty(player);
   const applied = Parties.applicationOf(player);
   if (applied) {
     applied.withdraw(player);
@@ -98,12 +109,15 @@ function leaveVerSinhaza({ player }) {
   }
 }
 
-function leaveParty(player) {
+function leaveParty(player, { leftLobby = false } = {}) {
   const party = Parties.partyOf(player);
   if (!party || party.raid) return;
   party.remove(player);
+  pendingApplicantHud.delete(player);
+  // 227/01779 tick 13028 and 234/03299 tick 10627.
+  if (leftLobby) player.sendMessage("You have left the lobby, so you have been removed from your party.");
   refreshParty(party);
-  refreshHud(player);
+  if (!leftLobby) refreshHud(player);
 }
 
 // ---------------------------------------------------------------- 364: the party list
@@ -117,10 +131,10 @@ function rowText(party, viewer) {
   const names = Array.from({ length: Shared.MAX_PARTY_SIZE }, (_, i) => {
     const member = party.members[i];
     if (!member) return "";
-    const name = Shared.displayName(member);
+    const name = Shared.partyDisplayName(member);
     return i === 0 && party.has(viewer) ? `<col=ffffff>${name}</col>` : name;
   });
-  return `${names.join("|")}|${party.members.length}|${party.preferredSize}|${party.preferredCombat}|${Shared.MODES[party.mode].name}|${party.age()}`;
+  return `${names.join("|")}|${party.members.length}|${party.preferredSize}|${party.preferredCombat}|${Shared.MODES[party.mode].name}|${party.age()}|`;
 }
 
 function openOverview(player) {
@@ -129,11 +143,19 @@ function openOverview(player) {
   sender.sendConfig(VARP.HAS_PARTY, Parties.partyOf(player) ? 0 : -1);
   sender.sendInterface(INTERFACE.PARTIES_OVERVIEW);
   const listed = Parties.listed();
+  const rowIds = Array(Shared.LIST_ROWS).fill(null);
   for (let index = 0; index < Shared.LIST_ROWS; index++) {
     const party = listed[index];
-    sender.sendClientScript(SCRIPT.PARTY_ROW, index, party ? rowText(party, player) : "");
+    if (!party || party.raid) {
+      sender.sendClientScript(SCRIPT.PARTY_ROW, index, "");
+      continue;
+    }
+    rowIds[index] = party.id;
+    sender.sendClientScript(SCRIPT.PARTY_ROW, index, rowText(party, player));
   }
-  for (const rowUid of LIST_ROW_UIDS) sender.sendInterfaceFlags(rowUid, OP1);
+  player.setAttribute(ATTR.LISTED_PARTY_IDS, rowIds);
+  sender.sendInterfaceFlagsRange(LIST_BUTTONS_UID, 0, 2, PAUSEBUTTON);
+  sender.sendInterfaceFlagsRange(LIST_UID, 0, Shared.LIST_ROWS - 1, PAUSEBUTTON);
 }
 
 function slotOf(event) {
@@ -147,12 +169,14 @@ function clickListButton(event) {
     openOverview(player);
   } else if (slot === LIST_BUTTON.MY_PARTY) {
     if (Raid.raidOf(player)) return;
-    const party = Parties.partyOf(player) ?? Parties.create(player);
+    const existing = Parties.partyOf(player);
+    const party = existing ?? Parties.create(player);
     const applied = Parties.applicationOf(player);
     if (applied && applied !== party) {
       applied.withdraw(player);
       refreshParty(applied);
     }
+    if (!existing) bringGroup(player, party);
     openInformation(player, party);
     refreshHud(player);
   } else if (slot === LIST_BUTTON.FILTER) {
@@ -163,9 +187,13 @@ function clickListButton(event) {
 }
 
 function selectRow(event) {
-  const party = Parties.listed()[(event.buttonId & 0xffff) - LIST_ROW_FIRST];
-  if (party) openInformation(event.player, party);
-  else openOverview(event.player);
+  const { player } = event;
+  if (player.getInterfaceId() !== INTERFACE.PARTIES_OVERVIEW) return;
+
+  const partyId = player.getAttribute(ATTR.LISTED_PARTY_IDS)?.[slotOf(event)];
+  const party = Parties.byId(partyId);
+  if (party && !party.raid) openInformation(player, party);
+  else openOverview(player);
 }
 
 // ---------------------------------------------------------------- 50: a party's information
@@ -176,7 +204,8 @@ function memberLine(player) {
   const skills = player.getSkillManager();
   const levels = [Skill.ATTACK, Skill.STRENGTH, Skill.RANGED, Skill.MAGIC, Skill.DEFENCE, Skill.HITPOINTS, Skill.PRAYER]
     .map((skill) => skills.getMaxLevel(skill));
-  return `${Shared.displayName(player)}|${skills.getCombatLevel()}|${levels.join("|")}|${Stats.completionsOf(player, "normal")}`;
+  const completions = Number(player.getAttribute("tob:completions")) || 0;
+  return `${Shared.displayName(player)}|${skills.getCombatLevel()}|${levels.join("|")}|${completions}|`;
 }
 
 function openInformation(player, party) {
@@ -184,35 +213,17 @@ function openInformation(player, party) {
   const sender = player.getPacketSender();
   player.setAttribute(ATTR.VIEWING, party.id);
   sender.sendInterface(INTERFACE.PARTY_INFORMATION);
+  sender.sendClientScript(SCRIPT.PARTY_ARROWS);
+  for (const arrow of INFO_ARROW_UIDS) sender.sendInterfaceFlagsRange(arrow, -1, -1, OP1);
+  const rights = party.rightsOf(player);
   for (let index = 0; index < Shared.MAX_PARTY_SIZE; index++) {
     const member = party.members[index];
-    sender.sendClientScript(SCRIPT.PARTY_MEMBER, 2, member ? memberLine(member) : "");
+    sender.sendClientScript(SCRIPT.PARTY_MEMBER, rights, member ? memberLine(member) : "");
   }
   if (party.has(player) || party.applicants.includes(player)) {
     for (const applicant of party.applicants) sender.sendClientScript(SCRIPT.PARTY_APPLICANT, memberLine(applicant));
   }
-  sender.sendClientScript(SCRIPT.PARTY_FOOTER, party.rightsOf(player), party.preferredSize, party.preferredCombat, Shared.MODES[party.mode].index);
-}
-
-/**
- * Captured (227/01764 tick 24404): "Select a mode. Currently set to Normal Mode." with the three
- * modes, then party information again. Wiki: Hard Mode needs everyone to have a Normal Mode
- * completion (our wording for the refusal; no capture has one).
- */
-function chooseMode(player, party) {
-  const set = (mode) => {
-    if (mode === "hard" && !party.members.every(Stats.canPlayHard)) {
-      player.sendMessage(HARD_LOCKED);
-    } else {
-      party.mode = mode;
-    }
-    refreshParty(party);
-    openInformation(player, party);
-  };
-  Shared.options(player, `Select a mode. Currently set to ${Shared.MODES[party.mode].name} Mode.`,
-    "Entry Mode.", () => set("entry"),
-    "Normal Mode.", () => set("normal"),
-    "Hard Mode.", () => set("hard"));
+  sender.sendClientScript(SCRIPT.PARTY_FOOTER, party.rightsOf(player), party.preferredSize, party.preferredCombat, 0);
 }
 
 function viewedParty(player) {
@@ -273,14 +284,28 @@ function apply(player, party) {
     openInformation(player, party);
     return;
   }
-  const before = Parties.applicationOf(player);
-  party.apply(player);
-  if (before && before !== party) refreshParty(before);
+  enlist(party, player);
+  if (letsStraightIn(party, player)) {
+    acceptAsLeader(party, player);
+    return;
+  }
   refreshParty(party);
   openInformation(player, party);
 }
 
-function answerApplicant(player, party, index, accept) {
+/** An application to this party, withdrawing any other (whose screens follow). */
+function enlist(party, player) {
+  const before = Parties.applicationOf(player);
+  party.apply(player);
+  if (before && before !== party) refreshParty(before);
+}
+
+/** The leader's Accept for one of the party's applicants. */
+function acceptAsLeader(party, applicant, notifyApplicant = true) {
+  answerApplicant(party.leader, party, party.applicants.indexOf(applicant), true, { notifyApplicant, deferHud: false });
+}
+
+function answerApplicant(player, party, index, accept, { notifyApplicant = true, deferHud = true } = {}) {
   const applicant = party.applicants[index];
   if (!applicant) {
     openInformation(player, party);
@@ -295,13 +320,27 @@ function answerApplicant(player, party, index, accept) {
     if (Parties.partyOf(applicant)) {
       party.withdraw(applicant);
       player.getPacketSender().sendInterfaceRemoval();
-      Shared.statement(player, `${Shared.displayName(applicant)} appears to have joined another party.`);
+      Shared.statement(player, `${Shared.partyDisplayName(applicant)} appears to have joined another party.`);
       return;
     }
-    party.accept(applicant);
+    if (party.accept(applicant)) {
+      if (notifyApplicant) {
+        const leaderName = Shared.partyDisplayName(party.leader);
+        applicant.sendMessage(`Your application to the party of ${leaderName} has been accepted.`);
+      }
+      if (deferHud) {
+        // 227/00553 ticks 11915–11916: the message arrives one tick before party status 6440.
+        pendingApplicantHud.set(applicant, party);
+        Shared.later(applicant, 1, () => {
+          if (pendingApplicantHud.get(applicant) !== party) return;
+          pendingApplicantHud.delete(applicant);
+          if (party.has(applicant) && !party.raid) refreshHud(applicant);
+        });
+      }
+    }
   } else {
     party.decline(applicant);
-    applicant.sendMessage(`Your application to the party of ${Shared.displayName(party.leader)} has been declined.`);
+    applicant.sendMessage(`Your application to the party of ${Shared.partyDisplayName(party.leader)} has been declined.`);
   }
   refreshParty(party);
   if (isViewing(applicant, party)) openInformation(applicant, party);
@@ -311,6 +350,15 @@ function clickInformation(event) {
   const { player } = event;
   const slot = slotOf(event);
   const party = viewedParty(player);
+  if (slot === INFO_BUTTON.REFRESH && (!party || party.raid)) {
+    if (player.getInterfaceId() === INTERFACE.PARTY_INFORMATION) {
+      // 227/01833 ticks 3480–3482. Retire the details modal while keeping the new chatbox.
+      statementThenOverview(player, "That party is no longer recruiting.");
+      player.setInterfaceId(-1);
+      player.getPacketSender().closeInterface(INTERFACE.PARTY_INFORMATION);
+    }
+    return;
+  }
   if (slot === INFO_BUTTON.BACK || !party) {
     openOverview(player);
     return;
@@ -333,8 +381,9 @@ function clickInformation(event) {
       party.preferredCombat = value;
       refreshParty(party);
     });
-  } else if (slot === INFO_BUTTON.MODE && leader) {
-    chooseMode(player, party);
+  } else if (slot === INFO_BUTTON.MODE) {
+    player.sendMessage("Only Normal Mode is available.");
+    openInformation(player, party);
   } else if (slot >= INFO_BUTTON.MEMBER_FIRST && slot < INFO_BUTTON.ACCEPT_FIRST && leader) {
     const member = party.members[slot - INFO_BUTTON.MEMBER_FIRST];
     if (!member) {
@@ -358,49 +407,162 @@ function clickInformation(event) {
   }
 }
 
+function refreshPartyOrder(party, deferHudFor = null) {
+  refreshParty(party, deferHudFor);
+  for (const viewer of Shared.core().World.getPlayers()) {
+    if (viewer.getInterfaceId() === INTERFACE.PARTY_INFORMATION && isViewing(viewer, party)
+      && !party.has(viewer) && !party.applicants.includes(viewer)) {
+      openInformation(viewer, party);
+    }
+  }
+}
+
+function finishPartyHandover(player, request, accepted) {
+  if (pendingPartyHandover.get(player) !== request) return;
+  pendingPartyHandover.delete(player);
+  const { party, member } = request;
+  if (viewedParty(player) !== party || !party.isLeader(player) || !Shared.inVerSinhaza(player.getLocation())) return;
+  if (!accepted || party.raid || party.members[1] !== member) {
+    openInformation(player, party);
+    return;
+  }
+
+  party.swap(0, 1);
+  refreshPartyOrder(party, player);
+  // 237/1162 ticks 15860–15861: the old leader's details redraw before their lobby HUD.
+  Shared.later(player, 1, () => {
+    if (Parties.partyOf(player) === party && !party.raid) refreshHud(player);
+  });
+}
+
+function partyHandoverClosed({ player, interfaceId }) {
+  if (interfaceId !== CONFIRMATION_MENU) return;
+  const request = pendingPartyHandover.get(player);
+  if (!request) return;
+  // The prompt closes before its choice callback. Handle dismissal only if no choice consumed it.
+  Shared.later(player, 1, () => {
+    if (pendingPartyHandover.get(player) !== request) return;
+    if (player.getInterfaceId() >= 0 || player.getPacketSender().getChatboxGroupId() >= 0) {
+      pendingPartyHandover.delete(player);
+      return;
+    }
+    finishPartyHandover(player, request, false);
+  });
+}
+
+function clickPartyArrow(event) {
+  const { player, buttonId } = event;
+  if (player.getInterfaceId() !== INTERFACE.PARTY_INFORMATION || (event.opId ?? event.action) !== 1) return;
+  const party = viewedParty(player);
+  if (!party) return;
+  event.handled = true;
+
+  const arrow = (buttonId & 0xffff) - INFO_ARROW_FIRST;
+  const from = Math.floor(arrow / 2);
+  const to = from + (arrow % 2 === 0 ? -1 : 1);
+  if (!party.isLeader(player) || party.raid || !party.members[from] || !party.members[to]) {
+    openInformation(player, party);
+    return;
+  }
+  if (from === 0 || to === 0) {
+    const request = { party, member: party.members[1] };
+    player.getPacketSender().sendInterfaceRemoval();
+    pendingPartyHandover.set(player, request);
+    Shared.options(player, "Continue?",
+      "Yes", () => finishPartyHandover(player, request, true),
+      "No", () => finishPartyHandover(player, request, false));
+    return;
+  }
+  party.swap(from, to);
+  refreshPartyOrder(party);
+}
+
 /** A pause button on either interface: its parent and the child resumed. */
 function resumeButton(event) {
   if (event.buttonId === LIST_BUTTONS_UID) clickListButton({ player: event.player, slot: event.action });
+  else if (event.buttonId === LIST_UID) selectRow({ player: event.player, slot: event.action });
   else if (event.buttonId === INFO_UID) clickInformation({ player: event.player, slot: event.action });
   else return;
   event.handled = true;
 }
 
-// ---------------------------------------------------------------- the notice board and entrance
+// ---------------------------------------------------------------- player groups (the Grouping plugin)
+
+/** At startup: the most players the theatre takes, for the groups' size checks. */
+function announceActivity() {
+  Shared.api().emitCustomEvent("grouping:activity", { name: GROUPING_ACTIVITY, maxSize: Shared.MAX_PARTY_SIZE });
+}
+
+/** The player's group as the Grouping plugin answers it (nothing set without that plugin). */
+function groupOf(player) {
+  const request = { player, activity: GROUPING_ACTIVITY, maxSize: Shared.MAX_PARTY_SIZE };
+  Shared.api().emitCustomEvent("grouping:members", request);
+  return request;
+}
+
+function inLeadersGroup(player, party) {
+  const request = { player, other: party.leader, same: false };
+  Shared.api().emitCustomEvent("grouping:same-group", request);
+  return request.same === true;
+}
+
+/** A member of the leader's group is accepted at once, unless declined before or the party is full. */
+function letsStraightIn(party, player) {
+  return party.members.length < Shared.MAX_PARTY_SIZE && !party.blocked.has(player.getUsername())
+    && inLeadersGroup(player, party);
+}
 
 /**
- * Captured (234/03285 tick 23906) and Transcript:Mysterious Stranger: someone who hasn't spoken to
- * the Mysterious Stranger is called over instead ("Hey. Over here."). Someone with a completion has.
+ * A group member joins a new party only where they could apply themselves: in Ver Sinhaza, having
+ * met the Mysterious Stranger (the board calls anyone else over), and in no other party.
  */
-function hasMetStranger(player) {
-  if (player.getAttribute(ATTR.MET_STRANGER)) return true;
-  const request = { player, complete: false };
-  Shared.api().emitCustomEvent("tob:has-completion", request);
-  return request.complete;
+function canBring(party, member) {
+  return party.members.length < Shared.MAX_PARTY_SIZE && Shared.inVerSinhaza(member.getLocation())
+    && hasMetStranger(member) && !Parties.partyOf(member);
 }
 
-function callOver(player) {
-  Shared.npcSay(player, Shared.NPC.MYSTERIOUS_STRANGER, "Hey. Over here.");
+/**
+ * A group's leader making a party: each member online who could join is accepted in the group's
+ * order while there's room; the others are told how to follow, and a leader whose group is too
+ * big for the theatre is told so.
+ */
+function bringGroup(leader, party) {
+  const group = groupOf(leader);
+  if (!group.isLeader) return;
+  if (group.fits === false && group.message) leader.sendMessage(group.message);
+  for (const member of group.members ?? []) {
+    if (member === leader) continue;
+    if (canBring(party, member)) {
+      enlist(party, member);
+      // Grouping creates this application on the member's behalf.
+      acceptAsLeader(party, member, false);
+    } else {
+      member.sendMessage(`${Shared.displayName(leader)} has made a Theatre of Blood party for your group. Apply at the notice board and you'll be let straight in.`);
+    }
+  }
 }
+
+// ---------------------------------------------------------------- the notice board and entrance
 
 function readNoticeBoard({ player }) {
-  if (!hasMetStranger(player)) {
-    callOver(player);
-    return true;
-  }
   openOverview(player);
   return true;
 }
 
 /**
- * The first conversation (Transcript:Mysterious Stranger, 227/00101 tick 22597): remembered, so
- * the board opens. The quest unit plays the conversation (its first, or the Wiki's initial lines for
- * someone without its requirement); this only notes it was held.
+ * Into the Theatre with a bot team (kofi): 4 bots runs the rotten potato's "enter with my bot team" (::tobenter); 3 and
+ * 2 bots are still being built.
  */
-function talkToStranger({ player, npcId }) {
-  if (!Shared.inVerSinhaza(player.getLocation()) || player.getAttribute(ATTR.MET_STRANGER)) return false;
-  player.setAttribute(ATTR.MET_STRANGER, true);
-  return false;
+function chooseBots(player) {
+  const soon = () => Shared.statement(player, "That option is under construction and can't be chosen yet.");
+  Shared.options(player, "How many bots?",
+    "4 bots", () => Shared.options(player, "Do you want to be the tank?",
+      "Yes", () => Shared.statement(player, "Playing as the tank is under construction and can't be chosen yet."),
+      "No", () => require("./Commands.TheatreOfBlood").enterTheatre({ player }),
+      "Cancel", () => {}),
+    "3 bots (under construction and not choosable)", soon,
+    "2 bots (under construction and not choosable)", soon,
+    "Cancel", () => {});
 }
 
 function hasEscapeCrystal(player) {
@@ -415,25 +577,20 @@ function useEntrance(event) {
   const { player } = event;
   const party = Parties.partyOf(player);
   if (!party) {
-    if (!hasMetStranger(player)) {
-      callOver(player);
-      return true;
-    }
     Shared.options(player, "You are not in a party...",
       "Form or join a party", () => openOverview(player),
-      "Observe a specific party", () => Shared.api().emitCustomEvent("tob:observe", { player, recent: false }),
-      "Observe recent party", () => Shared.api().emitCustomEvent("tob:observe", { player, recent: true }),
+      "Join with bots", () => chooseBots(player),
       "Cancel", () => {});
     return true;
   }
   if (!party.isLeader(player) && !party.raid) {
-    Shared.statement(player, `Your leader, ${Shared.displayName(party.leader)}, must go first.`);
+    Shared.statement(player, `Your leader, ${Shared.partyDisplayName(party.leader)}, must go first.`);
     return true;
   }
   if (!player.getAttribute(ATTR.WARNED)) {
     const { DialogueChainBuilder, StatementDialogue, ActionDialogue } = Shared.core();
     player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(
-      new StatementDialogue(0, "<col=7f0000>Warning:</col> The Theatre of Blood is <col=7f0000>dangerous</col>. Once you enter, you are at <col=7f0000>risk of death</col>. The only method of escape is to resign or defeat the Theatre. <col=7f0000>Teleporting is restricted</col>, and <col=7f0000>logging out is considered a death</col>. Your <col=7f0000>items will be lost</col> if the whole party dies."),
+      new StatementDialogue(0, "<col=ff0000>Warning:</col> The Theatre of Blood is <col=ff0000>dangerous.</col> Once you enter, you are at <col=ff0000>risk of death</col>. The only method of escape is to resign or defeat the Theatre. <col=ff0000>Teleporting is restricted</col>, and <col=ff0000>logging out is considered a death</col>. Your <col=ff0000>items will be lost</col> if the whole party dies."),
       new StatementDialogue(1, "You will not see the warning again should you accept."),
       new ActionDialogue(2, {
         execute: () => Shared.options(player, "Accept the warning and proceed?",
@@ -455,8 +612,7 @@ function askAboutCrystals(player, party) {
     enterTheatre(player, party);
     return;
   }
-  // Captured (227/01764, 234/03299) in the crystal's former name, "Verzik's crystals".
-  Shared.options(player, "Only escape crystals can teleport out of the Theatre.",
+  Shared.options(player, "<col=ff0000>Only escape crystals can teleport out of the Theatre.</col>",
     "Go and buy escape crystals.", () => Shared.core().ShopManager.open(player, MYSTERIOUS_STRANGER_SHOP),
     "Enter the Theatre without any escape crystals.", () => enterTheatre(player, party),
     "Enter the Theatre, and don't ask this again.", () => {
@@ -470,13 +626,9 @@ function enterTheatre(player, party) {
     party.raid.enter(player);
     return;
   }
-  Shared.options(player, `Is your party ready? Members: ${party.members.length}. Mode: ${Shared.MODES[party.mode].name}.`,
+  Shared.options(player, `Is your party ready? (Members: ${party.members.length})`,
     "Yes, let's go!", () => {
       if (party.raid || !party.isLeader(player)) return;
-      if (party.mode === "hard" && !party.members.every(Stats.canPlayHard)) {
-        player.sendMessage(HARD_LOCKED);
-        return;
-      }
       Raid.begin(player)?.enter(player);
     },
     "Cancel.", () => {});
@@ -497,19 +649,21 @@ module.exports = function registerTheatreLobby(api) {
   Shared.bind(api);
   api.persistAttribute(ATTR.WARNED);
   api.persistAttribute(ATTR.NO_CRYSTAL_PROMPT);
-  api.persistAttribute(ATTR.MET_STRANGER);
-  api.onNpcInteraction("Mysterious Stranger", { "Talk-to": talkToStranger });
   api.onZoneEnter(Shared.VER_SINHAZA, enterVerSinhaza);
   api.onZoneExit(Shared.VER_SINHAZA, leaveVerSinhaza);
   api.onPlayerLogout(logoutFromLobby);
+  api.onPlayerLogin(syncNoticeBoardFlag);
+  api.onServerStartup(announceActivity);
   Shared.onObject(api, Shared.OBJECT.NOTICE_BOARD, readNoticeBoard);
+  api.onCustomEvent("tob:normal-party", readNoticeBoard);
   Shared.onObject(api, Shared.OBJECT.ENTRANCE, useEntrance);
   api.onInterfaceActionClick(resumeButton);
-  api.onInterfaceActionButton(LIST_ROW_UIDS, selectRow);
+  api.onInterfaceActionButton(INFO_ARROW_UIDS, clickPartyArrow);
+  api.onCustomEvent("interface:closed", partyHandoverClosed);
 };
 
 Object.assign(module.exports, {
-  ATTR, openOverview, openInformation, rowText, memberLine, clickListButton, selectRow, clickInformation, resumeButton,
-  LIST_ROW_UIDS,
-  useEntrance, refreshHud, leaveParty,
+  ATTR, openOverview, openInformation, rowText, memberLine, clickListButton, clickInformation, resumeButton,
+  LIST_ROW_UIDS, GROUPING_ACTIVITY, announceActivity,
+  useEntrance, refreshHud, leaveParty, refreshParty,
 });

@@ -187,58 +187,70 @@ async function main() {
         key("Escape");
         assert.deepEqual(runs.map(([id]) => id), [71, 71], "with the row off, neither closes it");
         assert.deepEqual(runs.map(([, args]) => args[1]), [3, 3]);
+
+        // Script 2068: with "Esc closes current interface" on, an Esc that closes a modal leaves
+        // the side panel alone; F4 still switches, and with the setting off Esc still does too.
+        let escCloses = 1;
+        cannotClose = 0;
+        client.varManager.getVarbit = (id: number) => (id === 4681 ? escCloses : id === 4678 ? 4 : 0);
+        client.widgetManager = { rootInterface: 161, interfaceParents: new Map([[1, { group: 12, type: 0 }]]) };
+        runs.length = 0;
+        key("Escape");
+        assert.deepEqual(runs.map(([id]) => id), [1205], "Esc closing the bank does not switch the side panel");
+        runs.length = 0;
+        key("F4");
+        assert.deepEqual(runs.map(([id]) => id), [914], "an F-key still switches with a modal open");
+        runs.length = 0;
+        escCloses = 0;
+        key("Escape");
+        assert.deepEqual(runs.map(([id]) => id), [914], "with Esc-to-close off, Esc is the tab hotkey");
+        runs.length = 0;
+        escCloses = 1;
+        client.widgetManager = { rootInterface: 161, interfaceParents: new Map() };
+        key("Escape");
+        assert.deepEqual(runs.map(([id]) => id), [1205, 914], "with nothing to close, Esc is the tab hotkey");
+
+        // Script 2068 also leaves the panel alone for an open floater (161:18, the world map's
+        // overlay mount) and a pop-up script 1205 dismissed, with the setting on.
+        runs.length = 0;
+        client.widgetManager = { rootInterface: 161, interfaceParents: new Map([[(161 << 16) | 18, { group: 595, type: 1 }]]) };
+        key("Escape");
+        assert.deepEqual(runs.map(([id]) => id), [1205], "Esc with a floater open does not switch the side panel");
+        runs.length = 0;
+        escCloses = 0;
+        key("Escape");
+        assert.deepEqual(runs.map(([id]) => id), [914], "with Esc-to-close off, a floater does not hold Esc");
+        escCloses = 1;
+        client.widgetManager = { rootInterface: 161, interfaceParents: new Map() };
+        const plainRun = client.cs2Vm.run;
+        client.cs2Vm.run = (script: { id: number }, args: number[]) => {
+            plainRun(script, args);
+            client.cs2Vm.intStackSize = script.id === 1205 ? 1 : 0;
+            client.cs2Vm.intStack = [1];
+        };
+        runs.length = 0;
+        key("Escape");
+        assert.deepEqual(runs.map(([id]) => id), [1205], "Esc that dismisses a pop-up does only that");
+        client.cs2Vm.run = plainRun;
+        client.cs2Vm.intStackSize = 0;
+
+        // In chatbox input modes 11, 14, 17 and 18 Esc never reaches the side panel, either setting.
+        for (const setting of [0, 1]) {
+            escCloses = setting;
+            for (const mode of [11, 14, 17, 18]) {
+                client.varManager.getVarcInt = (id: number) => (id === 5 ? mode : 3);
+                runs.length = 0;
+                key("Escape");
+                assert.deepEqual(runs, [], `meslayer mode ${mode}, Esc-to-close ${setting}`);
+                key("F4");
+                assert.deepEqual(runs.map(([id]) => id), [914], `F4 still switches in meslayer mode ${mode}`);
+            }
+        }
+        client.varManager.getVarcInt = () => 3;
     }
 
-    // Row 347: the in-game server list asks before switching while the confirmation is on.
-    {
-        let disableConfirmation = 0;
-        const done: string[] = [];
-        const here = { name: "Here", address: "here", secure: true, transport: "websocket" };
-        const there = { name: "There", address: "there", secure: true, transport: "websocket" };
-        let clicked: any;
-        const client: any = Object.create(OsrsClient.prototype);
-        client.loginRenderer = { serverList: [here, there], handleMouseClick: () => clicked };
-        client.inputManager = { clickMode3: 1, saveClickX: 1, saveClickY: 1 };
-        client.loginState = {
-            serverTransport: "websocket", serverAddress: "here", serverSecure: true,
-            serverListOpen: true, serverSwitchConfirm: null,
-        };
-        client.varManager = { getVarbit: (id: number) => (id === 4100 ? disableConfirmation : 0) };
-        client.performLogout = (after: () => void) => { done.push("logout"); after(); };
-        client.processLoginAction = (action: any) => done.push(`${action.type}${action.index ?? ""}`);
-        const click = (action: any) => {
-            clicked = action;
-            Object.assign(client.inputManager, { clickMode3: 1, saveClickX: 1, saveClickY: 1 });
-            client.handleInGameServerListInput();
-        };
-
-        click({ type: "select_server", index: 1 });
-        assert.equal(client.loginState.serverSwitchConfirm, there, "the list asks first");
-        assert.deepEqual(done, []);
-        click({ type: "cancel_server_switch" });
-        assert.equal(client.loginState.serverSwitchConfirm, null, "Cancel goes back to the list");
-        assert.deepEqual(done, []);
-
-        click({ type: "select_server", index: 1 });
-        // A refresh while it asks puts the server elsewhere in a new list.
-        client.loginRenderer.serverList = [{ ...there }, { name: "New", address: "new", secure: true, transport: "websocket" }, { ...here }];
-        click({ type: "confirm_server_switch" });
-        assert.deepEqual(done, ["logout", "select_server0"], "Switch world goes to the server it named");
-        assert.equal(client.loginState.serverListOpen, false);
-
-        done.length = 0;
-        client.loginRenderer.serverList = [here, there];
-        client.loginState.serverListOpen = true;
-        disableConfirmation = 1;
-        click({ type: "select_server", index: 1 });
-        assert.equal(client.loginState.serverSwitchConfirm, null, "with the confirmation off it doesn't ask");
-        assert.deepEqual(done, ["logout", "select_server1"]);
-
-        done.length = 0;
-        disableConfirmation = 0;
-        click({ type: "select_server", index: 0 });
-        assert.deepEqual(done, ["close_server_list"], "the current server just closes the list");
-    }
+    // Row 347 ("World Switcher confirmation", varbit 4100): choosing a world asks first while it
+    // is on. That is the World Switcher's, and is tested with it (tests/world-switcher.test.ts).
 }
 
 main().then(

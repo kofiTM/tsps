@@ -1,3 +1,4 @@
+import { SPLIT_SOUL_HEAD_ICON } from "../../custom/sprites/SpriteTints";
 import type { PlayerEcs } from "../ecs/PlayerEcs";
 import {
     PRAYER_HEAD_ICON_IDS,
@@ -155,6 +156,8 @@ export class CombatOptionsController {
             icon = PRAYER_HEAD_ICON_IDS.smite;
         }
 
+        // The server's Split Soul icon (Eldritch crossbow) wins over prayers until the server clears it.
+        if (this.deps.playerEcs.getHeadIconPrayer(index) === SPLIT_SOUL_HEAD_ICON) return;
         this.deps.playerEcs.setHeadIconPrayer(index, icon);
     }
 

@@ -3,6 +3,14 @@ function pauseForLevelUp(event, sessions, stop, onResume) {
   const { player } = event;
   const session = sessions.get(player);
   if (!session) return;
+  // Watchdog (2026-11-26 20:25): a bot's work is not held for the level-up pop-up. A bot's smithing session was found
+  // started and then making nothing for 74 seconds with no stop logged ("The selected station produced nothing", at
+  // furnaces, anvils, ranges and the spinning wheel, mostly low-level bots, which level often): held, waiting for a
+  // Continue click that never came. A player's session is held exactly as before.
+  if (player?.isPlayerBot?.() === true) {
+    console.warn(`[level-up] bot ${player.getUsername?.()} keeps working through a level-up (${event.skill?.getName?.() ?? "?"})`);
+    return;
+  }
   if (!event.pause) return stop(player);
   session.levelUpPaused = true;
   event.pause(session, () => {
@@ -12,6 +20,34 @@ function pauseForLevelUp(event, sessions, stop, onResume) {
   }, () => {
     if (sessions.get(player) === session) stop(player);
   });
+}
+
+/**
+ * A gathering session skips this tick, keeping its state, while a level-up dialogue holds it
+ * (pauseForLevelUp) or a busy main modal is open (the diary journal, the CA overview).
+ */
+function isPaused(session, player) {
+  return session.levelUpPaused === true || player?.inBusyModal?.() === true;
+}
+
+/**
+ * What a gathering session does this tick around a busy modal: "paused" while one is open (or a
+ * level-up holds it), "restart" on the first tick after it closed, and "run" otherwise. Live
+ * starts the action over after the close, without a re-click: its start message and animation,
+ * then a full interval to the first roll (rsprox 227/00555 t24917-24920, karambwan:
+ * "You lower the Karambwan vessel." on the busy-0 tick; 227/00562 t176-182, mining: a fresh
+ * swing two ticks after the close). docs/busy-modals.md.
+ */
+function modalPause(session, player) {
+  if (isPaused(session, player)) {
+    if (player?.inBusyModal?.() === true) session.modalPaused = true;
+    return "paused";
+  }
+  if (session.modalPaused) {
+    session.modalPaused = false;
+    return "restart";
+  }
+  return "run";
 }
 
 /**
@@ -27,4 +63,4 @@ function actionInterval(emitter, player, skill, kind, ticks, saving = 0) {
   return Math.max(1, (request.ticks | 0) - saving);
 }
 
-module.exports = { pauseForLevelUp, actionInterval };
+module.exports = { pauseForLevelUp, modalPause, actionInterval };

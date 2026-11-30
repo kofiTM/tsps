@@ -266,20 +266,38 @@ test("registered private entrance offers a native prompt and conserves a cancell
   assertNativeReach(core, actor.player, actor.object);
   assert.equal(nativeObject(PluginManager, actor, 2), true, "Private is handled by the registered crevice");
   assert.deepEqual(MultiChatboxPrompt.getPending(actor.player)?.options,
-    ["Pay from inventory", "Pay from bank", "Cancel"]);
-  await nativeChoice(actor, 3);
+    ["Yes, pay 25,000 x Coins.", "No, don't pay."]);
+  await nativeChoice(actor, 2);
   assert.equal(actor.player.getInventory().getAmount(core.ItemIdentifiers.COINS), 30000);
   assert.equal(actor.player.getPrivateArea(), null);
 });
 
 test("inventory rental creates an isolated room and exit closes it", async t => {
   const { core, PluginManager } = await nativeBootstrap(), actor = nativeActor(t, core);
+  const typed = [];
+  t.mock.method(actor.player.getPacketSender(), "sendTypedMessage", (type, text) => { typed.push([type, text]); });
   actor.player.getInventory().adds(core.ItemIdentifiers.COINS, 30000);
+  actor.player.getBank(0).adds(core.ItemIdentifiers.COINS, 30000);
+  const { MultiChatboxPrompt } = require("../dist/game/model/menu/MultiChatboxPrompt");
+  const warning = '<col=7f0000>Any items you leave in here will be lost.</col>';
+  const boxes = [];
+  const sender = actor.player.getPacketSender(), sendString = sender.sendString.bind(sender);
+  t.mock.method(sender, "sendString", (text, uid) => { if (text === "Click here to continue" || text === "") boxes.push(text); return sendString(text, uid); });
   assert.equal(nativeObject(PluginManager, actor, 2), true);
+  // rsprox 237/01150 t11116: chatbox_multi_init "Pay 25,000 x Coins?" / "Yes, pay 25,000 x Coins.|No, don't pay."
+  assert.equal(MultiChatboxPrompt.getPending(actor.player)?.title, "Pay 25,000 x Coins?");
   await nativeChoice(actor, 1);
   const room = actor.player.getPrivateArea();
   actor.rooms.push(room);
   assert.equal(actor.player.getInventory().getAmount(core.ItemIdentifiers.COINS), 5000);
+  assert.equal(actor.player.getBank(0).getAmount(core.ItemIdentifiers.COINS), 30000, "carried coins pay first");
+  assert.deepEqual(typed, [[core.ChatType.SPAM, "Payment has been taken from your inventory: 25,000 x Coins"],
+    [core.ChatType.MESBOX, warning]], "the recorded payment line and warning (rsprox 237/01150 t11119)");
+  assert.deepEqual(boxes, [""], "the warning has no continue at first");
+  assert.equal(actor.player.getDialogueManager().getCurrent() ?? null, null);
+  for (let tick = 0; tick < 2; tick++) core.TaskManager.process();
+  assert.deepEqual(boxes, ["", "Click here to continue"], "two ticks on it can be continued (t11121)");
+  assert.equal(actor.player.getDialogueManager().getCurrent()?.getText?.(), warning);
   assert.equal(room?.owner === actor.player, true);
   assert.equal(room.getPlayers().includes(actor.player), true);
   assert.equal(room.getNpcs().length, 5);
@@ -373,15 +391,20 @@ test("the real Slayer task producer controls public and private attack guards", 
 test("bank rental debits exactly one fee while insufficient funds change nothing", async t => {
   const { core, PluginManager } = await nativeBootstrap(), actor = nativeActor(t, core);
   const id = core.ItemIdentifiers.COINS, bank = actor.player.getBank(0);
+  const typed = [];
+  t.mock.method(actor.player.getPacketSender(), "sendTypedMessage", (type, text) => { typed.push([type, text]); });
   bank.adds(id, 24999);
   assert.equal(nativeObject(PluginManager, actor, 2), true);
-  await nativeChoice(actor, 2);
+  await nativeChoice(actor, 1);
   assert.equal(bank.getAmount(id), 24999);
   assert.equal(actor.player.getPrivateArea(), null);
+  assert.deepEqual(typed, [], "no payment line without a payment");
   bank.adds(id, 1);
   assert.equal(nativeObject(PluginManager, actor, 2), true);
-  await nativeChoice(actor, 2);
+  await nativeChoice(actor, 1);
   assert.equal(bank.getAmount(id), 0);
+  assert.deepEqual(typed, [[core.ChatType.SPAM, "Payment has been taken from your bank: 25,000 x Coins"],
+    [core.ChatType.MESBOX, '<col=7f0000>Any items you leave in here will be lost.</col>']], "short of coins nothing at all; then the bank pays");
   assert.equal(actor.player.getPrivateArea()?.owner === actor.player, true);
   actor.rooms.push(actor.player.getPrivateArea());
 });
@@ -397,7 +420,7 @@ for (const moveDuringPin of [false, true]) {
     assert.equal(Common.hasPin(actor.player), true);
     assert.equal(Common.isUnlocked(actor.player), false);
     assert.equal(nativeObject(PluginManager, actor, 2), true);
-    await nativeChoice(actor, 2);
+    await nativeChoice(actor, 1);
     assert.ok(actor.player.getEnteredAmountAction(), "the actual PIN keypad owns the amount input");
     assert.equal(bank.getAmount(id), 25000);
     if (moveDuringPin) actor.player.moveTo(new core.Location(2280, 10015, 0));
@@ -411,8 +434,8 @@ for (const moveDuringPin of [false, true]) {
       assert.equal(actor.player.getPrivateArea(), null);
     } else {
       assert.deepEqual(MultiChatboxPrompt.getPending(actor.player)?.options,
-        ["Pay from inventory", "Pay from bank", "Cancel"]);
-      await nativeChoice(actor, 2);
+        ["Yes, pay 25,000 x Coins.", "No, don't pay."]);
+      await nativeChoice(actor, 1);
       assert.equal(bank.getAmount(id), 0);
       assert.ok(actor.player.getPrivateArea()?.hasMember(actor.player));
       actor.rooms.push(actor.player.getPrivateArea());
@@ -436,7 +459,7 @@ test("a PIN relocked during room preparation refuses debit and removes prepared 
     return npc;
   });
   assert.equal(nativeObject(PluginManager, actor, 2), true);
-  await nativeChoice(actor, 2);
+  await nativeChoice(actor, 1);
   assert.equal(created.length, 5);
   assert.ok(actor.player.getEnteredAmountAction(), "commit recheck opens the actual PIN keypad");
   assert.equal(bank.getAmount(id), 25000);
@@ -458,7 +481,7 @@ test("a PIN resume does not replace an unrelated interface", async t => {
   bank.adds(id, 25000);
   Common.set(actor.player, "hash", Common.hash(actor.player, "1234"));
   assert.equal(nativeObject(PluginManager, actor, 2), true);
-  await nativeChoice(actor, 2);
+  await nativeChoice(actor, 1);
   assert.ok(actor.player.getEnteredAmountAction());
   await actor.connection.dispatch([{ type: "dialogue_amount", amount: 1234 }]);
   actor.connection.processTurnPackets();
@@ -792,7 +815,8 @@ test("joint private respawn waits for an already-dying unhit tentacle and retrie
   assert.equal(tentacles.length, 4);
   for (const tentacle of tentacles) tentacle.setNpcTransformationId(core.NpcIdentifiers.ENORMOUS_TENTACLE);
   boss.setNpcTransformationId(core.NpcIdentifiers.KRAKEN);
-  const delay = Math.max(1, boss.getDefinition().getRespawn());
+  const { BOSS_RESPAWN_TICKS } = require("../plugins/bosses/kraken/Respawn.Kraken");
+  const delay = BOSS_RESPAWN_TICKS[1];
   const longDeath = delay * 2 + 10;
   const definition = tentacles[0].getCurrentDefinition();
   t.mock.method(definition, "getDeathTicks", () => longDeath);
@@ -843,7 +867,7 @@ test("joint private respawn waits for an already-dying unhit tentacle and retrie
 });
 
 for (const leaveBeforeWake of [false, true]) {
-  test(`delayed private explosive ${leaveBeforeWake ? "is not consumed after exit" : "wakes the boss in the room"}`, async t => {
+  test(`delayed private explosive ${leaveBeforeWake ? "stays spent and does not wake the boss after exit" : "wakes the boss in the room"}`, async t => {
     const { core, PluginManager } = await nativeBootstrap(), actor = nativeActor(t, core);
     actor.player.getInventory().adds(core.ItemIdentifiers.COINS, 25000);
     actor.player.getInventory().adds(core.ItemIdentifiers.FISHING_EXPLOSIVE, 1);
@@ -852,19 +876,188 @@ for (const leaveBeforeWake of [false, true]) {
     const room = actor.player.getPrivateArea();
     actor.rooms.push(room);
     const boss = room.getNpcs().find(npc => npc.getRealId() === core.NpcIdentifiers.WHIRLPOOL_2);
-    const item = actor.player.getInventory().getItems().find(entry => entry.getId() === core.ItemIdentifiers.FISHING_EXPLOSIVE);
+    const inventory = actor.player.getInventory();
+    const slot = inventory.getSlotForItemId(core.ItemIdentifiers.FISHING_EXPLOSIVE);
+    const item = inventory.get(slot);
     assert.ok(boss?.isRegistered() && item);
-    PluginManager.emitItemOnNpc({ player: actor.player, target: boss, item,
+    actor.player.moveTo(new core.Location(2280, 10031, 0));
+    PluginManager.emitItemOnNpc({ player: actor.player, target: boss, item, slot,
       itemId: item.getId(), npcId: boss.getId(), handled: false });
     if (leaveBeforeWake) {
+      actor.player.moveTo(new core.Location(2280, 10022, 0));
       const exit = core.World.findCacheObject(actor.player, core.ObjectIdentifiers.CREVICE_5, new core.Location(2280, 10021, 0));
       assert.ok(exit);
       assert.equal(nativeObject(PluginManager, { ...actor, object: exit }, 1), true);
       assert.equal(room.isDestroyed(), true);
     }
-    const delay = require("../plugins/bosses/kraken/Disturb.Kraken").THROW_DELAY_TICKS;
-    for (let i = 0; i < delay + 2; i++) core.TaskManager.process();
-    assert.equal(actor.player.getInventory().getAmount(core.ItemIdentifiers.FISHING_EXPLOSIVE), leaveBeforeWake ? 1 : 0);
-    if (!leaveBeforeWake) assert.equal(boss.getId(), core.NpcIdentifiers.KRAKEN);
+    for (let i = 0; i < 20; i++) core.TaskManager.process();
+    assert.equal(actor.player.getInventory().getAmount(core.ItemIdentifiers.FISHING_EXPLOSIVE), 0);
+    assert.equal(boss.getId(), leaveBeforeWake ? core.NpcIdentifiers.WHIRLPOOL_2 : core.NpcIdentifiers.KRAKEN);
+  });
+}
+
+async function nativeKrakenEncounter(t, roomType) {
+  const { core, PluginManager, api, npcDeaths } = await nativeBootstrap();
+  const actor = nativeActor(t, core);
+  const { WHIRLPOOL_2, WHIRLPOOL_3 } = core.NpcIdentifiers;
+  let room = null;
+  if (roomType === "private") {
+    actor.player.getInventory().adds(core.ItemIdentifiers.COINS, 25000);
+    assert.equal(nativeObject(PluginManager, actor, 2), true);
+    await nativeChoice(actor, 1);
+    room = actor.player.getPrivateArea();
+    actor.rooms.push(room);
+    assert.ok(room?.hasMember(actor.player));
+  } else {
+    assert.equal(nativeObject(PluginManager, actor, 1), true);
+    assert.equal(actor.player.getPrivateArea(), null);
+    const spawns = require("../data/definitions/npc-spawns.json");
+    for (const { id, x, y, level } of spawns.filter(spawn => [WHIRLPOOL_2, WHIRLPOOL_3].includes(spawn.id))) {
+      assert.ok(api.spawnNpc({ id, x, y, z: level, wanderRadius: 0 })?.isRegistered());
+    }
+    t.after(() => {
+      require("../plugins/bosses/kraken/Respawn.Kraken").releaseArea(null);
+      for (const npc of encounter()) api.removeNpc(npc);
+      for (const npc of core.World.getAddNPCQueue().slice()) {
+        if ([WHIRLPOOL_2, WHIRLPOOL_3].includes(npc.getRealId()) && npc.getPrivateArea() === null) api.removeNpc(npc);
+      }
+    });
+  }
+  function encounter() {
+    return [...core.World.getNpcs()].filter(npc => npc.getPrivateArea() === room
+      && [WHIRLPOOL_2, WHIRLPOOL_3].includes(npc.getRealId()));
+  }
+  const boss = encounter().find(npc => npc.getId() === WHIRLPOOL_2);
+  const tentacles = encounter().filter(npc => npc.getId() === WHIRLPOOL_3);
+  assert.ok(boss?.isRegistered());
+  assert.equal(tentacles.length, 4);
+  return { core, PluginManager, actor, npcDeaths, encounter, boss, tentacles };
+}
+
+async function explosiveFixture(t, x, y, roomType = "private") {
+  const { core, PluginManager, actor, boss, tentacles } = await nativeKrakenEncounter(t, roomType);
+  const { player } = actor;
+  const { FISHING_EXPLOSIVE } = core.ItemIdentifiers;
+  player.getInventory().adds(FISHING_EXPLOSIVE, 2);
+  player.moveTo(new core.Location(x, y, 0));
+  player.setNeedsPlacement(false);
+
+  function throwExplosive(slot = player.getInventory().getSlotForItemId(FISHING_EXPLOSIVE)) {
+    const item = player.getInventory().get(slot);
+    assert.equal(item?.getId(), FISHING_EXPLOSIVE);
+    assert.equal(player.getPrivateArea(), boss.getPrivateArea());
+    assert.equal(boss.getId(), core.NpcIdentifiers.WHIRLPOOL_2);
+    PluginManager.emitItemOnNpc({ player, target: boss, item, slot,
+      itemId: item.getId(), npcId: boss.getId(), handled: false });
+  }
+
+  return { core, PluginManager, actor, player, boss, tentacles, throwExplosive };
+}
+
+test.skip("the fishing explosive sends its recorded throw line (mechanics-only: message omitted)");
+
+test("a three-tile explosive throw spends one item and sends the recorded launch", async t => {
+  const { core, player, boss, throwExplosive } = await explosiveFixture(t, 2280, 10031);
+  const { encodeProjectiles, encodeSound } = require("../dist/net/protocol/ClientProtocol");
+  const packets = t.mock.method(player.getSession(), "sendClientPacket");
+  const { FISHING_EXPLOSIVE } = core.ItemIdentifiers;
+  const inventory = player.getInventory();
+  const firstSlot = inventory.getSlotForItemId(FISHING_EXPLOSIVE);
+  const firstAmount = inventory.get(firstSlot).getAmount();
+  const selectedSlot = 7;
+  inventory.setItem(selectedSlot, new core.Item(FISHING_EXPLOSIVE, 1).setMetaValue(core.Item.PRESET_META, true));
+  assert.notEqual(firstSlot, selectedSlot);
+  const count = () => inventory.getAmount(FISHING_EXPLOSIVE);
+  assert.equal(count(), 3);
+  throwExplosive(selectedSlot);
+  const graphic = player.getGraphic();
+  assert.deepEqual({
+    remaining: count(),
+    animation: player.getAnimation()?.getId(),
+    graphic: graphic && [graphic.getId(), graphic.getHeight(), graphic.getDelay()],
+  }, { remaining: 2, animation: 385, graphic: [50, 96, 0] });
+  assert.equal(inventory.get(firstSlot).getAmount(), firstAmount, "the unclicked stack stays intact");
+  assert.notEqual(inventory.get(selectedSlot)?.getId(), FISHING_EXPLOSIVE, "the clicked stack was spent");
+  const projectile = encodeProjectiles([{
+    projectileId: 49, source: { x: 2280, y: 10031, level: 0 }, sourceHeight: 163,
+    target: { x: 2280, y: 10036, level: 0 }, endHeight: 0,
+    slope: 50, startPos: 32, startCycleOffset: 28, endCycleOffset: 151,
+    targetActor: { kind: "npc", index: boss.getIndex() },
+  }]);
+  const sound = encodeSound(2379, { loops: 1, delay: 151 });
+  throwExplosive();
+  assert.equal(count(), 2, "a duplicate attempt during flight spends nothing");
+  for (const packet of [projectile, sound]) {
+    assert.equal(packets.mock.calls.filter(({ arguments: [sent] }) => packet.equals(sent)).length, 1);
+  }
+});
+
+for (const { x, y, end, rise } of [
+  { x: 2280, y: 10031, end: 151, rise: 8 },
+  { x: 2278, y: 10024, end: 396, rise: 16 },
+]) {
+  test(`a fishing explosive from (${x}, ${y}) raises the tentacles at +${rise} and the boss at +${rise + 2}`, async t => {
+    const { core, player, boss, tentacles, throwExplosive } = await explosiveFixture(t, x, y);
+    const { WHIRLPOOL_2, KRAKEN, WHIRLPOOL_3, ENORMOUS_TENTACLE } = core.NpcIdentifiers;
+    const animations = tentacles.map(npc => t.mock.method(npc, "performAnimation"));
+    const bossAnimations = t.mock.method(boss, "performAnimation");
+    const projectile = t.mock.method(player.getPacketSender(), "sendProjectile");
+    throwExplosive();
+    for (let tick = 1; tick <= rise + 2; tick++) {
+      core.World.process();
+      assert.deepEqual(tentacles.map(npc => npc.getId()), Array(4).fill(tick < rise ? WHIRLPOOL_3 : ENORMOUS_TENTACLE),
+        `tentacles on throw +${tick}`);
+      assert.equal(boss.getId(), tick < rise + 2 ? WHIRLPOOL_2 : KRAKEN, `boss on throw +${tick}`);
+      if (tick === rise || (rise === 8 && tick === rise + 1)) {
+        const expected = tick === rise ? [3860] : [3860, 3618];
+        for (const animation of animations) {
+          assert.deepEqual(animation.mock.calls.map(({ arguments: [anim] }) => anim.getId()), expected);
+        }
+      }
+    }
+    assert.equal(bossAnimations.mock.calls[0]?.arguments[0].getId(), 7135);
+    assert.deepEqual(projectile.mock.calls.filter(({ arguments: args }) => args[4] === 49)
+      .map(({ arguments: args }) => args[3]), [end]);
+  });
+}
+
+test("leaving the public room before the wake keeps the explosive spent and allows another throw", async t => {
+  const { core, PluginManager, actor, player, boss, tentacles, throwExplosive } =
+    await explosiveFixture(t, 2280, 10031, "public");
+  const { WHIRLPOOL_2, WHIRLPOOL_3, KRAKEN } = core.NpcIdentifiers;
+  throwExplosive();
+  player.moveTo(new core.Location(2280, 10022, 0));
+  const exit = core.World.findCacheObject(player, core.ObjectIdentifiers.CREVICE_5, new core.Location(2280, 10021, 0));
+  assert.ok(exit);
+  assert.equal(nativeObject(PluginManager, { ...actor, object: exit }, 1), true);
+  for (let tick = 0; tick < 10; tick++) core.World.process();
+  assert.equal(player.getInventory().getAmount(core.ItemIdentifiers.FISHING_EXPLOSIVE), 1);
+  assert.equal(boss.getId(), WHIRLPOOL_2);
+  assert.deepEqual(tentacles.map(npc => npc.getId()), Array(4).fill(WHIRLPOOL_3));
+  assert.equal(nativeObject(PluginManager, actor, 1), true);
+  player.moveTo(new core.Location(2280, 10031, 0));
+  throwExplosive();
+  tickUntil(core, () => boss.getId() === KRAKEN, 10, "the next throw completes after the abandoned wake");
+  assert.equal(player.getInventory().getAmount(core.ItemIdentifiers.FISHING_EXPLOSIVE), 0);
+});
+
+for (const [roomType, random, delay] of [["public", 0, 10], ["private", 1 - Number.EPSILON, 14]]) {
+  test(`the ${roomType} boss and all four tentacle whirlpools return together on removal +${delay}`, async t => {
+    const { core, actor, npcDeaths, encounter, boss, tentacles } = await nativeKrakenEncounter(t, roomType);
+    const { WHIRLPOOL_2, KRAKEN, WHIRLPOOL_3, ENORMOUS_TENTACLE } = core.NpcIdentifiers;
+    for (const tentacle of tentacles) tentacle.setNpcTransformationId(ENORMOUS_TENTACLE);
+    actor.deaths.push(...tentacles);
+    const rng = t.mock.method(Math, "random", () => random);
+    killNativeNpc(t, core, actor, boss, KRAKEN);
+    tickUntil(core, () => !boss.isRegistered(), boss.getCurrentDefinition().getDeathTicks() + 10,
+      "the engine removed the original boss");
+    rng.mock.restore();
+    assert.ok(npcDeaths.includes(boss), "the boss death reached the registered hook");
+    const whirlpools = id => encounter().filter(npc => npc.getId() === id).length;
+    for (let tick = 1; tick <= delay; tick++) {
+      core.World.process();
+      assert.deepEqual([whirlpools(WHIRLPOOL_2), whirlpools(WHIRLPOOL_3)], tick < delay ? [0, 0] : [1, 4],
+        `registered replacements at removal +${tick}`);
+    }
   });
 }

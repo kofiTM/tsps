@@ -302,7 +302,7 @@ function stomp(npc) {
   const tiles = rockfallTiles(npc, players);
   const viewer = players[0];
   for (const tile of tiles) {
-    viewer.getPacketSender().sendGlobalGraphic(new core.Graphic(GFX.debris, DEBRIS_GFX_DELAY), tile);
+    viewer.getPacketSender().sendGlobalGraphic(core.Graphic.delayed(GFX.debris, DEBRIS_GFX_DELAY), tile);
     areaSound(npc, SOUND.debris, [tile.getX(), tile.getY(), 0], DEBRIS_SOUND_DELAY, DEBRIS_SOUND_RANGE);
   }
   for (const soundId of SOUND.stomp) areaSound(npc, soundId, Common.CENTRE_TILE, 0, STOMP_SOUND_RANGE);
@@ -689,6 +689,10 @@ function defineCombatMethod() {
       const phase = stateOf(character).phase;
       if (closesIn(phase)) return fromRange(character, stateOf(character), targetOf(character)) ? RANGED_DISTANCE : 1;
       return phase === "feeding" || phase === "enraged" ? RANGED_DISTANCE : 1;
+    }
+
+    canStepOffOverlappingTarget(character) {
+      return closesIn(stateOf(character).phase);
     }
 
     attackSpeed(character) {

@@ -1,7 +1,8 @@
 // Dead sea creatures and their loot (rsprox: the user's captures; Wiki: Boat combat).
 // - A creature dies as any NPC does (its death animation and sound, npc-combat-defs.json: rsprox),
 //   then 2 ticks later lies on the water as its corpse (the `_dead` id, op1 Harvest) for two
-//   minutes (Wiki), and respawns its usual time after that.
+//   minutes (Wiki). The creature respawns 49 ticks after its corpse appears, whether or not the
+//   corpse has been harvested or is still there (rsprox), so a corpse can lie beside its respawn.
 //   Its drops don't land on the water: they are rolled when it is harvested.
 // - Harvest, by the player who killed it: beside the hull they pick it up (human_pickupfloor);
 //   further out they throw a net (sailing_human_loot_net_cast_01, its spotanims and projectile)
@@ -17,6 +18,8 @@ const { playSound } = require("../SailingContent.Sailing");
 
 /** Wiki: corpses despawn after two minutes. */
 const CORPSE_TICKS = 200;
+/** The creature's respawn, counted from when its corpse appears (rsprox). */
+const RESPAWN_TICKS = 49;
 /** A corpse beside the hull is picked up rather than netted (ours). */
 const PICK_UP_DISTANCE = 1;
 /** How far a net is thrown (ours). */
@@ -87,12 +90,22 @@ function later(entity, ticks, action) {
   })());
 }
 
+/** The creature comes back while its corpse may still lie there. */
+function respawn(npc) {
+  // A spawn its plugin brings back itself (an owner's) never respawns, as with any NPC's death.
+  if (npc.__skipDefaultRespawn === true) return;
+  const { NPCRespawnTask, TaskManager } = common.core();
+  TaskManager.submit(new NPCRespawnTask(npc, RESPAWN_TICKS));
+}
+
 /** The corpse takes the creature's place for two minutes. */
 function onDeath(event) {
   const creature = common.DATA.creatures.find((candidate) => candidate.npc === event.npcId);
   if (!creature) return;
   const { npc, killer } = event;
-  event.remains = { ticks: CORPSE_TICKS };
+  // The corpse's own removal (expired or harvested) never respawns it: the creature does, below.
+  event.remains = { ticks: CORPSE_TICKS, respawnTicks: 0 };
+  respawn(npc);
   npc.getCombat().reset();
   npc.setNpcTransformationId(creature.dead);
   npc.setHitpoints(1);
@@ -144,7 +157,7 @@ function harvest(event) {
   }
   player.performAnimation(new Animation(ANIM_NET));
   player.performGraphic(new Graphic(GRAPHIC.NET_CAST));
-  player.performGraphic(new Graphic(GRAPHIC.NET_IMPACT, NET_IMPACT_DELAY, 0));
+  player.performGraphic(Graphic.delayed(GRAPHIC.NET_IMPACT, NET_IMPACT_DELAY));
   new Projectile(BoatManager.rootLocation(player), Projectile.centreOf(npc), npc, GRAPHIC.NET_PROJECTILE,
     NET_PROJECTILE.delay, NET_PROJECTILE.cycles, NET_PROJECTILE.startHeight, NET_PROJECTILE.endHeight, null)
     .withAngle(NET_PROJECTILE.angle).withProgress(NET_PROJECTILE.progress).sendProjectile();
@@ -192,13 +205,16 @@ function loot(player, npc, corpse) {
   removeCorpse(npc);
   if (generated.handled) return;
   const kept = all.filter((drop) => Number.isInteger(drop.itemId) && drop.amount > 0);
-  // Wiki (Seed box), 6 May 2026: "The seed box now works with looting Sailing creatures while opened."
+  // Wiki (Seed box, Herb sack, Rune pouch), 6 May 2026: they "now work with looting Sailing creatures"; the
+  // bags while opened, the pouch while Rune-picking is on (`runePicking`).
   // Taken off the drops first, so a full bag's placing below doesn't put a copy on the floor.
   for (const drop of kept) {
     if (drop.noted) continue;
-    const request = { player, itemId: drop.itemId, amount: drop.amount, stored: 0 };
-    api.emitCustomEvent("seed-box:gather", request);
-    drop.amount -= request.stored;
+    for (const event of ["seed-box:gather", "herb-sack:gather", "rune-pouch:gather"]) {
+      const request = { player, itemId: drop.itemId, amount: drop.amount, stored: 0, runePicking: true };
+      api.emitCustomEvent(event, request);
+      drop.amount -= request.stored;
+    }
   }
   all.splice(0, all.length, ...kept.filter((drop) => drop.amount > 0));
   if (!all.length) return;
@@ -226,7 +242,7 @@ function loot(player, npc, corpse) {
   inventory.refreshItems();
 }
 
-/** The corpse goes once harvested; the creature still respawns on the unharvested corpse's time. */
+/** The corpse goes once harvested (its creature's respawn is already on its way). */
 function removeCorpse(npc) {
   npc.setScriptedMovement?.(false);
   npc.setFlag?.(IGNORE_CLIPPING_FLAG, false);
@@ -249,3 +265,4 @@ module.exports.corpses = corpses;
 module.exports.harvest = harvest;
 module.exports.loot = loot;
 module.exports.CORPSE_TICKS = CORPSE_TICKS;
+module.exports.RESPAWN_TICKS = RESPAWN_TICKS;

@@ -78,16 +78,46 @@ function roll(table) {
     const row = table.find(r => (chance -= r[3]) < 0);
     return { id: Data.itemId(row[0]), count: row[1] + Math.floor(Math.random() * (row[2] - row[1] + 1)) };
 }
-function contents(tier, tithe) {
+/** The seed pack's row on a league's Boosted drops page (the Hespori seed). */
+const DROP_SOURCE = "Seed pack";
+/**
+ * What content makes each seed likelier: "drops:chance" { player, source, rules } (a league's
+ * boosted drops) answers rules on the seeds' names; a table without a boosted row is null.
+ */
+function boosts(player, table) {
+    const rules = [];
+    if (player) core.PluginManager.emitCustomEvent("drops:chance", { player, source: DROP_SOURCE, rules });
+    if (!rules.length) return null;
+    const multipliers = table.map(r => rules.reduce((value, rule) => (rule.pattern.test(r[0]) ? value * rule.multiplier : value), 1));
+    return multipliers.some(m => m !== 1) ? multipliers : null;
+}
+/**
+ * One roll on `table`, each boosted row's chance that many times its own (at most certain) and
+ * the other rows sharing what is left in their proportions.
+ */
+function boostedRoll(table, multipliers) {
+    if (!multipliers) return roll(table);
+    const total = table.reduce((sum, r) => sum + r[3], 0);
+    const boosted = table.map((r, i) => multipliers[i] !== 1 ? r[3] / total * multipliers[i] : 0);
+    const boostedSum = boosted.reduce((a, b) => a + b, 0);
+    const restSum = table.reduce((sum, r, i) => multipliers[i] !== 1 ? sum : sum + r[3] / total, 0);
+    const rest = boostedSum >= 1 || restSum === 0 ? 0 : (1 - boostedSum) / restSum;
+    const chances = table.map((r, i) => multipliers[i] !== 1 ? boosted[i] : r[3] / total * rest);
+    let chance = Math.random() * chances.reduce((a, b) => a + b, 0);
+    const row = table.find((r, i) => (chance -= chances[i]) < 0) ?? table[table.length - 1];
+    return { id: Data.itemId(row[0]), count: row[1] + Math.floor(Math.random() * (row[2] - row[1] + 1)) };
+}
+function contents(tier, tithe, player = null) {
+    const high = boosts(player, HIGH);
     const medium = tier === 1 ? 1 + Math.floor(Math.random() * 3) : tier === 2 ? 2 + Math.floor(Math.random() * 2) : tier - 1 + Math.floor(Math.random() * 3);
-    const high = tier === 1 ? 0 : tier === 2 ? (Math.random() < 1 / 11 ? 1 : 0) : tier === 3 ? Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * (tier - 2));
-    return Array.from({ length: tier + 5 }, (_, i) => i < high ? roll(HIGH) : i < high + medium
+    const highRolls = tier === 1 ? 0 : tier === 2 ? (Math.random() < 1 / 11 ? 1 : 0) : tier === 3 ? Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * (tier - 2));
+    return Array.from({ length: tier + 5 }, (_, i) => i < highRolls ? boostedRoll(HIGH, high) : i < highRolls + medium
         ? tithe && Math.random() < 1 / 90 ? { id: Data.itemId("White lily seed"), count: 1 } : roll(MEDIUM) : roll(LOW));
 }
 function giveSeedPack(player, tier = 3, tithe = false) {
     if (player.getInventory().isFull()) { player.getInventory().full(); return false; }
     const pack = new core.Item(Data.itemId("Seed pack"));
-    pack.setMetaValue("farming:rewards", contents(tier, tithe));
+    pack.setMetaValue("farming:rewards", contents(tier, tithe, player));
     player.getInventory().addItem(pack);
     return true;
 }
@@ -108,7 +138,7 @@ function rewardItem(event) {
     if (!["take", "take-all", "take-one", "bank-all", "check"].includes(action)) return;
     event.handled = true;
     let rewards = item.getMetaValue("farming:rewards");
-    if (!rewards) { rewards = name === "Seed pack" ? contents(3, false) : Array.from({ length: 7 }, () => roll(HERBS)); item.setMetaValue("farming:rewards", rewards); }
+    if (!rewards) { rewards = name === "Seed pack" ? contents(3, false, event.player) : Array.from({ length: 7 }, () => roll(HERBS)); item.setMetaValue("farming:rewards", rewards); }
     if (action === "check") { event.player.sendMessage(`There are ${rewards.length} rewards remaining.`); return; }
     const initialCount = rewards.length;
     do {
@@ -149,8 +179,8 @@ function bankStorageOp(event) {
     event.handled = true;
     const stored = container.getMetaValue("farming:stored") ?? {}, seeds = containerKind(container) === "seed";
     const initial = Object.keys(stored).length;
-    if (seeds && !initial) player.sendMessage("Your seed box is already empty.");
-    for (const [key, count] of Object.entries(stored)) {
+    if (!initial) player.sendMessage(seeds ? "Your seed box is already empty." : herbSackEmpty(container));
+    for (const [key, count] of seeds ? SeedBox.entriesOf(container) : Object.entries(stored)) {
         const id = Number(key);
         if (!Number.isInteger(id) || id <= 0 || id >= core.CacheDefinitions.getCounts().items || !Number.isSafeInteger(count) || count <= 0) continue;
         const bank = player.getBank(core.Bank.getTabForItem(player, id));
@@ -161,6 +191,7 @@ function bankStorageOp(event) {
         if (!stored[key]) delete stored[key];
     }
     container.setMetaValue("farming:stored", stored);
+    if (seeds) SeedBox.arrange(container);
     if (seeds && Object.keys(stored).length === 0 && initial) Patches.spam(player, "Your seed box is now empty."); // spam, as recorded
     player.getBank(player.getCurrentBankTab()).refreshItems();
     inventory.refreshItems();
@@ -178,6 +209,7 @@ function emptyStored(player, container) {
         contents.push({ id, amount: count });
     }
     if (Object.keys(stored).length) container.setMetaValue("farming:stored", {});
+    if (containerKind(container) === "seed") SeedBox.arrange(container);
     return contents;
 }
 const DEATH_CONTAINERS = [
@@ -187,14 +219,17 @@ const DEATH_CONTAINERS = [
 function deathContainers(query) {
     query.containers.push(...DEATH_CONTAINERS);
 }
+/** An unnoted grimy normal herb: the only items a herb sack takes. */
+const isSackHerb = id => [...Data.CROPS.values()].some(c => c.type === "HERB" && c.produce === id)
+    && !!core.CacheDefinitions.getItem(id).name?.startsWith("Grimy ");
 /** How many of `id` the container would take now: 0 if it refuses the item, the player, or is full of it. */
 function storeRoom(player, container, id) {
     const kind = containerKind(container);
     if (!kind) return 0;
     if (kind === "herb" && player.getSkillManager().getCurrentLevel(core.Skill.HERBLORE) < 58) return 0;
-    const crop = [...Data.CROPS.values()].find(c => kind === "seed" ? c.seed === id : c.type === "HERB" && c.produce === id);
-    if (!crop || (kind === "seed" && !core.CacheDefinitions.getItem(id).stackability)) return 0;
-    if (kind === "herb" && !core.CacheDefinitions.getItem(id).name?.startsWith("Grimy ")) return 0;
+    if (kind === "herb" && !isSackHerb(id)) return 0;
+    const crop = kind === "seed" && [...Data.CROPS.values()].find(c => c.seed === id);
+    if (kind === "seed" && (!crop || !core.CacheDefinitions.getItem(id).stackability)) return 0;
     const stored = (container.getMetaValue("farming:stored") ?? {});
     if (kind === "seed" && !stored[id] && Object.keys(stored).length >= 6) return 0;
     return Math.max(0, (kind === "herb" ? (isSilklined(container) ? SILKLINED_CAPACITY : HERB_SACK_CAPACITY) : 2147483647) - (stored[id] ?? 0));
@@ -205,6 +240,7 @@ function storeCrop(player, container, id, maximum) {
     const stored = container.getMetaValue("farming:stored") ?? {};
     stored[id] = (stored[id] ?? 0) + amount;
     container.setMetaValue("farming:stored", stored);
+    if (containerKind(container) === "seed") SeedBox.arrange(container);
     return amount;
 }
 /** The first open herb sack the player carries, plain or silklined. */
@@ -292,18 +328,57 @@ function storagePair(event) {
     const container = containerKind(a) ? a : containerKind(b) ? b : undefined;
     if (!container) return;
     event.handled = true;
-    const id = (container === a ? b : a).getId();
+    const id = (container === a ? b : a).getId(), herbs = containerKind(container) === "herb";
+    if (herbs && !isSackHerb(id)) {
+        event.player.sendMessage(SPOILS_SACK);
+        return;
+    }
     const stored = storeCrop(event.player, container, id, inventory.getAmount(id));
     if (stored) inventory.deleteNumber(id, stored);
-    if (stored && containerKind(container) === "seed") Patches.spam(event.player, storedLine(id, stored));
-    else if (!stored) event.player.sendMessage(containerKind(container) === "seed" && isSeed(id) ? NO_SEED_ROOM : "There is no room for that in this container.");
+    if (stored && !herbs) Patches.spam(event.player, storedLine(id, stored));
+    // Ours: a herb used on a sack with no room for it answers as Fill does.
+    else if (!stored) event.player.sendMessage(herbs ? NO_HERB_ROOM : isSeed(id) ? NO_SEED_ROOM : "There is no room for that in this container.");
 }
 // Captures 960, 982, 3883, 3906: Fill and a seed used on the box answer in these lines. The
 // Stored, Emptied and "now empty" lines are spam (every recorded one); the refusals are game messages.
 const NO_SEED_ROOM = "You don't have space in your seed box for that.";
 const NO_SEEDS = "You have no seeds that will fit in the seed box.";
+const NO_SEED_INVENTORY_ROOM = "You don't have space in your inventory for that.";
 const displayName = id => core.CacheDefinitions.getItem(id).name;
 const storedLine = (id, amount) => `Stored ${amount} x ${displayName(id)} in your seed box.`;
+/**
+ * The herb sack's lines. Fill searches (spam), then adds (spam) or finds no room (game message);
+ * with no grimy herb carried it only refuses. Check and the refusals are game messages, Empty's
+ * rummage line is spam. The silklined sack names itself in Check and the empty line (Wiki); ours:
+ * in the rummage line too.
+ */
+const sackName = sack => (isSilklined(sack) ? "silklined herb sack" : "herb sack");
+const SEARCH_HERBS = "You search your inventory for herbs appropriate to put in the sack...";
+const HERBS_ADDED = "You add the herbs to your sack.";
+const NO_GRIMY_HERBS = "You have no grimy herbs in your inventory that can be stored in the sack.";
+const NO_HERB_ROOM = "You don't have enough space for the herbs.";
+const NO_HERB_INVENTORY_ROOM = "You have no space to put any herbs!";
+const SPOILS_SACK = "You can't possibly put that in there, it would spoil your sack.";
+const herbSackEmpty = sack => `The ${sackName(sack)} is empty.`;
+function fillHerbSack(player, sack) {
+    const inventory = player.getInventory(), herbs = inventory.getValidItems().filter(item => isSackHerb(item.getId()));
+    if (!herbs.length) return player.sendMessage(NO_GRIMY_HERBS);
+    Patches.spam(player, SEARCH_HERBS);
+    let any = false;
+    for (const item of herbs) {
+        const id = item.getId(), amount = storeCrop(player, sack, id, inventory.getAmount(id));
+        if (amount) inventory.deleteNumber(id, amount);
+        any ||= amount > 0;
+    }
+    if (any) Patches.spam(player, HERBS_ADDED);
+    else player.sendMessage(NO_HERB_ROOM);
+}
+function checkHerbSack(player, sack) {
+    const entries = withdrawalEntries(sack.getMetaValue("farming:stored") ?? {}, "herb").filter(([, n]) => n > 0);
+    player.sendMessage(`You look in your ${sackName(sack)} and see:`);
+    if (!entries.length) player.sendMessage(herbSackEmpty(sack));
+    for (const [id, amount] of entries) player.sendMessage(`${amount} x ${displayName(+id)}`);
+}
 function storageAction(event) {
     const inventory = event.player.getInventory(), container = inventory.forSlot(event.slot);
     if (!container || container.getId() !== event.itemId || !containerKind(container)) return;
@@ -313,6 +388,10 @@ function storageAction(event) {
     const kind = containerKind(container);
     if (action === "open" || action === "close") {
         container.setId(Data.itemId((action === "open" ? "Open " : "") + (kind === "seed" ? "seed box" : isSilklined(container) ? "silklined herb sack" : "herb sack")));
+    } else if (kind === "herb" && action === "fill") {
+        fillHerbSack(event.player, container);
+    } else if (kind === "herb" && action === "check") {
+        checkHerbSack(event.player, container);
     } else if (action === "fill") {
         let refused = false, any = false;
         for (const item of [...inventory.getValidItems()]) {
@@ -328,15 +407,24 @@ function storageAction(event) {
         SeedBox.open(event.player, container);
     } else {
         const stored = (container.getMetaValue("farming:stored") ?? {});
-        if (action === "check") event.player.sendMessage(Object.entries(stored).map(([id, amount]) => `${amount} ${core.CacheDefinitions.getItem(+id).name}`).join(", ") || "The container is empty.");
-        else for (const [id, count] of withdrawalEntries(stored, kind)) {
-            const amount = Math.min(count, kind === "seed" ? inventory.contains(+id) || !inventory.isFull() ? count : 0 : inventory.getFreeSlots());
-            if (amount && Patches.give(event.player, +id, amount)) {
-                stored[id] -= amount;
-                if (!stored[id]) delete stored[id];
-                if (kind === "seed") Patches.spam(event.player, `Emptied ${amount} x ${displayName(+id)} to your inventory.`);
+        const entries = kind === "seed" ? SeedBox.entriesOf(container) : withdrawalEntries(stored, kind);
+        let left = false;
+        if (kind === "herb" && !entries.length) event.player.sendMessage(herbSackEmpty(container));
+        else if (kind === "herb" && inventory.getFreeSlots() === 0) event.player.sendMessage(NO_HERB_INVENTORY_ROOM);
+        else {
+            if (kind === "herb") Patches.spam(event.player, `You rummage around to see if you can extract any herbs from your ${sackName(container)}.`);
+            for (const [id, count] of entries) {
+                const amount = Math.min(count, kind === "seed" ? inventory.contains(+id) || !inventory.isFull() ? count : 0 : inventory.getFreeSlots());
+                if (amount && Patches.give(event.player, +id, amount)) {
+                    stored[id] -= amount;
+                    if (!stored[id]) delete stored[id];
+                    if (kind === "seed") Patches.spam(event.player, `Emptied ${amount} x ${displayName(+id)} to your inventory.`);
+                }
+                left ||= stored[id] > 0;
             }
         }
+        if (kind === "seed") SeedBox.arrange(container);
+        if (kind === "seed" && left) event.player.sendMessage(NO_SEED_INVENTORY_ROOM);
     }
     inventory.refreshItems();
 }
@@ -353,6 +441,14 @@ function openSeedBox(player) {
 function seedBoxGather(event) {
     const box = openSeedBox(event.player), left = event.amount - event.stored;
     if (box && left > 0) event.stored += storeCrop(event.player, box, event.itemId, left);
+}
+/**
+ * "herb-sack:gather" { player, itemId, amount, stored }: Sailing creature loot goes into an open herb sack that has room
+ * (Wiki: Herb sack, 6 May 2026). Silent, as for the seed box: ours.
+ */
+function herbSackGather(event) {
+    const sack = openHerbSack(event.player), left = event.amount - event.stored;
+    if (sack && left > 0) event.stored += storeCrop(event.player, sack, event.itemId, left);
 }
 const seedPickupItems = new WeakSet();
 const seedPickupPlayers = new WeakSet();
@@ -396,8 +492,12 @@ function seedBoxPickup(event) {
             manager.perform(groundItem, core.GroundItemOperationType.ALTER);
         }
         core.PluginManager.emitCustomEvent("ground-items:taken", { player, groundItem, source: "pickup", itemId, amount: stored, discarded: request.discard });
-        if (removed === amount) player.getLastItemPickup().reset();
-        else event.handled = false; // The remainder follows the ordinary pickup route.
+        if (removed === amount) {
+            // The ordinary pickup sound (synth 2582), as the herb sack's recorded pickup plays it; a
+            // remainder gets it from the ordinary pickup route instead.
+            core.Sounds.sendSound(player, core.Sound.PICK_UP_ITEM);
+            player.getLastItemPickup().reset();
+        } else event.handled = false; // The remainder follows the ordinary pickup route.
     } finally {
         seedPickupItems.delete(groundItem);
         seedPickupPlayers.delete(player);
@@ -431,6 +531,55 @@ function guardGuildDoor(event) {
     event.handled = true;
     player.sendMessage(`You need a Farming level of ${GUILD_ENTRY_LEVEL} to enter the Farming Guild.`);
 }
+/**
+ * Wiki (Farming Guild): the west wing needs 65 Farming and the north wing 85 ("boosts may be used for all tiers";
+ * dropping below once inside never expels). Since 17 January 2019 their gates stay open (kebos_farming_guild_gate_t2/t3,
+ * the cache map places the open leaves) and the guild gates them by position, not a click. rsprox 242/911689.txt: a
+ * player under level who runs onto the west gate tiles (x 1243-1244, y 3729-3730) or the north ones (y 3744-3745,
+ * x 1248-1249) finishes that tick's run, then is walked two tiles back from where the run ended (1246,3730 run to 1244,
+ * walked to 1246; 1245,3729 to 1243, back to 1245; 1248,3743 to 3745, back to 3743) while Guildmaster Jane says the
+ * line below, angry (chatang2, 615). Going out is never stopped.
+ */
+const GUILD_TIERS = [
+    { level: 65, x: [1243, 1244], y: [3729, 3730], dx: 1, dy: 0 },
+    { level: 85, x: [1248, 1249], y: [3744, 3745], dx: 0, dy: -1 },
+];
+const JANE_ANGRY = 615; // DialogueExpression.ANGRY_2
+const turningBack = new Set();
+const inRange = (value, [low, high]) => value >= low && value <= high;
+const tierAt = (location) => GUILD_TIERS.find(({ x, y }) => inRange(location.getX(), x) && inRange(location.getY(), y));
+function guardGuildTier(event) {
+    const { player, previous, location } = event;
+    if (!previous || previous.getZ() !== 0 || location.getZ() !== 0 || turningBack.has(player)) return;
+    const tier = tierAt(location);
+    // One tile inward along the lane's own axis, straight or diagonal: a teleport or a spirit tree arrival is not a step.
+    if (!tier || (tier.dx ? previous.getX() !== location.getX() + tier.dx : previous.getY() !== location.getY() + tier.dy)
+        || player.getSkillManager().getCurrentLevel(core.Skill.FARMING) >= tier.level) return;
+    // The rest of this tick's run goes on; the turn back is from wherever it ended.
+    turningBack.add(player);
+    core.TaskManager.submit(new (class extends core.Task {
+        constructor() { super(1, player, false); }
+        execute() {
+            this.stop();
+            turningBack.delete(player);
+            const end = player.getLocation(), at = tierAt(end);
+            if (!at || at.level !== tier.level) return;
+            const queue = player.getMovementQueue();
+            queue.reset();
+            queue.addSteps(end.transform(2 * at.dx, 2 * at.dy));
+            // Jane speaks a tick after the walk-back (rsprox 242/911689.txt ticks 18431 then 18432: the chat line and the
+            // dialogue interface arrive together).
+            core.TaskManager.submit(new (class extends core.Task {
+                constructor() { super(1, player, false); }
+                execute() {
+                    this.stop();
+                    player.getDialogueManager().startDialogues(new core.DialogueChainBuilder().add(new core.NpcDialogue(0, core.NpcIdentifiers.GUILDMASTER_JANE,
+                        `Hey! You need a Farming level of at least ${at.level} to enter that area of the Farming Guild.`, undefined, JANE_ANGRY)));
+                }
+            })());
+        }
+    })());
+}
 function guildObject(event) {
     if (event.definition?.getName()?.toLowerCase() !== "seed vault") return;
     event.handled = true;
@@ -443,4 +592,4 @@ function openSeedVault(event) {
     Vault.open({ player: event.player, object: null, anywhere: true });
 }
 
-Object.assign(module.exports, { deathContainers, seedBoxGather, seedBoxPickup, openHerbSack, CONTRACTS, guildNpc, completeContract, harvestContract, giveSeedPack, guildItemOnNpc, rewardItem, storeCrop, splitForOpenSack, pickup, storagePair, storageAction, bankStorageOp, guildObject, guardGuildDoor, openSeedVault });
+Object.assign(module.exports, { seedPackContents: contents, deathContainers, seedBoxGather, herbSackGather, seedBoxPickup, openHerbSack, CONTRACTS, guildNpc, completeContract, harvestContract, giveSeedPack, guildItemOnNpc, rewardItem, storeCrop, splitForOpenSack, pickup, storagePair, storageAction, bankStorageOp, guildObject, guardGuildDoor, guardGuildTier, openSeedVault });

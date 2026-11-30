@@ -46,6 +46,16 @@ Only changed vars are sent, as in the capture; all of them are sent again on log
 
 **Ours:** the setup stops (keeping what's built) if the player walks more than 5 tiles away, logs out, or no longer has the next part.
 
+**Finishing an unfinished cannon (captured, local 1001565 ticks 8747-8756):** using a part on the
+owner's unfinished base, stand or barrels carries the setup on. The next part comes 2 ticks after the
+use for the stand (each step's usual gap), then the others 3 ticks apart and the balls the tick
+after the furnace, as in a whole setup, with the same messages, animation, sound and vars. Any part
+of that cannon works: the capture used the stand on the base twice, the second time after the stand
+was already on, and got the barrels. A use while a part is already on its way changes nothing.
+Someone else's unfinished cannon gives "This isn't your cannon.". **Ours:** a part of the other kind
+(plain on ornament) gets "Nothing interesting happens.", and nothing is added if the next part is
+missing. The Wiki doesn't cover finishing a cannon.
+
 **No quest requirement:** the Wiki requires the Dwarf Cannon quest. This server leaves it out by choice.
 
 ## Firing (captured)
@@ -62,6 +72,7 @@ Only changed vars are sent, as in the capture; all of them are sent again on log
 - **Targets:**
   - in singles, only what fights the owner or nothing at all, and only while the owner isn't fighting something else; in multi, anything attackable;
   - never sand crabs, ammonite crabs, demonic gorillas, kurasks, the Mage Arena's battle mages or Kolodion (Wiki: "The cannon no longer works on the Mage Arena mages and Kolodion");
+  - never a sea creature (the Sailing creatures in `sea-combat.json`; Wiki, 18 March 2026: "The dwarf multicannon no longer fires at sea creatures.");
   - in line of sight from the cannon's footprint.
   - **Ours:** a target fighting the owner first, otherwise the nearest.
 - **Granite:** granite balls load first, and steel only once the granite is used up. Granite fires first (projectile 1443).
@@ -141,6 +152,6 @@ A further **18 previously missing outlines** are now supported:
 These four remain listed without guessed rectangles. Older imported Near-Reality outlines also retain their explicit unverified provenance.
 
 ## Follow-ups
-- not yet done, from the Wiki: a Forestry event spawning where the cannon stands decays it; the Kalphite Queen, King Black Dragon, thermonuclear smoke devil, God Wars Dungeon inhabitants and the Giant Roc destroy cannons; the cannon no longer fires at sea creatures; a very low accuracy bonus can deal 1 instead of 0;
+- not yet done, from the Wiki: a Forestry event spawning where the cannon stands decays it; the Kalphite Queen, King Black Dragon, thermonuclear smoke devil, God Wars Dungeon inhabitants and the Giant Roc destroy cannons; a very low accuracy bonus can deal 1 instead of 0;
 - the four unsupported active outlines listed above, and independent verification of older imported outlines;
 - the real messages for the parts marked "ours".

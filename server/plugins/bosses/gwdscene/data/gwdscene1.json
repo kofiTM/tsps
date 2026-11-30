@@ -1,0 +1,3808 @@
+{
+ "_readme": "God Wars story 1: how Nex came to her prison (kofi 2026-11-13). Built by scripts/build_gwdscene1.py - edit there and rebuild, or here and keep it. Tiles are the real map's [x, y] on the act's plane (the scene plays in a private copy, `copy`). Ticks are counted from each act's start; every line holds ~5 ticks (3 s). ::gwdscene1 <act> starts at an act.",
+ "_lore": [
+  "OSRS Wiki, Nex: after the Betrayal of Zaros, Nex led the Zarosians securing the Mahjarrat ritual site; around the start of the Third Age Saradomin's forces lured her and her army into a large icy cavern and enchanted them into a frozen sleep, then built the Temple of Lost Ancients over it.",
+  "OSRS Wiki, Godsword: Saradomin, Armadyl and Bandos forged it against Zamorak; Zamorak ambushed the aviansie carrying it; they retreated into the temple; Bandos and Saradomin reinforced them; the alliance dissolved into a four-way battle; the godsword is believed to have shattered; the temple and armies were frozen by a follower of Guthix.",
+  "Ashuelot Reis (OSRS): war-weary Saradominists followed a priest secretly converted to Guthix; his ritual to wake Guthix woke Nex and destroyed the prison's enchantments; Nex called him Sliske; the four armies temporarily joined forces to drive her back and resealed it but could not fix the enchantments; Ashuelot fell first and was bound to the prison.",
+  "Frozen Door laments (OSRS): Give me the power of shadow... / You cannot imprison me forever... / Face me and know despair... / Mortals, only death awaits you here..."
+ ],
+ "title": "The God Wars: the Angel of Death's prison",
+ "endMessage": "The story ends. Nex waits behind the Frozen Door.",
+ "copy": {
+  "_readme": "Chunks copied, every plane: x 2848-2943, y 5184-5335 (the Ancient Prison and the main dungeon).",
+  "chunkX": 356,
+  "chunkY": 648,
+  "width": 12,
+  "height": 19
+ },
+ "names": {
+  "nex": "Nex",
+  "fumus": "Fumus",
+  "umbra": "Umbra",
+  "cruor": "Cruor",
+  "glacies": "Glacies",
+  "kree": "Kree'arra",
+  "kril": "K'ril Tsutsaroth",
+  "graardor": "General Graardor",
+  "zily": "Commander Zilyana",
+  "knight1": "Knight of Saradomin",
+  "knight2": "Knight of Saradomin",
+  "knight3": "Knight of Saradomin",
+  "knight4": "Knight of Saradomin",
+  "knight5": "Knight of Saradomin",
+  "priest1": "Saradomin priest",
+  "priest2": "Saradomin priest",
+  "priest3": "Saradomin priest",
+  "priest4": "Saradomin priest",
+  "druid1": "Priest",
+  "druid2": "Priest",
+  "druid3": "Priest",
+  "druid4": "Priest",
+  "stranger": "Sliske"
+ },
+ "colours": {
+  "default": "ffffff",
+  "narrator": "7fd4ff",
+  "title": "ffb83f",
+  "Nex": "a53fff",
+  "Fumus": "a53fff",
+  "Umbra": "a53fff",
+  "Cruor": "a53fff",
+  "Glacies": "a53fff",
+  "Strange voice": "a53fff",
+  "Sliske": "c080ff",
+  "The priest": "4f9fff",
+  "Commander Zilyana": "4f9fff",
+  "Knight of Saradomin": "4f9fff",
+  "Saradomin priest": "4f9fff",
+  "Priest": "6fbf4f",
+  "Ashuelot Reis": "6fbf4f",
+  "Follower of Guthix": "6fbf4f",
+  "General Graardor": "d08a3a",
+  "K'ril Tsutsaroth": "ef1020",
+  "Kree'arra": "3fd0c0"
+ },
+ "anims": {
+  "_readme": "Attack / block / death where npc-combat-defs.json has none (npc-animations.json + sequence names).",
+  "2213": {
+   "attack": 406,
+   "block": 410,
+   "death": 836
+  },
+  "2214": {
+   "attack": 401,
+   "block": 403,
+   "death": 836
+  },
+  "2209": {
+   "attack": 811,
+   "block": 415,
+   "death": 836
+  },
+  "3169": {
+   "attack": 6956,
+   "block": 6958,
+   "death": 6959
+  },
+  "3170": {
+   "attack": 6956,
+   "block": 6958,
+   "death": 6959
+  },
+  "3171": {
+   "attack": 6956,
+   "block": 6958,
+   "death": 6959
+  },
+  "3133": {
+   "attack": 6581,
+   "block": 6574,
+   "death": 6576
+  },
+  "3135": {
+   "attack": 6536,
+   "block": 6538,
+   "death": 6537
+  },
+  "3138": {
+   "attack": 1552,
+   "block": 1550,
+   "death": 1553
+  },
+  "2237": {
+   "attack": 4320,
+   "block": 4322,
+   "death": 7031
+  },
+  "2233": {
+   "attack": 359,
+   "block": 360,
+   "death": 361
+  },
+  "11288": {
+   "death": 836
+  },
+  "3258": {
+   "attack": 811,
+   "block": 424,
+   "death": 836
+  }
+ },
+ "styles": {
+  "_readme": "Casts. anim = caster's; projectile ids/heights as each boss's own (nex.json, godwars/*.js); impact = graphic on landing.",
+  "nexSmoke": {
+   "anim": 9189,
+   "sound": 5256,
+   "projectile": {
+    "id": 1997,
+    "start": 46,
+    "angle": 5,
+    "progress": 84,
+    "startHeight": 25,
+    "endHeight": 24
+   },
+   "impact": 1998,
+   "impactHeight": 100,
+   "impactSound": 5277
+  },
+  "nexShadow": {
+   "anim": 9189,
+   "sound": 5200,
+   "projectile": {
+    "id": 1999,
+    "start": 46,
+    "angle": 5,
+    "progress": 84,
+    "startHeight": 35,
+    "endHeight": 32
+   },
+   "impact": 383,
+   "impactSound": 5288
+  },
+  "nexBlood": {
+   "anim": 9188,
+   "sound": 5302,
+   "projectile": {
+    "id": 2000,
+    "start": 46,
+    "angle": 5,
+    "progress": 84,
+    "startHeight": 12,
+    "endHeight": 10
+   },
+   "impact": 2001,
+   "impactSound": 5194
+  },
+  "nexIce": {
+   "anim": 9188,
+   "sound": 171,
+   "projectile": {
+    "id": 2004,
+    "start": 46,
+    "angle": 5,
+    "progress": 84,
+    "startHeight": 15,
+    "endHeight": 12
+   },
+   "impact": 2005,
+   "impactSound": 168
+  },
+  "nexZaros": {
+   "anim": 9189,
+   "sound": 5285,
+   "projectile": {
+    "id": 2007,
+    "start": 46,
+    "angle": 5,
+    "progress": 84,
+    "startHeight": 25,
+    "endHeight": 24
+   },
+   "impact": 2008,
+   "impactHeight": 124,
+   "impactSound": 5185
+  },
+  "mageIce": {
+   "anim": 1979,
+   "sound": 171,
+   "projectile": {
+    "id": 368,
+    "start": 51,
+    "angle": 16,
+    "progress": 64,
+    "startHeight": 43,
+    "endHeight": 0
+   },
+   "impact": 369
+  },
+  "mageSmoke": {
+   "anim": 1979,
+   "sound": 183,
+   "projectile": {
+    "id": 390,
+    "start": 51,
+    "angle": 16,
+    "progress": 64,
+    "startHeight": 43,
+    "endHeight": 31
+   },
+   "impact": 391,
+   "impactHeight": 124
+  },
+  "mageBlood": {
+   "anim": 1979,
+   "sound": 106,
+   "impact": 377,
+   "hitDelay": 2
+  },
+  "mageShadow": {
+   "anim": 1979,
+   "sound": 178,
+   "impact": 383,
+   "hitDelay": 2
+  },
+  "priestIce": {
+   "anim": 811,
+   "sound": 171,
+   "projectile": {
+    "id": 368,
+    "start": 51,
+    "angle": 16,
+    "progress": 64,
+    "startHeight": 43,
+    "endHeight": 0
+   },
+   "impact": 369
+  },
+  "ritual": {
+   "anim": 811,
+   "sound": 5286,
+   "projectile": {
+    "id": 2010,
+    "start": 30,
+    "angle": 3,
+    "progress": 0,
+    "startHeight": 35,
+    "endHeight": 48
+   }
+  },
+  "graardorRanged": {
+   "anim": 7021,
+   "casterGfx": [
+    1203,
+    30
+   ],
+   "projectile": {
+    "id": 1202,
+    "start": 31,
+    "base": 60,
+    "perTile": 5,
+    "angle": 9,
+    "progress": 200,
+    "startHeight": 0,
+    "endHeight": 0
+   }
+  },
+  "kreeTornado": {
+   "anim": 6980,
+   "sound": 3870,
+   "projectile": {
+    "id": 1199,
+    "start": 51,
+    "base": 60,
+    "perTile": 8,
+    "angle": 15,
+    "progress": 64,
+    "startHeight": 172,
+    "endHeight": 124
+   }
+  },
+  "kreeBlast": {
+   "anim": 6980,
+   "sound": 3870,
+   "projectile": {
+    "id": 1200,
+    "start": 51,
+    "base": 60,
+    "perTile": 8,
+    "angle": 15,
+    "progress": 64,
+    "startHeight": 172,
+    "endHeight": 124
+   }
+  },
+  "zilyMagic": {
+   "anim": 6970,
+   "sound": 3856,
+   "impact": 1221,
+   "hitDelay": 2
+  },
+  "krilFlames": {
+   "anim": 6950,
+   "sound": 3861,
+   "casterGfx": [
+    1224,
+    30
+   ],
+   "projectile": {
+    "id": 1225,
+    "start": 50,
+    "base": 56,
+    "perTile": 0,
+    "angle": 16,
+    "progress": 155,
+    "startHeight": 0,
+    "endHeight": 0
+   }
+  },
+  "zaklnFire": {
+   "anim": 7077,
+   "sound": 3861,
+   "casterGfx": [
+    1222,
+    0
+   ],
+   "projectile": {
+    "id": 1223,
+    "start": 30,
+    "base": 46,
+    "perTile": 5,
+    "angle": 15,
+    "progress": 11,
+    "startHeight": 120,
+    "endHeight": 146
+   }
+  },
+  "breeBolt": {
+   "anim": 7026,
+   "sound": 2693,
+   "casterGfx": [
+    1185,
+    0
+   ],
+   "projectile": {
+    "id": 1190,
+    "start": 30,
+    "base": 46,
+    "perTile": 5,
+    "angle": 15,
+    "progress": 150,
+    "startHeight": 240,
+    "endHeight": 146
+   }
+  }
+ },
+ "acts": [
+  {
+   "title": "Act I: The Angel of Death",
+   "plane": 0,
+   "watch": [
+    2934,
+    5189
+   ],
+   "music": 709,
+   "events": [
+    {
+     "tick": 0,
+     "do": "fade",
+     "out": true
+    },
+    {
+     "tick": 1,
+     "do": "narrate",
+     "text": "The Second Age. The empire of Zaros."
+    },
+    {
+     "tick": 6,
+     "do": "narrate",
+     "text": "Betrayed by those he trusted most..."
+    },
+    {
+     "tick": 11,
+     "do": "narrate",
+     "text": "...the Empty Lord was banished."
+    },
+    {
+     "tick": 16,
+     "do": "narrate",
+     "text": "His empire fell. War swept the world."
+    },
+    {
+     "tick": 21,
+     "do": "spawn",
+     "as": "nex",
+     "id": 11278,
+     "at": [
+      2913,
+      5202
+     ],
+     "face": [
+      2930,
+      5203
+     ]
+    },
+    {
+     "tick": 21,
+     "do": "spawn",
+     "as": "fumus",
+     "id": 11283,
+     "at": [
+      2911,
+      5207
+     ],
+     "face": [
+      2930,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 21,
+     "do": "spawn",
+     "as": "umbra",
+     "id": 11284,
+     "at": [
+      2911,
+      5197
+     ],
+     "face": [
+      2930,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 21,
+     "do": "spawn",
+     "as": "cruor",
+     "id": 11285,
+     "at": [
+      2914,
+      5209
+     ],
+     "face": [
+      2930,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 21,
+     "do": "spawn",
+     "as": "glacies",
+     "id": 11286,
+     "at": [
+      2914,
+      5195
+     ],
+     "face": [
+      2930,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 21,
+     "do": "army",
+     "group": "zarmy",
+     "ids": [
+      11290,
+      11291,
+      11292
+     ],
+     "tiles": [
+      [
+       2910,
+       5200
+      ],
+      [
+       2910,
+       5205
+      ],
+      [
+       2911,
+       5211
+      ],
+      [
+       2911,
+       5193
+      ],
+      [
+       2912,
+       5213
+      ],
+      [
+       2912,
+       5191
+      ]
+     ],
+     "face": [
+      2930,
+      5203
+     ]
+    },
+    {
+     "tick": 21,
+     "do": "army",
+     "group": "knight",
+     "ids": [
+      2213,
+      2214
+     ],
+     "tiles": [
+      [
+       2921,
+       5199
+      ],
+      [
+       2921,
+       5206
+      ],
+      [
+       2923,
+       5202
+      ],
+      [
+       2920,
+       5209
+      ],
+      [
+       2920,
+       5196
+      ]
+     ],
+     "face": [
+      2913,
+      5203
+     ]
+    },
+    {
+     "tick": 21,
+     "do": "narrate",
+     "text": "But one weapon still fought for him."
+    },
+    {
+     "tick": 23,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 24,
+     "do": "fade",
+     "out": false
+    },
+    {
+     "tick": 26,
+     "do": "anim",
+     "who": "nex",
+     "id": 9189
+    },
+    {
+     "tick": 26,
+     "do": "say",
+     "who": "nex",
+     "text": "Zaros is gone. His empire is not."
+    },
+    {
+     "tick": 31,
+     "do": "say",
+     "who": "nex",
+     "text": "This ritual site is ours to hold."
+    },
+    {
+     "tick": 36,
+     "do": "narrate",
+     "text": "Nex led the last army of Zaros."
+    },
+    {
+     "tick": 41,
+     "do": "anim",
+     "who": "nex",
+     "id": 9188
+    },
+    {
+     "tick": 41,
+     "do": "say",
+     "who": "nex",
+     "text": "Fumus! Umbra! Cruor! Glacies!"
+    },
+    {
+     "tick": 43,
+     "do": "anim",
+     "who": [
+      "fumus",
+      "umbra",
+      "cruor",
+      "glacies"
+     ],
+     "id": 1979
+    },
+    {
+     "tick": 44,
+     "do": "gfx",
+     "who": [
+      "fumus",
+      "umbra",
+      "cruor",
+      "glacies"
+     ],
+     "id": 409
+    },
+    {
+     "tick": 46,
+     "do": "say",
+     "who": "fumus",
+     "text": "We stand with you, Legatus."
+    },
+    {
+     "tick": 51,
+     "do": "narrate",
+     "text": "Every battle only made her stronger."
+    },
+    {
+     "tick": 56,
+     "do": "focus",
+     "on": "knight3"
+    },
+    {
+     "tick": 56,
+     "do": "say",
+     "who": "knight3",
+     "text": "We cannot hold her! Fall back!"
+    },
+    {
+     "tick": 61,
+     "do": "say",
+     "who": "knight1",
+     "text": "Into the ice caves! Run!"
+    },
+    {
+     "tick": 62,
+     "do": "walk",
+     "who": "@knight",
+     "by": [
+      11,
+      0
+     ]
+    },
+    {
+     "tick": 64,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 64,
+     "do": "say",
+     "who": "nex",
+     "text": "Run, little knights. Run!"
+    },
+    {
+     "tick": 66,
+     "do": "walk",
+     "who": "nex",
+     "to": [
+      2918,
+      5202
+     ]
+    },
+    {
+     "tick": 66,
+     "do": "walk",
+     "who": [
+      "@zar",
+      "@zarmy"
+     ],
+     "by": [
+      5,
+      0
+     ]
+    },
+    {
+     "tick": 68,
+     "do": "shoot",
+     "from": "nex",
+     "to": "knight4",
+     "style": "nexShadow",
+     "kill": true
+    },
+    {
+     "tick": 71,
+     "do": "shoot",
+     "from": "glacies",
+     "to": "knight5",
+     "style": "mageIce",
+     "kill": true
+    },
+    {
+     "tick": 73,
+     "do": "say",
+     "who": "nex",
+     "text": "There is no escape."
+    },
+    {
+     "tick": 78,
+     "do": "narrate",
+     "text": "But the caves were a trap."
+    },
+    {
+     "tick": 80,
+     "do": "army",
+     "group": "priest",
+     "ids": [
+      2209
+     ],
+     "tiles": [
+      [
+       2938,
+       5197
+      ],
+      [
+       2938,
+       5208
+      ],
+      [
+       2929,
+       5216
+      ],
+      [
+       2929,
+       5189
+      ]
+     ],
+     "face": [
+      2919,
+      5203
+     ]
+    },
+    {
+     "tick": 80,
+     "do": "gfx",
+     "who": "@priest",
+     "id": 342,
+     "height": 0
+    },
+    {
+     "tick": 80,
+     "do": "sound",
+     "id": 200
+    },
+    {
+     "tick": 81,
+     "do": "focus",
+     "on": "priest2"
+    },
+    {
+     "tick": 81,
+     "do": "say",
+     "who": "priest2",
+     "text": "Now! Bind her in the ice!"
+    },
+    {
+     "tick": 83,
+     "do": "focus",
+     "at": [
+      2922,
+      5203
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 83,
+     "do": "shoot",
+     "from": "@priest",
+     "to": "nex",
+     "style": "priestIce",
+     "block": false
+    },
+    {
+     "tick": 86,
+     "do": "shoot",
+     "from": "priest1",
+     "to": "glacies",
+     "style": "priestIce"
+    },
+    {
+     "tick": 86,
+     "do": "shoot",
+     "from": "priest3",
+     "to": "fumus",
+     "style": "priestIce"
+    },
+    {
+     "tick": 86,
+     "do": "shoot",
+     "from": "priest4",
+     "to": "umbra",
+     "style": "priestIce"
+    },
+    {
+     "tick": 87,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 87,
+     "do": "say",
+     "who": "nex",
+     "text": "What is this? Ice?!"
+    },
+    {
+     "tick": 92,
+     "do": "shoot",
+     "from": "nex",
+     "to": "priest3",
+     "style": "nexBlood",
+     "kill": true
+    },
+    {
+     "tick": 94,
+     "do": "say",
+     "who": "nex",
+     "text": "You dare chain the Angel of Death?"
+    },
+    {
+     "tick": 99,
+     "do": "walk",
+     "who": "@knight",
+     "to": [
+      2922,
+      5203
+     ]
+    },
+    {
+     "tick": 101,
+     "do": "say",
+     "who": "knight1",
+     "text": "For Saradomin! Hold her here!"
+    },
+    {
+     "tick": 103,
+     "do": "attack",
+     "from": "nex",
+     "to": "knight1",
+     "anim": 9180,
+     "kill": true
+    },
+    {
+     "tick": 105,
+     "do": "attack",
+     "from": "nex",
+     "to": "knight2",
+     "anim": 9180,
+     "kill": true
+    },
+    {
+     "tick": 107,
+     "do": "shoot",
+     "from": "cruor",
+     "to": "knight3",
+     "style": "mageBlood",
+     "kill": true
+    },
+    {
+     "tick": 108,
+     "do": "narrate",
+     "text": "Many gave their lives to hold her."
+    },
+    {
+     "tick": 113,
+     "do": "focus",
+     "at": [
+      2922,
+      5203
+     ],
+     "cycles": 30
+    },
+    {
+     "tick": 113,
+     "do": "shoot",
+     "from": "@priest",
+     "to": "nex",
+     "style": "priestIce",
+     "block": false
+    },
+    {
+     "tick": 115,
+     "do": "iceWave",
+     "centre": [
+      2919,
+      5203
+     ],
+     "radius": 12,
+     "step": 3,
+     "perTick": 2
+    },
+    {
+     "tick": 115,
+     "do": "flash",
+     "colour": 8377599,
+     "strength": 120,
+     "inCycles": 15,
+     "outCycles": 45
+    },
+    {
+     "tick": 115,
+     "do": "shake",
+     "power": 2,
+     "ticks": 2
+    },
+    {
+     "tick": 117,
+     "do": "icePrison",
+     "who": [
+      "nex",
+      "@zar"
+     ]
+    },
+    {
+     "tick": 117,
+     "do": "sound",
+     "id": 5244
+    },
+    {
+     "tick": 119,
+     "do": "anim",
+     "who": "nex",
+     "id": 9183
+    },
+    {
+     "tick": 119,
+     "do": "say",
+     "who": "nex",
+     "text": "I... will... return..."
+    },
+    {
+     "tick": 122,
+     "do": "freeze",
+     "who": [
+      "nex",
+      "@zar",
+      "@zarmy"
+     ]
+    },
+    {
+     "tick": 122,
+     "do": "flash",
+     "colour": 15794175,
+     "strength": 200,
+     "inCycles": 10,
+     "outCycles": 60
+    },
+    {
+     "tick": 125,
+     "do": "narrate",
+     "text": "Nex and her army fell into frozen sleep."
+    },
+    {
+     "tick": 130,
+     "do": "focus",
+     "on": "priest2"
+    },
+    {
+     "tick": 130,
+     "do": "say",
+     "who": "priest2",
+     "text": "It is done. She sleeps."
+    },
+    {
+     "tick": 135,
+     "do": "say",
+     "who": "priest1",
+     "text": "Seal these caves for all time."
+    },
+    {
+     "tick": 140,
+     "do": "say",
+     "who": "priest4",
+     "text": "Raise a temple over her prison."
+    },
+    {
+     "tick": 145,
+     "do": "focus",
+     "at": [
+      2922,
+      5203
+     ],
+     "cycles": 60
+    },
+    {
+     "tick": 145,
+     "do": "narrate",
+     "text": "The Temple of Lost Ancients rose above."
+    },
+    {
+     "tick": 150,
+     "do": "narrate",
+     "text": "And the world above forgot her."
+    },
+    {
+     "tick": 152,
+     "do": "fade",
+     "out": true
+    }
+   ],
+   "length": 158
+  },
+  {
+   "title": "Act II: The Godsword",
+   "plane": 2,
+   "watch": [
+    2896,
+    5292
+   ],
+   "music": 404,
+   "events": [
+    {
+     "tick": 0,
+     "do": "fade",
+     "out": true
+    },
+    {
+     "tick": 1,
+     "do": "narrate",
+     "text": "A thousand years passed."
+    },
+    {
+     "tick": 6,
+     "do": "narrate",
+     "text": "Zamorak's armies seemed unstoppable."
+    },
+    {
+     "tick": 11,
+     "do": "narrate",
+     "text": "So three gods forged a weapon together."
+    },
+    {
+     "tick": 16,
+     "do": "narrate",
+     "text": "The godsword. A blade to slay a god."
+    },
+    {
+     "tick": 17,
+     "do": "spawn",
+     "as": "kree",
+     "id": 3162,
+     "at": [
+      2875,
+      5303
+     ],
+     "face": [
+      2893,
+      5306
+     ]
+    },
+    {
+     "tick": 17,
+     "do": "army",
+     "group": "avi",
+     "ids": [
+      3169,
+      3170,
+      3171,
+      3163,
+      3164,
+      3165
+     ],
+     "tiles": [
+      [
+       2873,
+       5299
+      ],
+      [
+       2875,
+       5296
+      ],
+      [
+       2876,
+       5299
+      ],
+      [
+       2877,
+       5310
+      ],
+      [
+       2873,
+       5310
+      ],
+      [
+       2880,
+       5307
+      ]
+     ],
+     "face": [
+      2893,
+      5306
+     ]
+    },
+    {
+     "tick": 17,
+     "do": "focus",
+     "on": "kree"
+    },
+    {
+     "tick": 18,
+     "do": "fade",
+     "out": false
+    },
+    {
+     "tick": 20,
+     "do": "anim",
+     "who": "kree",
+     "id": 6980
+    },
+    {
+     "tick": 20,
+     "do": "say",
+     "who": "kree",
+     "text": "Kraaaw! The blade must reach Saradomin!"
+    },
+    {
+     "tick": 25,
+     "do": "narrate",
+     "text": "Armadyl's aviansie carried it south."
+    },
+    {
+     "tick": 30,
+     "do": "spawn",
+     "as": "kril",
+     "id": 3129,
+     "at": [
+      2891,
+      5304
+     ],
+     "face": [
+      2876,
+      5304
+     ],
+     "gfx": 1224
+    },
+    {
+     "tick": 30,
+     "do": "army",
+     "group": "demon",
+     "ids": [
+      3134,
+      3133,
+      3135,
+      3138,
+      3130,
+      3131
+     ],
+     "tiles": [
+      [
+       2896,
+       5303
+      ],
+      [
+       2892,
+       5301
+      ],
+      [
+       2896,
+       5312
+      ],
+      [
+       2891,
+       5310
+      ],
+      [
+       2897,
+       5297
+      ],
+      [
+       2890,
+       5299
+      ]
+     ],
+     "face": [
+      2876,
+      5304
+     ]
+    },
+    {
+     "tick": 30,
+     "do": "shake",
+     "power": 2,
+     "ticks": 2
+    },
+    {
+     "tick": 30,
+     "do": "focus",
+     "on": "kril"
+    },
+    {
+     "tick": 31,
+     "do": "anim",
+     "who": "kril",
+     "id": 6948
+    },
+    {
+     "tick": 31,
+     "do": "say",
+     "who": "kril",
+     "text": "YARRRRRRR!"
+    },
+    {
+     "tick": 36,
+     "do": "say",
+     "who": "kril",
+     "text": "Take the blade for Zamorak!"
+    },
+    {
+     "tick": 38,
+     "do": "shoot",
+     "from": "kril",
+     "to": "kree",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 38,
+     "do": "attack",
+     "from": "demon1",
+     "to": "avi3"
+    },
+    {
+     "tick": 40,
+     "do": "shoot",
+     "from": "demon6",
+     "to": "avi6",
+     "style": "zaklnFire",
+     "kill": true
+    },
+    {
+     "tick": 40,
+     "do": "attack",
+     "from": "demon5",
+     "to": "avi2",
+     "kill": true
+    },
+    {
+     "tick": 42,
+     "do": "focus",
+     "on": "kree"
+    },
+    {
+     "tick": 42,
+     "do": "say",
+     "who": "kree",
+     "text": "Into the temple! Hold the line!"
+    },
+    {
+     "tick": 44,
+     "do": "shoot",
+     "from": "kree",
+     "to": [
+      "demon1",
+      "demon2"
+     ],
+     "style": "kreeTornado",
+     "kill": true
+    },
+    {
+     "tick": 46,
+     "do": "narrate",
+     "text": "Trapped, the aviansie called for help."
+    },
+    {
+     "tick": 51,
+     "do": "spawn",
+     "as": "graardor",
+     "id": 2215,
+     "at": [
+      2885,
+      5313
+     ],
+     "face": [
+      2893,
+      5306
+     ],
+     "gfx": 1203
+    },
+    {
+     "tick": 51,
+     "do": "army",
+     "group": "bandos",
+     "ids": [
+      2237,
+      2245,
+      2233,
+      2216,
+      2217,
+      2218
+     ],
+     "tiles": [
+      [
+       2883,
+       5308
+      ],
+      [
+       2887,
+       5311
+      ],
+      [
+       2881,
+       5311
+      ],
+      [
+       2889,
+       5315
+      ],
+      [
+       2882,
+       5314
+      ],
+      [
+       2890,
+       5312
+      ]
+     ],
+     "face": [
+      2893,
+      5306
+     ]
+    },
+    {
+     "tick": 51,
+     "do": "focus",
+     "on": "graardor"
+    },
+    {
+     "tick": 52,
+     "do": "anim",
+     "who": "graardor",
+     "id": 7018
+    },
+    {
+     "tick": 52,
+     "do": "say",
+     "who": "graardor",
+     "text": "GRAAAAAAAAAR!"
+    },
+    {
+     "tick": 57,
+     "do": "say",
+     "who": "graardor",
+     "text": "Bandos wants a war. Bandos gets one!"
+    },
+    {
+     "tick": 62,
+     "do": "spawn",
+     "as": "zily",
+     "id": 2205,
+     "at": [
+      2884,
+      5295
+     ],
+     "face": [
+      2893,
+      5306
+     ],
+     "gfx": 1221
+    },
+    {
+     "tick": 62,
+     "do": "army",
+     "group": "sara",
+     "ids": [
+      2213,
+      2214,
+      2206,
+      2207,
+      2208,
+      2209
+     ],
+     "tiles": [
+      [
+       2888,
+       5295
+      ],
+      [
+       2882,
+       5294
+      ],
+      [
+       2883,
+       5297
+      ],
+      [
+       2887,
+       5291
+      ],
+      [
+       2891,
+       5293
+      ],
+      [
+       2880,
+       5297
+      ]
+     ],
+     "face": [
+      2893,
+      5306
+     ]
+    },
+    {
+     "tick": 62,
+     "do": "focus",
+     "on": "zily"
+    },
+    {
+     "tick": 63,
+     "do": "anim",
+     "who": "zily",
+     "id": 6970
+    },
+    {
+     "tick": 63,
+     "do": "say",
+     "who": "zily",
+     "text": "Saradomin lend me strength!"
+    },
+    {
+     "tick": 68,
+     "do": "say",
+     "who": "zily",
+     "text": "Protect the godsword! Drive them back!"
+    },
+    {
+     "tick": 70,
+     "do": "focus",
+     "at": [
+      2886,
+      5304
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 70,
+     "do": "shoot",
+     "from": "zily",
+     "to": "kril",
+     "style": "zilyMagic"
+    },
+    {
+     "tick": 70,
+     "do": "shoot",
+     "from": "graardor",
+     "to": [
+      "demon3",
+      "demon4"
+     ],
+     "style": "graardorRanged",
+     "kill": true
+    },
+    {
+     "tick": 72,
+     "do": "shoot",
+     "from": "kree",
+     "to": "kril",
+     "style": "kreeBlast"
+    },
+    {
+     "tick": 72,
+     "do": "shoot",
+     "from": "sara5",
+     "to": "demon5",
+     "style": "breeBolt",
+     "kill": true
+    },
+    {
+     "tick": 72,
+     "do": "attack",
+     "from": "bandos1",
+     "to": "demon6",
+     "kill": true
+    },
+    {
+     "tick": 74,
+     "do": "shoot",
+     "from": "kril",
+     "to": "graardor",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 75,
+     "do": "focus",
+     "on": "kril"
+    },
+    {
+     "tick": 75,
+     "do": "say",
+     "who": "kril",
+     "text": "Zamorak curse you all!"
+    },
+    {
+     "tick": 77,
+     "do": "focus",
+     "at": [
+      2886,
+      5304
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 77,
+     "do": "narrate",
+     "text": "For a time, three gods fought as one."
+    },
+    {
+     "tick": 82,
+     "do": "narrate",
+     "text": "But old distrust soon returned."
+    },
+    {
+     "tick": 87,
+     "do": "focus",
+     "on": "graardor"
+    },
+    {
+     "tick": 87,
+     "do": "say",
+     "who": "graardor",
+     "text": "Why should Bandos share the blade?"
+    },
+    {
+     "tick": 92,
+     "do": "focus",
+     "on": "kree"
+    },
+    {
+     "tick": 92,
+     "do": "say",
+     "who": "kree",
+     "text": "Armadyl forged it. It is ours!"
+    },
+    {
+     "tick": 97,
+     "do": "focus",
+     "on": "zily"
+    },
+    {
+     "tick": 97,
+     "do": "say",
+     "who": "zily",
+     "text": "Traitors! The godsword is Saradomin's!"
+    },
+    {
+     "tick": 99,
+     "do": "focus",
+     "at": [
+      2886,
+      5304
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 99,
+     "do": "attack",
+     "from": "graardor",
+     "to": "kree",
+     "anim": 7018,
+     "sound": 3871
+    },
+    {
+     "tick": 99,
+     "do": "shoot",
+     "from": "zily",
+     "to": "graardor",
+     "style": "zilyMagic"
+    },
+    {
+     "tick": 99,
+     "do": "shake",
+     "power": 2,
+     "ticks": 2
+    },
+    {
+     "tick": 101,
+     "do": "shoot",
+     "from": "kree",
+     "to": "zily",
+     "style": "kreeTornado"
+    },
+    {
+     "tick": 101,
+     "do": "shoot",
+     "from": "kril",
+     "to": "zily",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 101,
+     "do": "attack",
+     "from": "bandos2",
+     "to": "avi1",
+     "kill": true
+    },
+    {
+     "tick": 101,
+     "do": "attack",
+     "from": "sara1",
+     "to": "bandos3"
+    },
+    {
+     "tick": 103,
+     "do": "narrate",
+     "text": "The alliance shattered. All four fought."
+    },
+    {
+     "tick": 105,
+     "do": "shoot",
+     "from": "graardor",
+     "to": [
+      "sara2",
+      "avi4"
+     ],
+     "style": "graardorRanged",
+     "kill": true
+    },
+    {
+     "tick": 105,
+     "do": "attack",
+     "from": "sara3",
+     "to": "bandos1",
+     "kill": true
+    },
+    {
+     "tick": 108,
+     "do": "flash",
+     "colour": 16777215,
+     "strength": 150,
+     "inCycles": 8,
+     "outCycles": 40
+    },
+    {
+     "tick": 108,
+     "do": "shake",
+     "power": 3,
+     "ticks": 2
+    },
+    {
+     "tick": 108,
+     "do": "narrate",
+     "text": "It is said the godsword shattered."
+    },
+    {
+     "tick": 113,
+     "do": "shoot",
+     "from": "kril",
+     "to": "kree",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 113,
+     "do": "shoot",
+     "from": "zily",
+     "to": "kril",
+     "style": "zilyMagic"
+    },
+    {
+     "tick": 114,
+     "do": "narrate",
+     "text": "The battle raged above her prison."
+    },
+    {
+     "tick": 116,
+     "do": "fade",
+     "out": true
+    }
+   ],
+   "length": 122
+  },
+  {
+   "title": "Act III: The Ritual",
+   "plane": 0,
+   "watch": [
+    2934,
+    5189
+   ],
+   "music": 709,
+   "events": [
+    {
+     "tick": 0,
+     "do": "fade",
+     "out": true
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "nex",
+     "id": 11278,
+     "at": [
+      2924,
+      5202
+     ],
+     "face": [
+      2910,
+      5203
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "fumus",
+     "id": 11283,
+     "at": [
+      2913,
+      5215
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "umbra",
+     "id": 11284,
+     "at": [
+      2937,
+      5215
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "cruor",
+     "id": 11285,
+     "at": [
+      2937,
+      5191
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "glacies",
+     "id": 11286,
+     "at": [
+      2913,
+      5191
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "group": "zar"
+    },
+    {
+     "tick": 0,
+     "do": "army",
+     "group": "zarmy",
+     "ids": [
+      11290,
+      11291,
+      11292,
+      11290
+     ],
+     "tiles": [
+      [
+       2916,
+       5197
+      ],
+      [
+       2933,
+       5197
+      ],
+      [
+       2916,
+       5209
+      ],
+      [
+       2933,
+       5209
+      ]
+     ],
+     "face": [
+      2925,
+      5203
+     ]
+    },
+    {
+     "tick": 1,
+     "do": "icePrison",
+     "who": [
+      "nex",
+      "@zar"
+     ]
+    },
+    {
+     "tick": 1,
+     "do": "freeze",
+     "who": [
+      "nex",
+      "@zar",
+      "@zarmy"
+     ]
+    },
+    {
+     "tick": 1,
+     "do": "narrate",
+     "text": "Long years passed. The war dragged on."
+    },
+    {
+     "tick": 6,
+     "do": "narrate",
+     "text": "Many Saradominists grew weary of fighting."
+    },
+    {
+     "tick": 11,
+     "do": "narrate",
+     "text": "Ashuelot Reis was one of them."
+    },
+    {
+     "tick": 12,
+     "do": "spawn",
+     "as": "ashuelot",
+     "id": 11288,
+     "at": [
+      2911,
+      5201
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "name": "Ashuelot Reis"
+    },
+    {
+     "tick": 12,
+     "do": "spawn",
+     "as": "stranger",
+     "id": 2209,
+     "at": [
+      2911,
+      5204
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "name": "The priest"
+    },
+    {
+     "tick": 12,
+     "do": "army",
+     "group": "druid",
+     "ids": [
+      2209
+     ],
+     "tiles": [
+      [
+       2910,
+       5199
+      ],
+      [
+       2910,
+       5206
+      ],
+      [
+       2910,
+       5202
+      ],
+      [
+       2911,
+       5208
+      ]
+     ],
+     "face": [
+      2925,
+      5203
+     ]
+    },
+    {
+     "tick": 12,
+     "do": "focus",
+     "on": "ashuelot"
+    },
+    {
+     "tick": 13,
+     "do": "fade",
+     "out": false
+    },
+    {
+     "tick": 14,
+     "do": "walk",
+     "who": "ashuelot",
+     "to": [
+      2917,
+      5200
+     ]
+    },
+    {
+     "tick": 14,
+     "do": "walk",
+     "who": "stranger",
+     "to": [
+      2917,
+      5205
+     ]
+    },
+    {
+     "tick": 14,
+     "do": "walk",
+     "who": "@druid",
+     "by": [
+      4,
+      0
+     ]
+    },
+    {
+     "tick": 17,
+     "do": "say",
+     "who": "ashuelot",
+     "text": "Will this war ever end?"
+    },
+    {
+     "tick": 22,
+     "do": "focus",
+     "on": "stranger"
+    },
+    {
+     "tick": 22,
+     "do": "say",
+     "who": "stranger",
+     "text": "Saradomin will never end it."
+    },
+    {
+     "tick": 27,
+     "do": "say",
+     "who": "stranger",
+     "text": "Only Guthix can end the God Wars."
+    },
+    {
+     "tick": 32,
+     "do": "focus",
+     "on": "ashuelot"
+    },
+    {
+     "tick": 32,
+     "do": "say",
+     "who": "ashuelot",
+     "text": "Guthix sleeps. How could we wake him?"
+    },
+    {
+     "tick": 37,
+     "do": "focus",
+     "on": "stranger"
+    },
+    {
+     "tick": 37,
+     "do": "say",
+     "who": "stranger",
+     "text": "I know an ancient ritual."
+    },
+    {
+     "tick": 42,
+     "do": "say",
+     "who": "stranger",
+     "text": "Here, in the ice. We begin."
+    },
+    {
+     "tick": 47,
+     "do": "narrate",
+     "text": "They abandoned Saradomin and followed Guthix."
+    },
+    {
+     "tick": 47,
+     "do": "walk",
+     "who": "ashuelot",
+     "to": [
+      2925,
+      5198
+     ]
+    },
+    {
+     "tick": 47,
+     "do": "walk",
+     "who": "stranger",
+     "to": [
+      2920,
+      5203
+     ]
+    },
+    {
+     "tick": 47,
+     "do": "walk",
+     "who": "druid1",
+     "to": [
+      2930,
+      5203
+     ]
+    },
+    {
+     "tick": 47,
+     "do": "walk",
+     "who": "druid2",
+     "to": [
+      2925,
+      5208
+     ]
+    },
+    {
+     "tick": 47,
+     "do": "walk",
+     "who": "druid3",
+     "to": [
+      2921,
+      5207
+     ]
+    },
+    {
+     "tick": 47,
+     "do": "walk",
+     "who": "druid4",
+     "to": [
+      2929,
+      5199
+     ]
+    },
+    {
+     "tick": 52,
+     "do": "focus",
+     "at": [
+      2925,
+      5203
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 52,
+     "do": "face",
+     "who": [
+      "ashuelot",
+      "stranger",
+      "@druid"
+     ],
+     "to": "nex"
+    },
+    {
+     "tick": 53,
+     "do": "shoot",
+     "from": [
+      "ashuelot",
+      "@druid"
+     ],
+     "to": "nex",
+     "style": "ritual",
+     "block": false
+    },
+    {
+     "tick": 53,
+     "do": "say",
+     "who": "ashuelot",
+     "text": "Guthix, God of Balance, hear us!"
+    },
+    {
+     "tick": 56,
+     "do": "shoot",
+     "from": [
+      "ashuelot",
+      "@druid"
+     ],
+     "to": "nex",
+     "style": "ritual",
+     "block": false
+    },
+    {
+     "tick": 56,
+     "do": "say",
+     "who": "druid1",
+     "text": "Awaken! End the God Wars!"
+    },
+    {
+     "tick": 59,
+     "do": "shoot",
+     "from": [
+      "ashuelot",
+      "@druid"
+     ],
+     "to": "nex",
+     "style": "ritual",
+     "block": false
+    },
+    {
+     "tick": 59,
+     "do": "shake",
+     "power": 1,
+     "ticks": 2
+    },
+    {
+     "tick": 59,
+     "do": "narrate",
+     "text": "The ritual was not what it seemed."
+    },
+    {
+     "tick": 62,
+     "do": "shoot",
+     "from": [
+      "ashuelot",
+      "@druid"
+     ],
+     "to": "nex",
+     "style": "ritual",
+     "block": false
+    },
+    {
+     "tick": 65,
+     "do": "flash",
+     "colour": 10829823,
+     "strength": 150,
+     "inCycles": 10,
+     "outCycles": 40
+    },
+    {
+     "tick": 65,
+     "do": "shake",
+     "power": 3,
+     "ticks": 3
+    },
+    {
+     "tick": 65,
+     "do": "thaw",
+     "who": [
+      "nex",
+      "@zar"
+     ],
+     "gfx": 2005
+    },
+    {
+     "tick": 65,
+     "do": "sound",
+     "id": 5287
+    },
+    {
+     "tick": 66,
+     "do": "narrate",
+     "text": "It shattered the seals on her prison."
+    },
+    {
+     "tick": 67,
+     "do": "music",
+     "id": 711
+    },
+    {
+     "tick": 67,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 67,
+     "do": "anim",
+     "who": "nex",
+     "id": 9182
+    },
+    {
+     "tick": 67,
+     "do": "sound",
+     "id": 5303
+    },
+    {
+     "tick": 67,
+     "do": "say",
+     "who": "nex",
+     "text": "AT LAST!"
+    },
+    {
+     "tick": 70,
+     "do": "anim",
+     "who": [
+      "@zar"
+     ],
+     "id": 1979
+    },
+    {
+     "tick": 70,
+     "do": "gfx",
+     "who": [
+      "@zar",
+      "@zarmy"
+     ],
+     "id": 369
+    },
+    {
+     "tick": 72,
+     "do": "focus",
+     "on": "ashuelot"
+    },
+    {
+     "tick": 72,
+     "do": "say",
+     "who": "ashuelot",
+     "text": "That... that is not Guthix..."
+    },
+    {
+     "tick": 77,
+     "do": "focus",
+     "on": "stranger"
+    },
+    {
+     "tick": 77,
+     "do": "transform",
+     "who": "stranger",
+     "id": 12314,
+     "name": "Sliske"
+    },
+    {
+     "tick": 77,
+     "do": "gfx",
+     "who": "stranger",
+     "id": 409
+    },
+    {
+     "tick": 77,
+     "do": "sound",
+     "id": 198
+    },
+    {
+     "tick": 78,
+     "do": "narrate",
+     "text": "The priest had never followed Guthix."
+    },
+    {
+     "tick": 83,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 83,
+     "do": "face",
+     "who": "nex",
+     "to": "stranger"
+    },
+    {
+     "tick": 83,
+     "do": "say",
+     "who": "nex",
+     "text": "Sliske. You set me free."
+    },
+    {
+     "tick": 88,
+     "do": "focus",
+     "on": "stranger"
+    },
+    {
+     "tick": 88,
+     "do": "say",
+     "who": "stranger",
+     "text": "Welcome back, Nex. Zaros needs you."
+    },
+    {
+     "tick": 93,
+     "do": "say",
+     "who": "stranger",
+     "text": "I'll leave you to your fun."
+    },
+    {
+     "tick": 95,
+     "do": "gfx",
+     "who": "stranger",
+     "id": 342
+    },
+    {
+     "tick": 95,
+     "do": "anim",
+     "who": "stranger",
+     "id": 1816
+    },
+    {
+     "tick": 95,
+     "do": "sound",
+     "id": 200
+    },
+    {
+     "tick": 97,
+     "do": "remove",
+     "who": "stranger"
+    },
+    {
+     "tick": 98,
+     "do": "narrate",
+     "text": "Sliske left. He was never seen again."
+    },
+    {
+     "tick": 103,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 103,
+     "do": "face",
+     "who": "nex",
+     "to": "ashuelot"
+    },
+    {
+     "tick": 103,
+     "do": "say",
+     "who": "nex",
+     "text": "Mortals, only death awaits you here..."
+    },
+    {
+     "tick": 105,
+     "do": "shoot",
+     "from": "nex",
+     "to": "ashuelot",
+     "style": "nexIce",
+     "kill": true
+    },
+    {
+     "tick": 107,
+     "do": "shoot",
+     "from": "nex",
+     "to": "druid1",
+     "style": "nexBlood",
+     "kill": true
+    },
+    {
+     "tick": 107,
+     "do": "shoot",
+     "from": "glacies",
+     "to": "druid3",
+     "style": "mageIce",
+     "kill": true
+    },
+    {
+     "tick": 109,
+     "do": "shoot",
+     "from": "nex",
+     "to": "druid2",
+     "style": "nexSmoke",
+     "kill": true
+    },
+    {
+     "tick": 109,
+     "do": "shoot",
+     "from": "umbra",
+     "to": "druid4",
+     "style": "mageShadow",
+     "kill": true
+    },
+    {
+     "tick": 111,
+     "do": "narrate",
+     "text": "Ashuelot fell first, but did not die."
+    },
+    {
+     "tick": 116,
+     "do": "narrate",
+     "text": "The ritual bound her here, a spirit."
+    },
+    {
+     "tick": 121,
+     "do": "spawn",
+     "as": "spirit",
+     "id": 11289,
+     "at": [
+      2925,
+      5197
+     ],
+     "face": [
+      2925,
+      5203
+     ],
+     "name": "Ashuelot Reis",
+     "gfx": 2015
+    },
+    {
+     "tick": 123,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 123,
+     "do": "anim",
+     "who": "nex",
+     "id": 9189
+    },
+    {
+     "tick": 123,
+     "do": "say",
+     "who": "nex",
+     "text": "My revenge will be great..."
+    },
+    {
+     "tick": 125,
+     "do": "walk",
+     "who": [
+      "nex",
+      "@zar",
+      "@zarmy"
+     ],
+     "by": [
+      -12,
+      0
+     ]
+    },
+    {
+     "tick": 127,
+     "do": "narrate",
+     "text": "Nex and her army broke free."
+    },
+    {
+     "tick": 129,
+     "do": "fade",
+     "out": true
+    }
+   ],
+   "length": 135
+  },
+  {
+   "title": "Act IV: The Four United",
+   "plane": 2,
+   "watch": [
+    2900,
+    5284
+   ],
+   "music": 404,
+   "events": [
+    {
+     "tick": 0,
+     "do": "fade",
+     "out": true
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "zily",
+     "id": 2205,
+     "at": [
+      2886,
+      5291
+     ],
+     "face": [
+      2876,
+      5290
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "graardor",
+     "id": 2215,
+     "at": [
+      2876,
+      5290
+     ],
+     "face": [
+      2886,
+      5291
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "kree",
+     "id": 3162,
+     "at": [
+      2869,
+      5283
+     ],
+     "face": [
+      2891,
+      5288
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "kril",
+     "id": 3129,
+     "at": [
+      2891,
+      5287
+     ],
+     "face": [
+      2876,
+      5290
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "army",
+     "group": "foes",
+     "ids": [
+      2213,
+      3169,
+      3134,
+      2237,
+      2214,
+      3170,
+      3135,
+      2245
+     ],
+     "tiles": [
+      [
+       2886,
+       5288
+      ],
+      [
+       2874,
+       5292
+      ],
+      [
+       2896,
+       5292
+      ],
+      [
+       2881,
+       5292
+      ],
+      [
+       2880,
+       5290
+      ],
+      [
+       2873,
+       5289
+      ],
+      [
+       2897,
+       5287
+      ],
+      [
+       2878,
+       5288
+      ]
+     ],
+     "face": [
+      2884,
+      5289
+     ]
+    },
+    {
+     "tick": 1,
+     "do": "narrate",
+     "text": "Above, the four armies still fought on."
+    },
+    {
+     "tick": 2,
+     "do": "focus",
+     "at": [
+      2884,
+      5289
+     ]
+    },
+    {
+     "tick": 3,
+     "do": "fade",
+     "out": false
+    },
+    {
+     "tick": 5,
+     "do": "attack",
+     "from": "graardor",
+     "to": "zily",
+     "anim": 7018,
+     "sound": 3871
+    },
+    {
+     "tick": 5,
+     "do": "attack",
+     "from": "foes1",
+     "to": "foes4"
+    },
+    {
+     "tick": 5,
+     "do": "say",
+     "who": "graardor",
+     "text": "Crush them underfoot!"
+    },
+    {
+     "tick": 7,
+     "do": "shoot",
+     "from": "kril",
+     "to": "kree",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 7,
+     "do": "attack",
+     "from": "foes3",
+     "to": "foes5"
+    },
+    {
+     "tick": 7,
+     "do": "say",
+     "who": "kril",
+     "text": "Flay them all!"
+    },
+    {
+     "tick": 9,
+     "do": "flash",
+     "colour": 10829823,
+     "strength": 160,
+     "inCycles": 8,
+     "outCycles": 40
+    },
+    {
+     "tick": 9,
+     "do": "shake",
+     "power": 3,
+     "ticks": 3
+    },
+    {
+     "tick": 9,
+     "do": "sound",
+     "id": 5303
+    },
+    {
+     "tick": 9,
+     "do": "music",
+     "id": 711
+    },
+    {
+     "tick": 9,
+     "do": "spawn",
+     "as": "nex",
+     "id": 11278,
+     "at": [
+      2882,
+      5281
+     ],
+     "face": [
+      2884,
+      5290
+     ],
+     "anim": 9182
+    },
+    {
+     "tick": 9,
+     "do": "spawn",
+     "as": "fumus",
+     "id": 11283,
+     "at": [
+      2879,
+      5281
+     ],
+     "face": [
+      2884,
+      5290
+     ],
+     "group": "zar",
+     "gfx": 409
+    },
+    {
+     "tick": 9,
+     "do": "spawn",
+     "as": "umbra",
+     "id": 11284,
+     "at": [
+      2887,
+      5281
+     ],
+     "face": [
+      2884,
+      5290
+     ],
+     "group": "zar",
+     "gfx": 409
+    },
+    {
+     "tick": 9,
+     "do": "spawn",
+     "as": "cruor",
+     "id": 11285,
+     "at": [
+      2878,
+      5284
+     ],
+     "face": [
+      2884,
+      5290
+     ],
+     "group": "zar",
+     "gfx": 409
+    },
+    {
+     "tick": 9,
+     "do": "spawn",
+     "as": "glacies",
+     "id": 11286,
+     "at": [
+      2888,
+      5284
+     ],
+     "face": [
+      2884,
+      5290
+     ],
+     "group": "zar",
+     "gfx": 409
+    },
+    {
+     "tick": 9,
+     "do": "army",
+     "group": "zarmy",
+     "ids": [
+      11290,
+      11291,
+      11292,
+      11290,
+      11291
+     ],
+     "tiles": [
+      [
+       2881,
+       5279
+      ],
+      [
+       2885,
+       5279
+      ],
+      [
+       2876,
+       5282
+      ],
+      [
+       2890,
+       5282
+      ],
+      [
+       2883,
+       5278
+      ]
+     ],
+     "face": [
+      2884,
+      5290
+     ]
+    },
+    {
+     "tick": 9,
+     "do": "focus",
+     "on": "nex"
+    },
+    {
+     "tick": 10,
+     "do": "say",
+     "who": "nex",
+     "text": "Fear the shadow!"
+    },
+    {
+     "tick": 12,
+     "do": "anim",
+     "who": "nex",
+     "id": 9186
+    },
+    {
+     "tick": 12,
+     "do": "gfx",
+     "at": [
+      2886,
+      5288
+     ],
+     "id": 383
+    },
+    {
+     "tick": 12,
+     "do": "gfx",
+     "at": [
+      2880,
+      5290
+     ],
+     "id": 383
+    },
+    {
+     "tick": 12,
+     "do": "gfx",
+     "at": [
+      2878,
+      5288
+     ],
+     "id": 383
+    },
+    {
+     "tick": 14,
+     "do": "die",
+     "who": [
+      "foes1",
+      "foes5",
+      "foes8"
+     ]
+    },
+    {
+     "tick": 15,
+     "do": "narrate",
+     "text": "Even weakened, she slaughtered every side."
+    },
+    {
+     "tick": 17,
+     "do": "focus",
+     "at": [
+      2884,
+      5287
+     ],
+     "cycles": 30
+    },
+    {
+     "tick": 17,
+     "do": "shoot",
+     "from": "glacies",
+     "to": "foes2",
+     "style": "mageIce",
+     "kill": true
+    },
+    {
+     "tick": 17,
+     "do": "shoot",
+     "from": "fumus",
+     "to": "foes6",
+     "style": "mageSmoke",
+     "kill": true
+    },
+    {
+     "tick": 19,
+     "do": "shoot",
+     "from": "cruor",
+     "to": "foes4",
+     "style": "mageBlood",
+     "kill": true
+    },
+    {
+     "tick": 19,
+     "do": "shoot",
+     "from": "umbra",
+     "to": "foes3",
+     "style": "mageShadow",
+     "kill": true
+    },
+    {
+     "tick": 21,
+     "do": "shoot",
+     "from": "nex",
+     "to": "foes7",
+     "style": "nexZaros",
+     "kill": true
+    },
+    {
+     "tick": 23,
+     "do": "focus",
+     "on": "zily"
+    },
+    {
+     "tick": 23,
+     "do": "say",
+     "who": "zily",
+     "text": "That is Nex! Zaros's Angel of Death!"
+    },
+    {
+     "tick": 28,
+     "do": "focus",
+     "on": "kree"
+    },
+    {
+     "tick": 28,
+     "do": "say",
+     "who": "kree",
+     "text": "Kraaaw! She will destroy us all!"
+    },
+    {
+     "tick": 33,
+     "do": "focus",
+     "on": "graardor"
+    },
+    {
+     "tick": 33,
+     "do": "say",
+     "who": "graardor",
+     "text": "Bandos fears nothing!"
+    },
+    {
+     "tick": 34,
+     "do": "shoot",
+     "from": "graardor",
+     "to": "nex",
+     "style": "graardorRanged",
+     "block": false
+    },
+    {
+     "tick": 36,
+     "do": "shoot",
+     "from": "nex",
+     "to": "graardor",
+     "style": "nexBlood"
+    },
+    {
+     "tick": 38,
+     "do": "focus",
+     "on": "kril"
+    },
+    {
+     "tick": 38,
+     "do": "say",
+     "who": "kril",
+     "text": "Even Zamorak's legions bleed before her."
+    },
+    {
+     "tick": 43,
+     "do": "focus",
+     "on": "zily"
+    },
+    {
+     "tick": 43,
+     "do": "say",
+     "who": "zily",
+     "text": "Then we stand together. Only this once."
+    },
+    {
+     "tick": 48,
+     "do": "focus",
+     "on": "kril"
+    },
+    {
+     "tick": 48,
+     "do": "say",
+     "who": "kril",
+     "text": "...Agreed. Only this once."
+    },
+    {
+     "tick": 53,
+     "do": "focus",
+     "on": "graardor"
+    },
+    {
+     "tick": 53,
+     "do": "say",
+     "who": "graardor",
+     "text": "Fine! We smash her first!"
+    },
+    {
+     "tick": 58,
+     "do": "focus",
+     "on": "kree"
+    },
+    {
+     "tick": 58,
+     "do": "say",
+     "who": "kree",
+     "text": "For Armadyl! For all of us!"
+    },
+    {
+     "tick": 60,
+     "do": "narrate",
+     "text": "For once, the four armies stood together."
+    },
+    {
+     "tick": 61,
+     "do": "focus",
+     "at": [
+      2883,
+      5285
+     ],
+     "cycles": 30
+    },
+    {
+     "tick": 61,
+     "do": "face",
+     "who": [
+      "zily",
+      "graardor",
+      "kree",
+      "kril"
+     ],
+     "to": "nex"
+    },
+    {
+     "tick": 62,
+     "do": "shoot",
+     "from": "zily",
+     "to": "fumus",
+     "style": "zilyMagic",
+     "kill": true
+    },
+    {
+     "tick": 62,
+     "do": "shoot",
+     "from": "kree",
+     "to": "nex",
+     "style": "kreeTornado",
+     "block": false
+    },
+    {
+     "tick": 62,
+     "do": "shoot",
+     "from": "kril",
+     "to": [
+      "zarmy1",
+      "zarmy3"
+     ],
+     "style": "krilFlames",
+     "kill": true,
+     "block": false
+    },
+    {
+     "tick": 62,
+     "do": "shoot",
+     "from": "graardor",
+     "to": "nex",
+     "style": "graardorRanged",
+     "block": false
+    },
+    {
+     "tick": 62,
+     "do": "anim",
+     "who": "nex",
+     "id": 9185
+    },
+    {
+     "tick": 62,
+     "do": "shake",
+     "power": 1,
+     "ticks": 1
+    },
+    {
+     "tick": 64,
+     "do": "shoot",
+     "from": "nex",
+     "to": [
+      "zily",
+      "graardor",
+      "kree",
+      "kril"
+     ],
+     "style": "nexIce"
+    },
+    {
+     "tick": 65,
+     "do": "say",
+     "who": "nex",
+     "text": "You cannot imprison me forever!"
+    },
+    {
+     "tick": 70,
+     "do": "shoot",
+     "from": "zily",
+     "to": "umbra",
+     "style": "zilyMagic",
+     "kill": true
+    },
+    {
+     "tick": 70,
+     "do": "shoot",
+     "from": "kree",
+     "to": "nex",
+     "style": "kreeTornado",
+     "block": false
+    },
+    {
+     "tick": 70,
+     "do": "shoot",
+     "from": "kril",
+     "to": [
+      "zarmy2",
+      "zarmy4"
+     ],
+     "style": "krilFlames",
+     "kill": true,
+     "block": false
+    },
+    {
+     "tick": 70,
+     "do": "shoot",
+     "from": "graardor",
+     "to": "nex",
+     "style": "graardorRanged",
+     "block": false
+    },
+    {
+     "tick": 70,
+     "do": "anim",
+     "who": "nex",
+     "id": 9185
+    },
+    {
+     "tick": 70,
+     "do": "shake",
+     "power": 1,
+     "ticks": 1
+    },
+    {
+     "tick": 72,
+     "do": "walk",
+     "who": "nex",
+     "to": [
+      2882,
+      5282
+     ]
+    },
+    {
+     "tick": 72,
+     "do": "walk",
+     "who": [
+      "zily",
+      "graardor",
+      "kril"
+     ],
+     "by": [
+      0,
+      -2
+     ]
+    },
+    {
+     "tick": 72,
+     "do": "say",
+     "who": "zily",
+     "text": "Drive her back! Back into the ice!"
+    },
+    {
+     "tick": 77,
+     "do": "shoot",
+     "from": "zily",
+     "to": "cruor",
+     "style": "zilyMagic",
+     "kill": true
+    },
+    {
+     "tick": 77,
+     "do": "shoot",
+     "from": "kree",
+     "to": "nex",
+     "style": "kreeTornado",
+     "block": false
+    },
+    {
+     "tick": 77,
+     "do": "shoot",
+     "from": "kril",
+     "to": [
+      "zarmy5"
+     ],
+     "style": "krilFlames",
+     "kill": true,
+     "block": false
+    },
+    {
+     "tick": 77,
+     "do": "shoot",
+     "from": "graardor",
+     "to": "nex",
+     "style": "graardorRanged",
+     "block": false
+    },
+    {
+     "tick": 77,
+     "do": "anim",
+     "who": "nex",
+     "id": 9185
+    },
+    {
+     "tick": 77,
+     "do": "shake",
+     "power": 1,
+     "ticks": 1
+    },
+    {
+     "tick": 79,
+     "do": "shoot",
+     "from": "nex",
+     "to": [
+      "zily",
+      "graardor",
+      "kree",
+      "kril"
+     ],
+     "style": "nexSmoke"
+    },
+    {
+     "tick": 80,
+     "do": "say",
+     "who": "nex",
+     "text": "Face me and know despair..."
+    },
+    {
+     "tick": 85,
+     "do": "shoot",
+     "from": "zily",
+     "to": "glacies",
+     "style": "zilyMagic",
+     "kill": true
+    },
+    {
+     "tick": 85,
+     "do": "shoot",
+     "from": "kree",
+     "to": "nex",
+     "style": "kreeTornado",
+     "block": false
+    },
+    {
+     "tick": 85,
+     "do": "shoot",
+     "from": "kril",
+     "to": "nex",
+     "style": "krilFlames",
+     "kill": false,
+     "block": false
+    },
+    {
+     "tick": 85,
+     "do": "shoot",
+     "from": "graardor",
+     "to": "nex",
+     "style": "graardorRanged",
+     "block": false
+    },
+    {
+     "tick": 85,
+     "do": "anim",
+     "who": "nex",
+     "id": 9185
+    },
+    {
+     "tick": 85,
+     "do": "shake",
+     "power": 1,
+     "ticks": 1
+    },
+    {
+     "tick": 88,
+     "do": "walk",
+     "who": "nex",
+     "to": [
+      2882,
+      5279
+     ]
+    },
+    {
+     "tick": 89,
+     "do": "anim",
+     "who": "nex",
+     "id": 9187
+    },
+    {
+     "tick": 89,
+     "do": "say",
+     "who": "nex",
+     "text": "My revenge will be great..."
+    },
+    {
+     "tick": 91,
+     "do": "gfx",
+     "who": "nex",
+     "id": 2005
+    },
+    {
+     "tick": 91,
+     "do": "flash",
+     "colour": 8377599,
+     "strength": 170,
+     "inCycles": 10,
+     "outCycles": 50
+    },
+    {
+     "tick": 91,
+     "do": "shake",
+     "power": 2,
+     "ticks": 2
+    },
+    {
+     "tick": 91,
+     "do": "sound",
+     "id": 5244
+    },
+    {
+     "tick": 91,
+     "do": "remove",
+     "who": "nex"
+    },
+    {
+     "tick": 91,
+     "do": "music",
+     "id": 404
+    },
+    {
+     "tick": 93,
+     "do": "focus",
+     "at": [
+      2883,
+      5281
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 93,
+     "do": "narrate",
+     "text": "They drove her back past the Frozen Door."
+    },
+    {
+     "tick": 98,
+     "do": "iceWave",
+     "centre": [
+      2883,
+      5280
+     ],
+     "radius": 4,
+     "step": 2,
+     "perTick": 2
+    },
+    {
+     "tick": 98,
+     "do": "sound",
+     "id": 168
+    },
+    {
+     "tick": 98,
+     "do": "narrate",
+     "text": "Together, they sealed the prison again."
+    },
+    {
+     "tick": 103,
+     "do": "narrate",
+     "text": "But the lost enchantments could not be restored."
+    },
+    {
+     "tick": 108,
+     "do": "focus",
+     "on": "zily"
+    },
+    {
+     "tick": 108,
+     "do": "say",
+     "who": "zily",
+     "text": "Let this door never open again."
+    },
+    {
+     "tick": 113,
+     "do": "focus",
+     "on": "kril"
+    },
+    {
+     "tick": 113,
+     "do": "say",
+     "who": "kril",
+     "text": "Our truce ends here, Zilyana."
+    },
+    {
+     "tick": 115,
+     "do": "focus",
+     "at": [
+      2884,
+      5289
+     ],
+     "cycles": 40
+    },
+    {
+     "tick": 115,
+     "do": "shoot",
+     "from": "kril",
+     "to": "zily",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 115,
+     "do": "attack",
+     "from": "graardor",
+     "to": "kree",
+     "anim": 7018,
+     "sound": 3871
+    },
+    {
+     "tick": 117,
+     "do": "narrate",
+     "text": "The alliance ended as fast as it began."
+    },
+    {
+     "tick": 119,
+     "do": "fade",
+     "out": true
+    }
+   ],
+   "length": 125
+  },
+  {
+   "title": "Act V: Frozen in Time",
+   "plane": 2,
+   "watch": [
+    2896,
+    5292
+   ],
+   "music": 404,
+   "events": [
+    {
+     "tick": 0,
+     "do": "fade",
+     "out": true
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "kree",
+     "id": 3162,
+     "at": [
+      2875,
+      5303
+     ],
+     "face": [
+      2891,
+      5304
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "kril",
+     "id": 3129,
+     "at": [
+      2891,
+      5304
+     ],
+     "face": [
+      2876,
+      5304
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "graardor",
+     "id": 2215,
+     "at": [
+      2885,
+      5313
+     ],
+     "face": [
+      2884,
+      5295
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "spawn",
+     "as": "zily",
+     "id": 2205,
+     "at": [
+      2884,
+      5296
+     ],
+     "face": [
+      2885,
+      5313
+     ]
+    },
+    {
+     "tick": 0,
+     "do": "army",
+     "group": "all",
+     "ids": [
+      3169,
+      3134,
+      2237,
+      2213,
+      3170,
+      3135,
+      2245,
+      2214,
+      2206,
+      3130,
+      2216,
+      3163
+     ],
+     "tiles": [
+      [
+       2873,
+       5299
+      ],
+      [
+       2896,
+       5303
+      ],
+      [
+       2883,
+       5308
+      ],
+      [
+       2888,
+       5295
+      ],
+      [
+       2876,
+       5299
+      ],
+      [
+       2892,
+       5301
+      ],
+      [
+       2887,
+       5311
+      ],
+      [
+       2882,
+       5294
+      ],
+      [
+       2883,
+       5298
+      ],
+      [
+       2897,
+       5297
+      ],
+      [
+       2881,
+       5311
+      ],
+      [
+       2877,
+       5310
+      ]
+     ],
+     "face": [
+      2886,
+      5304
+     ]
+    },
+    {
+     "tick": 1,
+     "do": "narrate",
+     "text": "Still the war for the godsword raged."
+    },
+    {
+     "tick": 2,
+     "do": "focus",
+     "at": [
+      2886,
+      5304
+     ]
+    },
+    {
+     "tick": 3,
+     "do": "fade",
+     "out": false
+    },
+    {
+     "tick": 5,
+     "do": "shoot",
+     "from": "kril",
+     "to": "zily",
+     "style": "krilFlames"
+    },
+    {
+     "tick": 5,
+     "do": "shoot",
+     "from": "kree",
+     "to": "graardor",
+     "style": "kreeTornado"
+    },
+    {
+     "tick": 5,
+     "do": "attack",
+     "from": "all3",
+     "to": "all4"
+    },
+    {
+     "tick": 5,
+     "do": "attack",
+     "from": "all2",
+     "to": "all1"
+    },
+    {
+     "tick": 5,
+     "do": "narrate",
+     "text": "Its fury threatened the balance of the world."
+    },
+    {
+     "tick": 7,
+     "do": "shoot",
+     "from": "graardor",
+     "to": "kril",
+     "style": "graardorRanged"
+    },
+    {
+     "tick": 7,
+     "do": "shoot",
+     "from": "zily",
+     "to": "kree",
+     "style": "zilyMagic"
+    },
+    {
+     "tick": 7,
+     "do": "attack",
+     "from": "all6",
+     "to": "all5"
+    },
+    {
+     "tick": 7,
+     "do": "attack",
+     "from": "all9",
+     "to": "all7"
+    },
+    {
+     "tick": 9,
+     "do": "spawn",
+     "as": "guthix",
+     "id": 3258,
+     "at": [
+      2886,
+      5300
+     ],
+     "face": [
+      2886,
+      5306
+     ],
+     "gfx": 342,
+     "name": "Follower of Guthix"
+    },
+    {
+     "tick": 9,
+     "do": "sound",
+     "id": 200
+    },
+    {
+     "tick": 9,
+     "do": "focus",
+     "on": "guthix"
+    },
+    {
+     "tick": 10,
+     "do": "narrate",
+     "text": "Then a follower of Guthix stepped in."
+    },
+    {
+     "tick": 15,
+     "do": "anim",
+     "who": "guthix",
+     "id": 811
+    },
+    {
+     "tick": 15,
+     "do": "say",
+     "who": "guthix",
+     "text": "Enough. Sleep now, all of you."
+    },
+    {
+     "tick": 17,
+     "do": "focus",
+     "at": [
+      2886,
+      5304
+     ],
+     "cycles": 30
+    },
+    {
+     "tick": 17,
+     "do": "anim",
+     "who": "guthix",
+     "id": 1167
+    },
+    {
+     "tick": 17,
+     "do": "iceWave",
+     "centre": [
+      2886,
+      5303
+     ],
+     "radius": 15,
+     "step": 3,
+     "perTick": 2
+    },
+    {
+     "tick": 17,
+     "do": "flash",
+     "colour": 15794175,
+     "strength": 210,
+     "inCycles": 15,
+     "outCycles": 70
+    },
+    {
+     "tick": 17,
+     "do": "shake",
+     "power": 3,
+     "ticks": 3
+    },
+    {
+     "tick": 17,
+     "do": "sound",
+     "id": 171
+    },
+    {
+     "tick": 17,
+     "do": "freeze",
+     "who": [
+      "kree",
+      "kril",
+      "graardor",
+      "zily",
+      "@all"
+     ]
+    },
+    {
+     "tick": 20,
+     "do": "remove",
+     "who": "guthix"
+    },
+    {
+     "tick": 20,
+     "do": "narrate",
+     "text": "The temple froze, every army inside it."
+    },
+    {
+     "tick": 25,
+     "do": "narrate",
+     "text": "Frozen in time, for thousands of years."
+    },
+    {
+     "tick": 30,
+     "do": "narrate",
+     "text": "Their war, and the godsword, forgotten."
+    },
+    {
+     "tick": 32,
+     "do": "fade",
+     "out": true
+    },
+    {
+     "tick": 35,
+     "do": "remove",
+     "who": "*"
+    },
+    {
+     "tick": 35,
+     "do": "music",
+     "id": 709
+    },
+    {
+     "tick": 35,
+     "do": "focus",
+     "at": [
+      2883,
+      5281
+     ]
+    },
+    {
+     "tick": 36,
+     "do": "fade",
+     "out": false
+    },
+    {
+     "tick": 38,
+     "do": "narrate",
+     "text": "But beneath the ice, one prisoner waits..."
+    },
+    {
+     "tick": 43,
+     "do": "voice",
+     "name": "Strange voice",
+     "text": "Give me the power of shadow..."
+    },
+    {
+     "tick": 48,
+     "do": "voice",
+     "name": "Strange voice",
+     "text": "You cannot imprison me forever..."
+    },
+    {
+     "tick": 53,
+     "do": "shake",
+     "power": 1,
+     "ticks": 2
+    },
+    {
+     "tick": 53,
+     "do": "voice",
+     "name": "Strange voice",
+     "text": "Face me and know despair..."
+    },
+    {
+     "tick": 59,
+     "do": "fade",
+     "out": true
+    }
+   ],
+   "length": 65
+  }
+ ]
+}

@@ -10,6 +10,7 @@
 
 const Shared = require("./Shared.TombsOfAmascut");
 const Parties = require("./Parties.TombsOfAmascut");
+const Groups = require("./Groups.TombsOfAmascut");
 const Invocations = require("./Invocations.TombsOfAmascut");
 const Raid = require("./RaidState.TombsOfAmascut");
 const Rewards = require("./Loot.TombsOfAmascut");
@@ -23,21 +24,25 @@ const MANAGEMENT_REWARD_INFO_UID = (INTERFACE.PARTY_MANAGEMENT << 16) | 96;
 /** The details panel's pause buttons: tabs, members, applicants and invocations (0-97). */
 const MANAGEMENT_PAUSE_LAST = 97;
 const MANAGEMENT_PRESETS_UID = (INTERFACE.PARTY_MANAGEMENT << 16) | 98;
+const CONFIRMATION_MENU = 219;
 const REWARD_POTENTIAL_TEXT_UID = 50724925;
 
 const OVERVIEW = { REFRESH: 0, MAKE_PARTY: 1, FILTER: 2 };
 /**
  * The details panel's pause button numbers, as its cache scripts number them: the 12 fixed
- * buttons (enum 4792), then from 12 members, from 36 applicants' Accept and from 44 their
- * Decline (6746: 12 + 24 (+ 8) + row), and from 52 the invocations in enum 4664's order
+ * buttons (enum 4792), then Kick from 12 (6725), Move up from 20 and Move down from 28
+ * (6722, 5345), applicants' Accept from 36 and Decline from 44 (6746), and the invocations
+ * from 52 in enum 4664's order
  * (6754: 12 + 24 + 16 + grid position).
  */
 const MANAGEMENT = {
   OPEN_LIST: 0, REFRESH: 1, UNBLOCK: 2, SET_COMPLETIONS: 3, MEMBER_OPTION: 4, CLEAR_ALL: 5,
   LOAD_PRESET: 6, SAVE_PRESET: 7, TAB_FIRST: 8, TAB_LAST: 11, MEMBER_FIRST: 12, MEMBER_LAST: 19,
+  MOVE_UP_FIRST: 20, MOVE_UP_LAST: 27, MOVE_DOWN_FIRST: 28, MOVE_DOWN_LAST: 35,
   ACCEPT_FIRST: 36, DECLINE_FIRST: 44, APPLICANT_LAST: 51, INVOCATION_FIRST: 52,
 };
 const VIEW = { NON_MEMBER: 0, MEMBER: 1, LEADER: 2, APPLICANT: 3, DECLINED: 4 };
+const pendingPartyHandover = new WeakMap();
 
 const REWARD_POTENTIAL_INFO = "Reward Potential|"
   + "Before entering a raid, you can customise the difficulty of the challenges you'll face by using <col=ffffff>Invocations</col>. "
@@ -110,6 +115,36 @@ function leavePyramid({ player }) {
   return true;
 }
 
+/**
+ * Into the Tombs with a bot team (kofi), as the Theatre's entrance asks: 7, 4 or 2 bots (Bots.TombsOfAmascut
+ * enterWithBots, teams in BotKits TEAMS); no tank question in the tombs (kofi).
+ */
+function chooseBots(player) {
+  const Bots = require("./Bots.TombsOfAmascut");
+  const enter = (count, mode) => {
+    if (Rewards.hasRewards(player)) {
+      Shared.statement(player, "You have unclaimed rewards from your last raid. Collect them from the chest first.");
+      return;
+    }
+    Bots.enterWithBots(player, count, mode);
+  };
+  // Then the raid (kofi 22:33, the invocation board bugged for him): Entry mode, or every invocation on.
+  const raidMode = (count) => () => Shared.options(player, "Which raid?",
+    "Entry mode (no invocations)", () => enter(count, "entry"),
+    `All invocations (raid level ${Bots.botRaidSettings("all").raidLevel})`, () => enter(count, "all"),
+    // For building the bots boss by boss (kofi): every boss's invocations, none of the raid-wide ones.
+    `Testing: all boss invocations (raid level ${Bots.botRaidSettings("testing").raidLevel})`, () => enter(count, "testing"),
+    // Picking them one by one comes later (kofi).
+    "Choose invocations (under construction)", () => Shared.statement(player, "Choosing invocations is under construction and can't be chosen yet."),
+    "Cancel", () => {});
+  // 7, 4 or 2 bots (kofi): a full party of 8, a team of 5, or of 3 - straight in (no tank question in the tombs, kofi).
+  Shared.options(player, "How many bots?",
+    "7 bots", raidMode(7),
+    "4 bots", raidMode(4),
+    "2 bots", raidMode(2),
+    "Cancel", () => {});
+}
+
 /** The lobby's raid entrance: the leader takes the party in, members follow. */
 function enterTombs({ player }) {
   if (!Shared.inLobby(player.getLocation())) return false;
@@ -117,6 +152,7 @@ function enterTombs({ player }) {
   if (!lobby) {
     Shared.options(player, "You are currently not in a raiding party.",
       "Form or join a party.", () => openOverview(player),
+      "Join with bots", () => chooseBots(player),
       "Cancel.", () => {});
     return true;
   }
@@ -249,11 +285,18 @@ function readScoreboard(event) {
   const { player } = event;
   if (event.objectId !== SCOREBOARD.LOC || !Shared.inLobby(player.getLocation())) return false;
   const sender = player.getPacketSender();
+  // The board sets busy while it is open (rsprox_transcripts/227/00554.txt, 01753, 01852).
+  sender.sendVarbit(Shared.core().CacheDefinitions.getVarbitId("busy"), 1);
   sender.sendInterface(SCOREBOARD.INTERFACE);
   for (const tab of SCOREBOARD.TABS) sender.sendInterfaceFlags(uid(SCOREBOARD.INTERFACE, tab.component), EVENT.OP1);
   const tab = sender.getVarbit?.(SCOREBOARD.TAB_VARBIT) ?? 0;
   sendScoreboard(player, SCOREBOARD.TABS[tab] ?? SCOREBOARD.TABS[0]);
   return true;
+}
+
+/** Closed by any route: busy goes back to 0 with it. */
+function closeScoreboard({ player, interfaceId }) {
+  if (interfaceId === SCOREBOARD.INTERFACE) player.getPacketSender().sendVarbit(Shared.core().CacheDefinitions.getVarbitId("busy"), 0);
 }
 
 function clickScoreboardTab(event) {
@@ -364,14 +407,14 @@ function openOverview(player) {
   const sender = player.getPacketSender();
   sender.sendConfig(VARP.CURRENT_PARTY, state.current ? 0 : -1);
   sender.sendInterface(INTERFACE.PARTY_OVERVIEW);
+  sendPartyList(player);
   // The list's buttons and rows are pause buttons (resume_pausebutton), as OSRS sets them;
   // as op1 clicks the script-built rows had nothing to click.
   sender.sendInterfaceFlagsRange(OVERVIEW_BUTTONS_UID, 0, 2, EVENT.CONTINUE);
   sender.sendInterfaceFlagsRange(OVERVIEW_PARTY_LIST_UID, 0, Shared.MAX_LOBBY_PARTIES - 1, EVENT.CONTINUE);
-  sendPartyList(player);
 }
 
-/** One row per recruiting party: leader|members...|size|kc|invocations|level|mode|age|. */
+/** Recruiting rows are leader|members...|size|kc|invocations|level|mode|age. A raid holds a blank row. */
 function sendPartyList(player) {
   const state = Parties.stateOf(player);
   const friendsOnly = player.getPacketSender().getVarbit?.(VARBIT.FRIENDS_ONLY) === 1;
@@ -380,18 +423,18 @@ function sendPartyList(player) {
   const parties = Parties.lobbyParties.filter((party) => !friendsOnly || party.players.some((member) => isFriend(player, member)));
   for (let index = 0; index < Shared.MAX_LOBBY_PARTIES; index++) {
     const party = parties[index];
-    if (!party) {
+    if (!party || party.insideRaid()) {
       sender.sendClientScript(SCRIPT.PARTY_LIST_ROW, index, "");
       continue;
     }
     let leaderName = party.leaderName;
-    if (party.players.includes(player)) leaderName = `<col=FFFFFF>${leaderName}`;
+    if (party.players.includes(player)) leaderName = `<col=ffffff>${leaderName}</col>`;
     const fields = [leaderName];
     for (let i = 1; i < Shared.MAX_PARTY_SIZE; i++) fields.push(party.players[i] ? Shared.displayName(party.players[i]) : "");
     fields.push(party.players.length, party.settings.kcRequirement, party.settings.activeCount,
       party.settings.raidLevel, party.settings.mode, Shared.cycle() - party.createdAt);
-    sender.sendClientScript(SCRIPT.PARTY_LIST_ROW, index, `${fields.join("|")}|`);
-    state.listed.push(party);
+    sender.sendClientScript(SCRIPT.PARTY_LIST_ROW, index, fields.join("|"));
+    state.listed[index] = party;
   }
 }
 
@@ -429,6 +472,7 @@ function makeOrViewParty(player) {
     if (applied && applied.withdraw(player) && applied.leader) refreshIfViewing(applied.leader);
     state.viewing = Parties.createParty(player);
     state.tab = 1;
+    takeInGroup(player, state.viewing);
   } else {
     state.viewing = state.current;
     state.tab = 0;
@@ -436,16 +480,47 @@ function makeOrViewParty(player) {
   openManagement(player);
 }
 
+/**
+ * A group leader's new party takes the rest of the group in as members: each one online who is
+ * in the lobby, as applying needs, and in no party already, while there's room. The others are
+ * told; applying lets them in at once (letsGroupIn).
+ */
+function takeInGroup(leader, party) {
+  const group = Groups.membersOf(leader);
+  if (!group.isLeader) return;
+  if (!group.fits) leader.sendMessage(group.message);
+  for (const member of group.members) {
+    if (member === leader) continue;
+    if (canTakeIn(party, member)) takeIn(party, member);
+    else member.sendMessage(`${party.leaderName} has made a Tombs of Amascut party for your group. Apply at the Grouping Obelisk and you'll be let straight in.`);
+  }
+  refreshPartyViewers(party);
+}
+
+function canTakeIn(party, member) {
+  return Shared.inLobby(member.getLocation()) && !Parties.currentParty(member)
+    && party.players.length < Shared.MAX_PARTY_SIZE;
+}
+
+/** Joins as an accepted applicant does (LobbyParty.answer): out of any application first. */
+function takeIn(party, member) {
+  const applied = Parties.stateOf(member).applied;
+  if (applied && applied.withdraw(member) && applied.leader) refreshIfViewing(applied.leader);
+  party.addPlayer(member);
+  member.sendMessage(`You have joined the party of ${party.leaderName}.`);
+}
+
 function selectParty(event) {
   const { player } = event;
   const state = Parties.stateOf(player);
   const party = state.listed[slotOf(event)];
-  if (!party) return;
+  // A raid can start after this viewer opened the list. Its old row no longer opens a panel.
+  if (!party || party.insideRaid()) return;
   if (state.current?.insideRaid()) {
     Shared.statement(player, "You should join your party in the tombs.");
     return;
   }
-  if (!Parties.listed(party) || party.insideRaid()) {
+  if (!Parties.listed(party)) {
     Shared.statement(player, "That party is no longer recruiting.");
     return;
   }
@@ -504,28 +579,26 @@ function drawManagement(player) {
           : VIEW.NON_MEMBER;
   for (let index = 0; index < Shared.MAX_PARTY_SIZE; index++) {
     const member = party.players[index];
-    sender.sendClientScript(SCRIPT.PARTY_MEMBER_ROW, state.viewingValue, member ? statLine(member, member === player) : "");
+    sender.sendClientScript(SCRIPT.PARTY_MEMBER_ROW, state.viewingValue, member ? statLine(member) : "");
   }
   for (const applicant of party.applicants) {
-    sender.sendClientScript(SCRIPT.PARTY_APPLICANT_ROW, statLine(applicant, applicant === player));
+    sender.sendClientScript(SCRIPT.PARTY_APPLICANT_ROW, statLine(applicant));
   }
   const { settings } = party;
   sender.sendClientScript(SCRIPT.PARTY_MANAGEMENT_INIT, state.viewingValue, settings.kcRequirement,
     settings.activeCount, settings.raidLevel, state.tab, settings.bitmaps[0], settings.bitmaps[1], settings.bitmaps[2]);
   sender.sendInterfaceFlagsRange(MANAGEMENT_BUTTONS_UID, 0, MANAGEMENT_PAUSE_LAST, EVENT.CONTINUE);
   sender.sendInterfaceFlags(MANAGEMENT_REWARD_INFO_UID, EVENT.OP1);
-  if (party.isLeader(player)) {
-    sender.sendInterfaceFlagsRange(MANAGEMENT_PRESETS_UID, 0, Parties.PRESET_COUNT, EVENT.OP1 | EVENT.OP2);
-  }
+  sender.sendInterfaceFlagsRange(MANAGEMENT_PRESETS_UID, 0, Parties.PRESET_COUNT, EVENT.OP1 | EVENT.OP2);
 }
 
-/** name|combat|attack|strength|ranged|magic|defence|hitpoints|prayer|entry / normal / expert| */
-function statLine(player, self) {
+/** name|combat|attack|strength|ranged|magic|defence|hitpoints|prayer|entry / normal / expert */
+function statLine(player) {
   const { Skill } = Shared.core();
   const skills = player.getSkillManager();
   const counts = Raid.killCounts(player);
   const fields = [
-    `${self ? "<col=FFFFFF>" : ""}${Shared.displayName(player)}`,
+    Shared.displayName(player),
     player.getSkillManager().getCombatLevel?.() ?? 3,
     skills.getMaxLevel(Skill.ATTACK),
     skills.getMaxLevel(Skill.STRENGTH),
@@ -536,7 +609,7 @@ function statLine(player, self) {
     skills.getMaxLevel(Skill.PRAYER),
     `${counts.entry} / ${counts.normal} / ${counts.expert}`,
   ];
-  return `${fields.join("|")}|`;
+  return fields.join("|");
 }
 
 function refreshPartyViewers(party) {
@@ -545,9 +618,86 @@ function refreshPartyViewers(party) {
   }
 }
 
+function refreshPartyOrder(party, actor) {
+  refreshManagement(actor);
+  for (const viewer of Shared.core().World.getPlayers()) {
+    if (viewer !== actor) refreshIfViewing(viewer, party);
+  }
+}
+
+function canReorderParty(player, party) {
+  return party?.isLeader(player) && Parties.currentParty(player) === party
+    && viewingManagement(player, party) && !party.insideRaid() && Shared.inLobby(player.getLocation());
+}
+
+function finishPartyHandover(player, request, accepted) {
+  if (pendingPartyHandover.get(player) !== request) return;
+  pendingPartyHandover.delete(player);
+  const { party, players, member } = request;
+  if (!canReorderParty(player, party)) return;
+  // A departure replaces the member array. Decline even if the member subsequently rejoins.
+  if (!accepted || party.players !== players || party.players[1] !== member) {
+    refreshManagement(player);
+    return;
+  }
+
+  party.swap(0, 1);
+  refreshPartyOrder(party, player);
+  // 227/1753 ticks 10750–10751: the management redraw precedes the HUD by one tick.
+  Shared.later(party, 1, () => {
+    if (!party.insideRaid()) party.broadcastMembers();
+  });
+}
+
+function partyHandoverClosed({ player, interfaceId }) {
+  if (interfaceId !== CONFIRMATION_MENU) return;
+  const request = pendingPartyHandover.get(player);
+  if (!request) return;
+  // The prompt closes before its choice callback, so wait to distinguish dismissal.
+  Shared.later(player, 1, () => {
+    if (pendingPartyHandover.get(player) !== request) return;
+    if (player.getInterfaceId() >= 0 || player.getPacketSender().getChatboxGroupId() >= 0) {
+      pendingPartyHandover.delete(player);
+      return;
+    }
+    finishPartyHandover(player, request, false);
+  });
+}
+
+function clickPartyArrow(player, slot) {
+  if (player.getInterfaceId() !== INTERFACE.PARTY_MANAGEMENT) return;
+  const party = Parties.stateOf(player).viewing;
+  if (!canReorderParty(player, party)) return;
+
+  const up = slot <= MANAGEMENT.MOVE_UP_LAST;
+  const from = slot - (up ? MANAGEMENT.MOVE_UP_FIRST : MANAGEMENT.MOVE_DOWN_FIRST);
+  const to = from + (up ? -1 : 1);
+  if (!party.players[from] || !party.players[to]) {
+    refreshManagement(player);
+    return;
+  }
+  if (from === 0 || to === 0) {
+    const member = party.players[1];
+    const request = { party, players: party.players, member };
+    player.getPacketSender().sendInterfaceRemoval();
+    pendingPartyHandover.set(player, request);
+    Shared.options(player, "Are you sure?",
+      `Make ${Shared.displayName(member)} the party leader`, () => finishPartyHandover(player, request, true),
+      "Keep the current leader", () => finishPartyHandover(player, request, false));
+    return;
+  }
+  party.swap(from, to);
+  refreshPartyOrder(party, player);
+  party.broadcastMembers();
+}
+
 function clickManagementButton(event) {
   const { player } = event;
   const slot = slotOf(event);
+  if (slot >= MANAGEMENT.MOVE_UP_FIRST && slot <= MANAGEMENT.MOVE_DOWN_LAST) {
+    clickPartyArrow(player, slot);
+    return;
+  }
   const party = viewingParty(player);
   if (!party) return;
   const leader = party.isLeader(player);
@@ -662,7 +812,8 @@ function applyToParty(player, party) {
     }
     player.sendMessage(`You have applied to join the party of ${party.leaderName}.`);
     state.tab = 1;
-    refreshPartyViewers(party);
+    if (letsGroupIn(party, player)) answerApplicant(party.leader, party, player, true);
+    else refreshPartyViewers(party);
     refreshManagement(player);
   };
   if (state.current) {
@@ -677,6 +828,15 @@ function applyToParty(player, party) {
   } else {
     apply();
   }
+}
+
+/**
+ * An applicant from the leader's group is accepted at once, as the leader's Accept does, unless
+ * the leader declined them before or the party is full: then they wait like any applicant.
+ */
+function letsGroupIn(party, applicant) {
+  return party.players.length < Shared.MAX_PARTY_SIZE && !party.blocked.includes(applicant)
+    && Groups.sameGroup(applicant, party.leader);
 }
 
 function kick(player, party, target) {
@@ -812,6 +972,7 @@ function sendPresetsOnLogin({ player }) {
 
 module.exports = function registerTombsLobby(api) {
   Shared.bind(api);
+  api.onServerStartup(Groups.announce);
   Shared.onObject(api, "Entry", enterPyramid);
   Shared.onObject(api, "Entry", enterTombs);
   Shared.onObject(api, "Exit", leavePyramid);
@@ -821,6 +982,8 @@ module.exports = function registerTombsLobby(api) {
   api.onObjectClick(SHROUD_CHEST, 1, searchShroudChest);
   api.onObjectClick(SCOREBOARD.LOC, 1, readScoreboard);
   for (const tab of SCOREBOARD.TABS) api.onInterfaceActionButton(uid(SCOREBOARD.INTERFACE, tab.component), clickScoreboardTab);
+  api.onCustomEvent("interface:closed", closeScoreboard);
+  api.onCustomEvent("interface:closed", partyHandoverClosed);
   api.persistAttribute(Raid.ATTR_STATS);
   api.onZoneEnter(Shared.LOBBY, enterLobby);
   api.onZoneExit(Shared.LOBBY, leaveLobby);

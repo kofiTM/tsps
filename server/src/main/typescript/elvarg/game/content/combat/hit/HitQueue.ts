@@ -1,7 +1,9 @@
 import { CombatFactory } from "../CombatFactory";
+import { PluginManager } from "../../../../plugins/PluginManager";
 import type { Mobile } from "../../../entity/impl/Mobile";
 import { World } from "../../../World";
 import { HitDamage } from "./HitDamage";
+import { HitMask } from "./HitMask";
 import { PendingHit } from "./PendingHit";
 
 type ScheduledHit = { hit: PendingHit; revealCycle: number };
@@ -13,9 +15,34 @@ export class HitQueue {
     private readonly pendingDamage: HitDamage[] = [];
     private lastProcessedCycle = -1;
     private lastAppliedHit: HitDamage | null = null;
+    private poisonSplats = 0;
     private incomingGeneration = 0;
+    /** Until this world cycle, hits coming in wait rather than land (holdIncomingFor). */
+    private heldUntil = -1;
+    /** Until this world cycle, the owner's own damage waits too (holdIncomingFor). */
+    private ownHeldUntil = -1;
 
     constructor(private readonly character: Mobile) {}
+
+    /**
+     * Holds the hits coming in to the owner for `ticks` ticks from now, then lands them together,
+     * as an animation stall does for a player. For content where a target briefly can't be hit but
+     * what is already on its way still lands later (Zulrah diving: rsprox, they land 6 ticks after).
+     * `ownDamage` holds the owner's own damage as well, as a delay holds a player's
+     * queues (osrs-docs: Queues).
+     */
+    holdIncomingFor(ticks: number, { ownDamage = false }: { ownDamage?: boolean } = {}): void {
+        const until = World.getProcessCycle() + Math.max(0, ticks | 0);
+        this.heldUntil = Math.max(this.heldUntil, until);
+        if (ownDamage) this.ownHeldUntil = Math.max(this.ownHeldUntil, until);
+        if (this.hasPendingWork()) HitQueue.active.add(this);
+    }
+
+    /** Ends a hold from holdIncomingFor early. */
+    releaseIncomingHold(): void {
+        this.heldUntil = -1;
+        this.ownHeldUntil = -1;
+    }
 
     /**
      * Catch-all for entities that did not take a turn this cycle - inactive NPCs and
@@ -55,10 +82,22 @@ export class HitQueue {
         // content that stops the animation early has to release the hits it was holding on that
         // tick rather than on the deadline the stall once had. Only players stall, so an NPC's hits
         // keep landing on the dot - and an NPC's Combat has nothing to ask.
-        const hold = this.character.isPlayer()
-            ? this.character.getCombat().getIncomingHitCycle()
-            : -1;
+        const hold = Math.max(
+            this.heldUntil,
+            this.character.isPlayer() ? this.character.getCombat().getIncomingHitCycle() : -1,
+        );
         const stalled = hold > currentCycle;
+        if (stalled) {
+            // A held hit still keeps its target from logging out (Combat.markHeldHit), as a landed one would.
+            for (const { hit, revealCycle } of this.pendingHits) {
+                if (revealCycle > currentCycle) break;
+                const attacker = hit.getAttacker();
+                if (hit.getTarget() === character && attacker != null && attacker !== character &&
+                    attacker.hasFlag?.(CombatFactory.BYSTANDER_FLAG) !== true) {
+                    character.getCombat().markHeldHit(attacker);
+                }
+            }
+        }
         while (
             !stalled &&
             this.pendingHits.length > 0 &&
@@ -83,16 +122,18 @@ export class HitQueue {
         // list (dragon claws' Slice and Dice lands two, then two more a tick later), so the stall
         // holds them too - Wiki: Animation stall queues the hits coming in to the player.
         //
-        // Only what is coming in waits. Damage the owner took on itself - a recoil ring, a bolt's
+        // Only what is coming in waits, unless the hold covers the owner's own damage too
+        // (holdIncomingFor's ownDamage). Damage the owner took on itself - a recoil ring, a bolt's
         // cost, its poison - is not an incoming hit, so it still lands on its own tick wherever it
         // sits in the list; breaking the drain at the first held splat would hand the owner a free
         // tick of self-damage every time a proc queued up behind a delayed special. The held
         // entries are put back as a block, so the chain keeps the order the client shows it in.
         const held: HitDamage[] = [];
         const generation = this.incomingGeneration;
+        const ownHeld = this.ownHeldUntil > currentCycle;
         while (this.pendingDamage.length > 0) {
             const damage = this.pendingDamage.shift()!;
-            if (stalled && HitQueue.incomingFromOther(damage, character)) {
+            if (ownHeld || (stalled && HitQueue.incomingFromOther(damage, character))) {
                 held.push(damage);
                 continue;
             }
@@ -120,15 +161,41 @@ export class HitQueue {
     /** Takes a hit off the owner's hitpoints, then runs effects that react to the result. */
     private applyDamage(hit: HitDamage): HitDamage {
         const applied = this.character.decrementHealth(hit);
-        if (applied.getDamage() > 0 || this.character.getHitpoints() > 0) this.lastAppliedHit = applied;
+        if (applied.getDamage() > 0 || this.character.getHitpoints() > 0) {
+            this.lastAppliedHit = applied;
+            // A player who dealt it is recorded like a damage-map entry, so that leaving the world clears it (a miss or a
+            // rebound is not in the damage map).
+            const source = applied.getSource();
+            if (source && source !== this.character && source.isPlayer()) source.getCombat().noteRecordedIn(this.character.getCombat());
+        }
+        if (applied.getHitmask() === HitMask.GREEN && applied.getDamage() > 0) this.poisonSplats++;
         hit.notifyApplied(applied.getHealthLost());
+        if (hit.isReflected() && applied.getHealthLost() > 0) {
+            // "combat:reflected-damage" { target, source, hit, taken }: a rebound (recoil, Vengeance, Retribution)
+            // that cost its target health. Reflections skip the resolved-hit hooks, so this is where they land.
+            PluginManager.emitCustomEvent("combat:reflected-damage",
+                { target: this.character, source: hit.getSource(), hit: applied, taken: applied.getHealthLost() });
+        }
         CombatFactory.handleRedemption(this.character);
         return applied;
+    }
+
+    /** How many poison-type (green) splats with damage have landed; it only grows. */
+    getPoisonSplatCount(): number {
+        return this.poisonSplats;
     }
 
     /** The last hit taken; after a death it is the killing blow. */
     getLastAppliedHit(): HitDamage | null {
         return this.lastAppliedHit;
+    }
+
+    /**
+     * `source` left the world: the last hit taken stops naming it, so it is not kept in memory. The hit
+     * itself stays (damage, hitmask, reflected): a death read a few ticks later still sees the killing blow.
+     */
+    forgetSource(source: Mobile): void {
+        if (this.lastAppliedHit?.getSource() === source) this.lastAppliedHit = this.lastAppliedHit.withoutSource();
     }
 
     /** Queues a hit for the cycle it comes due on; process() is what decides whether it waits. */
@@ -169,8 +236,35 @@ export class HitQueue {
         return this.incomingGeneration;
     }
 
+    /**
+     * Drops the hits `attacker` still has on their way to anyone. Called when it dies: process()
+     * already drops them while it is dead, so this keeps a hit launched before the death from
+     * landing - and crediting - after a respawn of the same object.
+     */
+    static dropHitsFrom(attacker: Mobile): void {
+        for (const queue of [...this.active]) {
+            const hits = queue.pendingHits;
+            for (let i = hits.length - 1; i >= 0; i--) {
+                if (hits[i].hit.getAttacker() === attacker) hits.splice(i, 1);
+            }
+            if (!queue.hasPendingWork()) this.active.delete(queue);
+        }
+    }
+
     hasPendingWork(): boolean {
         return this.pendingHits.length > 0 || this.pendingDamage.length > 0;
+    }
+
+    /** Drops every hit still on its way from `attacker` (content whose attacker is gone, a boss that just died). */
+    cancelFrom(attacker: Mobile): void {
+        for (let i = this.pendingHits.length - 1; i >= 0; i--) {
+            if (this.pendingHits[i].hit.getAttacker() === attacker) this.pendingHits.splice(i, 1);
+        }
+    }
+
+    /** Whether another player's hit is on its way to the owner: queued, not landed yet. */
+    hasIncomingPlayerHit(): boolean {
+        return this.pendingHits.some(({ hit }) => hit.getAttacker()?.isPlayer?.() === true && hit.getAttacker() !== this.character);
     }
 
     /** Whether this exact hit is still queued, independent of other hits from its attacker. */
@@ -180,6 +274,11 @@ export class HitQueue {
 
     hasPendingHitFrom(attacker: Mobile): boolean {
         return this.pendingHits.some(({ hit }) => hit.getAttacker() === attacker);
+    }
+
+    /** The hits from `attacker` still on their way to this character (rolled when they were cast or swung). */
+    getPendingHitsFrom(attacker: Mobile): PendingHit[] {
+        return this.pendingHits.filter(({ hit }) => hit.getAttacker() === attacker).map(({ hit }) => hit);
     }
 
     getQueuedDamage(): number {

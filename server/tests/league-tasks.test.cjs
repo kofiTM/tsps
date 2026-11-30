@@ -114,6 +114,15 @@ const completed = (player) => Object.keys(player.getAttribute("league:tasks") ??
 const points = (player) => { const query = { player, points: 0, tasks: 0 }; for (const handler of custom["league:points"]) handler(query); return query.points; };
 const npc = (name) => ({ getCurrentDefinition: () => ({ getName: () => name }), getMaxHitpoints: () => 10 });
 const kill = (player, name) => hooks.onNpcDeath({ killer: player, npc: npc(name), npcId: 0, location: { x: 0, y: 0, z: 0 } });
+
+test('Echo-marked forms never satisfy ordinary same-name league kill tasks', () => {
+  const player=character('EchoNoNormal'),target=npc('Guard');
+  target.getAttribute=key=>key==='echo-boss:encounter'?{boss:'fixture',token:'token'}:null;
+  hooks.onNpcDeath({killer:player,npc:target,npcId:0,location:{x:0,y:0,z:0}});
+  const completed=()=>require('../plugins/modes/leaguetasks/Common.LeagueTasks').completedIds(player);
+  assert.equal(completed().includes('defeat-a-guard'),false);
+  kill(player,'Guard');assert.equal(completed().includes('defeat-a-guard'),true,'ordinary kill remains eligible');
+});
 function setLevel(player, skill, level) {
   const skills = player.getSkillManager();
   const previous = skills.getMaxLevel(skill);
@@ -171,9 +180,14 @@ test("the catalog is sound: the Wiki's counts and points, unique ids, verified t
     }
     for (const task of tasks) {
       assert.ok(([1, 2, 3, 4, 5, 6].includes(task.category) || (league.fromCache && task.category === -1)) && Object.values(catalog.areas).includes(task.area), task.id);
-      const cached = cacheRows.get(task.name.toLowerCase());
-      assert.equal(task.categorySource, cached ? "cache" : "rule", task.id);
-      if (cached) assert.equal(task.category, cached.columns.get(35)?.[0] ?? -1, `${task.id}: the cache's category (the table's -1 without one)`);
+      if (league.eraCache) {
+        // The league's own cache (league-tasks-era-cache.test.cjs pins what it corrected).
+        assert.equal(task.categorySource, "era", task.id);
+      } else {
+        const cached = cacheRows.get(task.name.toLowerCase());
+        assert.equal(task.categorySource, cached ? "cache" : "rule", task.id);
+        if (cached) assert.equal(task.category, cached.columns.get(35)?.[0] ?? -1, `${task.id}: the cache's category (the table's -1 without one)`);
+      }
       if (task.trigger) {
         assert.ok(kinds.has(task.trigger.kind), `${task.id}: ${task.trigger.kind}`);
         for (const course of task.trigger.courses ?? []) assert.ok(courseKeys.has(course), `${task.id}: course ${course}`);
@@ -854,6 +868,18 @@ test("a kill reported a few ticks after its death (Araxxor's corpse) still count
   cycle += 2;
   killReal(quick, core.NpcIdentifiers.ARTIO);
   assert.equal(quick.getAttribute("league:task-kills")["defeat-callisto-50-times"], 2, "two deaths close together are two kills");
+
+  // Two close kills of a late-reporting boss: deaths at 0 and 18, reports at 5 and 23. The second
+  // report is 23 ticks after the first death but 5 after its own.
+  const close = character("closekills");
+  killReal(close, core.NpcIdentifiers.ARTIO);
+  cycle += 5;
+  creditedKill(close, "Callisto");
+  cycle += 13;
+  killReal(close, core.NpcIdentifiers.ARTIO);
+  cycle += 5;
+  creditedKill(close, "Callisto");
+  assert.equal(close.getAttribute("league:task-kills")["defeat-callisto-50-times"], 2, "two kills, not three");
 });
 
 test("the Nightmare's real ending, which kills no NPC, credits her kill tasks for each rewarded player", () => {
@@ -903,6 +929,18 @@ test("level triggers fire on a level-up and are caught up at login", () => {
   assert.ok(!completed(veteran).includes("achieve-your-first-level-up"), "a level-up itself is only ever an event");
 });
 
+test("a total-level task leaves Sailing out: no league had it (Wiki, Demonic Pacts League: Sailing was not included)", () => {
+  const league = character("sailor");
+  for (const skill of Skill.values()) if (skill !== Skill.SAILING) setLevel(league, skill, 10);
+  levelUp(league, Skill.ATTACK, 29);
+  assert.equal(league.getSkillManager().getMaxLevel(Skill.SAILING), 1);
+  assert.ok(!completed(league).includes("reach-total-level-250"), "249 in the league's skills, with Sailing's 1 beside them");
+  levelUp(league, Skill.SAILING, 99);
+  assert.ok(!completed(league).includes("reach-total-level-250"), "a trained Sailing adds nothing");
+  levelUp(league, Skill.COOKING, 11);
+  assert.ok(completed(league).includes("reach-total-level-250"), "250 in the league's skills");
+});
+
 test("a quest trigger fires on quest:completed by name and is caught up at login", () => {
   const league = character("quester");
   for (const handler of custom["quest:completed"]) handler({ player: league, key: "gertrudes-cat", quest: { name: "Gertrude's Cat" } });
@@ -939,4 +977,180 @@ test("league:complete-task and ::leaguetask complete a catalog task once; a main
   const request = { player: main, id: "defeat-a-goblin" };
   for (const handler of custom["league:complete-task"]) handler(request);
   assert.deepEqual([request.found, request.completed], [false, false]);
+});
+
+test("opening the Grubby Chest credits its league tasks, including the pact task", () => {
+  const overlay = require("../plugins/modes/data/league-task-triggers.json");
+  assert.deepEqual(overlay["6"]["open-1-grubby-chest"], { kind: "open-chest", chests: ["Grubby Chest"], count: 1 });
+
+  worldLeague = 6;
+  const opener = character("grubbyopener");
+  worldLeague = 4;
+  assert.ok(!completed(opener).includes("open-1-grubby-chest"));
+  emit("chests:opened", { player: opener, chest: "Grubby Chest" });
+  assert.ok(completed(opener).includes("open-1-grubby-chest"), "the first chest completes the pact task");
+  for (let i = 0; i < 24; i++) emit("chests:opened", { player: opener, chest: "Grubby Chest" });
+  assert.ok(completed(opener).includes("open-10-grubby-chests"), "ten chests");
+  assert.ok(completed(opener).includes("open-25-grubby-chests"), "twenty-five chests");
+});
+
+test("the trigger overlay names only its league's own tasks, and maps the shared deeds in every league that has them (issue 6108)", () => {
+  const overlay = require("../plugins/modes/data/league-task-triggers.json");
+  for (const [type, entries] of Object.entries(overlay)) {
+    if (type === "$comment") continue;
+    const ids = new Set(catalog.leagues[type].tasks.map((task) => task.id));
+    for (const id of Object.keys(entries)) assert.ok(ids.has(id), `league ${type} has no task ${id}`);
+  }
+  for (const type of ["4", "5", "6"]) {
+    for (const id of ["cast-home-teleport", "chop-some-logs", "light-a-torch", "turn-any-logs-into-a-plank"]) {
+      assert.ok(overlay[type][id]?.kind, `league ${type}: ${id} is mapped`);
+    }
+  }
+});
+
+test("the trigger overlay's NPC and item names are the cache's (a misspelt name never matches)", () => {
+  const overlay = require("../plugins/modes/data/league-task-triggers.json");
+  const npcs = new Set(), items = new Set();
+  const counts = CacheDefinitions.getCounts();
+  for (let id = 0; id < counts.npcs; id++) { const name = CacheDefinitions.getNpc(id)?.name; if (name) npcs.add(name.toLowerCase()); }
+  for (let id = 0; id < counts.items; id++) { const name = CacheDefinitions.getItem(id)?.name; if (name) items.add(name.toLowerCase()); }
+  for (const [type, entries] of Object.entries(overlay)) {
+    if (type === "$comment") continue;
+    for (const [id, trigger] of Object.entries(entries)) {
+      // A credited kill names the Combat Achievements monster its plugin credits ("CM: Chambers of Xeric"), no NPC.
+      if (["hunt", "pickpocket", "kill", "npc-op"].includes(trigger.kind) && !trigger.credited) for (const npc of trigger.npcs ?? []) assert.ok(npcs.has(npc.toLowerCase()), `${type}/${id}: NPC ${npc}`);
+      if (trigger.credited) {
+        const monsters = new Set([...CacheDefinitions.getEnumValues(3970)].map(([, name]) => String(name).toLowerCase()));
+        for (const npc of trigger.npcs ?? []) assert.ok(monsters.has(npc.toLowerCase()), `${type}/${id}: CA monster ${npc}`);
+      }
+      if (["produce", "eat", "deed", "steal", "obtain", "equip"].includes(trigger.kind)) for (const each of trigger.items ?? []) if (typeof each === "string") assert.ok(items.has(each.toLowerCase()), `${type}/${id}: item ${each}`);
+      for (const each of (Array.isArray(trigger.wearing) ? trigger.wearing : trigger.wearing?.items) ?? []) assert.ok(items.has(String(each).toLowerCase()), `${type}/${id}: worn ${each}`);
+    }
+  }
+});
+
+test("the overlay's Combat Achievement monsters are enum 3970's names", () => {
+  const overlay = require("../plugins/modes/data/league-task-triggers.json");
+  const names = new Set([...CacheDefinitions.getEnumValues(3970)].map(([, name]) => String(name).toLowerCase()));
+  for (const [type, entries] of Object.entries(overlay)) {
+    if (type === "$comment") continue;
+    for (const [id, trigger] of Object.entries(entries)) {
+      if (trigger.kind !== "ca-boss") continue;
+      for (const monster of trigger.monsters ?? [trigger.monster]) assert.ok(names.has(String(monster).toLowerCase()), `${type}/${id}: ${monster}`);
+    }
+  }
+});
+
+/** A Demonic Pacts character (league 6), logged in as new. */
+function demonicPacts(name) {
+  worldLeague = 6;
+  try {
+    return character(name);
+  } finally {
+    worldLeague = 4;
+  }
+}
+
+test("Defeat the Royal Titans solo: a fight no one else joins credits the solo task (#6561)", () => {
+  const RoyalTitans = require("../plugins/bosses/royaltitans/CombatAchievements.RoyalTitans");
+  RoyalTitans.attach(api);
+  const task = catalog.leagues["6"].tasks.find((entry) => entry.id === "defeat-the-royal-titans-solo");
+  assert.equal(task.description, "Defeat the Royal Titans without any other player joining the encounter", "the cache's text");
+
+  // Alone through the tunnel (Area.RoyalTitans: joined, then the encounter spawns), alone at the kill.
+  const alone = demonicPacts("titans-solo");
+  const session = { players: [alone] };
+  RoyalTitans.joined(alone, session);
+  RoyalTitans.spawned(alone, session);
+  RoyalTitans.killed(alone, session, 1, () => {});
+  assert.ok(completed(alone).includes("defeat-the-royal-titans"));
+  assert.ok(completed(alone).includes("defeat-the-royal-titans-solo"), "alone the whole fight");
+
+  // A duo: both credit the plain kill, neither the solo task.
+  const [a, b] = [demonicPacts("titans-duo-a"), demonicPacts("titans-duo-b")];
+  const duo = { players: [a, b] };
+  for (const player of duo.players) RoyalTitans.spawned(player, duo);
+  for (const player of duo.players) RoyalTitans.killed(player, duo, 1, () => {});
+  for (const player of duo.players) {
+    assert.ok(completed(player).includes("defeat-the-royal-titans"), "the plain kill still counts");
+    assert.ok(!completed(player).includes("defeat-the-royal-titans-solo"), "a duo is not solo");
+  }
+
+  // A partner joins mid-fight and leaves before the kill: the host kills alone, but someone joined.
+  const host = demonicPacts("titans-joined");
+  const guest = demonicPacts("titans-guest");
+  const shared = { players: [host] };
+  RoyalTitans.spawned(host, shared);
+  shared.players.push(guest);
+  RoyalTitans.joined(guest, shared);
+  RoyalTitans.left(guest, shared);
+  shared.players = [host];
+  RoyalTitans.killed(host, shared, 1, () => {});
+  assert.ok(completed(host).includes("defeat-the-royal-titans"));
+  assert.ok(!completed(host).includes("defeat-the-royal-titans-solo"), "someone joined the encounter");
+
+  // The instance's next fight, alone from its spawn, is solo.
+  RoyalTitans.spawned(host, shared);
+  RoyalTitans.killed(host, shared, 2, () => {});
+  assert.ok(completed(host).includes("defeat-the-royal-titans-solo"));
+});
+
+test("Defeat Nex Solo: a private fight without anyone's help credits the solo task; a duo only the plain kill", () => {
+  const NexCommon = require("../plugins/bosses/nex/Common.Nex");
+  NexCommon.init(api);
+  const { Fight } = require("../plugins/bosses/nex/Fight.Nex");
+  const task = catalog.leagues["6"].tasks.find((entry) => entry.id === "defeat-nex-solo");
+  assert.equal(task.description, "Defeat Nex in a private instance without help from any other player", "the cache's text");
+  const fightIn = (arena, startPlayers, contribution) =>
+    Object.assign(Object.create(Fight.prototype), { arena, startPlayers, contribution: new Map(contribution) });
+
+  const alone = demonicPacts("nex-solo");
+  fightIn({ private: true }, 1, [[alone, 3400]]).count(alone, 500, 1);
+  assert.ok(completed(alone).includes("defeat-nex"));
+  assert.ok(completed(alone).includes("defeat-nex-solo"), "private, alone, nobody else's damage");
+
+  const [a, b] = [demonicPacts("nex-duo-a"), demonicPacts("nex-duo-b")];
+  const duo = fightIn({ private: true }, 2, [[a, 1700], [b, 1700]]);
+  for (const player of [a, b]) duo.count(player, 500, 2);
+  for (const player of [a, b]) {
+    assert.ok(completed(player).includes("defeat-nex"), "the plain kill still counts");
+    assert.ok(!completed(player).includes("defeat-nex-solo"), "a duo is not solo");
+  }
+
+  // A helper who hit her and was gone by the kill; a kill in the public chamber.
+  const helped = demonicPacts("nex-helped");
+  fightIn({ private: true }, 1, [[helped, 3000], [demonicPacts("nex-helper"), 400]]).count(helped, 500, 1);
+  assert.ok(!completed(helped).includes("defeat-nex-solo"), "another player's damage is help");
+  const open = demonicPacts("nex-public");
+  fightIn({}, 1, [[open, 3400]]).count(open, 500, 1);
+  assert.ok(completed(open).includes("defeat-nex"));
+  assert.ok(!completed(open).includes("defeat-nex-solo"), "the public chamber is not a private instance");
+
+  // Her death alone (no credited report) never completes the solo task.
+  const death = demonicPacts("nex-death");
+  killReal(death, core.NpcIdentifiers.NEX);
+  assert.ok(completed(death).includes("defeat-nex"));
+  assert.ok(!completed(death).includes("defeat-nex-solo"));
+});
+
+test("Create an Amulet of Blood Fury: the shard-on-fury creation completes it in every league (#6854)", () => {
+  for (const [league, make] of [["4", (name) => character(name)], ["6", demonicPacts]]) {
+    assert.ok(catalog.leagues[league].tasks.some((entry) => entry.id === "create-an-amulet-of-blood-fury"), `league ${league} has the task`);
+    const maker = make(`blood-fury-${league}`);
+    // Making an Amulet of fury (Crafting) is not the blood fury.
+    emit("skills:produced", { player: maker, itemId: core.ItemIdentifiers.AMULET_OF_FURY, amount: 1 });
+    assert.ok(!completed(maker).includes("create-an-amulet-of-blood-fury"));
+    emit("blood-fury:created", { player: maker, itemId: core.ItemIdentifiers.AMULET_OF_BLOOD_FURY });
+    assert.ok(completed(maker).includes("create-an-amulet-of-blood-fury"), `league ${league}`);
+  }
+  // A main character's amulet completes nothing.
+  const main = character("blood-fury-main", "main");
+  emit("blood-fury:created", { player: main, itemId: core.ItemIdentifiers.AMULET_OF_BLOOD_FURY });
+  assert.deepEqual(completed(main), []);
+});
+
+test("a credited solo trigger counts the encounter's report, not the death-blow condition", () => {
+  const { conditionalKill } = require("../plugins/modes/leaguetasks/Triggers.LeagueTasks")._test;
+  assert.equal(conditionalKill({ kind: "kill", npcs: ["Royal Titans"], count: 1, credited: true, solo: true }), false);
+  assert.equal(conditionalKill({ kind: "kill", npcs: ["Callisto"], count: 1, solo: true }), true, "a death's solo stays a blow condition");
 });

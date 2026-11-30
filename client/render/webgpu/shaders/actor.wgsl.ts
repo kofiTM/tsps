@@ -169,6 +169,8 @@ struct Material {
     alphaCutOff: f32,
     frameCount: i32,
     animSpeed: i32,
+    // How much slower it flows on a worn model (wornFlow.ts: the Fire and Infernal capes); 0 or 1 for none.
+    wornFlowSlowdown: i32,
 };
 
 fn getMaterial(textureId: u32) -> Material {
@@ -182,6 +184,7 @@ fn getMaterial(textureId: u32) -> Material {
     material.alphaCutOff = f32(data.b & 0xFFu) / 255.0;
     material.frameCount = i32(data.a & 0xFFu);
     material.animSpeed = i32(data1.r & 0xFFu);
+    material.wornFlowSlowdown = i32(data1.a & 0xFFu);
     if (material.frameCount == 0) {
         material.frameCount = 1;
     }
@@ -428,6 +431,18 @@ fn actorFloorY(xz: vec2<f32>, plane: u32, groundOffset: f32) -> f32 {
     return -getHeightInterp(xz, plane) + groundOffset;
 }
 
+// The floor a spot animation sinks under, as an offset from the terrain (y is down, so
+// negative is up). A graphic drawn on the floor itself (offset 0: one attached to a player) has
+// faces lying exactly in the terrain; they and anything under them take the depth of a plane
+// this far above it, the clearance NPCs stand at. A graphic lowered on purpose keeps its floor.
+const GFX_FLOOR_CLEARANCE: f32 = 10.0;
+fn gfxGroundOffset(modelYOffset: f32) -> f32 {
+    if (modelYOffset < 0.0) {
+        return -modelYOffset;
+    }
+    return -max(modelYOffset, GFX_FLOOR_CLEARANCE);
+}
+
 const ACTOR_FLOOR_MARCH_STEP: f32 = 8.0;
 const ACTOR_FLOOR_MARCH_STEPS: i32 = 128;
 const ACTOR_FLOOR_BISECTIONS: i32 = 6;
@@ -477,7 +492,8 @@ fn actorFloorViewPos(viewPos: vec4<f32>, localPos: vec4<f32>, plane: u32, ground
 
 fn actorTextureAnimation(vertex: Vertex) -> vec2<f32> {
     let material = getMaterial(vertex.textureId);
-    let textureAnimation = vec2<f32>(f32(material.animU), f32(material.animV));
+    let textureAnimation = vec2<f32>(f32(material.animU), f32(material.animV)) / select(1.0, f32(material.wornFlowSlowdown) / 4.0, material.wornFlowSlowdown > 0);
+    // Quarter steps (wornFlow.ts); the cache's own direction (kofi, 2026-11-13).
     if (scene.u_isNewTextureAnim > 0.5) {
         return vertex.texCoord
             + glslModVec2(glslMod(scene.u_currentTime, 128.0) * textureAnimation / 64.0, vec2<f32>(1.0));
@@ -551,9 +567,18 @@ function placement(kind: ActorKind): string {
     // npc/player.vert.glsl: parts sunk below the floor take the floor's depth where they show
     // (actorFloorViewPos), and the player's equipment face layer biases projected depth only;
     // both keep the original screen position and perspective.
-    const sinks = player || kind === "npc";
+    // Spot animations sink too. OSRS paints a graphic over the floor whatever lies under
+    // it (the Fishing cape's pool is drawn on the floor and below it), so a graphic's parts on
+    // or under the floor take the depth of a plane just above it (gfxGroundOffset).
+    const gfx = kind === "gfx";
+    const sinks = player || kind === "npc" || gfx;
+    const groundOffset = player
+        ? "actorU.u_modelYOffset"
+        : gfx
+        ? "gfxGroundOffset(actorU.u_modelYOffset)"
+        : "-actorU.u_modelYOffset";
     const floorView = (pos: string) =>
-        `actorFloorViewPos(${pos}, groundedPos, info.plane, ${player ? "" : "-"}actorU.u_modelYOffset,
+        `actorFloorViewPos(${pos}, groundedPos, info.plane, ${groundOffset},
         actorU.u_worldEntityTransform * scene.u_viewMatrix, scene.u_projectionMatrix)`;
     const clip = player
         ? `
@@ -612,6 +637,7 @@ fn vs_${kind}(${vertexParams(kind)}) -> ActorVertexOutput {${placement(kind)}
     out.v_alphaCutOff = getMaterial(vertex.textureId).alphaCutOff;
     out.v_fogAmount = actorFogAmount(localPos);
     out.v_transparency = actorTransparency;
+    out.v_visualHueShift = actorU.u_pad2.x;
 ${ext?.actor.vertex ?? ""}
     return out;
 }
@@ -649,11 +675,33 @@ fn applyBrightness(texel: vec3<f32>, lit: vec3<f32>) -> vec3<f32> {
     return pow(max(texel, vec3<f32>(0.0)), vec3<f32>(scene.u_brightness)) * lit;
 }
 
+
+fn shiftVisualHue(rgb:vec3<f32>,turns:f32)->vec3<f32>{
+    if(turns==0.0){return rgb;}
+    let high=max(rgb.r,max(rgb.g,rgb.b));let low=min(rgb.r,min(rgb.g,rgb.b));let chroma=high-low;
+    if(chroma<0.000001){return rgb;}
+    var hue=(rgb.r-rgb.g)/chroma+4.0;
+    if(high==rgb.r){hue=(rgb.g-rgb.b)/chroma;}else if(high==rgb.g){hue=(rgb.b-rgb.r)/chroma+2.0;}
+    hue=glslMod(hue+turns*6.0,6.0);let x=chroma*(1.0-abs(glslMod(hue,2.0)-1.0));
+    var shifted=vec3<f32>(chroma,0.0,x);
+    if(hue<1.0){shifted=vec3<f32>(chroma,x,0.0);}else if(hue<2.0){shifted=vec3<f32>(x,chroma,0.0);}else if(hue<3.0){shifted=vec3<f32>(0.0,chroma,x);}else if(hue<4.0){shifted=vec3<f32>(0.0,x,chroma);}else if(hue<5.0){shifted=vec3<f32>(x,0.0,chroma);}
+    return shifted+vec3<f32>(low);
+}
+
+// World textures are read texel-exact (nearest, repeat-wrapped), like the software rasterizer and
+// the WebGL renderer's default filter: linear sampling blurs texels on close-up walls and floors.
+// The shared u_sampler stays linear for the water textures.
+fn loadWorldTexel(texCoord: vec2<f32>, layer: i32) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(u_textures).xy);
+    let texel = min(vec2<i32>(fract(texCoord) * vec2<f32>(size)), size - vec2<i32>(1));
+    return textureLoad(u_textures, texel, layer, 0);
+}
+
 fn sampleModelTexture(textureId: u32, texCoord: vec2<f32>) -> vec4<f32> {
     if (textureId == 0u) {
         return vec4<f32>(1.0);
     }
-    return textureSampleLevel(u_textures, u_sampler, texCoord, i32(textureId), 0.0).bgra;
+    return loadWorldTexel(texCoord, i32(textureId)).bgra;
 }
 
 // A 4x4 ordered dither threshold for a screen pixel (0-1), so a fading model thins out evenly.
@@ -682,8 +730,8 @@ ${discardBlock}
         let frame0 = floor(frameT);
         let frame1 = glslMod(frame0 + 1.0, f32(frameCount));
         let tMix = fract(frameT);
-        let tex0 = textureSampleLevel(u_textures, u_sampler, input.v_texCoord, i32(f32(input.v_texId) + frame0), 0.0).bgra;
-        let tex1 = textureSampleLevel(u_textures, u_sampler, input.v_texCoord, i32(f32(input.v_texId) + frame1), 0.0).bgra;
+        let tex0 = loadWorldTexel(input.v_texCoord, i32(f32(input.v_texId) + frame0)).bgra;
+        let tex1 = loadWorldTexel(input.v_texCoord, i32(f32(input.v_texId) + frame1)).bgra;
         textureColor = mix(tex0, tex1, tMix);
         alpha = textureColor.a * input.v_color.a;
     }
@@ -693,6 +741,7 @@ ${discardBlock}
 ${slots?.palette ?? ""}
     var surface = applyBrightness(textureColor.rgb, paletteColor);
 
+    surface = shiftVisualHue(surface, input.v_visualHueShift);
     var fog = clamp(input.v_fogAmount, 0.0, 1.0);
     fog = smoothstep(0.0, 1.0, fog);
     var fogColor = scene.u_skyColor.rgb;
@@ -757,6 +806,7 @@ struct ActorVertexOutput {
     @location(3) @interpolate(flat) v_alphaCutOff: f32,
     @location(4) v_fogAmount: f32,
     // The fade sits at the last location, clear of the extensions' (from 5 up).
+    @location(14) @interpolate(flat) v_visualHueShift: f32,
     @location(15) @interpolate(flat) v_transparency: f32,${ext?.actor.varyings ?? ""}
 };
 

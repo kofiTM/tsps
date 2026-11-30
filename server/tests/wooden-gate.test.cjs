@@ -4,7 +4,7 @@
 // Wooden gates are two locs (hinge 12986 + extension 12987) that must swing together around
 // the hinge post; opening replaces both with 12988/12989 on the perpendicular tile line.
 const assert = require('node:assert/strict');
-const { test } = require('node:test');
+const { test, before } = require('node:test');
 
 const { Server } = require('../dist/Server');
 Server.installProductionPathResolver();
@@ -22,11 +22,15 @@ const { RsmodRouteFinding } = require('../dist/game/model/movement/path/RsmodRou
 const { crossingFor: shantayCrossingFor } = require('../plugins/areas/shantaypass/Gate.ShantayPass');
 
 const tileKey = (id, x, y, z) => `${id}@${x},${y},${z}`;
+// Doors.plugin looks its loc ids up by name at register time, so every harness needs the cache.
+let cachePipelineReady;
+const initializeCachePipelineOnce = () => (cachePipelineReady ??= require('../dist/game/cache/CachePipeline').CachePipeline.initialize(process.cwd()));
+before(initializeCachePipelineOnce);
 let mapCollisionInitialized = false;
 
 async function initializeMapCollisionOnce() {
   if (mapCollisionInitialized) return;
-  await require('../dist/game/cache/CachePipeline').CachePipeline.initialize(process.cwd());
+  await initializeCachePipelineOnce();
   RegionManager.init();
   mapCollisionInitialized = true;
 }
@@ -97,6 +101,7 @@ function buildHarness({ cacheObjects, objectManager: suppliedObjectManager, real
     onObjectRoute: (handler) => routes.push(handler),
     onServerStartup: (handler) => startup.push(handler),
     onPlayerProcess: () => {},
+    persistAttribute() {}, onPlayerLogout() {}, onPlayerDeath() {}, onPlayerLogin() {},
   };
   delete require.cache[require.resolve('../plugins/objects/Doors.plugin')];
   const plugin = require('../plugins/objects/Doors.plugin');
@@ -127,6 +132,7 @@ function buildHarness({ cacheObjects, objectManager: suppliedObjectManager, real
       moveTo: (to) => { relocations.push([to.getX(), to.getY(), to.getZ()]); location.setX(to.getX()); location.setY(to.getY()); },
       getCombat: () => ({ reset: () => {} }),
       getForceMovement: () => forced.at(-1) ?? null,
+      getSkillAnimation: () => null, setSkillAnimation: () => {}, getUpdateFlag: () => ({ flag: () => {} }),
       setForceMovement: (movement) => { if (movement) forced.push(movement); },
     };
     lastPlayer = player;
@@ -1316,6 +1322,7 @@ function alKharidPlayer(coins, x, y) {
     }),
     getMovementQueue: () => ({ reset: () => {}, setBlockMovement: () => {}, handleRegionChange: () => {} }),
     getForceMovement: () => null,
+    getSkillAnimation: () => null,
     setSkillAnimation: () => {},
     performAnimation: () => {},
     getUpdateFlag: () => ({ flag: () => {} }),
@@ -1810,11 +1817,13 @@ test('Dragon Slayer secret wall: real routing and clipping keep ordinary movemen
 });
 
 test('the Shantay pass crosses the desert fence in the right direction', () => {
-  assert.deepEqual(shantayCrossingFor({ x: 3303, y: 3117, z: 0 }), {
+  const south = shantayCrossingFor({ x: 3303, y: 3117, z: 0 });
+  assert.deepEqual({ desert: south.desert, path: south.path }, {
     desert: true,
     path: [[3303, 3116], [3303, 3115]],
   });
-  assert.deepEqual(shantayCrossingFor({ x: 3303, y: 3115, z: 0 }), {
+  const north = shantayCrossingFor({ x: 3303, y: 3115, z: 0 });
+  assert.deepEqual({ desert: north.desert, path: north.path }, {
     desert: false,
     path: [[3303, 3116], [3303, 3117]],
   });
@@ -1825,30 +1834,7 @@ test('the Shantay pass crosses the desert fence in the right direction', () => {
 });
 
 
-test('Sophanem north gate opens and closes both nameless gate leaves', () => {
-  const h = buildHarness();
-  try {
-    h.place(44036, 3283, 2809, 1);
-    h.place(44038, 3284, 2809, 1);
-    assert.deepEqual(h.click(44036, 3283, 2809, 1), [
-      ['deregister', 44036, 3283, 2809, 1],
-      ['deregister', 44038, 3284, 2809, 1],
-      ['register', 44037, 3283, 2810, 0],
-      ['register', 44039, 3284, 2810, 2],
-    ]);
-
-    h.place(44037, 3283, 2810, 0);
-    h.place(44039, 3284, 2810, 2);
-    assert.deepEqual(h.click(44037, 3283, 2810, 0, 'Close'), [
-      ['deregister', 44037, 3283, 2810, 0],
-      ['deregister', 44039, 3284, 2810, 2],
-      ['register', 44036, 3283, 2809, 1],
-      ['register', 44038, 3284, 2809, 1],
-    ]);
-  } finally {
-    h.restore();
-  }
-});
+// Sophanem's north gate is a pass-through gate now (it never stays open): tests/sophanem-gates.test.cjs.
 
 test('Lassar residential shadow doors use their canonical open and close locs', () => {
   const h = buildHarness();
@@ -2013,16 +1999,15 @@ test("Harold's bedroom door rotates without needing a separate open cache loc", 
 });
 
 
-test('Death Plateau equipment door swings open after the quest unlocks it', () => {
+// rsprox 233/03252.txt:36053-36090: inviswall 38848 on the doorway and castledoor_inactive 3744 the tile north, the
+// opener walking over; the door is back two ticks later.
+test('Death Plateau equipment door passes the player through as recorded', () => {
   const h = buildHarness();
   try {
     assert.deepEqual(h.click(3743, 2894, 3566, 1, 'Open', 'Large door'), [
       ['deregister', 3743, 2894, 3566, 1],
-      ['register', 3743, 2894, 3567, 2],
-    ]);
-    assert.deepEqual(h.click(3743, 2894, 3567, 2, 'Open', 'Large door'), [
-      ['deregister', 3743, 2894, 3567, 2],
-      ['register', 3743, 2894, 3566, 1],
+      ['register', 38848, 2894, 3566, 1],
+      ['register', 3744, 2894, 3567, 2],
     ]);
   } finally { h.restore(); }
 });
@@ -2044,6 +2029,7 @@ test('Mort Myre gate swings through its captured leaves and closes after passage
       const player = {
         getPrivateArea: () => null,
         getLocation: () => new Location(x, fromNorth ? 3458 : 3457, 0),
+        getAttribute: () => undefined, setAttribute() {},
         getMovementQueue: () => ({ reset() {}, addSteps: tile => steps.push([tile.getX(), tile.getY()]) }),
       };
       assert.equal(h.handlers.get('Gate').Open({ player, object, objectId: id,
@@ -2138,6 +2124,7 @@ test('the Priest in Peril mausoleum gates swing in the captured leaf, let the pl
     const flags = new Set();
     let queued = 0;
     return { flags, getPrivateArea: () => null, getLocation: () => new Location(px, py, 0),
+      getAttribute: () => undefined, setAttribute() {}, isRegistered: () => true, getHitpoints: () => 10,
       hasFlag: (f) => flags.has(f), setFlag: (f, on = true) => { if (on) flags.add(f); else flags.delete(f); },
       removeFlag: (f) => flags.delete(f),
       getMovementQueue: () => ({ reset() { queued = 0; }, size: () => queued,
@@ -2313,10 +2300,16 @@ test('Rehnison door opens a real path past the entrance chair to the hidden bed'
     assert.equal(door.getFace(), 1);
     const player = { getUsername: () => 'rehnison-door-test', isPlayerBot: () => false,
       getPrivateArea: () => area, getLocation: () => area.tile(11, 7, 0), getPacketSender: () => ({}),
-      getAttribute: () => null, setAttribute() {}, isNeedsPlacement: () => false, isAllowRegionChangePacket: () => false };
+      getAttribute: () => null, setAttribute() {}, isNeedsPlacement: () => false, isAllowRegionChangePacket: () => false,
+      getMovementQueue: () => queue };
+    const steps = [], queue = { reset() { steps.length = 0; return queue; }, addSteps(to) { steps.push(to); }, size: () => steps.length };
     h.handlers.get('Door').Open({ player, object: door, objectId: 2537, location });
+    assert.deepEqual(steps.map(to => [to.getX() - area.getBaseX(), to.getY() - area.getBaseY(), to.getZ()]), [[11, 9, 0]],
+      'the opener walks past the door\'s blocked north edge');
+    // A pass-through door since Plague City's capture (50074ad2f): the doorway stays blocked for everyone
+    // but the opener, so the bed must be reachable from the tile the walk lands on.
     const route = new RsmodRouteFinding().findRoute({ level: 0, srcX: area.getBaseX() + 11,
-      srcY: area.getBaseY() + 7, srcSize: 1, destX: area.getBaseX() + 12, destY: area.getBaseY() + 11,
+      srcY: area.getBaseY() + 9, srcSize: 1, destX: area.getBaseX() + 12, destY: area.getBaseY() + 11,
       privateArea: area, moveNear: false });
     assert.equal(route.success, true, 'the entrance must connect to the clear tile south-west of the bed');
   } finally { area.destroy(); h.restore(); }

@@ -77,9 +77,16 @@ function seq(name) {
   return new core.Animation(id);
 }
 
+/** The recipe's animation, or null for a recipe that plays none (`"animation": false`). */
 function animationOf(recipe) {
+  if (recipe.animationName == null) return null;
   recipe.animation ??= seq(recipe.animationName);
   return recipe.animation;
+}
+
+function animate(player, recipe) {
+  const animation = animationOf(recipe);
+  if (animation) player.performAnimation(animation);
 }
 
 function varbitId(name) {
@@ -129,15 +136,22 @@ function resolveRecipe(entry) {
     tool: recipe.tool ?? null,
     held: (recipe.held ?? []).map((name) => ({ name, ids: toolIds[name] })),
     materials: recipe.materials.map(resolveMaterial),
-    animationName: recipe.animation ?? DEFAULT_ANIMATION,
+    animationName: recipe.animation === false ? null : recipe.animation ?? DEFAULT_ANIMATION,
     animation: null,
     sound: recipe.sound ? sound(recipe.sound) : null,
     message: recipe.message ?? null,
     missingTool: recipe.missingTool ?? null,
+    // A recipe that stays in its menu without all its materials says this when chosen, between its
+    // `missingItems` (capture ZogreFleshEaters.bin tick 3255: the comp ogre bow without wolf bones, in
+    // objectbox_double with the achey logs and the wolf bones).
+    missingMessage: recipe.missingMessage ?? null,
+    missingItems: (recipe.missingItems ?? []).map(itemId),
+    label: recipe.label ?? null,
     instantVarbit: recipe.instantVarbit ?? null,
     maxSets: recipe.maxSets ?? CREATION_ALL_SENTINEL,
     quest: recipe.quest ? { key: recipe.quest[0], state: recipe.quest[1] } : null,
     unlock: recipe.unlock ?? null,
+    taught: recipe.taught ?? null,
     menu,
   };
 }
@@ -229,11 +243,32 @@ function hasSlayerUnlock(player, name) {
   return request.unlocked === true;
 }
 
-/** Quest and Slayer unlocks the recipe needs (the Wiki's recipe notes). */
+/**
+ * Whether content has taught the player a recipe ("fletching:taught" { player, name, taught }: Zogre
+ * Flesh Eaters answers "brutal_arrows" and "comp_ogre_bow"). No answer does not lock it.
+ */
+function isTaught(player, name) {
+  const request = { player, name, taught: null };
+  api.emitCustomEvent("fletching:taught", request);
+  return request.taught !== false;
+}
+
+/** Quest, taught and Slayer unlocks the recipe needs (the Wiki's recipe notes). */
 function unlocked(player, recipe) {
   if (recipe.quest && !questState(player, recipe.quest)) return false;
+  if (recipe.taught && !isTaught(player, recipe.taught)) return false;
   if (recipe.unlock && !hasSlayerUnlock(player, recipe.unlock)) return false;
   return true;
+}
+
+/** The refusal box: between two items (objectbox_double) when the recipe names them, else a plain message box. */
+function missingBox(player, recipe) {
+  const { DialogueChainBuilder, DoubleItemStatementDialogue, StatementDialogue } = core;
+  const [first, second] = recipe.missingItems;
+  const box = second != null
+    ? new DoubleItemStatementDialogue(0, first, second, recipe.missingMessage)
+    : new StatementDialogue(0, recipe.missingMessage);
+  player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(box));
 }
 
 /** Preset (and other untradeable or unbankable) copies keep their restrictions, so they never convert. */
@@ -272,13 +307,14 @@ function fullBatches(player, recipe) {
 
 /**
  * Fewer than a set of a one-for-one recipe (feathers on 7 unfinished bolts): as many as are held, live's "You fletch 7
- * bolts." (rsprox_transcripts/227/01749.txt tick 2824, a Leagues V world). 0 when a full set is held or the recipe
+ * bolts." (rsprox_transcripts/227/01749.txt tick 2824, a Leagues V world). With more than a set held it is what is
+ * left after the full sets (37 arrow shafts: two sets of 15, then 7). 0 when only full sets are held or the recipe
  * isn't one-for-one.
  */
 function partialSize(player, recipe) {
   if (!(recipe.amount > 1) || recipe.amountMax !== recipe.amount || !recipe.materials.every((material) => material.amount === recipe.amount)) return 0;
   const held = Math.min(...recipe.materials.map((material) => heldAmount(player, material)));
-  return held > 0 && held < recipe.amount ? held : 0;
+  return held > 0 ? held % recipe.amount : 0;
 }
 
 function scaledRecipe(recipe, made) {
@@ -288,8 +324,7 @@ function scaledRecipe(recipe, made) {
 
 /** Batches the player can make: full sets, and a last partial one. */
 function batchesAvailable(player, recipe) {
-  const full = fullBatches(player, recipe);
-  return full > 0 ? full : partialSize(player, recipe) > 0 ? 1 : 0;
+  return fullBatches(player, recipe) + (partialSize(player, recipe) > 0 ? 1 : 0);
 }
 
 function hasTools(player, recipe) {
@@ -407,7 +442,7 @@ function makeBatch(player, wholeRecipe, via, provenance = null) {
   }
   const inputs = consumePlan(player, plan.inputs);
   player.getInventory().addItem(new core.Item(recipe.outputId, amount));
-  player.performAnimation(animationOf(recipe));
+  animate(player, recipe);
   if (recipe.sound) core.Sounds.sendSound(player, recipe.sound);
   if (recipe.message) player.getPacketSender().sendTypedMessage(core.ChatType.SPAM, formatMessage(recipe.message, amount));
   const xp = recipe.xpEach != null ? recipe.xpEach * amount : recipe.xp;
@@ -446,7 +481,7 @@ function knifeSaving(player, recipe) {
 
 /** The animation (and the sound, with `startSound`) that opens the loop before the first batch. */
 function playOpening(player, recipe) {
-  player.performAnimation(animationOf(recipe));
+  animate(player, recipe);
   if (recipe.startSound && recipe.sound) core.Sounds.sendSound(player, recipe.sound);
 }
 
@@ -477,7 +512,7 @@ function createTask(player, recipe, batches, via, provenance) {
     }
 
     resumeAnimation() {
-      player.performAnimation(animationOf(recipe));
+      animate(player, recipe);
     }
 
     execute() {
@@ -518,6 +553,10 @@ function startFletching(player, recipe, requested, via, provenance) {
     return;
   }
   const available = batchesAvailable(player, recipe);
+  if (available <= 0 && recipe.missingMessage) {
+    missingBox(player, recipe);
+    return;
+  }
   if (available <= 0 || !Number.isInteger(requested) || requested <= 0) return;
   const batches = Math.min(requested === CREATION_ALL_SENTINEL ? available : Math.min(requested, available), recipe.maxSets);
   stopFletching(player);
@@ -537,6 +576,9 @@ function openMenu(player, choices, via, provenance) {
   const byOutput = new Map(choices.map((recipe) => [recipe.outputId, recipe]));
   const maxAmount = Math.max(...choices.map((recipe) => Math.min(batchesAvailable(player, recipe), recipe.maxSets)), 1);
   const { title, mode } = choices[0].menu;
+  const labels = choices.some((recipe) => recipe.label)
+    ? { labels: choices.map((recipe) => recipe.label ?? core.ItemDefinition.forId(recipe.outputId).getName()) }
+    : {};
   player.getPacketSender().sendCreationMenu(new core.CreationMenu(
     formatMessage(title, choices[0].amount),
     choices.map((recipe) => recipe.outputId),
@@ -546,7 +588,7 @@ function openMenu(player, choices, via, provenance) {
         if (recipe) startFletching(player, recipe, amount, via, provenance);
       },
     },
-    { maxAmount: Math.min(maxAmount, CREATION_ALL_SENTINEL), ...(mode != null ? { mode } : {}) }
+    { maxAmount: Math.min(maxAmount, CREATION_ALL_SENTINEL), ...labels, ...(mode != null ? { mode } : {}) }
   ));
 }
 
@@ -585,7 +627,11 @@ function handlePair(player, usedId, usedWithId) {
     player.sendMessage(missingToolMessage(missing));
     return true;
   }
-  const usable = choices.filter((recipe) => hasTools(player, recipe) && batchesAvailable(player, recipe) > 0);
+  // A recipe with a `missingMessage` stays offered without its other materials, as live keeps the comp ogre bow
+  // next to the shafts (capture ZogreFleshEaters.bin tick 3254), while something in the menu can be made.
+  const makeable = choices.filter((recipe) => hasTools(player, recipe) && batchesAvailable(player, recipe) > 0);
+  const usable = makeable.length === 0 ? makeable
+    : choices.filter((recipe) => hasTools(player, recipe) && (batchesAvailable(player, recipe) > 0 || recipe.missingMessage));
   // An empty spool on an unstrung bow does nothing at all, not even "Nothing interesting happens."
   if (usable.length === 0) {
     const everyCopy = (inventory, id) => inventory.getAmount(id);

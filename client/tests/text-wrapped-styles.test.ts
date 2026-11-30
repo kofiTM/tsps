@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 
 import { BitmapFont } from "../rs/font/BitmapFont";
-import { drawWrappedTextGL, parseWrappedOsrsMarkup, type TextSegment } from "../widgets/components/TextRenderer";
+import { drawWrappedTextGL, parseWrappedOsrsMarkup, wrapTextToWidth, type TextSegment } from "../widgets/components/TextRenderer";
 import type { GLRenderer } from "../widgets/gl/renderer";
 
 // The OSRS client sets a font's colour and styles once (AbstractFont.reset) and then draws every
@@ -89,4 +89,25 @@ assert.deepEqual(
 );
 assert.equal(drawWrappedTextGL(glr, () => font, "", 10, 20, 880, 927, 0, DEFAULT), undefined);
 
+// A non-breaking space keeps its two words on one line (cache text such as the league tasks'
+// "level 10"), and it stays a non-breaking space in the wrapped line.
+assert.deepEqual(
+    wrapTextToWidth("Reach level 10 now", 11, (s) => s.length),
+    ["Reach", "level 10", "now"],
+);
+
 console.log("text-wrapped-styles: ok");
+
+// An overflowing custom line moves only left, dwells at both ends and restarts.
+const { overflowOffset, scrollingTextOffset } = require('../widgets/components/textOverflow');
+assert.equal(overflowOffset(70, 10, 1200), 0);
+assert.equal(overflowOffset(70, 10, 2200), 24);
+assert.equal(overflowOffset(70, 10, 3700), 60);
+assert.equal(overflowOffset(70, 10, 4800), 60);
+assert.equal(overflowOffset(70, 10, 4900), 0);
+assert.equal(overflowOffset(8, 10, 2200), 0, 'fitting text stays still');
+const pooled = {};
+assert.equal(scrollingTextOffset(pooled, 'first', 70, 10, 0), 0);
+assert.equal(scrollingTextOffset(pooled, 'first', 70, 10, 2200), 24);
+assert.equal(scrollingTextOffset(pooled, 'second', 70, 10, 2200), 0, 'a recycled row starts from its beginning');
+assert.equal(scrollingTextOffset(pooled, 'second', 70, 20, 4400), 0, 'resizing resets the reading pause');

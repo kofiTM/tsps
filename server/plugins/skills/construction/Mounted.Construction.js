@@ -2,7 +2,7 @@
 
 const { Location, Animation, Graphic, Priority, TeleportHandler, TeleportType, Task, TaskManager } = require("./Core.Construction");
 const Ids = require("./Ids.Construction");
-const { JEWELLERY, DEFAULT_WILDERNESS_LEVEL, LOCKED_DESTINATION_MESSAGE } = require("../../items/Teleports.Jewellery");
+const { JEWELLERY, DEFAULT_WILDERNESS_LEVEL, LOCKED_DESTINATION_MESSAGE, destinationUnlockDone } = require("../../items/Teleports.Jewellery");
 const House = require("./House.Construction");
 const Menu = require("./Menu.Construction");
 
@@ -16,12 +16,14 @@ const entryOf = (key, label) => destinationsOf(key).find(entry => entry.label ==
 const tileOf = (key, label) => entryOf(key, label).tile;
 /** Wiki (Digsite pendant): the mounted one has "the same locations as the normal unmounted version", quests included. */
 const questOf = (key, label) => entryOf(key, label).quest ?? null;
+/** And the same Strange Machine unlocks (Wiki: Strange Machine), as the worn pendant checks them. */
+const unlockOf = (key, label) => entryOf(key, label).unlock ?? null;
 
 /**
  * Mounted amulets in the portal nexus room. Each left-click setting is its own loc, so configuring
  * one swaps the furniture's displayed loc; the base loc has no left-click teleport.
  * Destinations, menu titles and labels are from rsprox captures (script 217 arguments).
- * Xeric's tiles are the middle of the captured landing spots: tsps has no Xeric's talisman item.
+ * Xeric's tiles are the middle of the captured landing spots; the worn talisman (KourendTravelItems) shares the Honour one.
  */
 const AMULETS = {
   "Xeric's Talisman": {
@@ -45,8 +47,8 @@ const AMULETS = {
     teleportType: TeleportType.NORMAL,
     destinations: [
       { label: "Digsite", option: "Digsite", loc: Ids.loc("poh_amulet_dig_digsite"), tile: tileOf("digsite", "Digsite") },
-      { label: "Fossil Island", option: "Fossil Island", loc: Ids.loc("poh_amulet_dig_fossil"), tile: tileOf("digsite", "Fossil Island"), quest: questOf("digsite", "Fossil Island") },
-      { label: "Lithkren", option: "Lithkren", loc: Ids.loc("poh_amulet_dig_lithkren"), tile: tileOf("digsite", "Lithkren"), quest: questOf("digsite", "Lithkren") },
+      { label: "Fossil Island", option: "Fossil Island", loc: Ids.loc("poh_amulet_dig_fossil"), tile: tileOf("digsite", "Fossil Island"), quest: questOf("digsite", "Fossil Island"), unlock: unlockOf("digsite", "Fossil Island") },
+      { label: "Lithkren", option: "Lithkren", loc: Ids.loc("poh_amulet_dig_lithkren"), tile: tileOf("digsite", "Lithkren"), quest: questOf("digsite", "Lithkren"), unlock: unlockOf("digsite", "Lithkren") },
     ],
   },
 };
@@ -104,7 +106,7 @@ function destinationUnlocked(player, destination) {
     const query = { player, unlocked: false };
     pluginApi.emitCustomEvent("xerics-talisman:honour-unlocked", query);
     if (query.unlocked === true) return true;
-  } else {
+  } else if (destinationUnlockDone(player, destination)) {
     if (!destination.quest) return true;
     const query = { player, key: destination.quest.key, complete: false };
     pluginApi.emitCustomEvent("quest:is-complete", query);
@@ -113,6 +115,17 @@ function destinationUnlocked(player, destination) {
   const { DialogueChainBuilder, StatementDialogue } = pluginApi.core;
   player.getDialogueManager().startDialogues(new DialogueChainBuilder().add(new StatementDialogue(0, LOCKED_DESTINATION_MESSAGE)));
   return false;
+}
+
+/**
+ * Wiki (2018 update): "Ancient tablets may now be used on Mounted Xeric's Talismans." The unlock is the player's own,
+ * kept by the worn talisman's plugin, which also crumbles the tablet and says so.
+ */
+function useTabletOnMounted(event) {
+  if (!inHouse(event)) return false;
+  const request = { player: event.player, handled: false };
+  pluginApi.emitCustomEvent("xerics-talisman:unlock-honour", request);
+  return request.handled === true;
 }
 
 function amuletTeleport(event) {
@@ -168,6 +181,7 @@ function attachMountedItems(api) {
   api.onObjectInteraction("Amulet of Glory", GLORY_OPTIONS);
   api.onObjectInteraction("Mythical cape", { Teleport: mythicalCapeTeleport });
   for (const name of Object.keys(AMULETS)) api.onObjectInteraction(name, AMULET_OPTIONS);
+  api.onItemOnObject("Ancient tablet", "Xeric's Talisman", useTabletOnMounted);
 }
 
-Object.assign(module.exports, { attachMountedItems, mythicalCapeTeleport });
+Object.assign(module.exports, { attachMountedItems, mythicalCapeTeleport, teleport, MYTHS_GUILD, gloryDestinations: () => destinationsOf("glory") });

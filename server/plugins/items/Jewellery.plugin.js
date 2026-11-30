@@ -6,7 +6,7 @@ const { CacheDefinitions } = require("../../src/main/typescript/elvarg/game/cach
 const { Wilderness } = require("../../src/main/typescript/elvarg/game/content/wilderness/Wilderness");
 const { Item } = require("../../src/main/typescript/elvarg/game/model/Item");
 const { Flag } = require("../../src/main/typescript/elvarg/game/model/Flag");
-const { JEWELLERY, DEFAULT_WILDERNESS_LEVEL, LOCKED_DESTINATION_MESSAGE } = require("./Teleports.Jewellery");
+const { JEWELLERY, RING_OF_WEALTH_DESTINATIONS, DEFAULT_WILDERNESS_LEVEL, LOCKED_DESTINATION_MESSAGE, DIGSITE_PENDANT_UNLOCKS, visitedKourend, destinationUnlockDone } = require("./Teleports.Jewellery");
 const { castRechargeDragonstone } = require("./RechargeDragonstone.Jewellery");
 
 /** Item param holding a worn item's first equipment option (RuneLite: OC_ITEM_OP1). */
@@ -124,7 +124,9 @@ function teleport(player, item, destination) {
     statement(player, destination.lockedMessage);
     return;
   }
-  if (destination.quest && !questComplete(player, destination.quest.key)) {
+  // The refusal for a Kourend destination before Veos's trip is ours: the Wiki gives none.
+  if ((destination.quest && !questComplete(player, destination.quest.key)) || (destination.kourend && !visitedKourend(player))
+      || !destinationUnlockDone(player, destination)) {
     statement(player, LOCKED_DESTINATION_MESSAGE);
     return;
   }
@@ -179,9 +181,11 @@ function confirmAndTeleport(player, item, destination) {
 
 /** Shows the destination list, paging with "More..." when it does not fit. */
 function promptDestinations(player, item, destinations, includeNowhere) {
-  const options = destinations.map((destination) => [destination.label, () => confirmAndTeleport(player, item, destination)]);
+  const piece = JEWELLERY_BY_ITEM.get(item.getId())?.piece;
+  // `menu` / `nowhereMenu`: the Rub menu's own text where the game words it differently from the label.
+  const options = destinations.map((destination) => [destination.menu ?? destination.label, () => confirmAndTeleport(player, item, destination)]);
   if (includeNowhere) {
-    options.push(["Nowhere", () => {}]);
+    options.push([piece?.nowhereMenu ?? "Nowhere", () => {}]);
   }
   let page = options;
   if (options.length > PROMPT_PAGE_SIZE) {
@@ -241,27 +245,54 @@ function equippedDestination(piece, event) {
   return name ? null : piece.destinations[event.clickType - FIRST_WORN_OPTION_CLICK] ?? null;
 }
 
-/**
- * A Rub submenu entry that is an action rather than a destination (the slayer ring's Check,
- * Teleport, Master, Partner and Log). Master, Partner and Log aren't built yet.
- */
-function subOp(player, item, entry, action) {
-  if (action === "teleport") {
-    rub(player, item);
-  } else if (action === "check") {
-    player.sendMessage(checkMessage(entry.piece, entry.charges));
-    // The slayer ring's Check also shows the task (Slayer.plugin.js).
-    if (entry.piece.key === "slayer") pluginApi.emitCustomEvent("slayer:check", { player, handled: false });
-  } else {
-    player.sendMessage("Nothing interesting happens.");
-  }
+/** Whether the click that reached here was the piece's Rub option, which rubs before a teleport. */
+function rubbedOption(event, equipped) {
+  const name = event.option ?? (equipped ? wornOptionName(event.itemId, event.clickType) : null);
+  return normalise(name) === "rub";
 }
 
-/** How many charges a piece has now (guessed wording). */
-function checkMessage(piece, charges) {
-  const unit = piece.unit ?? "charge";
-  if (charges === Infinity) return `Your ${piece.noun} has unlimited ${unit}s.`;
-  return `Your ${piece.noun} has ${charges} ${unit}${charges === 1 ? "" : "s"} left.`;
+/**
+ * A submenu row, named by the option it was clicked under: the core resolves it from the cache
+ * (PluginManager.itemActionSubOption, on the event as `subOption`), the inventory's own rows
+ * from `subops` and a worn item's from its params. A row belongs to its option, so the slayer
+ * ring's Teleport rows are destinations while its Rub rows are actions (Contact Master,
+ * Partner, Open Log) — and a dueling ring's Rub rows are destinations. Reading the row's own
+ * label keeps those apart: indexing one flat list with `subOpId` alone sent
+ * Teleport > Slayer Tower into Rub's destination prompt (#6870).
+ */
+function submenuRow(event, entry, equipped) {
+  const { player, item } = event;
+  const { piece } = entry;
+  const destination = destinationNamed(piece, event.subOption);
+  if (destination) {
+    // A Rub row rubs the piece first, as Rub does (rsprox 723, 3170); a Teleport row does not.
+    if (piece.rubMessage && entry.charges > 0 && rubbedOption(event, equipped)) {
+      player.sendMessage(piece.rubMessage);
+    }
+    confirmAndTeleport(player, item, destination);
+    return true;
+  }
+  // Rub's rows here are actions (the cache's Contact Master, Partner, Open Log). Content answers
+  // them ("jewellery:action"); the row is taken either way so it never falls through to Rub's
+  // own destination list, as the slayer helmet's Partner and Log do.
+  const action = actionNamed(piece, event.subOption);
+  if (!action) return false;
+  emitAction(player, item, action, equipped);
+  return true;
+}
+
+/** A slayer ring action row or worn option by name (case-insensitive), or null. */
+function actionNamed(piece, name) {
+  const wanted = normalise(name);
+  if (!wanted) return null;
+  return (piece.actionRows ?? []).find((row) => normalise(row) === wanted) ?? null;
+}
+
+/** "jewellery:action" { player, item, action, equipped, handled }: content answers a ring's row. */
+function emitAction(player, item, action, equipped) {
+  const request = { player, item, action, equipped, handled: false };
+  pluginApi.emitCustomEvent("jewellery:action", request);
+  return request.handled === true;
 }
 
 function handleJewelleryAction(event) {
@@ -271,29 +302,24 @@ function handleJewelleryAction(event) {
   const { piece } = entry;
   const equipped = event.interfaceId === Equipment.INVENTORY_INTERFACE_ID;
 
+  // A submenu row is answered by the option it sits under, never by its position in a list.
+  if (event.subOption) {
+    if (submenuRow(event, entry, equipped)) event.handled = true;
+    return;
+  }
+
   if (equipped) {
     const destination = equippedDestination(piece, event);
-    if (!destination) return;
+    if (!destination) {
+      const worn = actionNamed(piece, wornOptionName(event.itemId, event.clickType));
+      if (!worn) return;
+      event.handled = true;
+      emitAction(player, item, worn, true);
+      return;
+    }
     event.handled = true;
     if (destination === "rub") rub(player, item);
     else confirmAndTeleport(player, item, destination);
-    return;
-  }
-
-  if (Number.isInteger(event.subOpId) && piece.subOps) {
-    event.handled = true;
-    subOp(player, item, entry, piece.subOps[event.subOpId - 1]);
-    return;
-  }
-
-  if (Number.isInteger(event.subOpId)) {
-    const destination = piece.destinations[event.subOpId - 1];
-    if (destination) {
-      event.handled = true;
-      // A Rub submenu teleport rubs first, as Rub does (rsprox 723, 3170).
-      if (piece.rubMessage && entry.charges > 0) player.sendMessage(piece.rubMessage);
-      confirmAndTeleport(player, item, destination);
-    }
     return;
   }
 
@@ -310,16 +336,87 @@ function handleJewelleryAction(event) {
   }
 }
 
+/** Wiki (Transcript:Strange Machine): the line, in an item box with the pendant, for a Digsite pendant used on it. */
+const MACHINE_BIND_LINE = "The necklace glows brightly. It seems to bind its magic to this place.";
+
+/**
+ * The Lithkren bind's varbit: rsprox_transcripts/227/910484.txt:406913 and 227/910630.txt:48595 send it 0 -> 1 with
+ * the line; the Fossil Island binds (227/01843.txt:169569, 227/910263.txt:88218) send no varbit.
+ */
+const LITHKREN_REDIRECT_VARBIT = "lithkren_ruby_necklace_redirect";
+
+function sendLithkrenRedirect(player) {
+  const id = CacheDefinitions.getVarbitId(LITHKREN_REDIRECT_VARBIT);
+  if (id == null || id < 0) return;
+  player.getPacketSender().sendVarbit(id, player.getAttribute(DIGSITE_PENDANT_UNLOCKS.lithkren_necklace_enchanter) === true ? 1 : 0);
+}
+
+/**
+ * A Digsite pendant (any charge) used on the House on the Hill's or the Lithkren Vault's Strange Machine binds that
+ * destination for the player, and (Wiki: Digsite pendant) "Each teleport option can be unbound by using a pendant on
+ * the machine again". All four recorded binds show the (5) pendant in the item box whichever pendant was used
+ * (227/01843.txt:169542 with a (4), 227/910484.txt with a (3)). Ours: no charge is used, the Lithkren teleport still
+ * needs Dragon Slayer II, and the unbind shows the same line: no unbind wording is recorded or on the Wiki.
+ */
+function pendantOnMachine(event) {
+  if (event.handled || JEWELLERY_BY_ITEM.get(event.itemId)?.piece.key !== "digsite") return;
+  const name = Object.keys(DIGSITE_PENDANT_UNLOCKS).find((gameval) => CacheDefinitions.getLocId(gameval) === event.objectId);
+  if (!name) return;
+  event.handled = true;
+  const { player } = event;
+  const key = DIGSITE_PENDANT_UNLOCKS[name];
+  player.setAttribute(key, player.getAttribute(key) !== true);
+  if (name === "lithkren_necklace_enchanter") sendLithkrenRedirect(player);
+  const { DialogueChainBuilder, ItemStatementDialogue, ItemIdentifiers } = pluginApi.core;
+  player.getDialogueManager().startDialogues(new DialogueChainBuilder()
+    .add(new ItemStatementDialogue(0, ItemIdentifiers.DIGSITE_PENDANT_5_, MACHINE_BIND_LINE)));
+}
+
+/** Login resends a bound Lithkren's varbit (a fresh client starts at 0). */
+function resendLithkrenRedirect({ player }) {
+  if (player?.getAttribute(DIGSITE_PENDANT_UNLOCKS.lithkren_necklace_enchanter) === true) sendLithkrenRedirect(player);
+}
+
+function describeTeleports({ player, list }) {
+  const { core } = pluginApi;
+  // Publish the native source catalogue without making consumers import gameplay modules.
+  for (const piece of [...JEWELLERY.filter(piece => !piece.destinationsFrom), { key: "wealth", noun: "Ring of wealth", destinations: RING_OF_WEALTH_DESTINATIONS }]) {
+    const label = piece.key === "glory" ? "Amulet of glory" : String(piece.noun).replace(/[-_]/g, " ").replace(/\b\w/g, letter => letter.toUpperCase());
+    for (const destination of piece.destinations) {
+      const resolve = typeof destination.tile === "function" ? target => destination.tile(target, pluginApi) : undefined;
+      list.push({path: ["Jewellery", label], key: destination.label, name: destination.label,
+        tile: resolve ? resolve(player) : [...destination.tile], resolve});
+    }
+  }
+  for (const piece of JEWELLERY) {
+    const ids = [...(piece.destinationsFrom ? [piece.charged[0][0]] : []), ...(piece.eternal ?? [])];
+    for (const id of ids) {
+      const source = core.CacheDefinitions.getItem(id)?.name?.replace(/\s*\(t\d+\)/i, " (t)").replace(/\(\d+\)/g, "").trim();
+      if (!source) continue;
+      for (const destination of piece.destinations) {
+        const resolve = typeof destination.tile === "function" ? target => destination.tile(target, pluginApi) : undefined;
+        list.push({ path: ["Jewellery", source], key: destination.label, name: destination.label,
+          tile: resolve ? resolve(player) : [...destination.tile], resolve });
+      }
+    }
+  }
+}
+
 module.exports = {
   name: "Jewellery",
   description: "Runs charged and eternal jewellery such as dueling rings, games necklaces and glories: Rub and worn-option teleports, charge counts and Check messages.",
   members: true,
   register(api) {
     pluginApi = api;
+    api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
     BonusManager = api.getBonusManager();
     api.onItemAction(handleJewelleryAction);
+    for (const key of Object.values(DIGSITE_PENDANT_UNLOCKS)) api.persistAttribute(key, false);
+    api.onItemOnObject(pendantOnMachine);
+    api.onPlayerLogin(resendLithkrenRedirect);
+    require("./JewelleryPlaceholders")(api, JEWELLERY.map(piece => piece.charged.map(([id]) => id)));
     require("./Recharge.Jewellery")(api);
     api.onSpellCast(castRechargeDragonstone.bind(null, api));
   },
-  _test: { JEWELLERY_BY_ITEM, chargeMessage, nextItemId, useCharge },
+  _test: { describeTeleports, JEWELLERY_BY_ITEM, chargeMessage, nextItemId, useCharge, MACHINE_BIND_LINE },
 };

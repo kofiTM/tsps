@@ -132,6 +132,7 @@ test("a dialogue box opened again resends its texts: the client turns 'Click her
     subInterfaceTargets: new Map(),
     rememberSubInterface: PacketSender.prototype.rememberSubInterface,
     emitInterfaceClosed() {},
+    setChatboxUnclamped() {},
     player: {
       getSession: () => ({ sendClientPacket: (frame) => { frames.push(Buffer.from(frame)); return true; } }),
       getFrameUpdater: () => updater,
@@ -279,6 +280,38 @@ test('sub-interface mount ownership survives same-ID replacement, relocation and
   assert.ok(delivered.length,'the actual session delivers the native mount/close packets');
 });
 
+test('tab and chatbox mounts close a group still mounted at another target, as mountSubInterface does', async () => {
+  require('../dist/Server').Server.installProductionPathResolver();
+  await require('../dist/game/cache/CachePipeline').CachePipeline.initialize(process.cwd());
+  const {Player}=require('../dist/game/entity/impl/player/Player');
+  const {PlayerSession}=require('../dist/net/PlayerSession');
+  const {encodeWidgetCloseSub}=require('../dist/net/protocol/ClientProtocol');
+  const session=new PlayerSession({isOpen:()=>true,send:()=>{}});
+  const player=new Player(session);session.setPlayer(player);player.setUsername('mountmover');
+  const sender=player.getPacketSender();
+  const sent=()=>session.pendingPackets.splice(0);
+  const closes=(packets,target)=>packets.filter(packet=>packet.equals(encodeWidgetCloseSub(target))).length;
+  const elsewhere=(161<<16)|50, tab=(161<<16)|75, chat=(162<<16)|568;
+  // Tab path: the group moves from the other target to the tab slot.
+  sender.sendSubInterface(elsewhere,320,1);sent();
+  sender.sendTabInterface(75,320);
+  assert.equal(closes(sent(),elsewhere),1,'the tab mount closes the old target');
+  assert.equal(sender.getSubInterfaceAt(elsewhere),undefined);
+  assert.equal(sender.getSubInterfaceAt(tab).groupId,320);
+  // Magic tab path.
+  sender.sendSubInterface(elsewhere,522,1);sent();
+  sender.sendMagicTabInterface(522);
+  assert.equal(closes(sent(),elsewhere),1,'the magic tab mount closes the old target');
+  // Chatbox path.
+  sender.sendSubInterface(elsewhere,270,0);sent();
+  sender.sendChatboxInterface(270);
+  assert.equal(closes(sent(),elsewhere),1,'the chatbox mount closes the old target');
+  assert.equal(sender.getSubInterfaceAt(chat).groupId,270);
+  // The same target again sends no close.
+  sender.sendTabInterface(75,320);sent();sender.sendTabInterface(75,320);
+  assert.equal(closes(sent(),tab),0,'remounting at the same tab sends no close');
+});
+
 test('a crater full of ground items goes as a snapshot and deltas, each inside one game message', () => {
   // A browser-host world drops the connection on a message over 64 KiB; Bounty Hunter bot loot
   // made one ground-items snapshot pass that, so dying there disconnected the player.
@@ -314,4 +347,40 @@ test('a spellbook re-mount keeps the quest stages that share the spell unlock va
   sender.sendTabInterface(6, NORMAL_SPELLBOOK); // unwielding a greegree, a ferry, a spellbook change
   assert.equal(sender.getVarp(MM_MAIN), 3, 'a later mount does not mark the quest complete again');
   assert.equal(sender.getVarbit(4070), 0, 'the mount still publishes the spellbook');
+});
+
+// #6420: live moves Motherlode Mine pay-dirt with an in-view NPC teleport whose jump flag is clear
+// (rsprox prints `teleport`, not `telejump`), which clients walk over the tick. NPC.teleportInView
+// sends a moved NPC's re-add with that bit clear; any other move keeps it set.
+test('an NPC moved in view without a jump is re-added with the teleport bit clear', () => {
+  const { createNpcSyncState, encodeNpcSync } = require('../dist/net/protocol/ClientProtocol');
+  const local = { x:3748, y:5675, level:0 };
+  const base = { index:9, typeId:6564, rotation:0, walkDirection:-1, runDirection:-1, x:3748, y:5671, level:0 };
+  const teleportBit = (jump) => {
+    const state = createNpcSyncState();
+    encodeNpcSync(1, local, [base], state);
+    const body = encodeNpcSync(2, local, [{ ...base, y:5670, jump }], state).subarray(3).subarray(11);
+    // count8, the old entry's removal (1 + 2 bits), then the re-add: index16, block1, worldView1, teleport1.
+    const bit = 8 + 3 + 16 + 1 + 1;
+    return (body[bit >> 3] >> (7 - (bit & 7))) & 1;
+  };
+  assert.equal(teleportBit(undefined), 1, 'a telejump or other move snaps');
+  assert.equal(teleportBit(false), 0, 'teleportInView: clients walk it');
+});
+
+test('NPC.teleportInView keeps a real NPC in view without the jump flag, for the tick only', async () => {
+  require('../dist/Server').Server.installProductionPathResolver();
+  await require('../dist/game/cache/CachePipeline').CachePipeline.initialize(process.cwd());
+  const { NPC } = require('../dist/game/entity/impl/npc/NPC');
+  const { Location } = require('../dist/game/model/Location');
+  const npc = new NPC(6564, new Location(3748, 5671, 0));
+  npc.teleportInView(new Location(3748, 5670, 0));
+  assert.deepEqual([npc.getLocation().getX(), npc.getLocation().getY()], [3748, 5670]);
+  assert.equal(npc.isTelejumping(), true, 'kept in view (World.staysInViewWhenPlaced)');
+  assert.equal(npc.isTeleportingWithoutJump(), true, 'PlayerSession sends its view with jump: false');
+  npc.resetUpdating();
+  assert.equal(npc.isTelejumping(), false);
+  assert.equal(npc.isTeleportingWithoutJump(), false);
+  npc.telejump(new Location(3748, 5669, 0));
+  assert.equal(npc.isTeleportingWithoutJump(), false, 'a telejump keeps the jump flag');
 });

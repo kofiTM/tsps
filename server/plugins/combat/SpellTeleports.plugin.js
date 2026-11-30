@@ -6,11 +6,16 @@ let pluginApi;
 const HOUSE_TABLET = "teleport to house";
 const HOUSE_TABLET_OPTIONS = new Set(["break", "inside", "outside"]);
 /**
- * The house tablet's Group option goes to a Group Ironman teammate's house (Wiki). This server has
- * no Ironman groups, so every player gets live's refusal: the line on the click tick, the tablet
- * kept and no teleport (rsprox.net capture 2919, tick 2179).
+ * The house tablet's Group option, like the spell's "Group: Choose" (op4) and "Group: Previous"
+ * (op5, client script magic_spellbook_modifyops), goes to a Group Ironman teammate's house
+ * (Update:Group Ironman Improvements): "teleports:group-house" { player, previous, pick, handled }
+ * asks content whose house (the Group Ironman plugin), and Construction says where it stands
+ * ("construction:group-house"). A player content doesn't answer for gets live's refusal: the line on
+ * the click tick, the tablet kept and no teleport (rsprox.net capture 2919, tick 2179).
  */
 const HOUSE_TABLET_GROUP = "group";
+const HOUSE_GROUP_CHOOSE_OP = 4;
+const HOUSE_GROUP_PREVIOUS_OP = 5;
 const NOT_IN_GROUP = "You are not in an Ironman Group.";
 /** A redirected house tablet (scroll of redirection) that finishes the Desert Diary's Pollnivneach task. */
 const POLLNIVNEACH_REDIRECT = "pollnivneach teleport";
@@ -234,12 +239,14 @@ function useTablet(event) {
     return;
   }
   if (option === "revert" && TABLETS.redirects[name]) return revertTablet(event);
-  if (name === HOUSE_TABLET && option === HOUSE_TABLET_GROUP) return refuseGroupHouse(event);
+  if (name === HOUSE_TABLET && option === HOUSE_TABLET_GROUP) return breakGroupTablet(event);
   const alternate = ALTERNATES.get(name);
   if (alternate && option === "toggle") return toggleDestination(event, alternate);
   const target = tabletDestination(event, name, option);
   if (!target) return;
   const { player } = event;
+  const locked = tabletQuestLock(player, name);
+  if (locked) return player.sendMessage(locked);
   if (name === POLLNIVNEACH_REDIRECT) {
     const arrival = target.onArrival;
     target.onArrival = () => {
@@ -260,20 +267,76 @@ function useTablet(event) {
   pluginApi.sendMultiChatboxPrompt(player, title, yes, () => usable() && breakTablet(), no, () => {});
 }
 
-function refuseGroupHouse(event) {
-  event.handled = true;
-  event.player.sendMessage(NOT_IN_GROUP);
+/**
+ * Asks whose house (`previous`: the one last visited) and calls `go(owner, destination)` with the
+ * owner's house portal, once Construction lets the player in; true when content answered.
+ */
+function groupHouse(player, previous, go) {
+  const request = {
+    player, previous, handled: false,
+    pick: (owner) => {
+      const house = { player, owner, destination: null, onArrival: null, refused: false };
+      pluginApi.emitCustomEvent("construction:group-house", house);
+      if (house.destination) go(house.destination, house.onArrival);
+    },
+  };
+  pluginApi.emitCustomEvent("teleports:group-house", request);
+  if (!request.handled) player.sendMessage(NOT_IN_GROUP);
 }
 
-/** A teleport scroll is used up on the click (docs/teleport-tablets.md). */
-function readScroll(event, destination) {
+/** The house tablet's Group: used up as Break uses it, on the way to the chosen house. */
+function breakGroupTablet(event) {
+  event.handled = true;
+  const { player, itemId } = event;
+  groupHouse(player, false, (destination, onArrival) => {
+    if (!player.getInventory().contains(itemId) || !core.TeleportHandler.checkReqs(player, destination)) return;
+    const useUp = () => player.getInventory().deleteNumber(itemId, 1);
+    core.TeleportHandler.confirm(player, destination,
+      () => core.TeleportHandler.teleport(player, destination, core.TeleportType.TELE_TAB, false, onArrival, useUp), 20, { item: itemId });
+  });
+}
+
+/** The spell's Group options: cast as the spell, landing at the house (arrival option "group"). */
+function castHouseGroup(event, name) {
+  event.handled = true;
+  groupHouse(event.player, event.opId === HOUSE_GROUP_PREVIOUS_OP,
+    (destination) => core.SpellTeleports.handleSelf(event.player, name, destination, "group"));
+}
+
+/** The clicked scroll in the inventory, as a "teleport-scroll:read" source. */
+function inventoryScroll(player, itemId) {
+  return {
+    item: itemId,
+    has: () => player.getInventory().contains(itemId),
+    spend: () => {
+      if (!player.getInventory().contains(itemId)) return false;
+      player.getInventory().deleteNumber(itemId, 1);
+      return true;
+    },
+  };
+}
+
+/**
+ * A teleport scroll is used up on the click (docs/teleport-tablets.md). `source` is where the
+ * scroll comes from: the inventory, or a scroll store such as the Master scroll book. Its `item`
+ * is what a warning's yes checks the player still carries (the scroll, or the book).
+ */
+function readScroll(event, destination, source = inventoryScroll(event.player, event.itemId)) {
   const { player } = event;
   event.handled = true;
-  if (!player.getInventory().contains(event.itemId) || !core.TeleportHandler.checkReqs(player, destination)) return;
+  if (!source.has() || !core.TeleportHandler.checkReqs(player, destination)) return;
   core.TeleportHandler.confirm(player, destination, () => {
-    player.getInventory().deleteNumber(event.itemId, 1);
+    if (!source.spend()) return;
     core.TeleportHandler.teleport(player, destination, core.TeleportType.TELE_SCROLL, false);
-  }, 20, { item: event.itemId });
+  }, 20, { item: source.item ?? event.itemId });
+}
+
+/** "teleport-scroll:read" { player, itemId, source }: a stored scroll read like the inventory one. */
+function readStoredScroll(request) {
+  if (request.handled) return;
+  const name = core.ItemDefinition.forId(request.itemId)?.getName?.()?.toLowerCase() ?? "";
+  const scroll = TABLETS.scrolls[name];
+  if (scroll) readScroll(request, tile(scroll), request.source);
 }
 
 function syncAlternates({ player }) {
@@ -364,8 +427,9 @@ function castAlternate(event) {
 }
 
 /**
- * Wiki (Standard spellbook): these teleports each require a quest's completion. The spells only; the tablets are
- * separate. TSPS wording for the refusal: the retail line has not been established.
+ * Wiki (Standard spellbook): these teleports each require a quest's completion. The spells; the tablets are
+ * QUEST_LOCKED_TABLETS. Recorded spell-click refusal: "You must have completed Twilight's Promise to use this spell."
+ * (rsprox_transcripts/226/01695.txt), the same shape as Pandemonium's (235/03448.txt).
  */
 const QUEST_LOCKED_SPELLS = new Map([
   ["kourend castle teleport", { key: "client_of_kourend", name: "Client of Kourend" }],
@@ -384,12 +448,43 @@ function questLockRefusal(player, name, action) {
   if (!locked) return null;
   const quest = { player, key: locked.key, complete: false };
   pluginApi.emitCustomEvent("quest:is-complete", quest);
-  if (!quest.complete) return `You need to complete ${locked.name} to ${action}.`;
+  if (!quest.complete) {
+    // The house portals' "direct this teleport" line is ours (no recording); the spell's is the recorded one.
+    if (action === "cast this spell") return `You must have completed ${locked.name} to use this spell.`;
+    return `You need to complete ${locked.name} to ${action}.`;
+  }
   if (locked.stage === undefined) return null;
   const stage = { player, key: locked.key, stage: null };
   pluginApi.emitCustomEvent("quest:get-stage", stage);
   if (Number(stage.stage) >= locked.stage) return null;
   return locked.unread.replace("cast this spell", action);
+}
+
+/**
+ * Wiki (Ardougne, Kourend Castle and Civitas illa Fortis teleport tablets): using the tablet requires the spell's
+ * quest; Ardougne's needs Plague City finished but not Edmond's scroll read, and Trollheim's tablet needs nothing.
+ */
+const QUEST_LOCKED_TABLETS = ["ardougne teleport", "kourend castle teleport", "civitas illa fortis teleport"];
+
+/**
+ * Tablets with no spell of their own that need a quest. Wiki (Volcanic mine teleport): Bone Voyage is required, and
+ * without it the tablet says "You need to have completed the Bone Voyage Quest to use this spell." (capital Q).
+ */
+const TABLET_QUEST_LOCKS = new Map([
+  ["volcanic mine teleport", { key: "bone_voyage", refusal: "You need to have completed the Bone Voyage Quest to use this spell." }],
+]);
+
+/**
+ * The refusal for a quest-locked tablet, or null. Recorded: "You need to have completed the Plague City quest to use
+ * this spell." (rsprox_transcripts/242/900268.txt) and the Twilight's Promise line (242/900261.txt), tablet kept.
+ */
+function tabletQuestLock(player, name) {
+  const locked = TABLET_QUEST_LOCKS.get(name) ?? (QUEST_LOCKED_TABLETS.includes(name) ? QUEST_LOCKED_SPELLS.get(name) : null);
+  if (!locked) return null;
+  const quest = { player, key: locked.key, complete: false };
+  pluginApi.emitCustomEvent("quest:is-complete", quest);
+  if (quest.complete) return null;
+  return locked.refusal ?? `You need to have completed the ${locked.name} quest to use this spell.`;
 }
 
 /**
@@ -454,6 +549,11 @@ function castStandard(event, name) {
     castHouseOutside(event, name);
     return;
   }
+  if (name === HOUSE_TABLET && [HOUSE_GROUP_CHOOSE_OP, HOUSE_GROUP_PREVIOUS_OP].includes(event.opId)
+    && event.player.getSpellbook() === core.MagicSpellbook.NORMAL) {
+    castHouseGroup(event, name);
+    return;
+  }
   const centre = standardCentre(name);
   if (centre && core.SpellTeleports.handleSelf(event.player, name, landing(centre))) event.handled = true;
 }
@@ -467,12 +567,51 @@ function castSpell(event) {
   }
 }
 
+/**
+ * "spell:landing-tile" { name, alternate?, tile }: where a teleport that goes where the spell `name` goes lands (the
+ * house portals and nexus). `tile` becomes a tile of the spell's landing square, or of its alternate's
+ * (`alternate: true`); it is left as it was for a spell that lands on its own tile.
+ */
+function landingTile(request) {
+  const alternate = request.alternate ? ALTERNATES.get(request.name) : null;
+  const centre = alternate ? tile(alternate.tile) : standardCentre(request.name);
+  if (centre) request.tile = landing(centre);
+}
+
+let catalogueTablets;
+function describeTeleports({ list }) {
+  if (!catalogueTablets) {
+    const spells = new Map([...core.SpellTeleports.getTeleportDestinations(), ...core.LunarSpells.getTeleportDestinations(),
+      ...core.ArceuusSpells.getTeleportDestinations()].filter(spell => spell.name !== HOUSE_TABLET).map(spell => [spell.name, spell.destination]));
+    const tablets = new Map();
+    for (const id of core.CacheDefinitions.getObjNames().keys()) {
+      const item = core.CacheDefinitions.getItem(id);
+      const name = item?.name?.toLowerCase();
+      if (spells.has(name) && item.inventoryActions?.some(action => action?.toLowerCase() === "break")) tablets.set(name, { name: item.name, location: spells.get(name) });
+    }
+    catalogueTablets = [...tablets.values()];
+  }
+  for (const tablet of catalogueTablets) {
+    list.push({ path: ["Items", "Teleport tablets"], key: tablet.name, name: tablet.name, location: tablet.location.clone() });
+    const alternate = TABLETS.alternates[tablet.name.toLowerCase()];
+    if (alternate) list.push({ path: ["Items", "Teleport tablets"], key: `${tablet.name}:${alternate.alternate}`,
+      name: `${tablet.name}: ${alternate.alternate}`, tile: [...alternate.tile] });
+  }
+}
+
+/** All stored-scroll consumers share these read-only descriptors with the scroll book. */
+function describeScrolls({ list }) {
+  for (const [name, tile] of Object.entries(TABLETS.scrolls)) list.push({ scroll: name, key: name, name, tile: [...tile] });
+}
+
 module.exports = {
   name: "SpellTeleports",
   description: "Teleport tablets and spell teleports, including house tablets and redirected scrolls, from the teleport-tablets data file.",
   register(api) {
     core = api.core;
     pluginApi = api;
+    api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
+    api.onCustomEvent("teleport-scroll:destinations", describeScrolls);
     api.persistAttribute(ALTERNATES_ATTRIBUTE, 0);
     api.persistAttribute(LEGACY_WARNINGS_ATTRIBUTE, 0);
     api.onItemAction(useTablet);
@@ -482,7 +621,9 @@ module.exports = {
     api.onSpellCast(castAlternate);
     api.onInterfaceActionClick(castSpell);
     api.onCustomEvent("magic:teleport-quest-lock", teleportQuestLock);
+    api.onCustomEvent("spell:landing-tile", landingTile);
     api.onCustomEvent("spell:teleport-confirm", confirmSpell);
     api.onCustomEvent("settings:setting-clicked", setAllWarnings);
+    api.onCustomEvent("teleport-scroll:read", readStoredScroll);
   },
 };

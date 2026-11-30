@@ -34,7 +34,14 @@ function toOsrsKeyCode(domKeyCode: number): number {
 /** Finger travel equivalent to one mouse-wheel notch (CSS px). */
 const PINCH_PX_PER_WHEEL_NOTCH = 20;
 /** A mouse wheel notch's deltaY (pixel mode). */
-const WHEEL_NOTCH_DELTA = 100;
+/** The wheel delta browsers report for one notch. */
+export const WHEEL_NOTCH_DELTA = 100;
+
+/** A wheel delta as whole notches, the unit OSRS scripts and scroll lists count in (at least one). */
+export function wheelNotches(delta: number): number {
+    if (delta === 0) return 0;
+    return Math.sign(delta) * Math.max(1, Math.round(Math.abs(delta) / WHEEL_NOTCH_DELTA));
+}
 
 /**
  * Forced-landscape portrait mode (useSafariLandscapeLock) rotates the root 90deg clockwise.
@@ -48,7 +55,8 @@ export function isIosLandscapeRotated(): boolean {
     );
 }
 
-export function getMousePos(container: HTMLElement, event: MouseEvent | Touch): vec2 {
+/** `clamp: false` keeps a position past the canvas edge, for drags that go on outside it. */
+export function getMousePos(container: HTMLElement, event: MouseEvent | Touch, clamp = true): vec2 {
     const rect = container.getBoundingClientRect();
 
     // When rotated, use clientWidth/clientHeight for the unrotated layout dimensions.
@@ -86,8 +94,10 @@ export function getMousePos(container: HTMLElement, event: MouseEvent | Touch): 
         cssY = rotatedY;
     }
 
-    cssX = Math.max(0, Math.min(baseW, cssX));
-    cssY = Math.max(0, Math.min(baseH, cssY));
+    if (clamp) {
+        cssX = Math.max(0, Math.min(baseW, cssX));
+        cssY = Math.max(0, Math.min(baseH, cssY));
+    }
 
     // Scale from CSS coordinates to canvas internal coordinates
     // This handles cases where canvas is CSS-scaled (displayed size != internal resolution)
@@ -223,6 +233,24 @@ export class InputManager {
     mouseWheelX: number = -1;
     /** Middle mouse drag start Y */
     mouseWheelY: number = -1;
+    /**
+     * The right button turns the camera when dragged (Camera plugin, off by default). A right
+     * press is held back until it either moves past RIGHT_DRAG_THRESHOLD, which turns the camera
+     * like a middle drag, or is released, which then plays the press as the usual right-click.
+     */
+    get rightDragCamera(): boolean {
+        return this._rightDragCamera;
+    }
+    set rightDragCamera(enabled: boolean) {
+        this._rightDragCamera = enabled;
+        // Turned off mid-press: the held-back press and any drag end here, not on a later move.
+        if (!enabled) this.cancelRightGesture();
+    }
+    private _rightDragCamera = false;
+    /** A held-back right press: where it went down and the event for the mouse handlers. */
+    private pendingRightPress?: { x: number; y: number; event: MouseEvent };
+    /** The current camera drag is the right button's, not the middle's. */
+    private rightCameraDragging = false;
     /** Per-frame accumulated middle-mouse drag delta for camera rotation. */
     private _cameraDragDeltaX: number = 0;
     private _cameraDragDeltaY: number = 0;
@@ -428,6 +456,7 @@ export class InputManager {
         this.element.removeEventListener("touchcancel", this.onTouchCancel);
         this.element.removeEventListener("contextmenu", this.onContextMenu);
         this.element.removeEventListener("focusout", this.onFocusOut);
+        this.cancelRightGesture();
         this.removeDocumentGrab();
         this.touchAdapter.destroy();
 
@@ -831,10 +860,23 @@ export class InputManager {
             this.mouseY = y;
             this.isTouch = false;
             event.preventDefault();
-            if (!this.mouseCamEnabled) return;
-            this.mouseWheelDown = true;
-            this.mouseWheelX = x;
-            this.mouseWheelY = y;
+            if (this.mouseCamEnabled) {
+                this.mouseWheelDown = true;
+                this.mouseWheelX = x;
+                this.mouseWheelY = y;
+                this.installDocumentGrab();
+                return;
+            }
+            // With the camera option off, OSRS reads the middle button as a left click.
+        }
+
+        // Right drag turns the camera (Camera plugin): hold the press until it moves or lifts.
+        if (event.button === 2 && this.rightDragCamera && !this.mouseWheelDown) {
+            this.pendingRightPress = { x, y, event };
+            this.mouseX = x;
+            this.mouseY = y;
+            this.isTouch = false;
+            event.preventDefault();
             this.installDocumentGrab();
             return;
         }
@@ -845,7 +887,7 @@ export class InputManager {
             this.clickMode2 = ClickMode.RIGHT;
         }
         // Left click
-        else if (event.button === 0) {
+        else if (event.button === 0 || event.button === 1) {
             this.clickMode1 = ClickMode.LEFT;
             this.clickMode2 = ClickMode.LEFT;
             this._dragStartX = x;
@@ -872,14 +914,98 @@ export class InputManager {
         this.setShiftHeld(event.shiftKey === true);
         this.idleTime = 0;
         this.lastInputTimeMs = this.nowMs();
+        // Another button lifting doesn't end a right-button camera drag.
+        const keepRightDrag = this.rightCameraDragging && event.button !== 2;
+        if (event.button === 2) this.releaseRightButton();
         this.clickMode2 = ClickMode.NONE;
-        this.mouseWheelDown = false;
+        if (!keepRightDrag) this.mouseWheelDown = false;
         this._dragStartX = -1;
         this._dragStartY = -1;
         this.mouseX = x;
         this.mouseY = y;
-        this.removeDocumentGrab();
+        // The right button is still held: keep catching its release outside the canvas.
+        if (!this.isRightCameraDrag()) this.removeDocumentGrab();
     };
+
+    /**
+     * The right button lifted. A held-back press that never became a drag is a plain click:
+     * it plays now, at the spot it went down, so the menu opens as it would have on the press.
+     */
+    private releaseRightButton(): void {
+        const press = this.pendingRightPress;
+        this.pendingRightPress = undefined;
+        this.rightCameraDragging = false;
+        if (!press) return;
+        this.clickX = press.x;
+        this.clickY = press.y;
+        this.clickTime = Date.now();
+        this.clickMode1 = ClickMode.RIGHT;
+        for (const handler of this.mouseHandlers) handler.onMouseDown?.(press.event);
+    }
+
+    /**
+     * Ends the right-button gesture without a click: the window lost focus, the input was torn
+     * down, the option was turned off, or the button turned out to be up (a missed release).
+     */
+    private cancelRightGesture(): void {
+        if (this.rightCameraDragging) this.mouseWheelDown = false;
+        this.pendingRightPress = undefined;
+        this.rightCameraDragging = false;
+        if (this.clickMode2 === ClickMode.NONE && !this.mouseWheelDown) this.removeDocumentGrab();
+    }
+
+    /**
+     * A move with the right button up while its gesture is still on means its release never
+     * reached us: end the gesture so hovering doesn't turn the camera.
+     */
+    private checkRightButtonHeld(event: MouseEvent): void {
+        if (!this.isRightCameraDrag() || typeof event.buttons !== "number") return;
+        if ((event.buttons & 2) === 0) this.cancelRightGesture();
+    }
+
+    /** A held-back right press moved far enough: it turns the camera instead of clicking. */
+    private startRightCameraDrag(x: number, y: number): boolean {
+        const press = this.pendingRightPress;
+        if (!press) return false;
+        if (!this._rightDragCamera) {
+            this.cancelRightGesture();
+            return false;
+        }
+        if (Math.hypot(x - press.x, y - press.y) < InputManager.RIGHT_DRAG_THRESHOLD) return false;
+        this.pendingRightPress = undefined;
+        this.rightCameraDragging = true;
+        this.mouseWheelDown = true;
+        this.mouseWheelX = press.x;
+        this.mouseWheelY = press.y;
+        return true;
+    }
+
+    /**
+     * A move with a camera button held (OSRS: mouseDragged). It runs for moves outside the canvas
+     * too, so a drag keeps turning the camera when the cursor leaves it, as AWT's grab does. The
+     * position isn't clamped to the canvas, or the camera would stop at its edge.
+     */
+    private dragCamera(event: MouseEvent): void {
+        if (!this.element || (!this.mouseWheelDown && !this.pendingRightPress)) return;
+        const [x, y] = getMousePos(this.element, event, false);
+        this.startRightCameraDrag(x, y);
+        if (!this.mouseWheelDown) return;
+        const deltaX = this.mouseWheelX - x;
+        const deltaY = this.mouseWheelY - y;
+        this._cameraDragDeltaX += deltaX;
+        this._cameraDragDeltaY += deltaY;
+        this.mouseWheelDragged(deltaX, -deltaY);
+        this.mouseWheelX = x;
+        this.mouseWheelY = y;
+    }
+
+    /** True while the right button is held to turn the camera, or might be about to. */
+    isRightCameraDrag(): boolean {
+        return this.rightCameraDragging || this.pendingRightPress !== undefined;
+    }
+
+    /** Pixels a right press moves before it turns the camera rather than opening the menu. */
+    static readonly RIGHT_DRAG_THRESHOLD = 5;
 
     /**
      * Mouse moved - OSRS GameApplet.mouseMoved
@@ -906,16 +1032,8 @@ export class InputManager {
             this.deltaMouseY -= event.movementY;
         }
 
-        // Update camera drag position while middle-dragging (OSRS: mouseDragged) - Fixed
-        if (this.mouseWheelDown) {
-            const deltaX = this.mouseWheelX - x;
-            const deltaY = this.mouseWheelY - y;
-            this._cameraDragDeltaX += deltaX;
-            this._cameraDragDeltaY += deltaY;
-            this.mouseWheelDragged(deltaX, -deltaY);
-            this.mouseWheelX = x;
-            this.mouseWheelY = y;
-        }
+        this.checkRightButtonHeld(event);
+        this.dragCamera(event);
 
         this.isTouch = false;
         for (const handler of this.mouseHandlers) handler.onMouseMove?.(event);
@@ -956,7 +1074,7 @@ export class InputManager {
         document.removeEventListener("mouseup", this.onDocGrabUp, true);
     }
 
-    /** Document-level mousemove — only updates coords when cursor is outside the canvas. */
+    /** Document-level mousemove: the cursor is outside the canvas, but a held button still drags. */
     private onDocGrabMove = (event: MouseEvent) => {
         if (!this.element) return;
         // If the event target is within our element, the element's own onMouseMove handles it.
@@ -967,11 +1085,15 @@ export class InputManager {
         this.lastInputTimeMs = this.nowMs();
         this.mouseX = x;
         this.mouseY = y;
+        this.checkRightButtonHeld(event);
+        this.dragCamera(event);
     };
 
     /** Document-level mouseup — catches releases that occur outside the canvas. */
     private onDocGrabUp = (event: MouseEvent) => {
-        this.removeDocumentGrab();
+        // Another button lifting mid right-drag: keep the grab for the right button's release.
+        const keepRightDrag = this.isRightCameraDrag() && event.button !== 2;
+        if (!keepRightDrag) this.removeDocumentGrab();
         if (!this.element) return;
         // If released inside our element, the element's own onMouseUp handles it.
         if (this.element.contains(event.target as Node)) return;
@@ -980,8 +1102,9 @@ export class InputManager {
         this.setShiftHeld(event.shiftKey === true);
         this.idleTime = 0;
         this.lastInputTimeMs = this.nowMs();
+        if (event.button === 2) this.releaseRightButton();
         this.clickMode2 = ClickMode.NONE;
-        this.mouseWheelDown = false;
+        if (!(keepRightDrag && this.rightCameraDragging)) this.mouseWheelDown = false;
         this._dragStartX = -1;
         this._dragStartY = -1;
         this.mouseX = x;
@@ -1326,6 +1449,7 @@ export class InputManager {
     };
 
     resetMouse() {
+        this.cancelRightGesture();
         this.mouseX = -1;
         this.mouseY = -1;
         this.clickMode2 = ClickMode.NONE;
@@ -1386,10 +1510,8 @@ export class InputManager {
             this._dragStartX = this.mouseX;
             this._dragStartY = this.mouseY;
         }
-        if (this.isCameraDragging()) {
-            this.mouseWheelX = this.mouseX;
-            this.mouseWheelY = this.mouseY;
-        }
+        // The camera drag origin isn't reset here: every move sets it (dragCamera, the touch drag),
+        // and mouseX is clamped to the canvas or -1 once the cursor leaves it.
 
         // Clear per-frame deltas
         this.deltaMouseX = 0;

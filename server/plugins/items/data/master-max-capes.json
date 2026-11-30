@@ -1,0 +1,649 @@
+{
+ "bases": [
+  {
+   "cape": 50339,
+   "hood": 50340,
+   "name": "master max cape",
+   "variants": [
+    {
+     "key": "fire",
+     "label": "a fire cape",
+     "cape": 50368,
+     "hood": 50382,
+     "items": [
+      {
+       "item": "tzhaar_cape_fire",
+       "cape": 50368
+      },
+      {
+       "item": "tzhaar_cape_fire_trouver",
+       "cape": 50396,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "infernal",
+     "label": "an infernal cape",
+     "cape": 50369,
+     "hood": 50383,
+     "items": [
+      {
+       "item": "infernal_cape",
+       "cape": 50369
+      },
+      {
+       "item": "infernal_cape_trouver",
+       "cape": 50397,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "saradomin",
+     "label": "a Saradomin cape",
+     "cape": 50370,
+     "hood": 50384,
+     "items": [
+      {
+       "item": "saradomin_cape",
+       "cape": 50370
+      }
+     ]
+    },
+    {
+     "key": "zamorak",
+     "label": "a Zamorak cape",
+     "cape": 50371,
+     "hood": 50385,
+     "items": [
+      {
+       "item": "zamorak_cape",
+       "cape": 50371
+      }
+     ]
+    },
+    {
+     "key": "guthix",
+     "label": "a Guthix cape",
+     "cape": 50372,
+     "hood": 50386,
+     "items": [
+      {
+       "item": "guthix_cape",
+       "cape": 50372
+      }
+     ]
+    },
+    {
+     "key": "saradomin2",
+     "label": "an imbued Saradomin cape",
+     "cape": 50373,
+     "hood": 50387,
+     "items": [
+      {
+       "item": "ma2_saradomin_cape",
+       "cape": 50373
+      },
+      {
+       "item": "ma2_saradomin_cape_trouver",
+       "cape": 50398,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "zamorak2",
+     "label": "an imbued Zamorak cape",
+     "cape": 50374,
+     "hood": 50388,
+     "items": [
+      {
+       "item": "ma2_zamorak_cape",
+       "cape": 50374
+      },
+      {
+       "item": "ma2_zamorak_cape_trouver",
+       "cape": 50399,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "guthix2",
+     "label": "an imbued Guthix cape",
+     "cape": 50375,
+     "hood": 50389,
+     "items": [
+      {
+       "item": "ma2_guthix_cape",
+       "cape": 50375
+      },
+      {
+       "item": "ma2_guthix_cape_trouver",
+       "cape": 50400,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "anma",
+     "label": "Ava's accumulator",
+     "cape": 50376,
+     "hood": 50390,
+     "items": [
+      {
+       "item": "anma_50_reward",
+       "cape": 50376
+      }
+     ]
+    },
+    {
+     "key": "assembler",
+     "label": "Ava's assembler",
+     "cape": 50377,
+     "hood": 50391,
+     "items": [
+      {
+       "item": "avas_assembler",
+       "cape": 50377
+      },
+      {
+       "item": "avas_assembler_trouver",
+       "cape": 50401,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "assembler_masori",
+     "label": "a Masori assembler",
+     "cape": 50378,
+     "hood": 50392,
+     "items": [
+      {
+       "item": "avas_assembler_masori",
+       "cape": 50378
+      },
+      {
+       "item": "avas_assembler_masori_trouver",
+       "cape": 50402,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "ardy",
+     "label": "an Ardougne cloak",
+     "cape": 50379,
+     "hood": 50393,
+     "items": [
+      {
+       "item": "ardy_cape_elite",
+       "cape": 50379
+      }
+     ]
+    },
+    {
+     "key": "mythical",
+     "label": "a mythical cape",
+     "cape": 50380,
+     "hood": 50394,
+     "items": [
+      {
+       "item": "mythical_cape",
+       "cape": 50380
+      }
+     ]
+    },
+    {
+     "key": "dizanas",
+     "label": "a blessed Dizana's quiver",
+     "cape": 50381,
+     "hood": 50395,
+     "items": [
+      {
+       "item": "dizanas_quiver_infinite",
+       "cape": 50381
+      },
+      {
+       "item": "dizanas_quiver_infinite_trouver",
+       "cape": 50403,
+       "locked": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "cape": 50366,
+   "hood": null,
+   "name": "master completionist cape",
+   "variants": [
+    {
+     "key": "fire",
+     "label": "a fire cape",
+     "cape": 50404,
+     "hood": null,
+     "items": [
+      {
+       "item": "tzhaar_cape_fire",
+       "cape": 50404
+      },
+      {
+       "item": "tzhaar_cape_fire_trouver",
+       "cape": 50418,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "infernal",
+     "label": "an infernal cape",
+     "cape": 50405,
+     "hood": null,
+     "items": [
+      {
+       "item": "infernal_cape",
+       "cape": 50405
+      },
+      {
+       "item": "infernal_cape_trouver",
+       "cape": 50419,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "saradomin",
+     "label": "a Saradomin cape",
+     "cape": 50406,
+     "hood": null,
+     "items": [
+      {
+       "item": "saradomin_cape",
+       "cape": 50406
+      }
+     ]
+    },
+    {
+     "key": "zamorak",
+     "label": "a Zamorak cape",
+     "cape": 50407,
+     "hood": null,
+     "items": [
+      {
+       "item": "zamorak_cape",
+       "cape": 50407
+      }
+     ]
+    },
+    {
+     "key": "guthix",
+     "label": "a Guthix cape",
+     "cape": 50408,
+     "hood": null,
+     "items": [
+      {
+       "item": "guthix_cape",
+       "cape": 50408
+      }
+     ]
+    },
+    {
+     "key": "saradomin2",
+     "label": "an imbued Saradomin cape",
+     "cape": 50409,
+     "hood": null,
+     "items": [
+      {
+       "item": "ma2_saradomin_cape",
+       "cape": 50409
+      },
+      {
+       "item": "ma2_saradomin_cape_trouver",
+       "cape": 50420,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "zamorak2",
+     "label": "an imbued Zamorak cape",
+     "cape": 50410,
+     "hood": null,
+     "items": [
+      {
+       "item": "ma2_zamorak_cape",
+       "cape": 50410
+      },
+      {
+       "item": "ma2_zamorak_cape_trouver",
+       "cape": 50421,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "guthix2",
+     "label": "an imbued Guthix cape",
+     "cape": 50411,
+     "hood": null,
+     "items": [
+      {
+       "item": "ma2_guthix_cape",
+       "cape": 50411
+      },
+      {
+       "item": "ma2_guthix_cape_trouver",
+       "cape": 50422,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "anma",
+     "label": "Ava's accumulator",
+     "cape": 50412,
+     "hood": null,
+     "items": [
+      {
+       "item": "anma_50_reward",
+       "cape": 50412
+      }
+     ]
+    },
+    {
+     "key": "assembler",
+     "label": "Ava's assembler",
+     "cape": 50413,
+     "hood": null,
+     "items": [
+      {
+       "item": "avas_assembler",
+       "cape": 50413
+      },
+      {
+       "item": "avas_assembler_trouver",
+       "cape": 50423,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "assembler_masori",
+     "label": "a Masori assembler",
+     "cape": 50414,
+     "hood": null,
+     "items": [
+      {
+       "item": "avas_assembler_masori",
+       "cape": 50414
+      },
+      {
+       "item": "avas_assembler_masori_trouver",
+       "cape": 50424,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "ardy",
+     "label": "an Ardougne cloak",
+     "cape": 50415,
+     "hood": null,
+     "items": [
+      {
+       "item": "ardy_cape_elite",
+       "cape": 50415
+      }
+     ]
+    },
+    {
+     "key": "mythical",
+     "label": "a mythical cape",
+     "cape": 50416,
+     "hood": null,
+     "items": [
+      {
+       "item": "mythical_cape",
+       "cape": 50416
+      }
+     ]
+    },
+    {
+     "key": "dizanas",
+     "label": "a blessed Dizana's quiver",
+     "cape": 50417,
+     "hood": null,
+     "items": [
+      {
+       "item": "dizanas_quiver_infinite",
+       "cape": 50417
+      },
+      {
+       "item": "dizanas_quiver_infinite_trouver",
+       "cape": 50425,
+       "locked": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "cape": 50367,
+   "hood": null,
+   "name": "master completionist cape (t)",
+   "variants": [
+    {
+     "key": "fire",
+     "label": "a fire cape",
+     "cape": 50426,
+     "hood": null,
+     "items": [
+      {
+       "item": "tzhaar_cape_fire",
+       "cape": 50426
+      },
+      {
+       "item": "tzhaar_cape_fire_trouver",
+       "cape": 50440,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "infernal",
+     "label": "an infernal cape",
+     "cape": 50427,
+     "hood": null,
+     "items": [
+      {
+       "item": "infernal_cape",
+       "cape": 50427
+      },
+      {
+       "item": "infernal_cape_trouver",
+       "cape": 50441,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "saradomin",
+     "label": "a Saradomin cape",
+     "cape": 50428,
+     "hood": null,
+     "items": [
+      {
+       "item": "saradomin_cape",
+       "cape": 50428
+      }
+     ]
+    },
+    {
+     "key": "zamorak",
+     "label": "a Zamorak cape",
+     "cape": 50429,
+     "hood": null,
+     "items": [
+      {
+       "item": "zamorak_cape",
+       "cape": 50429
+      }
+     ]
+    },
+    {
+     "key": "guthix",
+     "label": "a Guthix cape",
+     "cape": 50430,
+     "hood": null,
+     "items": [
+      {
+       "item": "guthix_cape",
+       "cape": 50430
+      }
+     ]
+    },
+    {
+     "key": "saradomin2",
+     "label": "an imbued Saradomin cape",
+     "cape": 50431,
+     "hood": null,
+     "items": [
+      {
+       "item": "ma2_saradomin_cape",
+       "cape": 50431
+      },
+      {
+       "item": "ma2_saradomin_cape_trouver",
+       "cape": 50442,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "zamorak2",
+     "label": "an imbued Zamorak cape",
+     "cape": 50432,
+     "hood": null,
+     "items": [
+      {
+       "item": "ma2_zamorak_cape",
+       "cape": 50432
+      },
+      {
+       "item": "ma2_zamorak_cape_trouver",
+       "cape": 50443,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "guthix2",
+     "label": "an imbued Guthix cape",
+     "cape": 50433,
+     "hood": null,
+     "items": [
+      {
+       "item": "ma2_guthix_cape",
+       "cape": 50433
+      },
+      {
+       "item": "ma2_guthix_cape_trouver",
+       "cape": 50444,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "anma",
+     "label": "Ava's accumulator",
+     "cape": 50434,
+     "hood": null,
+     "items": [
+      {
+       "item": "anma_50_reward",
+       "cape": 50434
+      }
+     ]
+    },
+    {
+     "key": "assembler",
+     "label": "Ava's assembler",
+     "cape": 50435,
+     "hood": null,
+     "items": [
+      {
+       "item": "avas_assembler",
+       "cape": 50435
+      },
+      {
+       "item": "avas_assembler_trouver",
+       "cape": 50445,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "assembler_masori",
+     "label": "a Masori assembler",
+     "cape": 50436,
+     "hood": null,
+     "items": [
+      {
+       "item": "avas_assembler_masori",
+       "cape": 50436
+      },
+      {
+       "item": "avas_assembler_masori_trouver",
+       "cape": 50446,
+       "locked": true
+      }
+     ]
+    },
+    {
+     "key": "ardy",
+     "label": "an Ardougne cloak",
+     "cape": 50437,
+     "hood": null,
+     "items": [
+      {
+       "item": "ardy_cape_elite",
+       "cape": 50437
+      }
+     ]
+    },
+    {
+     "key": "mythical",
+     "label": "a mythical cape",
+     "cape": 50438,
+     "hood": null,
+     "items": [
+      {
+       "item": "mythical_cape",
+       "cape": 50438
+      }
+     ]
+    },
+    {
+     "key": "dizanas",
+     "label": "a blessed Dizana's quiver",
+     "cape": 50439,
+     "hood": null,
+     "items": [
+      {
+       "item": "dizanas_quiver_infinite",
+       "cape": 50439
+      },
+      {
+       "item": "dizanas_quiver_infinite_trouver",
+       "cape": 50447,
+       "locked": true
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

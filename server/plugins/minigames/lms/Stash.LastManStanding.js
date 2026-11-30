@@ -11,6 +11,8 @@ const Common = require("./Common.LastManStanding");
 const Dragonfire = require("../../combat/DragonfireProtection");
 
 const COMBAT_SKILLS = ["ATTACK", "DEFENCE", "STRENGTH", "HITPOINTS", "RANGED", "PRAYER", "MAGIC"];
+/** A divine potion's effect (Potions.plugin.js): when it ends it drops the boosted levels back to their maximums. */
+const DIVINE_STATE_ATTRIBUTE = "potions:divine:state";
 
 function itemsOf(container) {
   return container.getItems().map((item) => (item && item.getId() > 0 ? [item.getId(), item.getAmount(), item.getMeta()] : null));
@@ -33,10 +35,18 @@ function stashed(player) {
   return player.getAttribute(Common.ATTRIBUTES.stash) ?? null;
 }
 
-/** Saves everything the game replaces; a second call while one is held keeps the first. */
-function save(player) {
+/**
+ * Saves everything the game replaces; a second call while one is held keeps the first. `holder`
+ * names who holds it (Last Man Standing, or another minigame borrowing the stash, such as the
+ * Deadman Tournament), so the lobby only hands back what it took itself.
+ */
+function save(player, holder = "lms") {
   if (stashed(player)) return;
+  // A Spellbook Swap running as they come in ends here, as a save does (PlayerSave): the stash keeps the Lunar book
+  // it returns to, and no swap is left to flip the game's book to Lunar or to strand the swapped book after it.
+  Common.core.Spell.endSpellbookSwap(player);
   player.setAttribute(Common.ATTRIBUTES.stash, {
+    holder,
     inventory: itemsOf(player.getInventory()),
     equipment: itemsOf(player.getEquipment()),
     skills: skillsOf(player),
@@ -47,17 +57,20 @@ function save(player) {
   });
   clear(player);
   stopTimers(player);
+  player.setHasVengeance(false);
   Common.varbit(player, HOLDING, HOLDING_LMS);
 }
 
 /**
- * The player's own Tele Block, antifire and poison/venom state are put aside with their things, and the game's
- * stopped when they leave: a Tele Block from an LMS fight never follows them out, and an antifire from before
- * the game is not carried into it.
+ * The player's own Tele Block, antifire, poison/venom state, Vengeance cooldown and divine potion effect are put aside
+ * with their things, and the game's stopped when they leave: a Tele Block, a Vengeance cooldown or a divine potion from
+ * an LMS fight never follows them out, and an antifire from before the game is not carried into it.
  */
 function timersOf(player) {
   const combat = player.getCombat();
   return {
+    vengeance: player.getVengeanceTimer().secondsRemaining(),
+    divine: player.getAttribute(DIVINE_STATE_ATTRIBUTE) ?? null,
     teleblock: combat.getTeleblockTimer().secondsRemaining(),
     fire: combat.getFireImmunityTimer().secondsRemaining(),
     dragonfire: dragonfireOf(player),
@@ -82,6 +95,8 @@ function stopTimers(player) {
   // The antifire's timer, state and saved tier all go (DragonfireProtection), so none outlives the pause.
   Dragonfire.clearDragonfireProtection(player);
   combat.getPoisonClock().stop();
+  player.getVengeanceTimer().stop();
+  player.setAttribute(DIVINE_STATE_ATTRIBUTE, null);
   player.getPacketSender().sendEffectTimer?.(0, Common.core.EffectTimer?.TELE_BLOCK);
 }
 
@@ -96,6 +111,8 @@ function restoreTimers(player, timers) {
   if (timers.dragonfire) Dragonfire.setDragonfireProtection(player, timers.dragonfire);
   else if (timers.fire > 0) combat.getFireImmunityTimer().start(timers.fire);
   if (timers.poison) combat.getPoisonClock().restore(timers.poison);
+  if (timers.vengeance > 0) player.getVengeanceTimer().start(timers.vengeance);
+  if (timers.divine) player.setAttribute(DIVINE_STATE_ATTRIBUTE, timers.divine);
 }
 
 function spellbookName(player) {
@@ -121,6 +138,12 @@ function fill(container, items) {
 function restore(player) {
   const stash = stashed(player);
   if (!stash) return false;
+  // Diagnostic: who restores a stash, and from where (Deadman Tournament inventory mystery).
+  try {
+    const where = (new Error().stack ?? "").split("\n").slice(2, 5).map((l) => l.trim()).join(" < ");
+    console.info(`[lms] stash restore: ${player.getUsername?.()} holder ${stash.holder ?? "lms"} via ${where}`);
+    require("fs").appendFileSync(require("path").join(process.cwd(), "logs", "deadman-tournament.log"), `[${new Date().toISOString()}] stash restore: ${player.getUsername?.()} holder ${stash.holder ?? "lms"} via ${where}\n`);
+  } catch (_error) {}
   const { Skill, MagicSpellbook, Flag, WeaponInterfaceManager, BonusManager, CombatSpecial } = Common.core;
   fill(player.getInventory(), stash.inventory);
   fill(player.getEquipment(), stash.equipment);
@@ -139,6 +162,7 @@ function restore(player) {
   player.setSpecialPercentage(stash.special ?? 100);
   CombatSpecial.updateBar(player);
   player.setRunEnergy(stash.run ?? 100);
+  player.setHasVengeance(false);
   restoreTimers(player, stash.timers);
   player.setAttribute(Common.ATTRIBUTES.stash, null);
   Common.varbit(player, HOLDING, 0);
@@ -164,4 +188,9 @@ function attachStash(api) {
   api.onPlayerLogin(login);
 }
 
-module.exports = { attachStash, save, restore, stashed, clear, COMBAT_SKILLS };
+/** Who holds the stash ("lms" for one saved before holders were recorded). */
+function heldBy(player) {
+  return stashed(player)?.holder ?? "lms";
+}
+
+module.exports = { attachStash, save, restore, stashed, heldBy, clear, COMBAT_SKILLS };

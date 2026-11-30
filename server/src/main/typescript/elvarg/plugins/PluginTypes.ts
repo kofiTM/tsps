@@ -44,6 +44,16 @@ export interface PluginPlayerMapSquareChangeEvent {
   location: any;
 }
 
+/** Synchronous post-commit location notification, after occupancy and map-square hooks.
+ * A prior listener may redirect the player: read its live location before acting.
+ * Each listener receives its own previous/location snapshots.
+ */
+export interface PluginPlayerLocationChangeEvent {
+  player: any;
+  previous: any;
+  location: any;
+}
+
 export interface PluginPlayerLoginEvent {
   player: any;
   username: string;
@@ -141,6 +151,8 @@ export interface PluginObjectInteractionEvent {
   objectId: number;
   clickType: number;
   option?: string;
+  /** The 1-based sub-menu row picked under the option (a fairy ring's favourite), if any. */
+  subOpId?: number;
   location: { x: number; y: number; z: number };
   sourceLocation?: { x: number; y: number; z: number };
   handled: boolean;
@@ -156,6 +168,21 @@ export interface PluginObjectRouteEvent {
   destination: { x: number; y: number; z: number } | null;
   /** Additional blocked approach sides, in the object's unrotated local frame. */
   blockAccessFlags?: number;
+  /**
+   * An approach op: the walk stops and the op runs on the tick the player comes within this many
+   * tiles of the loc's footprint with a clear line to it, instead of walking right up to it.
+   */
+  approachRange?: number;
+  /**
+   * Resolve an already-reached ordinary object operation before this turn's movement, so
+   * movement queued by that operation can use the normal movement pass. Default operations
+   * remain post-movement; explicit destinations and approach-range operations keep precedence.
+   */
+  operateBeforeMovement?: boolean;
+  /** Extra pre-movement passes to wait after an approach reaches the object; in-reach clicks stay immediate. */
+  operateBeforeMovementApproachDelay?: number;
+  /** Keep local facing unchanged until an opted-in delayed approach reaches its captured wait turn. */
+  deferInitialFaceUntilApproachDelay?: boolean;
 }
 
 export interface PluginWalkRouteEvent {
@@ -249,6 +276,10 @@ export interface PluginNpcDeathEvent {
   killer: any;
   /** Every player who damaged the npc recently, the killer among them. */
   damagers?: any[];
+  /** The player who landed the killing hit (Combat.getLastDamager), which can differ from the top damager `killer`. */
+  lastDamager?: any;
+  /** The weapon `lastDamager` held as the NPC began dying (-1 for none), not whatever they swapped to since. */
+  lastDamagerWeaponId?: number;
   npc: any;
   npcId: number;
   location: { x: number; y: number; z: number };
@@ -318,6 +349,24 @@ export interface PluginCanAttackEvent {
   /** The attacking combat method, so handlers can allow/deny per style. */
   method?: any;
   allow: boolean | null;
+  /**
+   * With `allow = false`, what the attacking player is told. The core says it, and only on the
+   * player's own attack (Combat), never when the same check runs passively (Retribution, cannons,
+   * relic scanners, bots), so a handler never messages from inside this predicate.
+   * `response` picks one of the core's refusals, a `CanAttackResponse` name such as
+   * "ALREADY_UNDER_ATTACK", with its own message and handling (that one once per interaction,
+   * and pursuit keeps going); without it the refusal is CANT_ATTACK_IN_AREA, which ends the
+   * attack and sends `message` (a plain game message) once.
+   */
+  response?: string;
+  message?: string;
+}
+
+/** The first refusal `PluginManager.emitCanAttackDecision` met, or `allow` true/null. */
+export interface PluginCanAttackDecision {
+  allow: boolean | null;
+  response?: string;
+  message?: string;
 }
 
 export interface PluginCanTeleportEvent {
@@ -379,6 +428,8 @@ export interface PluginPrayerDisabledEvent {
 
 export interface PluginSpecialAttackDisabledEvent {
   player: any;
+  /** The actual selected special's registration id, including native offhand selection. Legacy queries may omit it. */
+  specialAttackId?: string;
   disabled: boolean | null;
   /** Shown to the player when disabled is true. */
   message?: string;
@@ -464,6 +515,13 @@ export interface PluginCanBankItemEvent {
   allow: boolean | null;
   /** A policy query (e.g. the crew's Bank-cargo): refuse without telling the player why. */
   quiet?: boolean;
+  /** Where the item is banked from, when a container deposit asks: its container and slot. */
+  container?: any;
+  slot?: number;
+  /** Part of a whole-container deposit (Deposit inventory, Deposit worn items), not a one-slot deposit. */
+  bulk?: boolean;
+  /** A scripted deposit that must empty the container (Peer the Seer's spell): the deposit locks don't apply. */
+  emptyAll?: boolean;
 }
 
 export interface PluginCanShopEvent {
@@ -545,6 +603,8 @@ export interface PluginPlayerBeforeDeathEvent {
   preventDeath: boolean;
   /** Set false when the plugin says "Oh dear, you are dead!" itself (at the moment it chooses). */
   announce?: boolean;
+  /** The line the respawn tick prints instead of "Oh dear, you are dead!" (a safe minigame's own). */
+  message?: string;
 }
 
 export interface PluginPlayerOptionEvent {
@@ -693,6 +753,19 @@ export interface PluginItemUseFilter {
    * object's own refusal in place of "Nothing interesting happens." ("You can't cook that.").
    */
   fallback?: boolean;
+  /**
+   * Item on object only: run before every other handler. For an object that takes any use first
+   * (a fee before the furnace does anything); leave unclaimed uses untouched.
+   */
+  before?: boolean;
+}
+
+export interface PluginObjectInteractionOptions {
+  /**
+   * Run after every other object handler, and only when none took the click: a family's plain
+   * answer when no content claimed that object (a bookcase with nothing to find).
+   */
+  fallback?: boolean;
 }
 
 export interface PluginItemActionOptions {
@@ -706,6 +779,8 @@ export interface PluginItemActionOptions {
 export interface PluginItemOnObjectEvent {
   player: any;
   object: any;
+  /** The loc as this player sees it: a multiloc's variant (an island amenity once built). */
+  definition?: ObjectDefinition;
   objectId: number;
   item: any;
   itemId: number;
@@ -876,6 +951,8 @@ export interface PluginInterfaceActionClickEvent {
   itemId?: number;
   slot?: number;
   option?: string;
+  /** The op's submenu entry, 1-based (absent or 0 for none). */
+  subOpId?: number;
   targetWidgetId?: number;
   targetSlot?: number;
   targetItemId?: number;
@@ -907,6 +984,9 @@ export interface PluginCombatMethodResolver {
 
 export interface PluginCombatSpecialDefinition {
   id: string;
+  inheritFromItemId?: number;
+  overrideDrainAmount?: boolean;
+  decorateResolvedMethod?: (method:any)=>any;
   itemIds: number[];
   drainAmount: number;
   strengthMultiplier: number;
@@ -998,6 +1078,7 @@ export interface PluginApi {
   /** Fires per map square crossed, not per tile: content spread over the map (patches, bird
    * houses) syncs here instead of checking every player every tick. */
   onPlayerMapSquareChange(handler: (event: PluginPlayerMapSquareChangeEvent) => void): void;
+  onPlayerLocationChange(handler: (event: PluginPlayerLocationChangeEvent) => void): void;
   onPlayerDisconnect(handler: (event: PluginPlayerDisconnectEvent) => void): void;
   onPlayerLogout(handler: (event: PluginPlayerLogoutEvent) => void): void;
   onSocialPacket(handler: (event: PluginSocialPacketEvent) => void): void;
@@ -1047,7 +1128,8 @@ export interface PluginApi {
   /** Exact, case-sensitive object name and option matching. Return false to fall through. */
   onObjectInteraction(
     objectName: string,
-    actions: Record<string, (event: PluginObjectInteractionEvent) => void | boolean>
+    actions: Record<string, (event: PluginObjectInteractionEvent) => void | boolean>,
+    options?: PluginObjectInteractionOptions
   ): void;
   /** Conditional interaction ownership before normal object handlers. Leave unclaimed events untouched. */
   onBeforeObjectInteraction(handler: (event: PluginObjectInteractionEvent) => void): void;
@@ -1098,7 +1180,11 @@ export interface PluginApi {
   ): void;
   onNpcDeath(handler: (event: PluginNpcDeathEvent) => void): void;
   onNpcBeforeDeath(handler: (event: PluginNpcBeforeDeathEvent) => void): void;
-  onNpcHitModify(handler: (event: PluginNpcHitModifyEvent) => void): void;
+  /**
+   * Last-second changes to a hit landing on an NPC. `stage: "base"` handlers (target stats such
+   * as flat armour) run before all others, so content that reads or spends the damage sees it.
+   */
+  onNpcHitModify(handler: (event: PluginNpcHitModifyEvent) => void, options?: { stage?: "base" }): void;
   onPlayerHitModify(handler: (event: PluginPlayerHitModifyEvent) => void): void;
   onCanAttack(handler: (event: PluginCanAttackEvent) => void): void;
   onCanTeleport(handler: (event: PluginCanTeleportEvent) => void): void;
@@ -1240,6 +1326,11 @@ export interface PluginApi {
     buttonIds: number | number[],
     handler: (event: PluginInterfaceActionClickEvent) => void | boolean
   ): void;
+  /**
+   * While the player is locked (a teleport's cast, an agility obstacle: Player.isLocked), a click on
+   * one of these buttons answers "Please finish what you are doing first." and reaches no handler.
+   */
+  refuseWhileBusy(buttonIds: number | number[]): void;
   onCommand(handler: (event: PluginCommandEvent) => void): void;
   /**
    * Registers a command handler. `minimumRights` is the lowest rank that may run it -
@@ -1255,6 +1346,8 @@ export interface PluginApi {
   ): void;
   /** Registered commands this player can run, including world/plugin rank overrides. */
   getRegisteredCommands(player: any): Array<{ command: string; description: string }>;
+  /** Runs `text` ("::item 4151" or "item 4151") as if the player had typed it: same rank checks. */
+  runCommand(player: any, text: string): void;
   /**
    * Overrides the rank a command requires, whoever registered it. `PlayerRights.NONE`
    * opens the command to every player - e.g. a spawn-mode plugin granting ::items.
@@ -1384,7 +1477,7 @@ export interface PluginApi {
   emitCanEat(player: any, itemId: number): boolean | null;
   emitCanDrink(player: any, itemId: number): boolean | null;
   emitCanBank(player: any, source?: string): boolean | null;
-  emitCanBankItem(player: any, item: any, options?: { quiet?: boolean }): boolean | null;
+  emitCanBankItem(player: any, item: any, options?: { quiet?: boolean; container?: any; slot?: number; bulk?: boolean; emptyAll?: boolean }): boolean | null;
   emitShouldKeepItemOnDeath(player: any, item: any): boolean | null;
   emitFiremakingBlocked(event: PluginFiremakingBlockedEvent): boolean;
   emitObjectInteraction(event: PluginObjectInteractionEvent): boolean;
@@ -1441,10 +1534,18 @@ export interface PluginApi {
   /**
    * Adds to the magic damage bonus, in tenths of a percent, before it scales the
    * spell's base max hit - for effects the Wiki counts as magic damage %, like the
-   * salve amulet (i)'s 15% against the undead.
+   * salve amulet (i)'s 15% against the undead. `spell` is the spell whose max hit it is.
    */
   registerMagicDamageBonusModifier(
-    modifier: (entity: any, permille: number) => number
+    modifier: (entity: any, permille: number, spell?: any) => number
+  ): void;
+  /**
+   * Adds percentage points to the magic attack roll; the total scales the roll once, before
+   * the registerMagicAttackAccuracyModifier multipliers (the Wiki DPS calculator adds the
+   * salve amulet (i) and smoke staff bonuses this way). `spell` is the spell being cast.
+   */
+  registerMagicAccuracyPercentModifier(
+    modifier: (entity: any, percent: number, spell?: any) => number
   ): void;
   /**
    * Accuracy modifiers scale the finished attack roll - effective level times
@@ -1508,6 +1609,8 @@ export interface PluginApi {
   registerSpellRuneSource(source: PluginSpellRuneSource): void;
   registerRangedCombatModifier(modifier: PluginRangedCombatModifier): void;
   registerWeaponProfile(profile: WeaponCombatProfile): void;
+  /** Removes only a special currently owned by the calling plugin. */
+  unregisterCombatSpecial(id: string): boolean;
   /**
    * Registers a weapon special attack. `id` is a stable plugin-chosen key (used by
    * core for the granite maul queued-attack path and by cross-plugin lookups).
@@ -1554,6 +1657,8 @@ export interface PluginCoreApi {
   WeaponInterfaces: any;
   Barrows: any;
   applyPrayerDrainModifiers(entity: any, amount: number, context?: any): number;
+  /** Who an attacker's hit is judged against: an area hit's own victim while it is rolled, else the combat target. */
+  hitTargetOf(attacker: any): any;
   CombatEquipment: any;
   CanAttackResponse: any;
   CombatType: any;
@@ -1562,6 +1667,7 @@ export interface PluginCoreApi {
   DamageFormulas: any;
   AccuracyFormulasDpsCalc: any;
   PendingHit: any;
+  HitQueue: any;
   HitDamage: any;
   HitMask: any;
   RangedWeapon: any;
@@ -1576,6 +1682,8 @@ export interface PluginCoreApi {
   ItemActionPacketListener: any;
   /** Run shared item alchemy; plugins authorize opaque alternate payment sources via magic:alchemy-payment. */
   castAlchemy: (player: any, spellId: number | string, itemId: number, slot: number, source?: unknown) => boolean;
+  /** An item's examine text, then the price line the player's settings ask for. */
+  examineItem: typeof import("../game/content/ExaminePrice").examineItem;
   ChatType: any;
   /** `@mes_hl_<colour>@` tags as `<col=...>` for the chatbox's background (ClientProtocol.CHAT_HIGHLIGHTS). */
   resolveChatHighlights: typeof import("../net/protocol/ClientProtocol").resolveChatHighlights;
@@ -1611,6 +1719,8 @@ export interface PluginCoreApi {
   Misc: any;
   ChatTextLayout: any;
   TimerKey: any;
+  /** A countdown in whole seconds, the one Trading spaces trade requests with (game/model/SecondsTimer). */
+  SecondsTimer: typeof import("../game/model/SecondsTimer").SecondsTimer;
   Sound: any;
   Sounds: any;
   Location: any;
@@ -1624,6 +1734,7 @@ export interface PluginCoreApi {
   /** Every character profile, the main one first (persistence/PlayerProfile). */
   PLAYER_PROFILES: readonly import("../game/entity/impl/player/persistence/PlayerProfile").PlayerProfile[];
   Skills: any;
+  ActorVisuals: typeof import("../game/model/ActorVisuals").ActorVisuals;
   encodePluginMessage: typeof import("../net/protocol/ClientProtocol").encodePluginMessage;
   encodeChatMessage: typeof import("../net/protocol/ClientProtocol").encodeChatMessage;
   encodeClanSettingsFull: typeof import("../net/protocol/ClientProtocol").encodeClanSettingsFull;
@@ -1667,6 +1778,7 @@ export interface PluginCoreApi {
   GroundItemOperationType: any;
   ItemOnGround: any;
   GroundItemState: any;
+  ItemOnGroundState: any;
   ItemDefinition: any;
   EquipPacketListener: any;
   /** The death task; `getItemsToKeep(player)` is what a death would let the player keep. */
@@ -1697,6 +1809,7 @@ export interface PluginCoreApi {
   GameConstants: any;
   Music: any;
   WorldDefinition: any;
+  ExaminePrice: typeof import("../game/content/ExaminePrice");
   TeleportHandler: any;
   TeleportType: any;
   DialogueChainBuilder: any;
@@ -1706,6 +1819,7 @@ export interface PluginCoreApi {
   StatementDialogue: any;
   ItemStatementDialogue: any;
   DoubleItemStatementDialogue: any;
+  GraphicStatementDialogue: any;
   ActionDialogue: any;
   EndDialogue: any;
   CreationMenu: any;
@@ -1719,7 +1833,7 @@ export interface PluginCoreApi {
   /** Public chat as a client sends it (filter, mute, broadcast): bots speak through it too. */
   ChatPacketListener: any;
   TradeState: any;
-  controlPlayer: (owner: any, target: any, released: () => void) => boolean;
+  controlPlayer: (owner: any, target: any, released: () => void, options?: { readOnly?: boolean }) => boolean;
   releasePlayerControl: (player: any) => boolean;
   /** The parked owner left the world: release the controlled player and close the owner's connection. */
   endPlayerControl: (controlled: any) => boolean;
@@ -1746,6 +1860,8 @@ export interface PluginCoreApi {
 
 export interface PluginModule {
   name: string;
+  /** Optional display category, independent of the source directory. */
+  category?: string;
   /** One line shown beside the plugin on the world config page. */
   description?: string;
   /** pluginConfig options this plugin reads, keyed "<namespace>:<key>". */

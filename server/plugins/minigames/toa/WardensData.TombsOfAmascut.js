@@ -480,4 +480,15 @@ const SKULLS = [
   ]
 ];
 
-module.exports = { ELIDINIS_TRAPS, TUMEKEN_TRAPS, WHEELS, FLOOR_COLLAPSE, FLOOR_ATTACKS, FULL_FLOOR_ATTACK, SKULLS };
+/**
+ * Server custom (kofi's copy, 2026-11-26): where the obelisk's skull bombs land, in order from a random start.
+ * Upstream dropped this table when its Wardens room began picking the tiles at random, but this server kept its
+ * own Wardens room (the bots read its internals: merge-report, 12 November), and that room and WardensBots still
+ * read it. Without it the skull-bomb special threw (Data.SKULL_BOMBS undefined) the moment the obelisk used it.
+ */
+const SKULL_BOMBS = [
+  [3816, 5148], [3810, 5161], [3804, 5144], [3810, 5153], [3807, 5161], [3818, 5164],
+  [3799, 5148], [3798, 5160], [3807, 5147], [3811, 5160], [3798, 5154]
+];
+
+module.exports = { ELIDINIS_TRAPS, TUMEKEN_TRAPS, WHEELS, SKULL_BOMBS, FLOOR_COLLAPSE, FLOOR_ATTACKS, FULL_FLOOR_ATTACK, SKULLS };

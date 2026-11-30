@@ -8,7 +8,7 @@ import {
 import { markWidgetInteractionDirty } from "../../../widgets/WidgetInteraction";
 import { initializeWidgetItemModel } from "../../../widgets/WidgetItemModel";
 import { MAX_WIDGET_OPS } from "../../../widgets/WidgetFlags";
-import { SCRIPT_LAYOUT, type WidgetNode } from "../../../widgets/WidgetManager";
+import { SCRIPT_LAYOUT, loadGroupForCs2Lookup, type WidgetNode } from "../../../widgets/WidgetManager";
 import { getViewportSize } from "../../../common/utils/DeviceUtil";
 import { Cs2ArrayObject } from "../Cs2ArrayObject";
 import { applyNpcRowIcon } from "../spawnSearch";
@@ -18,7 +18,20 @@ import type { HandlerContext, HandlerMap } from "./HandlerTypes";
 // Helper to get widget by UID from stack. Looked up every time, never cached: a closed
 // interface is unloaded, and its next open has new widgets under the same uids.
 function getWidgetFromStack(ctx: HandlerContext): WidgetNode | null {
-    const uid = ctx.intStack[--ctx.intStackSize];
+    return getWidget(ctx, ctx.intStack[--ctx.intStackSize]);
+}
+
+/**
+ * The real client's Widget.getWidget: a component of a group that isn't loaded loads the group
+ * first (decoded from the cache, its onLoad not run), so an IF_ op on a closed interface still
+ * applies, and the next open shows it, as getWidgetByUidAndChild already does for CC_ ops.
+ */
+function getWidget(ctx: HandlerContext, uid: number): WidgetNode | null {
+    const existing = ctx.widgetManager.getWidgetByUid(uid);
+    if (existing || uid < 0) return existing ?? null;
+    const groupId = (uid >>> 16) & 0xffff;
+    if (groupId === 0) return null;
+    loadGroupForCs2Lookup(ctx.widgetManager, groupId);
     return ctx.widgetManager.getWidgetByUid(uid) ?? null;
 }
 
@@ -198,6 +211,36 @@ function getWidgetParamValue(ctx: HandlerContext, widget: any, paramId: number):
  * cc_createchild under their CC parent, so index lookups against the static
  * component must also search nested CCs to see the same flat index space.
  */
+/** A layer's own script-created children, lowest component index first. */
+function childrenInIndexOrder(layer: WidgetNode): WidgetNode[] {
+    const children = (layer.children ?? []).filter((child): child is WidgetNode => !!child);
+    return children.sort((a, b) => ((a.childIndex ?? -1) | 0) - ((b.childIndex ?? -1) | 0));
+}
+
+/**
+ * Every script-created child under a component, nested ones included, lowest component index
+ * first: the order of OSRS's single child array per component.
+ */
+function allDynamicChildren(root: WidgetNode): WidgetNode[] {
+    const out: WidgetNode[] = [];
+    const visit = (widget: WidgetNode) => {
+        for (const child of widget.children ?? []) {
+            if (!child) continue;
+            out.push(child);
+            visit(child);
+        }
+    };
+    visit(root);
+    return out.sort((a, b) => ((a.childIndex ?? -1) | 0) - ((b.childIndex ?? -1) | 0));
+}
+
+/** The static component a widget's children belong to: itself, or its own component when it is a script-created layer. */
+function componentIdOf(parent: WidgetNode, parentUid: number): number {
+    if (((parent.childIndex ?? -1) | 0) < 0) return parentUid;
+    const own = (parent as any).id;
+    return typeof own === "number" && own > 0 ? own | 0 : parentUid;
+}
+
 function findNestedDynamicChild(widget: WidgetNode, childIndex: number): WidgetNode | null {
     if (!Array.isArray(widget.children)) return null;
     for (const child of widget.children) {
@@ -283,7 +326,7 @@ function getWidgetByUidAndChild(
 ): WidgetNode | null {
     const groupId = (widgetUid >>> 16) & 0xffff;
     if (groupId !== 0) {
-        ctx.widgetManager.getGroup(groupId);
+        loadGroupForCs2Lookup(ctx.widgetManager, groupId);
     }
     const parent = ctx.widgetManager.getWidgetByUid(widgetUid);
     if (!parent) {
@@ -329,7 +372,6 @@ const WIDGET_ARRAY_PROPS = [
     "actions",
     "opKeys",
     "opKeyRates",
-    "opKeyIgnoreHeld",
     "keyChars",
     "keyCodes",
     "keyRepeatRates",
@@ -492,7 +534,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const uid = ctx.intStack[ctx.intStackSize];
         const childIndex = ctx.intStack[ctx.intStackSize + 1];
 
-        const parent = ctx.widgetManager.getWidgetByUid(uid);
+        const parent = getWidget(ctx, uid);
         let w: WidgetNode | null = null;
         if (parent && ctx.widgetManager.isServerOwnedWidget(uid)) {
             const groupId = (uid >>> 16) & 0xffff;
@@ -514,21 +556,23 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.pushInt(w ? 1 : 0);
     });
 
-    // cc_find_child(int $index)(boolean): the active component's child at `index` becomes
-    // the active component (rev 241); like cc_find, a miss keeps the old target.
+    // cc_find_child(int $n)(boolean): the active layer's n-th child (0-based, in component
+    // index order) becomes the active component. `n` is a position among the layer's own
+    // children, not a component index.
     handlers.set(Opcodes.CC_FIND_CHILD, (ctx, intOp) => {
-        const childIndex = ctx.intStack[--ctx.intStackSize];
-        const parent = getTargetWidget(ctx, intOp);
-        const w = parent ? (parent.children?.[childIndex] ?? findNestedDynamicChild(parent, childIndex)) : null;
+        const position = ctx.intStack[--ctx.intStackSize];
+        const layer = getTargetWidget(ctx, intOp);
+        const w = layer && ((layer.type ?? 0) | 0) === 0 ? (childrenInIndexOrder(layer)[position] ?? null) : null;
         if (w) {
             setTargetWidget(ctx, intOp, w);
         }
         ctx.pushInt(w ? 1 : 0);
     });
 
-    // cc_childcount()(int): how many children the active component has.
+    // cc_childcount()(int): how many children the active layer has (gaps in the index do not count).
     handlers.set(Opcodes.CC_CHILDCOUNT, (ctx, intOp) => {
-        ctx.pushInt(getTargetWidget(ctx, intOp)?.children?.length ?? 0);
+        const layer = getTargetWidget(ctx, intOp);
+        ctx.pushInt(layer && ((layer.type ?? 0) | 0) === 0 ? childrenInIndexOrder(layer).length : 0);
     });
 
     // cc_assert (rev 241): a debug check that there is an active component; no effect here.
@@ -536,7 +580,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
 
     handlers.set(Opcodes.IF_FIND, (ctx, intOp) => {
         const uid = ctx.intStack[--ctx.intStackSize];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         //  (class28): do not clear target widget when lookup fails.
         if (w) {
             setTargetWidget(ctx, intOp, w);
@@ -653,7 +697,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
 
         // Ensure the parent's group is loaded before looking up the widget
         // This is critical because getWidgetByUid only checks the cache - it doesn't load groups
-        ctx.widgetManager.getGroup(groupId);
+        loadGroupForCs2Lookup(ctx.widgetManager, groupId);
 
         const parent = ctx.widgetManager.getWidgetByUid(parentUid);
         if (!parent) {
@@ -767,7 +811,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         }
 
         // Ensure group loaded before lookup (parity with CC_CREATE guard).
-        ctx.widgetManager.getGroup(groupId);
+        loadGroupForCs2Lookup(ctx.widgetManager, groupId);
         const parent = ctx.widgetManager.getWidgetByUid(parentUid);
         if (!parent || !Array.isArray(parent.children)) {
             throw new Error("RuntimeException");
@@ -799,8 +843,9 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         copy.fileId = -1;
         copy.childIndex = dstIndex | 0;
         copy.isIf3 = true;
-        copy.hidden = false;
-        copy.isHidden = false; // BUGFIX: Sync isHidden for render visibility
+        // A copy is as hidden as its source.
+        copy.hidden = src.hidden === true;
+        copy.isHidden = copy.hidden;
         copy.isLayoutValid = false;
 
         parent.children[dstIndex] = copy;
@@ -826,7 +871,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
                 ctx.widgetManager.invalidateDynamicChildrenCache(parent);
             }
             ctx.widgetManager.unregisterWidgetTree(w);
-            setTargetWidget(ctx, intOp, null);
+            // The deleted child stays the active component, as in OSRS.
             if (parent) invalidateWidgetRender(ctx, parent);
         }
     });
@@ -898,8 +943,10 @@ export function registerWidgetOps(handlers: HandlerMap): void {
 
         const child: any = {
             uid: newUid,
-            // dynamic children identify by (parent id, childIndex).
-            id: parentUid,
+            // A child made inside a layer still belongs to the layer's static component: it is
+            // identified by (component id, child index), which is what server event flags,
+            // event_com and op packets name. parentUid keeps the layer for layout and drawing.
+            id: componentIdOf(parent, parentUid),
             parentUid: parentUid,
             groupId: parent.groupId,
             fileId: -1,
@@ -999,8 +1046,10 @@ export function registerWidgetOps(handlers: HandlerMap): void {
 
         const sibling: any = {
             uid: newUid,
-            // dynamic children identify by (parent id, childIndex).
-            id: parentUid,
+            // A child made inside a layer still belongs to the layer's static component: it is
+            // identified by (component id, child index), which is what server event flags,
+            // event_com and op packets name. parentUid keeps the layer for layout and drawing.
+            id: componentIdOf(parent, parentUid),
             parentUid: parentUid,
             groupId: parent.groupId,
             fileId: -1,
@@ -1076,7 +1125,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const param1Id = ctx.popInt() | 0;
         const parentUid = ctx.popInt() | 0;
 
-        ctx.widgetManager.getGroup((parentUid >>> 16) & 0xffff);
+        loadGroupForCs2Lookup(ctx.widgetManager, (parentUid >>> 16) & 0xffff);
         const parent = ctx.widgetManager.getWidgetByUid(parentUid);
         let found: WidgetNode | null = null;
 
@@ -1093,28 +1142,15 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         };
 
         if (parent) {
-            // Dynamic children array (CC_CREATE/CC_COPY).
-            if (parent.children) {
-                for (let i = 0; i < parent.children.length; i++) {
-                    if (matchChild(parent.children[i] as WidgetNode | null)) {
-                        break;
-                    }
-                }
-            }
-
-            // Static children fallback (IF3 parents use parentUid linkage).
-            if (!found) {
-                const staticChildren = ctx.widgetManager.getStaticChildrenByParentUid(parent.uid);
-                for (let i = 0; i < staticChildren.length; i++) {
-                    const child = staticChildren[i];
-                    if (matchChild(child)) {
-                        break;
-                    }
-                }
+            // Every script-created child of the component is searched, nested ones included
+            // (children made by cc_create_child / cc_create_sibling), in component index order.
+            for (const child of allDynamicChildren(parent)) {
+                if (matchChild(child)) break;
             }
         }
 
-        setTargetWidget(ctx, intOp, found);
+        // A miss leaves the active component as it was.
+        if (found) setTargetWidget(ctx, intOp, found);
         ctx.pushInt(found ? 1 : 0);
     });
 
@@ -1123,7 +1159,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const mode = ctx.intStack[ctx.intStackSize] | 0;
         const uid = ctx.intStack[ctx.intStackSize + 1] | 0;
         const anchorIndex = ctx.intStack[ctx.intStackSize + 2] | 0;
-        ctx.widgetManager.getGroup((uid >>> 16) & 0xffff);
+        loadGroupForCs2Lookup(ctx.widgetManager, (uid >>> 16) & 0xffff);
         const query = initWidgetQuery(
             ctx,
             mode,
@@ -1153,7 +1189,8 @@ export function registerWidgetOps(handlers: HandlerMap): void {
     handlers.set(Opcodes.WIDGET_QUERY_NEXT, (ctx, intOp) => {
         const query = getWidgetQuery(ctx);
         const next = query.widgets[query.cursor++] ?? null;
-        setTargetWidget(ctx, intOp, next);
+        // A finished query leaves the active component as it was.
+        if (next) setTargetWidget(ctx, intOp, next);
         ctx.pushInt(next ? 1 : 0);
     });
 
@@ -1232,7 +1269,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const y = ctx.intStack[ctx.intStackSize + 1];
         const xMode = ctx.intStack[ctx.intStackSize + 2];
         const yMode = ctx.intStack[ctx.intStackSize + 3];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         // PERF: Only invalidate if position actually changed
         if (
             w &&
@@ -1288,7 +1325,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const h = ctx.intStack[ctx.intStackSize + 1];
         const wMode = ctx.intStack[ctx.intStackSize + 2];
         const hMode = ctx.intStack[ctx.intStackSize + 3];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w && ctx.widgetManager.isServerOwnedWidget(uid)) return;
         // PERF: Only invalidate if size actually changed
         if (
@@ -1509,7 +1546,8 @@ export function registerWidgetOps(handlers: HandlerMap): void {
     // Used by scripts like script8457/8458/8459 to compute absolute coordinates by walking parents.
     handlers.set(Opcodes.CC_GETPARENTLAYER, (ctx, intOp) => {
         const w = getTargetWidget(ctx, intOp);
-        let parentUid = w?.parentUid ?? -1;
+        // A script-created child answers with its static component, however deep it is nested.
+        let parentUid = w && ((w.childIndex ?? -1) | 0) >= 0 ? resolveStaticLayerUid(ctx, w) : (w?.parentUid ?? -1);
         if (w && typeof parentUid === "number" && parentUid !== -1) {
             const currentGroupId = getCurrentWidgetGroupId(ctx);
             const mount = ctx.widgetManager.interfaceParents.get(parentUid);
@@ -1639,7 +1677,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const xAlign = ctx.intStack[ctx.intStackSize];
         const yAlign = ctx.intStack[ctx.intStackSize + 1];
         const lineHeight = ctx.intStack[ctx.intStackSize + 2];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (
             w &&
             (w.xTextAlignment !== xAlign ||
@@ -1815,6 +1853,14 @@ export function registerWidgetOps(handlers: HandlerMap): void {
     handlers.set(Opcodes.IF_GETTRANS, (ctx) => {
         const w = getWidgetFromStack(ctx);
         ctx.pushInt(w?.transparency ?? 0);
+    });
+    // cc_getblendtrans / if_getblendtrans (1610 / 2610): the bottom transparency an alpha
+    // gradient fades to, as set by 1124 / 2124.
+    handlers.set(1610, (ctx, intOp) => {
+        ctx.pushInt(getTargetWidget(ctx, intOp)?.transparencyBot ?? 0);
+    });
+    handlers.set(2610, (ctx) => {
+        ctx.pushInt(getWidgetFromStack(ctx)?.transparencyBot ?? 0);
     });
 
     // === Fill ===
@@ -2038,6 +2084,16 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         w.npcTypeId = npcId >= 0 ? npcId : undefined;
         w.isPlayerChathead = false;
     };
+    // The local player's chathead. The renderer draws one only for a widget flagged as such (the
+    // server's set_player_head sets the same flags); it reads the live appearance itself.
+    const setPlayerHeadSelf = (w: any) => {
+        w.modelType = 3;
+        w.modelId = -1;
+        w.isPlayerChathead = true;
+        w.isPlayerModel = false;
+        w.isNpcChathead = false;
+        w.npcTypeId = undefined;
+    };
     const clearNpcHead = (w: any) => {
         w.isNpcChathead = false;
         w.npcTypeId = undefined;
@@ -2105,7 +2161,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const angleY = ctx.intStack[ctx.intStackSize + 3];
         const angleZ = ctx.intStack[ctx.intStackSize + 4];
         const zoom = ctx.intStack[ctx.intStackSize + 5];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w) {
             w.modelOffsetX = offsetX;
             w.modelOffsetY = offsetY;
@@ -2203,12 +2259,14 @@ export function registerWidgetOps(handlers: HandlerMap): void {
     // === Model getters ===
     handlers.set(Opcodes.CC_GETMODELZOOM, (ctx, intOp) => {
         const w = getTargetWidget(ctx, intOp);
-        ctx.pushInt(w?.modelZoom ?? 0);
+        // A component's zoom is 100 until something sets it.
+        ctx.pushInt(w ? (w.modelZoom ?? 100) : 0);
     });
 
     handlers.set(Opcodes.IF_GETMODELZOOM, (ctx) => {
         const w = getWidgetFromStack(ctx);
-        ctx.pushInt(w?.modelZoom ?? 0);
+        // A component's zoom is 100 until something sets it.
+        ctx.pushInt(w ? (w.modelZoom ?? 100) : 0);
     });
 
     handlers.set(Opcodes.CC_GETMODELANGLE_X, (ctx, intOp) => {
@@ -2265,12 +2323,27 @@ export function registerWidgetOps(handlers: HandlerMap): void {
 
     // if_setnpcmodel(npc, component) (rev 241): the NPC's full model (model type 6), where
     // if_setnpchead shows its chathead.
+    // cc_setnpcmodel / if_setnpcmodel (1215 / 2215): the NPC's body model, model type 9.
+    const setNpcModel = (w: any, npcId: number) => {
+        w.modelType = 9;
+        w.modelId = npcId;
+        w.isNpcChathead = false;
+        w.npcTypeId = undefined;
+        w.isPlayerChathead = false;
+    };
     handlers.set(Opcodes.IF_SETNPCMODEL, (ctx) => {
         const w = getWidgetFromStack(ctx);
         const npcId = ctx.intStack[--ctx.intStackSize];
         if (w) {
-            w.modelType = 6;
-            w.modelId = npcId;
+            setNpcModel(w, npcId);
+            invalidateWidgetRender(ctx, w);
+        }
+    });
+    handlers.set(1215, (ctx, intOp) => {
+        const npcId = ctx.intStack[--ctx.intStackSize];
+        const w = getTargetWidget(ctx, intOp);
+        if (w) {
+            setNpcModel(w, npcId);
             invalidateWidgetRender(ctx, w);
         }
     });
@@ -2289,9 +2362,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
     handlers.set(Opcodes.CC_SETPLAYERHEAD_SELF, (ctx, intOp) => {
         const w = getTargetWidget(ctx, intOp);
         if (w) {
-            w.modelType = 3;
-            w.modelId = -1;
-            // invalidate on model change
+            setPlayerHeadSelf(w);
             invalidateWidgetRender(ctx, w);
         }
     });
@@ -2299,9 +2370,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
     handlers.set(Opcodes.IF_SETPLAYERHEAD_SELF, (ctx) => {
         const w = getWidgetFromStack(ctx);
         if (w) {
-            w.modelType = 3;
-            w.modelId = -1;
-            // invalidate on model change
+            setPlayerHeadSelf(w);
             invalidateWidgetRender(ctx, w);
         }
     });
@@ -2405,7 +2474,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const scrollX = ctx.intStack[ctx.intStackSize];
         const scrollY = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w) {
             // scroll clamping uses the widget's current computed width/height.
             ensureWidgetLayout(ctx, w);
@@ -2450,7 +2519,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const width = ctx.intStack[ctx.intStackSize];
         const height = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w && ctx.widgetManager.isServerOwnedWidget(uid)) return;
         if (w) {
             const sizeChanged = w.scrollWidth !== width || w.scrollHeight !== height;
@@ -2568,7 +2637,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const itemId = ctx.intStack[ctx.intStackSize];
         const amount = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         applySetObjectWidget(ctx, w, itemId, amount, 2);
     });
 
@@ -2587,7 +2656,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const itemId = ctx.intStack[ctx.intStackSize];
         const amount = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         applySetObjectWidget(ctx, w, itemId, amount, 0);
     });
 
@@ -2606,7 +2675,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const itemId = ctx.intStack[ctx.intStackSize];
         const amount = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         applySetObjectWidget(ctx, w, itemId, amount, 1);
     });
 
@@ -2962,7 +3031,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const keyChar = ctx.intStack[ctx.intStackSize];
         const keyCode = ctx.intStack[ctx.intStackSize + 1];
         const opIndex = ctx.intStack[--ctx.intStackSize] - 1;
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w && opIndex >= 0 && opIndex <= 9) {
             if (!w.opKeys) w.opKeys = [];
             if (keyChar >= 0) {
@@ -2979,24 +3048,24 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         }
     });
 
-    // CC_SETOPTKEY: 2 args as array [keyChar, keyCode], opIndex = 10 (typed key)
+    // CC_SETOPTKEY: 2 args as array [keyChar, keyCode], opIndex = 10 (target-selection slot)
     handlers.set(Opcodes.CC_SETOPTKEY, (ctx, intOp) => {
         ctx.intStackSize -= 2;
         const keyChar = ctx.intStack[ctx.intStackSize];
         const keyCode = ctx.intStack[ctx.intStackSize + 1];
-        const opIndex = 10; // Typed key slot
+        const opIndex = 10; // Target-selection slot, after operations 1-10
         const w = getTargetWidget(ctx, intOp);
         if (w) {
             if (!w.opKeys) w.opKeys = [];
             if (keyChar >= 0) {
-                w.opKeys[opIndex - 1] = {
+                w.opKeys[opIndex] = {
                     keyChars: [keyChar],
                     keyCodes: [keyCode],
                     opIndex,
                 };
                 w.hasKeyBindings = true;
             } else {
-                w.opKeys[opIndex - 1] = null;
+                w.opKeys[opIndex] = null;
                 w.hasKeyBindings = w.opKeys.some((k) => k !== null && k !== undefined);
             }
         }
@@ -3008,19 +3077,19 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const keyChar = ctx.intStack[ctx.intStackSize];
         const keyCode = ctx.intStack[ctx.intStackSize + 1];
-        const opIndex = 10; // Typed key slot
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const opIndex = 10; // Target-selection slot, after operations 1-10
+        const w = getWidget(ctx, uid);
         if (w) {
             if (!w.opKeys) w.opKeys = [];
             if (keyChar >= 0) {
-                w.opKeys[opIndex - 1] = {
+                w.opKeys[opIndex] = {
                     keyChars: [keyChar],
                     keyCodes: [keyCode],
                     opIndex,
                 };
                 w.hasKeyBindings = true;
             } else {
-                w.opKeys[opIndex - 1] = null;
+                w.opKeys[opIndex] = null;
                 w.hasKeyBindings = w.opKeys.some((k) => k !== null && k !== undefined);
             }
         }
@@ -3037,7 +3106,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
             if (!w.opKeyRates) w.opKeyRates = [];
             w.opKeyRates[opIndex] = {
                 rate: keyRate,
-                enabled: tickRate !== 0,
+                delay: tickRate,
                 opIndex: opIndex + 1,
             };
         }
@@ -3050,52 +3119,52 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         const opIndex = ctx.intStack[ctx.intStackSize] - 1;
         const keyRate = ctx.intStack[ctx.intStackSize + 1];
         const tickRate = ctx.intStack[ctx.intStackSize + 2];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w && opIndex >= 0 && opIndex <= 9) {
             if (!w.opKeyRates) w.opKeyRates = [];
             w.opKeyRates[opIndex] = {
                 rate: keyRate,
-                enabled: tickRate !== 0,
+                delay: tickRate,
                 opIndex: opIndex + 1,
             };
         }
     });
 
     // CC_SETOPTKEYRATE pops 2 ints sequentially
-    // var5 = 10 (hardcoded opIndex for typed key)
+    // var5 = 10 (hardcoded target-selection slot)
     // var6 = pop keyRate, var7 = pop tickRate
     handlers.set(Opcodes.CC_SETOPTKEYRATE, (ctx, intOp) => {
-        const opIndex = 10; // Hardcoded for typed key slot
+        const opIndex = 10; // Target-selection slot
         const keyRate = ctx.intStack[--ctx.intStackSize];
         const tickRate = ctx.intStack[--ctx.intStackSize];
         const w = getTargetWidget(ctx, intOp);
         if (w) {
             if (!w.opKeyRates) w.opKeyRates = [];
-            w.opKeyRates[opIndex - 1] = { rate: keyRate, enabled: tickRate !== 0, opIndex };
+            w.opKeyRates[opIndex] = { rate: keyRate, delay: tickRate, opIndex };
         }
     });
 
     handlers.set(Opcodes.IF_SETOPTKEYRATE, (ctx) => {
         // Reference: uid first, then 2 sequential pops like CC variant
         const uid = ctx.intStack[--ctx.intStackSize];
-        const opIndex = 10; // Hardcoded for typed key slot
+        const opIndex = 10; // Target-selection slot
         const keyRate = ctx.intStack[--ctx.intStackSize];
         const tickRate = ctx.intStack[--ctx.intStackSize];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w) {
             if (!w.opKeyRates) w.opKeyRates = [];
-            w.opKeyRates[opIndex - 1] = { rate: keyRate, enabled: tickRate !== 0, opIndex };
+            w.opKeyRates[opIndex] = { rate: keyRate, delay: tickRate, opIndex };
         }
     });
 
     // CC_SETOPKEYIGNOREHELD pops only 1 arg (opIndex)
-    // Sets ignore held = true (no enabled flag from stack)
+    // Suppress the current hold until a release resets the per-slot deadline.
     handlers.set(Opcodes.CC_SETOPKEYIGNOREHELD, (ctx, intOp) => {
         const opIndex = ctx.intStack[--ctx.intStackSize] - 1;
         const w = getTargetWidget(ctx, intOp);
         if (w && opIndex >= 0 && opIndex <= 9) {
-            if (!w.opKeyIgnoreHeld) w.opKeyIgnoreHeld = [];
-            w.opKeyIgnoreHeld[opIndex] = true;
+            if (!w.keyTimers) w.keyTimers = new Array(11).fill(0);
+            w.keyTimers[opIndex] = 0x7fffffff;
         }
     });
 
@@ -3103,32 +3172,32 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         // Reference: uid first, then 1 arg (opIndex)
         const uid = ctx.intStack[--ctx.intStackSize];
         const opIndex = ctx.intStack[--ctx.intStackSize] - 1;
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w && opIndex >= 0 && opIndex <= 9) {
-            if (!w.opKeyIgnoreHeld) w.opKeyIgnoreHeld = [];
-            w.opKeyIgnoreHeld[opIndex] = true;
+            if (!w.keyTimers) w.keyTimers = new Array(11).fill(0);
+            w.keyTimers[opIndex] = 0x7fffffff;
         }
     });
 
     // CC_SETOPTKEYIGNOREHELD takes NO args
-    // opIndex is hardcoded to 10 (typed key slot)
+    // opIndex is hardcoded to 10 (target-selection slot)
     handlers.set(Opcodes.CC_SETOPTKEYIGNOREHELD, (ctx, intOp) => {
-        const opIndex = 10; // Hardcoded for typed key slot
+        const opIndex = 10; // Target-selection slot
         const w = getTargetWidget(ctx, intOp);
         if (w) {
-            if (!w.opKeyIgnoreHeld) w.opKeyIgnoreHeld = [];
-            w.opKeyIgnoreHeld[opIndex - 1] = true;
+            if (!w.keyTimers) w.keyTimers = new Array(11).fill(0);
+            w.keyTimers[opIndex] = 0x7fffffff;
         }
     });
 
     handlers.set(Opcodes.IF_SETOPTKEYIGNOREHELD, (ctx) => {
         // Reference: only uid, opIndex is hardcoded to 10
         const uid = ctx.intStack[--ctx.intStackSize];
-        const opIndex = 10; // Hardcoded for typed key slot
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const opIndex = 10; // Target-selection slot
+        const w = getWidget(ctx, uid);
         if (w) {
-            if (!w.opKeyIgnoreHeld) w.opKeyIgnoreHeld = [];
-            w.opKeyIgnoreHeld[opIndex - 1] = true;
+            if (!w.keyTimers) w.keyTimers = new Array(11).fill(0);
+            w.keyTimers[opIndex] = 0x7fffffff;
         }
     });
 
@@ -3170,11 +3239,11 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const parentUid = ctx.intStack[ctx.intStackSize];
         const childIndex = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w) {
             w.isDraggable = true;
             // Resolve drag render area: get child at childIndex within parent container
-            const parentWidget = ctx.widgetManager?.getWidgetByUid(parentUid);
+            const parentWidget = getWidget(ctx, parentUid);
             if (
                 parentWidget &&
                 parentWidget.children &&
@@ -3278,7 +3347,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         ctx.intStackSize -= 2;
         const xOffset = ctx.intStack[ctx.intStackSize];
         const yOffset = ctx.intStack[ctx.intStackSize + 1];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (w) {
             (w as any)._dragPickupOffsetX = xOffset;
             (w as any)._dragPickupOffsetY = yOffset;
@@ -3297,7 +3366,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
 
     handlers.set(Opcodes.IF_CALLONRESIZE, (ctx) => {
         const uid = ctx.intStack[--ctx.intStackSize];
-        const w = ctx.widgetManager.getWidgetByUid(uid);
+        const w = getWidget(ctx, uid);
         if (!w) {
             throw new Error("RuntimeException");
         }
@@ -3326,7 +3395,7 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         if (opIndex < 1 || opIndex > 10) {
             throw new Error("RuntimeException");
         }
-        const parent = ctx.widgetManager.getWidgetByUid(uid);
+        const parent = getWidget(ctx, uid);
         const w =
             slot === -1 || !parent
                 ? parent
@@ -3365,15 +3434,14 @@ export function registerWidgetOps(handlers: HandlerMap): void {
         }
     });
 
+    // if_setclickmask (2122): the component form of 1122. It sets the alternate sprite, which
+    // the minimap uses as its click mask; it is not an event-flags mask.
     handlers.set(Opcodes.IF_SETCLICKMASK, (ctx) => {
-        // sets a runtime widget flags override stored in Client.widgetFlags.
-        // Widget flags lookup and server packets that populate widgetFlags ranges.
         const w = getWidgetFromStack(ctx);
-        const mask = ctx.intStack[--ctx.intStackSize];
-        if (w) {
-            ctx.widgetManager.setWidgetFlagsOverride(w, mask);
-            // Keep derived targetMask in sync (bits 11-16) for scripts/UI that read `w.targetMask`.
-            w.targetMask = ((mask >>> 11) & 0x3f) | 0;
+        const id = ctx.intStack[--ctx.intStackSize];
+        if (w && w.spriteId2 !== id) {
+            w.spriteId2 = id;
+            invalidateWidgetRender(ctx, w);
         }
     });
 

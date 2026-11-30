@@ -1,0 +1,57 @@
+{
+  "name": "aod3-arena",
+  "about": [
+    "The real RS3 arena of Nex: Angel of Death (RS3 map square 3628) as game map square 8515, for ::aod3.",
+    "RS3 builds it on three planes: the floor art (rune circles, script paths, the octagon platform) is flat objects and",
+    "textured tiles on plane 1; players walk on plane 2, 16 units above it, whose own tiles are not drawn; the railing",
+    "studs and the far wall panels are on plane 3, 240 units higher. The walls go 2,962 units down: the arena is the top",
+    "of a tower. The four corner pillars (100812 to 100819) are left out of the scenery because the fight makes them",
+    "attackable: the script stands NPCs there. 59565 (213 plain quads over the octagon) and the markers are not drawn in RS3.",
+    "tint is the arena's light, measured from the owner's recording: seen colour / own colour for the platform and the bricks.",
+    "28 Nov, later: the map reader was reading every floor kind one number too high (kinds are stored plus one). The brick floor is",
+    "four kinds, 347 to 350; only 350 was right, through a swapKinds line that is gone now. The floor models were rebuilt."
+  ],
+  "rs3Region": 3628,
+  "region": 8515,
+  "walkPlane": 2,
+  "firstLoc": 64100,
+  "models": "aod3-arena",
+  "bundle": "aod3-arena",
+  "tint": [0.83, 0.56, 1.10],
+  "floor": { "planes": [1], "px": 8, "block": 8, "colours": 14, "lineColours": 2, "baseCell": 2, "smooth": 1, "ambient": 52,
+    "tintFor": { "8319": [1.08, 1.04, 2.44] },
+    "glowLike": [ { "rgb": [196, 62, 186], "within": 110 } ],
+    "lineColour": [235, 110, 225],
+    "why": [
+      "tintFor 8319: the octagon platform. Its own colour comes out a brown (111, 67, 39) and RS3 shows it mauve (120, 70, 95): it is lit by the pink ring painted into it.",
+      "glowLike: that pink ring is a line inside the platform's solid texture (texture 9884), which RS3 makes shine.",
+      "lineColour: the rune circles' own texture is a dim magenta (106, 44, 85) and the path script a pink (191, 79, 153); RS3 makes both shine the same bright pink (240, 120, 235 in the recording)."
+    ] },
+  "walk": { "box": [15, 15, 49, 49] },
+  "scenery": { "planes": [2, 3], "tris": 1500, "trisFor": { "106415": 1200, "106416": 1200, "106371": 1200, "106419": 220 }, "ambient": 55, "contrast": 60,
+    "tone": { "gain": 1.5 }, "haze": { "rgb": [42, 33, 62], "amount": 0.55 },
+    "why": "haze: RS3 shows the walls through a dark purple haze (the empty space round the arena is 42, 33, 62 in the recording, the far walls about 62, 54, 93). Without it the walls come out near black (7, 6, 18)." },
+  "skip": [59565, 78750, 68247, 100812, 100813, 100814, 100815, 100816, 100817, 100818, 100819],
+  "extras": [
+    { "symbol": "energy", "model": 116886, "name": "Flowing energy", "actions": ["Investigate", null, "Leave"], "seeThrough": 90, "tone": { "tint": [1, 1, 1] },
+      "orb": { "radius": 30, "shell": [225, 40, 30], "shellSeeThrough": 140, "core": [255, 190, 170], "coreRadius": 14 } },
+    { "symbol": "dome", "loc": 100805, "seeThrough": 150, "glowGain": 2.4, "tone": { "tint": [1, 1, 1] } },
+    { "symbol": "stalagmite1", "loc": 100806, "solid": true, "tone": { "tint": [1, 1, 1] } },
+    { "symbol": "stalagmite2", "loc": 100807, "solid": true, "tone": { "tint": [1, 1, 1] } },
+    { "symbol": "stalagmite3", "loc": 100808, "solid": true, "tone": { "tint": [1, 1, 1] } },
+    { "symbol": "orb", "loc": 100809, "seeThrough": 70, "glowGain": 1.6, "tone": { "tint": [1, 1, 1] } },
+    { "symbol": "trap", "loc": 57261 },
+    { "symbol": "pool", "loc": 57261, "scale": 560, "name": "Shadow pool" },
+    { "symbol": "shard", "loc": 100823 },
+    { "symbol": "deadpillar", "loc": 100820, "ignoreOffset": true }
+  ],
+  "install": [
+    { "from": "aod3/Aod3.plugin.js", "to": "plugins/bosses/Aod3.plugin.js" },
+    { "from": "aod3/aod3/Common.Aod3.js", "to": "plugins/bosses/aod3/Common.Aod3.js" },
+    { "from": "aod3/aod3/Arena.Aod3.js", "to": "plugins/bosses/aod3/Arena.Aod3.js" },
+    { "from": "aod3/aod3/Fight.Aod3.js", "to": "plugins/bosses/aod3/Fight.Aod3.js" },
+    { "from": "aod3/aod3/Abilities.Aod3.js", "to": "plugins/bosses/aod3/Abilities.Aod3.js" },
+    { "from": "aod3/aod3/Commands.Aod3.js", "to": "plugins/bosses/aod3/Commands.Aod3.js" },
+    { "from": "aod3/aod3/data/aod3.json", "to": "plugins/bosses/aod3/data/aod3.json" }
+  ]
+}

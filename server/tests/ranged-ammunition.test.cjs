@@ -75,7 +75,7 @@ test('a shot refreshes the native equipment counter immediately, including the f
     set: (slot, item) => { assert.equal(slot, Equipment.AMMUNITION_SLOT); ammo = item; },
     refreshItems: () => amounts.push(ammo.getAmount()),
   };
-  const p = { getEquipment: () => equipment, sendMessage() {},
+  const p = { getEquipment: () => equipment, getPrivateArea: () => null, sendMessage() {},
     getCombat: () => ({ getRangedWeapon: () => RangedWeapon.SHORTBOW, getAmmunition: () => Ammunition.BRONZE_ARROW }) };
   CombatFactory.decrementAmmo(p, null, 1);
   assert.equal(ammo.getAmount(), 1); assert.deepEqual(amounts, [1]);
@@ -88,6 +88,7 @@ test('a shot refreshes the native equipment counter immediately, including the f
 const { CombatFactory: Factory } = require('../dist/game/content/combat/CombatFactory');
 const { Equipment: Slots } = require('../dist/game/model/container/impl/Equipment');
 const { Item: GroundItem } = require('../dist/game/model/Item');
+const { Location } = require('../dist/game/model/Location');
 const { ItemOnGroundManager } = require('../dist/game/entity/impl/grounditem/ItemOnGroundManager');
 const { PluginManager } = require('../dist/plugins/PluginManager');
 
@@ -115,7 +116,7 @@ ItemOnGroundManager.registerLocation = (player, item, position) => {
   drops.push({ id: item.getId(), amount: item.getAmount(), position });
 };
 
-const POS = { x: 3000, y: 3000, z: 0 };
+const POS = new Location(3000, 3000, 0);
 
 function ammoHarness({ itemId = Items.BRONZE_ARROW, amount = 5, capeId = -1, bodyId = -1, rangedWeapon = RangedWeapon.SHORTBOW } = {}) {
   let ammo = new GroundItem(itemId, amount);
@@ -128,6 +129,7 @@ function ammoHarness({ itemId = Items.BRONZE_ARROW, amount = 5, capeId = -1, bod
   };
   const player = {
     getEquipment: () => equipment,
+    getPrivateArea: () => null,
     sendMessage() {},
     getCombat: () => ({ getRangedWeapon: () => rangedWeapon, getAmmunition: () => Ammunition.getForItem(itemId) }),
   };
@@ -340,10 +342,20 @@ test('amethyst arrows resolve with their cache visuals and only fit magic-tier b
 
   for (const bow of [
     RangedWeapon.MAGIC_LONGBOW, RangedWeapon.MAGIC_SHORTBOW, RangedWeapon.MAGIC_COMP_BOW,
-    RangedWeapon.SEERCULL, RangedWeapon.THIRD_AGE_BOW, RangedWeapon.ZARYTE_BOW,
-    RangedWeapon.GODBOW, RangedWeapon.TWISTED_BOW, RangedWeapon.SCORCHING_BOW, RangedWeapon.DARK_BOW,
+    RangedWeapon.SEERCULL, RangedWeapon.THIRD_AGE_BOW,
+    RangedWeapon.TWISTED_BOW, RangedWeapon.SCORCHING_BOW, RangedWeapon.DARK_BOW,
   ]) assert.ok(bow.getAmmunitionData().includes(ammo), 'magic-tier or higher bow can fire amethyst arrows');
   assert.ok(!RangedWeapon.YEW_SHORTBOW.getAmmunitionData().includes(ammo), 'yew bows cannot fire amethyst arrows');
+});
+
+// GODBOW (19143, 19146, 19149) and ZARYTE_BOW (20171) were RS2-era ids: in the OSRS cache they are a half full wine
+// jug, unfermented wine, a wizard's mind bomb and a steel platebody (g), so none of them is a ranged weapon.
+test('the old god bow and Zaryte bow ids are not ranged weapons', () => {
+  for (const id of [19143, 19146, 19149, 20171]) {
+    assert.equal(RangedWeapon.rangedWeapons.get(id), undefined, `${id}`);
+  }
+  assert.equal(RangedWeapon.GODBOW, undefined);
+  assert.equal(RangedWeapon.ZARYTE_BOW, undefined);
 });
 
 test('projectiles use the OSRS projanim flight times', () => {
@@ -360,17 +372,20 @@ test('projectiles use the OSRS projanim flight times', () => {
   assert.equal(RangedCombatMethod.projectileEnd(doubleArrowTwo, 5), 105);
 });
 
-test('ammo is consumed when the projectile lands, not at fire', () => {
+test('ammo is paid at fire; only the floor drop waits for the landing', () => {
+  // rsprox_transcripts/237/01156.txt: the worn count drops on the tick the arrow leaves, the arrow lands later.
   const { TaskManager } = require('../dist/game/task/TaskManager');
   const { CombatFactory: CF } = require('../dist/game/content/combat/CombatFactory');
+  drops.length = 0;
   const harness = ammoHarness({ amount: 5 });
-  CF.decrementAmmo(harness.player, POS, 1, 3);
-  assert.equal(harness.ammo().getAmount(), 5, 'still in the quiver while the arrow flies');
+  roll(0.50, () => CF.decrementAmmo(harness.player, POS, 1, 3));
+  assert.equal(harness.ammo().getAmount(), 4, 'paid as the arrow leaves');
   TaskManager.process();
   TaskManager.process();
-  assert.equal(harness.ammo().getAmount(), 5, 'not before the flight ends');
+  assert.deepEqual(drops, [], 'not on the floor before the flight ends');
   TaskManager.process();
   assert.equal(harness.ammo().getAmount(), 4);
+  assert.deepEqual(drops, [{ id: Items.BRONZE_ARROW, amount: 1, position: POS }]);
 });
 
 test('hits on NPCs take the processing-order tick; hits on players leave it to PID', () => {
@@ -562,11 +577,8 @@ function fireNativeArrow(player, rollValue) {
   const target = NPC.create(NpcIdentifiers.MAN, new Location(3204, 3200));
   const method = new RangedCombatMethod();
   assert.equal(method.canAttack(player, target), true);
-  const weaponAmount = player.getEquipment().get(Slots.WEAPON_SLOT).getAmount();
-  const ammoAmount = player.getEquipment().get(Slots.AMMUNITION_SLOT).getAmount();
-  roll(rollValue, () => method.start(player, target));
-  assert.equal(player.getEquipment().get(Slots.WEAPON_SLOT).getAmount(), weaponAmount, 'launch does not consume the weapon stack');
-  assert.equal(player.getEquipment().get(Slots.AMMUNITION_SLOT).getAmount(), ammoAmount, 'launch does not consume the quiver stack');
+  roll(rollValue, () => { method.start(player, target); method.hits(player, target); method.finished(player, target); });
+  assert.deepEqual(drops, [], 'nothing lands on the floor at launch');
   for (let tick = 0; tick < 3; tick++) TaskManager.process();
   return method;
 }
@@ -602,7 +614,7 @@ for (const { bow, travel, launch } of BOW_OF_FAERDHINEN_ARROWS) {
   });
 }
 
-test('native thrown and crossbow shots still consume their actual ammunition on impact', (t) => {
+test('native thrown and crossbow shots still consume their actual ammunition', (t) => {
   for (const [weaponId, ammoId, weaponAmount, weaponLeft, ammoLeft, droppedId] of [
     [Items.RUNE_KNIFE, -1, 5, 4, 0, Items.RUNE_KNIFE],
     [Items.DRAGON_CROSSBOW, Items.DRAGONSTONE_DRAGON_BOLTS_E_, 1, 1, 4, Items.DRAGONSTONE_DRAGON_BOLTS_E_],
@@ -648,7 +660,8 @@ test('Fire Warrior ordinary attack eligibility and queued hits', async t => {
   const quest = QuestRuntime.questNamed('Temple of Ikov'); assert.ok(quest);
   assert.equal(core.CacheDefinitions.getNpcId('ikov_firewarrior'),3448);
   assert.equal(core.CacheDefinitions.getObjId('ice_arrow'),78);
-  assert.equal(AreaManager.areas.length,0,'selective fixture has not registered full-world areas');
+  assert.deepEqual(AreaManager.areas.map(area=>area.constructor.name),['TempleOfIkovIceChests'],
+    'selective fixture registers only the quest-owned chest area');
   const oldCycle=core.World.processCycle, oldSubmit=core.TaskManager.submit, tasks=[];
   const oldError=console.error, errors=[];
   console.error=(...args)=>{ errors.push(args.map(String).join(' ')); oldError.apply(console,args); };
@@ -716,7 +729,7 @@ test('Fire Warrior ordinary attack eligibility and queued hits', async t => {
     AreaManager.process(p); AreaManager.process(npc);
     assert.equal(AreaManager.inMulti(npc),false,'quest-room fixture is not in a multi area');
     assert.equal(npc.isMultiCombat(),false,'the cache NPC is not always multi');
-    return {p,npc};
+    return {p,npc,channel};
   }
   function equip(p,weapon,ammo,ammoCount=1,style=core.WeaponInterfaces.SHORTBOW) {
     const definition=core.ItemDefinition.forId(weapon);
@@ -843,7 +856,7 @@ test('Fire Warrior ordinary attack eligibility and queued hits', async t => {
       const hp=npc.getHitpoints(); p.getCombat().attack(npc); step(p,npc);
       const queued=npc.getCombat().getHitQueue().hasPendingHitFrom(p);
       assert.equal(equipment.get(core.Equipment.AMMUNITION_SLOT),stack);
-      assert.equal(stack.getAmount(),10,'the delayed debit has not happened at launch');
+      assert.equal(stack.getAmount(),8,'both arrows are paid at launch');
       // Stop only the next attack; the launched target hit and unkeyed ammo task remain queued.
       p.getCombat().reset();
       step(p,npc,6);
@@ -856,28 +869,28 @@ test('Fire Warrior ordinary attack eligibility and queued hits', async t => {
       assert.equal(bow.getId(),I.DARK_BOW); assert.equal(bow.getAmount(),1);
     });
   }
-  await t.test('dark bow cannot fire with only one ice arrow',st=>{
+  // Wiki (Dark bow): "the bow may also be fired with only one arrow equipped": one arrow, one hit.
+  await t.test('dark bow fires its one ice arrow as a single shot',st=>{
     const {p,npc}=actors(st,core.NpcIdentifiers.MAN);
     const method=equip(p,I.DARK_BOW,I.ICE_ARROWS,1,core.WeaponInterfaces.DARK_BOW);
     forceAccuracy(st,p,npc);
     const inventory=p.getInventory(); inventory.adds(I.ICE_ARROWS,3);
-    const stack=p.getEquipment().get(core.Equipment.AMMUNITION_SLOT), hp=npc.getHitpoints();
+    const hp=npc.getHitpoints();
     const bow=p.getEquipment().get(core.Equipment.WEAPON_SLOT);
-    assert.equal(stack.getId(),I.ICE_ARROWS); assert.equal(stack.getAmount(),1);
-    assert.equal(bow.getId(),I.DARK_BOW); assert.equal(bow.getAmount(),1);
-    assert.equal(inventory.getAmount(I.ICE_ARROWS),3);
+    assert.equal(p.getEquipment().get(core.Equipment.AMMUNITION_SLOT).getAmount(),1);
     assert.equal(core.WeaponProfiles.ranged(p).ammoRequired,2);
     assert.equal(core.CombatFactory.canAttackPermission(p,npc,false,method),C.CAN_ATTACK);
-    assert.equal(method.canAttack(p,npc),false);
+    assert.equal(method.canAttack(p,npc),true);
+    assert.equal(core.RangedCombatMethod.arrowsPerShot(p),1);
+    assert.equal(method.hits(p,npc).length,1,'one hit for the one arrow');
     p.getCombat().attack(npc); step(p,npc);
-    assert.equal(npc.getCombat().getHitQueue().hasPendingHitFrom(p),false,'the refused attack queues no hit');
+    assert.equal(npc.getCombat().getHitQueue().hasPendingHitFrom(p),true,'the attack queues its hit');
+    assert.equal(p.getEquipment().get(core.Equipment.AMMUNITION_SLOT).getId(),-1,'the one arrow is paid');
+    p.getCombat().reset();
     step(p,npc,6);
-    assert.equal(npc.getHitpoints(),hp);
-    assert.equal(p.getEquipment().get(core.Equipment.AMMUNITION_SLOT),stack);
-    assert.equal(stack.getId(),I.ICE_ARROWS); assert.equal(stack.getAmount(),1);
-    assert.equal(inventory.getAmount(I.ICE_ARROWS),3);
+    assert.ok(npc.getHitpoints()<hp,'the single arrow lands');
+    assert.equal(inventory.getAmount(I.ICE_ARROWS),3,'nothing taken from the inventory');
     assert.equal(p.getEquipment().get(core.Equipment.WEAPON_SLOT),bow);
-    assert.equal(bow.getId(),I.DARK_BOW); assert.equal(bow.getAmount(),1);
   });
   await t.test('twisted bow still fires ice arrows at the Fire Warrior',st=>{
     const {p,npc}=actors(st); const method=equip(p,I.TWISTED_BOW,I.ICE_ARROWS,1,core.WeaponInterfaces.SHORTBOW); forceAccuracy(st,p,npc);
@@ -892,6 +905,70 @@ test('Fire Warrior ordinary attack eligibility and queued hits', async t => {
     const hp=npc.getHitpoints(); p.getCombat().attack(npc); step(p,npc);
     assert.equal(npc.getCombat().getHitQueue().hasPendingHitFrom(p),true);
     step(p,npc,5); assert.ok(npc.getHitpoints()<hp);
+  });
+  // Supplied stage/actors/equipment and the existing scoped accuracy control;
+  // actual decoded Attack, launch, delayed native impact and animation consumer.
+  // This is server behavior, not a rendered-size or retail-animation claim.
+  await t.test('decoded ice-arrow impact uses the resolved defence instead of the entrance teleport', async st => {
+    const {p,npc,channel}=actors(st);
+    st.after(()=>p.getCombat().reset());
+    const method=equip(p,I.YEW_SHORTBOW,I.ICE_ARROWS,1); forceAccuracy(st,p,npc);
+    assert.equal(method.type(),core.CombatType.RANGED);
+    assert.equal(core.CombatFactory.canAttackPermission(p,npc,false,method),C.CAN_ATTACK);
+    assert.equal(core.World.getNpcs().get(npc.getIndex()),npc);
+    assert.equal(npc.getCurrentDefinition(p).getActions()[1],'Attack','active-cache option 2 is the ordinary attack');
+    const entrance=core.CacheDefinitions.getSeqId('human_smokepuff_tele_appear');
+    const defence=core.CacheDefinitions.getSeqId('human_unarmedblock');
+    assert.equal(entrance,803); assert.ok(Number.isInteger(defence) && defence>=0 && defence!==entrance);
+    const hp=npc.getHitpoints(), maxHit=core.DamageFormulas.sourceMaxHit(p,core.CombatType.RANGED);
+    assert.ok(hp>maxHit && maxHit>0,'one real ranged hit cannot kill this cache actor');
+    const stage=quest.getStage(p), points=p.getAttribute('quest.points') ?? 0;
+    const carried=p.getInventory().getItems().map(item=>item && [item.getId(),item.getAmount()]);
+    const banks=p.getBanks().map(bank=>bank && bank.getItems().map(item=>item && [item.getId(),item.getAmount()]));
+    const execute=core.CombatFactory.executeHit, animate=npc.performAnimation;
+    const impacts=[]; let activeImpact;
+    st.mock.method(core.CombatFactory,'executeHit',function(hit) {
+      if(hit.getAttacker()!==p || hit.getTarget()!==npc) return Reflect.apply(execute,this,[hit]);
+      const shot=hit.getFiredRangedShot();
+      const row={type:hit.getCombatType(),ammo:shot?.ammo?.getId(),damage:hit.getTotalDamage(),
+        hp:npc.getHitpoints(),queued:npc.getCombat().getHitQueue().getQueuedDamage(),animations:[]};
+      activeImpact=row;
+      try { return Reflect.apply(execute,this,[hit]); }
+      finally { impacts.push(row); activeImpact=undefined; }
+    });
+    st.mock.method(npc,'performAnimation',function(animation) {
+      const result=Reflect.apply(animate,this,[animation]);
+      if(activeImpact) activeImpact.animations.push({id:animation.getId(),accepted:this.animation===animation});
+      return result;
+    });
+    const {ClientConnection}=require('../dist/net/NetworkBuilder');
+    const {ClientPacketId}=require('../dist/net/protocol/NativeClientPackets');
+    const {decodeClientPackets}=require('../dist/net/protocol/ClientProtocol');
+    p.getSession().setPlayer(p);
+    const connection=new ClientConnection(channel); connection.player=p;
+    const index=npc.getIndex(), frame=Buffer.from([ClientPacketId.OPNPC2,index>>>8,(index+128)&255,0]); // PacketBuffer.writeShortAddLE: high, low+128.
+    const decoded=decodeClientPackets(frame);
+    assert.deepEqual(decoded,[{type:'npc_option',index,clickType:2}]);
+    await connection.dispatch(decoded); connection.processTurnPackets();
+    assert.equal(p.getCombat().getTarget(),npc,'decoded native input selected the exact registered actor');
+    step(p,npc);
+    assert.equal(npc.getCombat().getHitQueue().hasPendingHitFrom(p),true,'real ranged launch queued a delayed hit');
+    assert.notEqual(p.getEquipment().get(core.Equipment.AMMUNITION_SLOT).getId(),I.ICE_ARROWS,'the one arrow was paid at launch');
+    step(p,npc,5);
+    assert.equal(impacts.length,1,'the sole launched shot reached the native impact consumer once');
+    const impact=impacts[0];
+    assert.equal(impact.type,core.CombatType.RANGED); assert.equal(impact.ammo,I.ICE_ARROWS);
+    assert.ok(impact.damage>0 && impact.hp>impact.queued+impact.damage,'actual impact meets the nonfatal block guard');
+    assert.ok(npc.getHitpoints()>0 && npc.getHitpoints()<hp,'actual queued damage was applied without death');
+    assert.equal(impact.animations.length,1); assert.equal(impact.animations[0].accepted,true,'real Mobile accepted the impact animation');
+    const block=impact.animations[0].id;
+    assert.equal(quest.getStage(p),stage); assert.equal(p.getAttribute('quest.points') ?? 0,points);
+    assert.deepEqual(p.getInventory().getItems().map(item=>item && [item.getId(),item.getAmount()]),carried);
+    assert.deepEqual(p.getBanks().map(bank=>bank && bank.getItems().map(item=>item && [item.getId(),item.getAmount()])),banks);
+    console.log(JSON.stringify({event:'ikov-warrior-ranged-impact',id:npc.getId(),currentPointer:core.World.getNpcs().get(index)===npc,
+      decodedAttack:true,ranged:true,ammo:impact.ammo,positiveDamage:true,nonfatal:true,accepted:true,animation:block}));
+    assert.notEqual(block,entrance,'nonfatal ice-arrow impact must not replay the entrance teleport');
+    assert.equal(block,defence,'the impact uses the existing resolved human-rig defence');
   });
 });
 

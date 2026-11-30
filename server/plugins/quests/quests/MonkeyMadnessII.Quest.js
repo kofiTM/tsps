@@ -93,7 +93,8 @@
  *  - Instanced fights are owner-only spawns: Kruk (6805), Kob (7107), Keef (7105),
  *    the three lab gorillas (7095), four Stronghold gorillas (7097) and demonic
  *    Glough (7101). The Crash Site gorillas (7150/7151, 7144-7149) already exist
- *    as static spawns and are counted instead. Multi-phase Glough is one spawn.
+ *    as static spawns and are counted instead. Glough's owned encounter supplies
+ *    its copied cave, room retreats and attempt/final-credit lifecycle.
  *  - Nieve does not follow: being "recruited" is the stage, and the fight credit
  *    is counted on the player's own kills.
  *  - Zooknock's Kruk-greegree conversation has no MM2 transcript anywhere in the
@@ -303,6 +304,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
 
   const HANDKERCHIEF_ITEM = ItemIdentifiers.HANDKERCHIEF; // 19521
   const MYSTERIOUS_NOTE_ITEM = ItemIdentifiers.MYSTERIOUS_NOTE; // 19505
+  const MYSTERIOUS_NOTE_LEMON_ITEM = ItemIdentifiers.MYSTERIOUS_NOTE_2; // 19507 (mm2_mysterious_note_lemon)
   const MYSTERIOUS_NOTE_HEATED_ITEM = ItemIdentifiers.MYSTERIOUS_NOTE_3; // 19509
   const SCRAWLED_NOTE_ITEM = ItemIdentifiers.SCRAWLED_NOTE_2; // 19511
   const TRANSLATED_NOTE_ITEM = ItemIdentifiers.TRANSLATED_NOTE; // 19513
@@ -318,12 +320,44 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   const MONKEY_TALISMAN_ITEM = ItemIdentifiers.MONKEY_TALISMAN; // 4023
   const KRUKS_PAW_ITEM = ItemIdentifiers.KRUKS_PAW; // 19523
   const KRUK_GREEGREE_ITEM = ItemIdentifiers.KRUK_MONKEY_GREEGREE; // 19525
+  // Canonical Transcript:Zooknock postquest page. These are free replacements,
+  // distinct from the tunnel's paid remains exchange and the MM2 paw quest step.
+  const ZOOKNOCK_RECLAIMS = [
+    ["vCCtz2", "qhilom", ItemIdentifiers.NINJA_MONKEY_GREEGREE],
+    ["eUnnK9", "bzMEBy", ItemIdentifiers.NINJA_MONKEY_GREEGREE_2],
+    ["mmr4it", "l9BRxu", KRUK_GREEGREE_ITEM],
+    ["QE-M1k", "VulznX", ItemIdentifiers.ZOMBIE_MONKEY_GREEGREE],
+    ["0HZd3F", "O3moWv", ItemIdentifiers.ZOMBIE_MONKEY_GREEGREE_2],
+    ["moHRJE", "6WKlze", ItemIdentifiers.GORILLA_GREEGREE],
+    ["FuxRIL", "S-kK90", ItemIdentifiers.BEARDED_GORILLA_GREEGREE],
+    ["Jkpi5j", "g6Dp--", ItemIdentifiers.KARAMJAN_MONKEY_GREEGREE],
+    ["34nXxJ", "1FErIR", ItemIdentifiers.MSPEAK_AMULET],
+    ["zZr5-T", "Xrklqr", ItemIdentifiers._10TH_SQUAD_SIGIL],
+  ];
+  const ZOOKNOCK_RECLAIM_CONDITIONS = new Map(ZOOKNOCK_RECLAIMS.map(([condition, , item]) => [condition, item]));
+  const ZOOKNOCK_RECLAIM_MESSAGES = new Map(ZOOKNOCK_RECLAIMS.map(([, message, item]) => [message, item]));
   const SATCHEL_ITEM = ItemIdentifiers.SATCHEL; // 19527
   const FILLED_SATCHEL_ITEM = ItemIdentifiers.SATCHEL_2; // 19528
   const CHARGED_ONYX_ITEM = ItemIdentifiers.CHARGED_ONYX; // 19560
   const DECONSTRUCTED_ONYX_ITEM = ItemIdentifiers.DECONSTRUCTED_ONYX; // 19562
   const ROYAL_SEED_POD_ITEM = ItemIdentifiers.ROYAL_SEED_POD; // 19564
   const SEED_POD_WILDERNESS_LIMIT = 30;
+  // Commune, as in rsprox.net recordings 1060, 1067, 2950, 3434, 4042, 4155 and 4263 (rev 230-239): on the click
+  // aluft_human_plant_teleport and aluft_plant_pod (both delay 5) and varbit busy; the landing on tick 4 at
+  // 2465,3495; on tick 5 aluft_human_plant_teleport_revers and aluft_plant_pod_revers; on tick 8 the animation
+  // reset, the spam line and busy 0. Sound 469 on the click and the landing is in recording 4042 only.
+  const SEED_POD_LANDING = new Location(2465, 3495, 0);
+  const SEED_POD_LANDING_TICK = 4;
+  const SEED_POD_UNFOLD_AFTER = 1;
+  const SEED_POD_RELEASE_AFTER = 4;
+  const SEED_POD_SEQ = "aluft_human_plant_teleport";
+  const SEED_POD_SEQ_REVERSE = "aluft_human_plant_teleport_revers";
+  const SEED_POD_SPOTANIM = "aluft_plant_pod";
+  const SEED_POD_SPOTANIM_REVERSE = "aluft_plant_pod_revers";
+  const SEED_POD_SOUND = 469;
+  const SEED_POD_CLIENT_DELAY = 5;
+  const SEED_POD_MESSAGE = "The Royal seed pod teleports you to the Grand Tree.";
+  const BUSY_VARBIT = "busy";
   const BANANA_ITEM = ItemIdentifiers.BANANA; // 1963
 
   // The cache resolves these multi-locs per player through the mm2 varbits, but the
@@ -409,7 +443,6 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     new Location(2432, 3510, 0),
   ];
   const CRASH_LANDING = new Location(2130, 5645, 0);
-  const GLOUGH_SPAWN = new Location(2075, 5677, 0);
   const CRASH_ZONE = { minX: 2050, maxX: 2167, minY: 5640, maxY: 5695, levels: [0] };
   const GRAND_TREE_KING = new Location(2465, 3496, 0);
   const AWOWOGEI_SPAWN = new Location(2803, 2764, 0);
@@ -451,6 +484,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   const npcs = new Map(); // player -> { kruk, lab: [], stronghold: [], glough, awowogei, kob, keef }
 
   let quest;
+  let gloughEncounter;
 
   // ==========================================================================
   // Small helpers
@@ -689,9 +723,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   }
 
   function spawnDemonicGlough(player) {
-    const state = playerState(player);
-    if (alive(state.glough)) return;
-    state.glough = spawnOwnerNpc(player, GLOUGH_DEMON_ID, GLOUGH_SPAWN);
+    return gloughEncounter.start(player);
   }
 
   // ==========================================================================
@@ -849,6 +881,42 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
       return true;
     }
     play(player, npcId, "chapter-iv-talking-to-lumo");
+    return true;
+  }
+
+  // MM1 asks before opening a paid tunnel exchange. Keep the quest's Talk-to
+  // ownership here; item-on-NPC dispatch runs every hook even after handled.
+  function answerZooknockOwnership(event) {
+    if (!ZOOKNOCK_IDS.has(event.npcId)) return;
+    const stage = stageOf(event.player);
+    event.owned = stage === STAGE_KRUK_KILLED || stage >= STAGE_ZOOKNOCK_SAVED
+      || (stage >= STAGE_GREE_GREE && !hasKrukGreegree(event.player));
+  }
+
+  function isPostquestZooknock(event) {
+    return event.npcId === NpcIdentifiers.ZOOKNOCK_4 && stageOf(event.player) >= STAGE_COMPLETE
+      && event.pages?.some(page => page.page === ZOOKNOCK_PAGE && page.variants?.includes(POST_QUEST));
+  }
+
+  function hasReclaim(player, itemId) {
+    return hasItem(player, itemId) || bankHasItem(player, itemId);
+  }
+
+  function handleZooknockReclaim(event) {
+    const itemId = ZOOKNOCK_RECLAIM_MESSAGES.get(event.stepId);
+    if (event.kind !== "message" || !itemId || !isPostquestZooknock(event)) return false;
+    event.handled = true;
+    // Recheck at delivery, not just while resolving the condition. Never replace
+    // an already-owned item or drop a free reward on a full inventory.
+    if (hasReclaim(event.player, itemId)) {
+      event.player.sendMessage("You already have one of those.");
+      event.end = true;
+    } else if (!tryAddItem(event.player, itemId)) {
+      event.player.sendMessage("You need a free inventory slot before Zooknock can hand you a replacement.");
+      event.end = true;
+    } else {
+      event.box = { items: [itemId] };
+    }
     return true;
   }
 
@@ -1038,6 +1106,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   // ==========================================================================
 
   function handleDialogueAction(event) {
+    if (handleZooknockReclaim(event)) return;
     const { player, stepId } = event;
     if (!DIALOGUE_NPC_IDS.has(event.npcId)) return;
     switch (stepId) {
@@ -1046,8 +1115,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
         advance(player, STAGE_ANITA);
         return;
       case "B8_LH9": // half-burned note in the ashes
-        if (!hasItem(player, MYSTERIOUS_NOTE_ITEM) && !hasItem(player, MYSTERIOUS_NOTE_HEATED_ITEM)
-          && !hasItem(player, SCRAWLED_NOTE_ITEM) && !hasItem(player, TRANSLATED_NOTE_ITEM)) {
+        if (!hasMysteriousNote(player)) {
           addItem(player, MYSTERIOUS_NOTE_ITEM);
         }
         return;
@@ -1115,6 +1183,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
       case "d_zUT5": // Glough consumes the mutagen
         return;
       case "DPLs0V": // Glough retreats
+        if (stageOf(player) === STAGE_CRASH_GORILLAS) spawnDemonicGlough(player);
         return;
       case "7wLJF6": // Glough falls, the cavern collapses
         advance(player, STAGE_ZOOKNOCK_SAVED);
@@ -1227,6 +1296,9 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   }
 
   function answerCondition(event) {
+    if (isPostquestZooknock(event) && ZOOKNOCK_RECLAIM_CONDITIONS.has(event.stepId)) {
+      return hasReclaim(event.player, ZOOKNOCK_RECLAIM_CONDITIONS.get(event.stepId));
+    }
     const { player, stepId } = event;
     if (!DIALOGUE_NPC_IDS.has(event.npcId)) return null;
     switch (stepId) {
@@ -1333,8 +1405,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     if (FIRE_REMAINS_IDS.has(objectId) && option === "Investigate") {
       event.handled = true;
       if (stageOf(player) < STAGE_ANITA) return;
-      if (!hasItem(player, MYSTERIOUS_NOTE_ITEM) && !hasItem(player, MYSTERIOUS_NOTE_HEATED_ITEM)
-        && !hasItem(player, SCRAWLED_NOTE_ITEM) && !hasItem(player, TRANSLATED_NOTE_ITEM)) {
+      if (!hasMysteriousNote(player)) {
         addItem(player, MYSTERIOUS_NOTE_ITEM);
       }
       play(player, NpcIdentifiers.KING_NARNODE_SHAREEN, "chapter-i-searching-fire-remains");
@@ -1343,10 +1414,8 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     }
     if (objectId === CANDLES_ID && option === "Investigate") {
       event.handled = true;
-      if (hasItem(player, MYSTERIOUS_NOTE_ITEM)) {
-        player.getInventory().deleteNumber(MYSTERIOUS_NOTE_ITEM, 1);
-        addItem(player, MYSTERIOUS_NOTE_HEATED_ITEM);
-        player.sendMessage("You hold the note over the candle; hidden writing starts to brown.");
+      if (hasItem(player, MYSTERIOUS_NOTE_LEMON_ITEM)) {
+        heatLemonNote(player);
       } else {
         player.sendMessage("A candle burns on the table.");
       }
@@ -1470,7 +1539,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   }
 
   function hasMysteriousNote(player) {
-    return hasItem(player, MYSTERIOUS_NOTE_ITEM) || hasItem(player, MYSTERIOUS_NOTE_HEATED_ITEM)
+    return hasItem(player, MYSTERIOUS_NOTE_ITEM) || hasItem(player, MYSTERIOUS_NOTE_LEMON_ITEM) || hasItem(player, MYSTERIOUS_NOTE_HEATED_ITEM)
       || hasItem(player, SCRAWLED_NOTE_ITEM) || hasItem(player, TRANSLATED_NOTE_ITEM);
   }
 
@@ -1491,6 +1560,9 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
       api.sendMultiChatboxPrompt(player, "Enter the hidden trapdoor?", "Yes.", () => {
         player.moveTo(DUNGEON_ENTRY);
         player.sendMessage("You enter the Ape Atoll dungeon.");
+        // Wiki (Monkey Madness II): entering Kruk's Dungeon to find Kruk, the greegree will "wrench itself from your
+        // hands", dropping to the ground with a full inventory. The later Kruk-greegree entry needs it worn.
+        if (stage === STAGE_ARCHER_ASKED) api.emitCustomEvent("greegree:wrench-off", { player });
       }, "No.", () => player.getPacketSender().sendInterfaceRemoval());
       return;
     }
@@ -1554,6 +1626,10 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
       player.sendMessage("You see a dark cavern ahead.");
       return;
     }
+    if (stage === STAGE_CRASH_GORILLAS) {
+      spawnDemonicGlough(player);
+      return;
+    }
     if (stage >= STAGE_CRASH_ENTERED) {
       player.moveTo(CRASH_LANDING);
       return;
@@ -1570,6 +1646,17 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     advance(player, STAGE_CRASH_ENTERED);
   }
 
+  // LocTeleports can own the cache cavern's Enter before this quest's generic
+  // object hook. Its successful-arrival event is the normal retry producer;
+  // returning from a failed fight to the parent cave is not another entry.
+  function handleRecordedCavernArrival({ player, objectId, location }) {
+    if (objectId !== CRASH_CAVERN_ID || stageOf(player) !== STAGE_CRASH_GORILLAS
+      || location?.x !== 2026 || location?.y !== 5612 || location?.z !== 0
+      || player.getPrivateArea() != null
+      || !player.getLocation().equals(new Location(2128, 5647, 0))) return;
+    spawnDemonicGlough(player);
+  }
+
   // ==========================================================================
   // Items
   // ==========================================================================
@@ -1580,8 +1667,15 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     if (pair.has(PESTLE_ITEM) && pair.has(LEMON_ITEM)) {
       event.handled = true;
       if (!hasItem(player, LEMON_ITEM)) return;
+      // Wiki (Monkey Madness II): "Use your pestle and mortar on the lemon to apply it to the note."
+      if (!hasItem(player, MYSTERIOUS_NOTE_ITEM)) {
+        player.sendMessage("You need the mysterious note to apply the lemon to.");
+        return;
+      }
       player.getInventory().deleteNumber(LEMON_ITEM, 1);
-      player.sendMessage("You mash the lemon; you can smear the pulp onto the note.");
+      player.getInventory().deleteNumber(MYSTERIOUS_NOTE_ITEM, 1);
+      addItem(player, MYSTERIOUS_NOTE_LEMON_ITEM);
+      player.sendMessage("You mash the lemon and smear the juice onto the note.");
       return;
     }
     if (pair.has(PESTLE_ITEM) && pair.has(GRAPES_ITEM)) {
@@ -1618,12 +1712,20 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
 
   function handleItemOnObject(event) {
     const { itemId, objectId, player } = event;
-    if (itemId === MYSTERIOUS_NOTE_ITEM && objectId === CANDLES_ID) {
+    if (objectId !== CANDLES_ID) return;
+    if (itemId === MYSTERIOUS_NOTE_LEMON_ITEM) {
       event.handled = true;
-      player.getInventory().deleteNumber(MYSTERIOUS_NOTE_ITEM, 1);
-      addItem(player, MYSTERIOUS_NOTE_HEATED_ITEM);
-      player.sendMessage("You hold the note over the candle; hidden writing starts to brown.");
+      if (hasItem(player, MYSTERIOUS_NOTE_LEMON_ITEM)) heatLemonNote(player);
+    } else if (itemId === MYSTERIOUS_NOTE_ITEM) {
+      event.handled = true;
+      player.sendMessage("Nothing interesting happens.");
     }
+  }
+
+  function heatLemonNote(player) {
+    player.getInventory().deleteNumber(MYSTERIOUS_NOTE_LEMON_ITEM, 1);
+    addItem(player, MYSTERIOUS_NOTE_HEATED_ITEM);
+    player.sendMessage("You hold the note over the candle; hidden writing starts to brown.");
   }
 
   function handleItemOnNpc(event) {
@@ -1639,19 +1741,81 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     }
   }
 
+  let seedPodType = null;
+  /** The pod's own teleport: no landing animation of its own; the pod unfolds again the tick after (seedPodTeleport). */
+  function seedPodTeleportType() {
+    const { Animation, Graphic, Priority, Sound, CacheDefinitions } = api.core;
+    const start = new Animation(CacheDefinitions.getSeqId(SEED_POD_SEQ), SEED_POD_CLIENT_DELAY);
+    start.priority = Priority.HIGH;
+    return seedPodType ??= new TeleportType(SEED_POD_LANDING_TICK, start,
+      null, null,
+      new Graphic(CacheDefinitions.getSpotanimId(SEED_POD_SPOTANIM)).withDelay(SEED_POD_CLIENT_DELAY),
+      null, null,
+      { sound: new Sound(SEED_POD_SOUND, 1, 0, 0) });
+  }
+
+  /**
+   * Varbit busy stays set, and the player held, from the click until the pod has folded away on tick 8. One task owns
+   * the hold, keyed to its own object rather than the player (another system's TaskManager.cancelTasks(player) must not
+   * strand them), and its stop() always frees the player.
+   */
+  function seedPodTeleport(player) {
+    const { Animation, Graphic, Priority, CacheDefinitions, Task, TaskManager } = api.core;
+    const sender = player.getPacketSender();
+    TeleportHandler.teleport(player, SEED_POD_LANDING.clone(), seedPodTeleportType(), false, () => {
+      player.getMovementQueue().setBlockMovement(true).reset();
+      sender.sendSound(SEED_POD_SOUND, 1, 0);
+      const hold = new Task(1, {}, false);
+      let ticks = 0, released = false;
+      hold.execute = () => {
+        // Gone (logged out): nothing more to show.
+        if (!player.isRegistered()) return void hold.stop();
+        // Dying: the death owns the movement block and the animation now; only busy is cleared.
+        if (player.isDyingReturn()) {
+          released = true;
+          sender.sendVarbit(CacheDefinitions.getVarbitId(BUSY_VARBIT), 0);
+          return void hold.stop();
+        }
+        ticks++;
+        if (ticks === SEED_POD_UNFOLD_AFTER) {
+          player.performAnimation(new Animation(CacheDefinitions.getSeqId(SEED_POD_SEQ_REVERSE), Priority.HIGH));
+          player.performGraphic(new Graphic(CacheDefinitions.getSpotanimId(SEED_POD_SPOTANIM_REVERSE)));
+        }
+        if (ticks >= SEED_POD_RELEASE_AFTER) {
+          player.performAnimation(Animation.DEFAULT_RESET_ANIMATION);
+          hold.stop();
+          player.sendMessage(SEED_POD_MESSAGE);
+        }
+      };
+      const stop = hold.stop.bind(hold);
+      hold.stop = () => {
+        stop();
+        if (released) return;
+        released = true;
+        player.getMovementQueue().setBlockMovement(false);
+        sender.sendVarbit(CacheDefinitions.getVarbitId(BUSY_VARBIT), 0);
+      };
+      TaskManager.submit(hold);
+    });
+    sender.sendVarbit(CacheDefinitions.getVarbitId(BUSY_VARBIT), 1);
+  }
+
+  function describeTeleports({ list }) {
+    list.push({ path: ["Items", "Royal seed pod"], key: "grand-tree", name: "Grand Tree", location: GRAND_TREE_KING.clone() });
+  }
+
   function handleItemAction(event) {
     const { player, itemId } = event;
     const option = String(event.option ?? "").toLowerCase();
     if (itemId === ROYAL_SEED_POD_ITEM && option === "commune") {
       event.handled = true;
       // Wiki (Royal seed pod): it "can teleport up to level 30 wilderness"; the usual teleport rules apply otherwise.
-      if (!TeleportHandler.checkReqs(player, GRAND_TREE_KING, SEED_POD_WILDERNESS_LIMIT)) return;
-      TeleportHandler.confirm(player, GRAND_TREE_KING, () => TeleportHandler.teleport(player, GRAND_TREE_KING.clone(), TeleportType.NORMAL, false,
-        () => player.sendMessage("The Royal seed pod teleports you to the Grand Tree.")), SEED_POD_WILDERNESS_LIMIT);
+      if (!TeleportHandler.checkReqs(player, SEED_POD_LANDING, SEED_POD_WILDERNESS_LIMIT)) return;
+      TeleportHandler.confirm(player, SEED_POD_LANDING, () => seedPodTeleport(player), SEED_POD_WILDERNESS_LIMIT);
       return;
     }
     if (option !== "read") return;
-    if (itemId === MYSTERIOUS_NOTE_ITEM) {
+    if (itemId === MYSTERIOUS_NOTE_ITEM || itemId === MYSTERIOUS_NOTE_LEMON_ITEM) {
       event.handled = true;
       play(player, NpcIdentifiers.KING_NARNODE_SHAREEN, "chapter-i-reading-the-mysterious-note");
       return;
@@ -1730,7 +1894,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
       return;
     }
     if (npcId === GLOUGH_DEMON_ID) {
-      if (stageOf(player) !== STAGE_CRASH_GORILLAS) return;
+      if (!gloughEncounter.claimDeath(event)) return;
       advance(player, STAGE_GLOUGH_DEFEATED);
       play(player, GLOUGH_CAVERN_ID, "chapter-v-after-defeating-glough");
     }
@@ -1747,7 +1911,6 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     if (attribute(player, CRASH_DEMONIC_ATTRIBUTE) < 2) return;
     advance(player, STAGE_CRASH_GORILLAS);
     play(player, GLOUGH_CAVERN_ID, "chapter-v-after-defeating-all-the-gorillas");
-    spawnDemonicGlough(player);
   }
 
   // ==========================================================================
@@ -2088,6 +2251,7 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   api.persistAttribute(SCRAWLED_READ_ATTRIBUTE);
 
   quest = registerQuest(api, {
+    combatNpcIds: () => [GLOUGH_DEMON_ID, LAB_GORILLA_ID, STRONGHOLD_GORILLA_ID, ...CRASH_TORTURED_IDS, ...CRASH_DEMONIC_IDS],
     key: "monkey_madness_ii",
     name: "Monkey Madness II",
     varpId: 1339,
@@ -2114,6 +2278,9 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
     onReward: grantReward,
   });
 
+  gloughEncounter = require("../monkeymadnessii/Scene.MonkeyMadnessII").attach(api, { stageOf });
+
+  api.onCustomEvent("monkey-madness-ii:zooknock-ownership", answerZooknockOwnership);
   api.onNpcDialogueVariant(selectNarnodeVariant);
   api.onNpcInteraction(handleNpcInteraction);
   api.onObjectInteraction(handleObjectInteraction);
@@ -2123,6 +2290,8 @@ module.exports = function registerMonkeyMadnessIIQuest(api) {
   api.onItemAction(handleItemAction);
   api.onNpcDeath(handleNpcDeath);
   api.onZoneEnter(CRASH_ZONE, handleCrashZone);
+  api.onCustomEvent("adminpanel:teleport-destinations", describeTeleports);
+  api.onCustomEvent("loc-teleports:arrived", handleRecordedCavernArrival);
   api.onNpcDialogueCondition(answerCondition);
   api.onCustomEvent("quest:completed", handleQuestCompleted);
   api.onCustomEvent("npc-dialogue:action", handleDialogueAction);

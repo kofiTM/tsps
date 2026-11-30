@@ -3,9 +3,17 @@
 const controls = new Map();
 let services;
 
-function controlBot({ player, parts }) {
+function trackControlSession(target, owner) {
+  controls.set(target, owner);
+}
+
+function untrackControlSession(target, owner) {
+  if (controls.get(target) === owner) controls.delete(target);
+}
+
+function controlBot({ player, parts = [], username }) {
   const { api, runtime, resetMovementState } = services;
-  const name = parts.slice(1).join(" ").replace(/_/g, " ").toLowerCase();
+  const name = (username ?? parts.slice(1).join(" ")).replace(/_/g, " ").toLowerCase();
   const entry = [...runtime.entriesByUsername.values()].find(({ player: bot }) =>
     bot.getUsername().toLowerCase() === name || bot.getDisplayName().toLowerCase() === name);
   if (!entry || !runtime.playerBotUsernames.has(entry.player.getUsername()) || entry.manuallyControlled) {
@@ -14,7 +22,7 @@ function controlBot({ player, parts }) {
   }
   const bot = entry.player;
   const released = () => {
-    controls.delete(bot);
+    untrackControlSession(bot, player);
     entry.manuallyControlled = false;
     if (!entry.behaviorPaused) resetMovementState(bot);
   };
@@ -24,16 +32,16 @@ function controlBot({ player, parts }) {
     player.sendMessage("Unable to take control: finish any active interaction first, and use a headless bot.");
     return true;
   }
-  controls.set(bot, player);
+  trackControlSession(bot, player);
   resetMovementState(bot);
   bot.sendMessage(`Controlling ${bot.getDisplayName()}. Use ::botback to return to ${player.getUsername()}.`);
   return true;
 }
 
 /** Copies the administrator's base levels and experience onto an active bot. */
-function copyStatsToBot({ player, parts }) {
+function copyStatsToBot({ player, parts = [], username }) {
   const { api, runtime } = services;
-  const name = parts.slice(1).join(" ").replace(/_/g, " ").toLowerCase();
+  const name = (username ?? parts.slice(1).join(" ")).replace(/_/g, " ").toLowerCase();
   const entry = [...runtime.entriesByUsername.values()].find(({ player: bot }) =>
     bot.getUsername().toLowerCase() === name || bot.getDisplayName().toLowerCase() === name);
   if (!entry || !runtime.playerBotUsernames.has(entry.player.getUsername())) {
@@ -66,9 +74,9 @@ function copyStatsToBot({ player, parts }) {
 }
 
 /** Copies the administrator's worn equipment onto an active bot, empty slots included. */
-function copyGearToBot({ player, parts }) {
+function copyGearToBot({ player, parts = [], username }) {
   const { api, runtime } = services;
-  const name = parts.slice(1).join(" ").replace(/_/g, " ").toLowerCase();
+  const name = (username ?? parts.slice(1).join(" ")).replace(/_/g, " ").toLowerCase();
   const entry = [...runtime.entriesByUsername.values()].find(({ player: bot }) =>
     bot.getUsername().toLowerCase() === name || bot.getDisplayName().toLowerCase() === name);
   if (!entry || !runtime.playerBotUsernames.has(entry.player.getUsername())) {
@@ -123,4 +131,4 @@ function registerBotControlCommands(options) {
   api.onPlayerDisconnect(releaseRemovedPlayer);
 }
 
-module.exports = { registerBotControlCommands };
+module.exports = { registerBotControlCommands, trackControlSession, untrackControlSession, controlBot, copyStatsToBot, copyGearToBot };

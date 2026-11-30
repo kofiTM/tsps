@@ -1,0 +1,651 @@
+{
+ "name": "solak",
+ "about": [
+  "Solak, Guardian of the Grove (RS3 npc 25513) and the helpers of his fight that have no body of their own in RS3.",
+  "RS3's definition (node cli.js rs3 npc 25513): models 37467 and 37442, size 3, scale 128, ambient 74, animation set 4232. Model 37442 is 25 hidden triangles and nothing else: the points 25 of his joints turn about. Ported without it his hands, shoulders and feet fly off as he moves (the first dry run showed exactly that), so \"model.rs3\" is the list of both.",
+  "Animations: all 32 on RS3 skeleton 4921 (227 transforms, bone labels up to 188: one skeleton row, nothing renumbered). Nine have a use the cache or the RS3 950 server proves: stand 31737, turn 31738 and walk 31739 are his animation set 4232; 31743 is the stand of set 4235 (RS3 npcs 25507 and 25511: the freed Solak, lying where he fell, which is why that NPC is size 5); 31768 the stand of set 4239 (npc 25523, his conscience, \"Withering\": kneeling); 31774 the stand of set 4240 (npc 25514: the other form you can attack, which has no walk: taken as the rooted stance); 31763, 31797 and 31848 are the three the 950 server plays (melee auto, Blight Leak, the phase-4 change). The other 23 are named by their RS3 number: nobody has shown what they are for, and they are not to be named by eye.",
+  "His first sheets showed the walk swaying two and a half tiles each way and the freed Solak nowhere at all (1,097 units under the floor). That was the Studio, not RS3: it wrote every move of an RS3 animation four times too far (RS3 frames move in RS3 model units, four to a game unit; lib/rs3anim.js MOVE_UNITS). Fixed 28 Nov 2026, and the Angel of Death's and Vorago's animations were rebuilt with it.",
+  "Model: 11,737 RS3 triangles cut to about 6,000, because one model travels in one 65,535 byte packet. plates auto: RS3's own model stretches 868 faces between the same bones in these animations (the bark between his shoulders and arms), so those are left to stretch as RS3 has them. Tone: his textures are dark, like the Angel of Death's; gamma 0.65 lifts the bark to the brown RS3 shows and max 0.64 keeps the pale stone of his face ring under white in ambient 74 (RS3's own value for him). NOT checked against a recording of the real fight yet.",
+  "NPCs. RS3 has five Solaks on this one model and so does this: 60024 before the fight (25512: Talk to, Quick start, Exit arena), 60020 fighting (25513), 60021 rooted (25514), 60022 his conscience in the mind (25523: Heal), 60023 freed (25511: Talk to, Exit arena; size 5 as RS3 has it).",
+  "NPCs. RS3 has five Solaks on this one model and so does this: 60024 before the fight (25512: Talk to, Quick start, Exit arena), 60020 fighting (25513), 60021 rooted (25514), 60022 his conscience in the mind (25523: Heal), 60023 freed (25511: Talk to, Exit arena; size 5 as RS3 has it).",
+  "Stand-ins. Merethiel (25504, 25505, 25510), Erethdor (25525) and his manifestations (25527) are elves of the game under RS3's names and options: RS3's own models are on RS3's human skeleton, whose frame base the Studio cannot read yet, and Erethdor's attack 37462 is a bone animation.",
+  "Stand-ins. Merethiel (25504, 25505, 25510) is the game's Eluned (5304) and Erethdor (25525) and his manifestations (25527) are the game's Elf Archers (5295, 5296), under RS3's names and options: RS3's own models are on RS3's human skeleton, whose frame base the Studio cannot read yet, and Erethdor's attack 37462 is a bone animation."
+ ],
+ "animations": {
+  "skeleton": 4921,
+  "baseRow": 65400,
+  "template": 7018,
+  "step": 2,
+  "port": [
+   {
+    "rs3": 31737,
+    "id": 60600,
+    "name": "solak stand"
+   },
+   {
+    "rs3": 31738,
+    "id": 60601,
+    "name": "solak turn"
+   },
+   {
+    "rs3": 31739,
+    "id": 60602,
+    "name": "solak walk"
+   },
+   {
+    "rs3": 31743,
+    "id": 60603,
+    "name": "solak freed stand"
+   },
+   {
+    "rs3": 31762,
+    "id": 60604,
+    "name": "solak 31762 (use not known)"
+   },
+   {
+    "rs3": 31763,
+    "id": 60605,
+    "name": "solak melee auto"
+   },
+   {
+    "rs3": 31764,
+    "id": 60606,
+    "name": "solak 31764 (use not known)"
+   },
+   {
+    "rs3": 31765,
+    "id": 60607,
+    "name": "solak 31765 (use not known)"
+   },
+   {
+    "rs3": 31766,
+    "id": 60608,
+    "name": "solak 31766 (use not known)"
+   },
+   {
+    "rs3": 31768,
+    "id": 60609,
+    "name": "solak conscience stand"
+   },
+   {
+    "rs3": 31769,
+    "id": 60610,
+    "name": "solak 31769 (use not known)"
+   },
+   {
+    "rs3": 31770,
+    "id": 60611,
+    "name": "solak 31770 (use not known)"
+   },
+   {
+    "rs3": 31771,
+    "id": 60612,
+    "name": "solak 31771 (use not known)"
+   },
+   {
+    "rs3": 31772,
+    "id": 60613,
+    "name": "solak 31772 (use not known)"
+   },
+   {
+    "rs3": 31773,
+    "id": 60614,
+    "name": "solak 31773 (use not known)"
+   },
+   {
+    "rs3": 31774,
+    "id": 60615,
+    "name": "solak rooted stand"
+   },
+   {
+    "rs3": 31775,
+    "id": 60616,
+    "name": "solak 31775 (use not known)"
+   },
+   {
+    "rs3": 31776,
+    "id": 60617,
+    "name": "solak 31776 (use not known)"
+   },
+   {
+    "rs3": 31778,
+    "id": 60618,
+    "name": "solak 31778 (use not known)"
+   },
+   {
+    "rs3": 31782,
+    "id": 60619,
+    "name": "solak 31782 (use not known)"
+   },
+   {
+    "rs3": 31796,
+    "id": 60620,
+    "name": "solak 31796 (use not known)"
+   },
+   {
+    "rs3": 31797,
+    "id": 60621,
+    "name": "solak blight leak"
+   },
+   {
+    "rs3": 31815,
+    "id": 60622,
+    "name": "solak 31815 (use not known)"
+   },
+   {
+    "rs3": 31817,
+    "id": 60623,
+    "name": "solak 31817 (use not known)"
+   },
+   {
+    "rs3": 31845,
+    "id": 60624,
+    "name": "solak 31845 (use not known)"
+   },
+   {
+    "rs3": 31846,
+    "id": 60625,
+    "name": "solak 31846 (use not known)"
+   },
+   {
+    "rs3": 31847,
+    "id": 60626,
+    "name": "solak 31847 (use not known)"
+   },
+   {
+    "rs3": 31848,
+    "id": 60627,
+    "name": "solak phase 4"
+   },
+   {
+    "rs3": 31851,
+    "id": 60628,
+    "name": "solak 31851 (use not known)"
+   },
+   {
+    "rs3": 31861,
+    "id": 60629,
+    "name": "solak 31861 (use not known)"
+   },
+   {
+    "rs3": 36277,
+    "id": 60630,
+    "name": "solak 36277 (use not known)"
+   },
+   {
+    "rs3": 36278,
+    "id": 60631,
+    "name": "solak 36278 (use not known)"
+   }
+  ]
+ },
+ "model": {
+  "rs3": [
+   37467,
+   37442
+  ],
+  "file": "solak/osrs.dat",
+  "tris": 5900,
+  "limit": 1.3,
+  "plates": "auto",
+  "tone": {
+   "all": {
+    "gamma": 0.65,
+    "max": 0.64,
+    "sat": 1.1
+   }
+  }
+ },
+ "show": [
+  60600,
+  60602,
+  60605,
+  60621,
+  60627,
+  60615,
+  60603,
+  60609
+ ],
+ "props": [
+  {
+   "file": "solak/limb.dat",
+   "orb": {
+    "radius": 46,
+    "shell": [
+     70,
+     205,
+     235
+    ],
+    "shellSeeThrough": 110,
+    "core": [
+     205,
+     250,
+     255
+    ],
+    "coreRadius": 20
+   },
+   "lift": 60
+  },
+  {
+   "file": "solak/storm.dat",
+   "orb": {
+    "radius": 95,
+    "shell": [
+     120,
+     215,
+     245
+    ],
+    "shellSeeThrough": 140,
+    "core": [
+     235,
+     252,
+     255
+    ],
+    "coreRadius": 40
+   },
+   "lift": 150
+  },
+  {
+   "file": "solak/eruption.dat",
+   "orb": {
+    "radius": 50,
+    "shell": [
+     60,
+     225,
+     190
+    ],
+    "shellSeeThrough": 110,
+    "core": [
+     210,
+     255,
+     235
+    ],
+    "coreRadius": 22
+   },
+   "lift": 70
+  }
+ ],
+ "create": {
+  "npcs": [
+   {
+    "name": "Solak, Guardian of the Grove",
+    "base": null,
+    "id": 60020,
+    "fields": {
+     "size": 3,
+     "combatLevel": 7000,
+     "ambient": 74,
+     "contrast": 0,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": 60600,
+     "walkSeqId": 60602,
+     "walkBackSeqId": 60602,
+     "walkLeftSeqId": 60602,
+     "walkRightSeqId": 60602,
+     "runSeqId": -1,
+     "runBackSeqId": -1,
+     "runLeftSeqId": -1,
+     "runRightSeqId": -1,
+     "turnLeftSeqId": 60601,
+     "turnRightSeqId": 60601,
+     "attackSpeed": 5
+    },
+    "combat": {
+     "anims": {
+      "attack": 60605,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 3
+    }
+   },
+   {
+    "name": "Solak, Guardian of the Grove",
+    "base": null,
+    "id": 60021,
+    "fields": {
+     "size": 3,
+     "combatLevel": 7000,
+     "ambient": 74,
+     "contrast": 0,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": 60615,
+     "walkSeqId": -1,
+     "walkBackSeqId": -1,
+     "walkLeftSeqId": -1,
+     "walkRightSeqId": -1,
+     "runSeqId": -1,
+     "runBackSeqId": -1,
+     "runLeftSeqId": -1,
+     "runRightSeqId": -1,
+     "turnLeftSeqId": -1,
+     "turnRightSeqId": -1,
+     "attackSpeed": 5
+    },
+    "combat": {
+     "anims": {
+      "attack": 60605,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 3
+    }
+   },
+   {
+    "name": "Solak, Guardian of the Grove (Withering)",
+    "base": null,
+    "id": 60022,
+    "fields": {
+     "size": 3,
+     "combatLevel": 7000,
+     "ambient": 74,
+     "contrast": 0,
+     "actions": [
+      "Heal"
+     ],
+     "idleSeqId": 60609,
+     "walkSeqId": -1,
+     "walkBackSeqId": -1,
+     "walkLeftSeqId": -1,
+     "walkRightSeqId": -1,
+     "runSeqId": -1,
+     "runBackSeqId": -1,
+     "runLeftSeqId": -1,
+     "runRightSeqId": -1,
+     "turnLeftSeqId": -1,
+     "turnRightSeqId": -1,
+     "attackSpeed": 5
+    }
+   },
+   {
+    "name": "Solak, Guardian of the Grove",
+    "base": null,
+    "id": 60023,
+    "fields": {
+     "size": 5,
+     "combatLevel": 0,
+     "ambient": 74,
+     "contrast": 0,
+     "actions": [
+      "Talk to",
+      null,
+      "Exit arena"
+     ],
+     "idleSeqId": 60603,
+     "walkSeqId": -1,
+     "walkBackSeqId": -1,
+     "walkLeftSeqId": -1,
+     "walkRightSeqId": -1,
+     "runSeqId": -1,
+     "runBackSeqId": -1,
+     "runLeftSeqId": -1,
+     "runRightSeqId": -1,
+     "turnLeftSeqId": -1,
+     "turnRightSeqId": -1,
+     "attackSpeed": 5
+    }
+   },
+   {
+    "name": "Solak, Guardian of the Grove",
+    "base": null,
+    "id": 60024,
+    "fields": {
+     "size": 3,
+     "combatLevel": 0,
+     "ambient": 74,
+     "contrast": 0,
+     "actions": [
+      "Talk to",
+      null,
+      "Quick start",
+      "Exit arena"
+     ],
+     "idleSeqId": 60600,
+     "walkSeqId": -1,
+     "walkBackSeqId": -1,
+     "walkLeftSeqId": -1,
+     "walkRightSeqId": -1,
+     "runSeqId": -1,
+     "runBackSeqId": -1,
+     "runLeftSeqId": -1,
+     "runRightSeqId": -1,
+     "turnLeftSeqId": -1,
+     "turnRightSeqId": -1,
+     "attackSpeed": 5
+    }
+   },
+   {
+    "name": "Solak's left arm",
+    "base": null,
+    "id": 60025,
+    "model": "solak/limb.dat",
+    "fields": {
+     "size": 1,
+     "combatLevel": 2000,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": -1,
+     "walkSeqId": -1,
+     "ambient": 0,
+     "contrast": 0
+    },
+    "combat": {
+     "anims": {
+      "attack": -1,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 1
+    }
+   },
+   {
+    "name": "Solak's right arm",
+    "base": null,
+    "id": 60026,
+    "model": "solak/limb.dat",
+    "fields": {
+     "size": 1,
+     "combatLevel": 2000,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": -1,
+     "walkSeqId": -1,
+     "ambient": 0,
+     "contrast": 0
+    },
+    "combat": {
+     "anims": {
+      "attack": -1,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 1
+    }
+   },
+   {
+    "name": "Solak's left leg",
+    "base": null,
+    "id": 60027,
+    "model": "solak/limb.dat",
+    "fields": {
+     "size": 1,
+     "combatLevel": 2000,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": -1,
+     "walkSeqId": -1,
+     "ambient": 0,
+     "contrast": 0
+    },
+    "combat": {
+     "anims": {
+      "attack": -1,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 1
+    }
+   },
+   {
+    "name": "Solak's right leg",
+    "base": null,
+    "id": 60028,
+    "model": "solak/limb.dat",
+    "fields": {
+     "size": 1,
+     "combatLevel": 2000,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": -1,
+     "walkSeqId": -1,
+     "ambient": 0,
+     "contrast": 0
+    },
+    "combat": {
+     "anims": {
+      "attack": -1,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 1
+    }
+   },
+   {
+    "name": "Anima storm",
+    "base": null,
+    "id": 60032,
+    "model": "solak/storm.dat",
+    "fields": {
+     "size": 1,
+     "combatLevel": 2000,
+     "actions": [
+      "Siphon Blight"
+     ],
+     "idleSeqId": -1,
+     "walkSeqId": -1,
+     "ambient": 0,
+     "contrast": 0
+    }
+   },
+   {
+    "name": "Anima eruption",
+    "base": null,
+    "id": 60033,
+    "model": "solak/eruption.dat",
+    "fields": {
+     "size": 1,
+     "combatLevel": 3000,
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "idleSeqId": -1,
+     "walkSeqId": -1,
+     "ambient": 0,
+     "contrast": 0
+    },
+    "combat": {
+     "anims": {
+      "attack": -1,
+      "block": -1,
+      "death": -1
+     },
+     "deathTicks": 1
+    }
+   },
+   {
+    "name": "Erethdor",
+    "base": 5295,
+    "id": 60034,
+    "model": null,
+    "fields": {
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "combatLevel": 7000
+    },
+    "combat": {
+     "anims": {
+      "attack": 426,
+      "block": -1,
+      "death": 836
+     },
+     "deathTicks": 4
+    }
+   },
+   {
+    "name": "Manifestation of Erethdor",
+    "base": 5296,
+    "id": 60035,
+    "model": null,
+    "fields": {
+     "actions": [
+      null,
+      "Attack"
+     ],
+     "combatLevel": 1000
+    },
+    "combat": {
+     "anims": {
+      "attack": 426,
+      "block": -1,
+      "death": 836
+     },
+     "deathTicks": 4
+    }
+   },
+   {
+    "name": "Merethiel",
+    "base": 5304,
+    "id": 60036,
+    "model": null,
+    "fields": {
+     "actions": [
+      "Talk to"
+     ]
+    }
+   },
+   {
+    "name": "Merethiel",
+    "base": 5304,
+    "id": 60037,
+    "model": null,
+    "fields": {
+     "actions": [
+      "Talk to",
+      null,
+      "Cleanse"
+     ]
+    }
+   },
+   {
+    "name": "Merethiel",
+    "base": 5304,
+    "id": 60038,
+    "model": null,
+    "fields": {
+     "actions": [
+      "Talk to",
+      null,
+      "Exit arena"
+     ]
+    }
+   }
+  ]
+ }
+}

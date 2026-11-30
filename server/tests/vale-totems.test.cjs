@@ -59,6 +59,9 @@ function createPlayer({ fletching = 99, items = [] } = {}) {
   const said = [];
   const dialogueChains = [];
   const messages = [];
+  // Filterable (spam) lines, kept apart from game messages.
+  const spam = [];
+  const actionEvents = [];
   const animations = [];
   const attributes = new Map();
   let menu = null;
@@ -86,9 +89,15 @@ function createPlayer({ fletching = 99, items = [] } = {}) {
     sendCreationMenu: (value) => { menu = value; return sender; },
     sendSound: () => sender,
     sendRunEnergy: () => sender,
+    sendTypedMessage: (type, text) => {
+      const filterable = type === PluginManager.getCoreApi().ChatType.SPAM;
+      (filterable ? spam : messages).push(text);
+      actionEvents.push([filterable ? "spam" : "game", text]);
+      return sender;
+    },
   };
   const player = {
-    inventory, xp, said, dialogueChains, messages, animations, attributes,
+    inventory, xp, said, dialogueChains, messages, spam, actionEvents, animations, attributes,
     menu: () => menu,
     clearMenu: () => { menu = null; },
     // As MovementQueue: `isMoving` is a field, `isMovings()` the query.
@@ -101,7 +110,10 @@ function createPlayer({ fletching = 99, items = [] } = {}) {
     getAttribute: (key) => attributes.get(key),
     setAttribute: (key, value) => attributes.set(key, value),
     getPacketSender: () => sender,
-    sendMessage: (text) => messages.push(text),
+    sendMessage: (text) => {
+      messages.push(text);
+      actionEvents.push(["game", text]);
+    },
     performAnimation: (animation) => animations.push(animation.getId()),
     setPositionToFace() {},
     getRunEnergy: () => energy,
@@ -118,6 +130,7 @@ function createPlayer({ fletching = 99, items = [] } = {}) {
       addExperiences: (skill, amount) => {
         const name = (skill.getName?.() ?? String(skill)).toLowerCase();
         xp[name] = (xp[name] ?? 0) + amount;
+        actionEvents.push(["xp", name, amount]);
       },
     }),
     getInventory: () => ({
@@ -182,11 +195,13 @@ test("the data: every gameval it names exists in the cache, and each site's locs
 test("as captured: Build - nothing to build with, too low a level, then the best log a tick later and the carve menu", () => {
   const empty = createPlayer();
   click(empty, "Totem site", "Build");
-  assert.deepEqual(empty.messages, ["You don't have any logs to build a totem with."]);
+  assert.deepEqual(empty.said, ["You don't have any logs to build a totem with."], "a mesbox");
+  assert.deepEqual(empty.messages, []);
 
   const low = createPlayer({ fletching: 40, items: [item("maple_logs")] });
   click(low, "Totem site", "Build");
-  assert.deepEqual(low.messages, ["You need a Fletching level of 50 to build a maple totem."]);
+  assert.deepEqual(low.said, ["You need a Fletching level of 50 to build a maple totem."], "a mesbox");
+  assert.deepEqual(low.messages, []);
 
   const player = createPlayer({ fletching: 55, items: [item("oak_logs"), item("maple_logs"), item("yew_logs"), item("knife")] });
   click(player, "Totem site", "Build");
@@ -209,7 +224,8 @@ test("as captured: three carvings - each sets its piece to 9 + the animal; the l
   click(player, "Oak totem", "Carve");
   player.menu().execute(obj("ent_totems_animal_icon_a"));
   assert.equal(site(player, "low"), 10);
-  assert.deepEqual(player.messages, ["You carve a buffalo into the totem."]);
+  assert.deepEqual(player.spam, ["You carve a buffalo into the totem."], "spam");
+  assert.deepEqual(player.messages, []);
   // RSProx 20261109T224258-5ab63b4: the menu comes back by itself two ticks after a carving.
   player.clearMenu();
   ticks(1);
@@ -226,10 +242,52 @@ test("as captured: three carvings - each sets its piece to 9 + the animal; the l
   assert.deepEqual([site(player, "base_carved"), site(player, "base_multiloc"), site(player, "decay")], [1, 9, 2]);
   assert.equal(player.xp.fletching, 12.5 * 3);
   // The finished totem says so instead of naming the third animal (ticks 1103, 1317).
-  assert.deepEqual(player.messages, ["You carve a buffalo into the totem.", "You carve a snake into the totem.", "You finish carving the totem."]);
+  assert.deepEqual(player.spam, ["You carve a buffalo into the totem.", "You carve a snake into the totem."]);
+  assert.deepEqual(player.messages, ["You finish carving the totem."], "a game message");
   player.clearMenu();
   ticks(3);
   assert.equal(player.menu(), null, "nothing left to carve");
+});
+
+test("issue 6841: a carving doesn't move the space key of the other make-x menus (enum 3623: mode 34 -> 0)", async () => {
+  const { Player } = require("../dist/game/entity/impl/player/Player");
+  const { PlayerSession } = require("../dist/net/PlayerSession");
+  const { ClientConnection } = require("../dist/net/NetworkBuilder");
+  const { CreationMenu } = require("../dist/game/model/menu/CreationMenu");
+  const carver = createPlayer({ items: [item("knife")] });
+  State.erect(carver, SITE, 1);
+  click(carver, "Oak totem", "Carve");
+  const carveMenu = carver.menu();
+  assert.equal(carveMenu.getOptions().mode, 34);
+
+  const channel = { kind: "test", isOpen: () => true, send: () => true, close() {}, onData() {}, onError() {}, onClose() {} };
+  const player = new Player(new PlayerSession(channel));
+  player.setIndex(124); player.setUsername("issue6841"); player.setRegistered(true);
+  const connection = new ClientConnection(channel); connection.player = player;
+  const sender = player.getPacketSender(), varps = [];
+  sender.sendInterfaceScript = () => sender;
+  const sendConfig = sender.sendConfig.bind(sender);
+  sender.sendConfig = (id, value) => { if (id === 2673) varps.push(value); return sendConfig(id, value); };
+  const pick = async (slot) => {
+    await connection.dispatch([{ type: "dialogue_continue", widgetId: (270 << 16) | (15 + slot), childIndex: 1 }]);
+    connection.processTurnPackets();
+  };
+  // Knife on logs: arrow shafts, shortbow (u), longbow (u), crossbow stock - a mode 0 menu.
+  const knifeOnLogs = () => new CreationMenu("What would you like to make?", [52, 50, 48, 9440], { execute() {} });
+  try {
+    sender.sendCreationMenu(knifeOnLogs());
+    await pick(1);
+    sender.sendCreationMenu(carveMenu);
+    await pick(3);
+    assert.equal(site(carver, "low"), 13, "the carve went through (a snake)");
+    varps.length = 0;
+    sender.sendCreationMenu(knifeOnLogs());
+    assert.deepEqual(varps, [1], "space is still on the shortbow, as live");
+    await pick(3);
+    varps.length = 0;
+    sender.sendCreationMenu(knifeOnLogs());
+    assert.deepEqual(varps, [3], "a pick in a mode 0 menu still moves it");
+  } finally { player.setRegistered(false); }
 });
 
 test("the carve menu doesn't come back once the player walks off", () => {
@@ -253,10 +311,10 @@ test("as captured: decorating - an item every two ticks, the fourth is the final
   assert.equal(site(player, "decorations"), 1);
   ticks(6);
   assert.equal(site(player, "decorations"), 4);
-  assert.deepEqual(player.messages, ["You decorate the totem.", "You decorate the totem.", "You decorate the totem."]);
-  const final = player.dialogueChains.at(-1);
-  assert.equal(final[0].getText(), "You add the final decoration to the totem.");
-  assert.equal(final.length, 1, "the player line is quest-only");
+  assert.deepEqual(player.spam, ["You decorate the totem.", "You decorate the totem.", "You decorate the totem."]);
+  // Outside the miniquest the fourth is a game message, with no mesbox or player line.
+  assert.deepEqual(player.messages, ["You add the final decoration to the totem."]);
+  assert.deepEqual(player.dialogueChains, []);
   assert.equal(player.getInventory().contains(obj("unstrung_willow_shortbow")), true, "only the totem's own wood");
   assert.equal(Math.round(player.xp.fletching * 10), 2048);
   player.said.length = 0;
@@ -274,7 +332,8 @@ test("Wiki: each wrong animal takes 25% off the decoration xp; nothing to decora
   const none = createPlayer();
   carvedTotem(none, 1, [1, 4, 3]);
   click(none, "Oak totem", "Decorate");
-  assert.deepEqual(none.messages, ["You don't have anything to decorate the totem with."]);
+  assert.deepEqual(none.said, ["You don't have anything to decorate the totem with."], "a mesbox");
+  assert.deepEqual(none.messages, []);
 });
 
 test("captured visits: the Wiki's offerings per wood, a point of durability each, the collapse on the last", () => {
@@ -354,7 +413,8 @@ test("as captured: rummaging - 100 at a time every two ticks, a research point e
   assert.equal(player.messages.filter((text) => text === "You rummage through the offerings...").length, 2);
   assert.ok(player.messages.includes("<col=229628>You now have 1 Vale Research Point!</col>"));
   assert.ok(player.messages.includes("Ranulph offers rewards to those who help with his research."));
-  assert.ok(player.messages.some((text) => text.startsWith("You find some loot: ")));
+  assert.ok(player.spam.some((text) => text.startsWith("You find some loot: ")), "loot lines are spam");
+  assert.equal(player.messages.some((text) => text.startsWith("You find some loot: ")), false);
   hooks.items["Vale offerings"].Rummage({ player });
   assert.deepEqual(player.said, ["You don't have enough offerings to rummage through.<br>You need at least 100."]);
 });
@@ -468,7 +528,7 @@ test("as captured (cleaning-arrowtips): Clean turns dirty arrowtips into arrowhe
     hooks.items["Dirty arrowtips"].Clean({ player, itemId: dirty });
     assert.equal(player.getInventory().getAmount(dirty), 0);
     assert.equal(player.getInventory().getAmount(obj("steel_arrowheads")), 25);
-    assert.equal(player.messages.at(-1), "You clean a batch of arrowtips.");
+    assert.deepEqual(player.spam, ["You clean a batch of arrowtips."], "spam");
   } finally {
     Math.random = random;
   }
@@ -488,4 +548,151 @@ test("Wiki: a clean takes at most 50, and the arrowhead band follows the boosted
   } finally {
     Math.random = random;
   }
+});
+
+test("claimed offerings are asked as minigame:points: an answer is what is collected", (t) => {
+  const api = Shared.api();
+  const emit = api.emitCustomEvent;
+  const asked = [];
+  t.mock.method(api, "emitCustomEvent", function (name, payload) {
+    if (name === "minigame:points") {
+      asked.push({ ...payload });
+      payload.points *= 3;
+    }
+    return emit.call(this, name, payload);
+  });
+  const player = createPlayer();
+  State.set(player, SITE, { points: 10 });
+  click(player, "Offerings", "Claim", SITE_OFFERINGS);
+  ticks(1);
+  assert.deepEqual(asked, [{ player, minigame: "vale-totems", points: 10 }]);
+  assert.deepEqual(player.messages, ["You collect 30 offerings."]);
+  assert.equal(player.getInventory().getAmount(obj("ent_totems_loot")), 30);
+  assert.equal(site(player, "points"), 0);
+});
+
+const TRAIL_XP = "ent_totems_trail_xp_buff_actions";
+const TRAIL_NOTICE = "You feel closer to the ent! It will leave you more offerings during its next totem visit.";
+const stepOnTrail = (player, pair, part) => Ents.stepOnTrail?.(player, pair, part);
+const charges = (player) => player.getPacketSender().getVarbit(varbit(TRAIL_XP));
+
+function activateTrail(player, ent) {
+  const pair = { ent, parts: [true, true] };
+  stepOnTrail(player, pair, 0);
+  stepOnTrail(player, pair, 1);
+  return pair;
+}
+
+function prepareOfferingTotem(player, woodIndex = 1) {
+  setAnimals(player, [1, 3, 4]);
+  carvedTotem(player, woodIndex, [1, 3, 4]);
+  State.set(player, SITE, { decorations: 4 });
+}
+
+test("ent trails activate only after both distinct flowers of the same pair", () => {
+  const player = createPlayer();
+  const ent = { destination: SITE };
+  const first = { ent, parts: [true, false] };
+  const second = { ent: { destination: 4 }, parts: [true, true] };
+  stepOnTrail(player, first, 0);
+  stepOnTrail(player, first, 0);
+  stepOnTrail(player, first, 1);
+  stepOnTrail(player, second, 1);
+  assert.equal(charges(player), 0, "repeated, absent, or other-pair flower gives no charge");
+  first.parts[1] = true;
+  stepOnTrail(player, first, 1);
+  assert.equal(charges(player), 4);
+  stepOnTrail(player, first, 0);
+  stepOnTrail(player, first, 1);
+  assert.equal(player.messages.filter((message) => message.includes(TRAIL_NOTICE)).length, 1);
+});
+
+test("ent trails double offerings once for the associated ent and keep ordinary visit durability", () => {
+  const player = createPlayer();
+  const ent = { destination: SITE };
+  const ordinary = { destination: SITE };
+  prepareOfferingTotem(player, 3);
+  activateTrail(player, ent);
+  Ents.visitAll(player, [ordinary]);
+  assert.deepEqual([site(player, "points"), site(player, "decay")], [10, 3]);
+  Ents.visitAll(player, [ent]);
+  assert.deepEqual([site(player, "points"), site(player, "decay")], [30, 2]);
+  Ents.visitAll(player, [ent]);
+  assert.deepEqual([site(player, "points"), site(player, "decay")], [40, 1]);
+});
+
+test("ent trails expire after three empty sites and skip a carved totem without decorations", () => {
+  const player = createPlayer();
+  const ent = { destination: SITE };
+  carvedTotem(player, 3, [1, 3, 4]);
+  setAnimals(player, [1, 3, 4]);
+  activateTrail(player, ent);
+  Ents.visitAll(player, [ent]);
+  assert.equal(site(player, "points"), 2, "a bare carved totem leaves the buff available");
+  for (const destination of [4, 5]) {
+    ent.destination = destination;
+    Ents.visitAll(player, [ent]);
+  }
+  ent.destination = SITE;
+  prepareOfferingTotem(player, 3);
+  Ents.visitAll(player, [ent]);
+  assert.equal(site(player, "points"), 22, "two empty sites leave the buff available");
+  activateTrail(player, ent);
+  for (const destination of [4, 5, 6]) {
+    ent.destination = destination;
+    Ents.visitAll(player, [ent]);
+  }
+  ent.destination = SITE;
+  Ents.visitAll(player, [ent]);
+  assert.equal(site(player, "points"), 32, "the third empty site expires the buff");
+});
+
+test("ent trails boost exactly four successful build or carve actions and a fresh pair resets charges", () => {
+  const player = createPlayer({ items: [item("oak_logs"), item("oak_logs"), item("knife")] });
+  const ent = { destination: SITE };
+  activateTrail(player, ent);
+  click(player, "Totem site", "Build");
+  ticks(1);
+  assert.equal(charges(player), 3);
+  assert.equal(player.xp.fletching, 14.375);
+  activateTrail(player, { destination: 4 });
+  assert.equal(charges(player), 4);
+  for (const animal of ["a", "c", "d"]) {
+    player.menu().execute(obj(`ent_totems_animal_icon_${animal}`));
+    ticks(2);
+  }
+  assert.equal(charges(player), 1);
+  State.collapse(player, SITE);
+  click(player, "Totem site", "Build");
+  ticks(1);
+  assert.equal(charges(player), 0);
+  assert.equal(player.xp.fletching, 5 * 14.375);
+  player.menu().execute(obj("ent_totems_animal_icon_a"));
+  assert.equal(player.xp.fletching, 5 * 14.375 + 12.5);
+  ticks(2);
+
+  const inspired = ["spam", "Your connection to the ents inspires your carving."];
+  const faded = ["spam", "Your connection to the ents fades."];
+  const boostedXp = ["xp", "fletching", 14.375];
+  const events = player.actionEvents.filter(([type, text]) => type !== "game" || !text.includes(TRAIL_NOTICE));
+  assert.deepEqual(events, [
+    inspired, boostedXp, ["game", "You erect an oak totem."],
+    inspired, boostedXp, ["spam", "You carve a buffalo into the totem."],
+    inspired, boostedXp, ["spam", "You carve an eagle into the totem."],
+    inspired, boostedXp, ["game", "You finish carving the totem."],
+    inspired, faded, boostedXp, ["game", "You erect an oak totem."],
+    ["xp", "fletching", 12.5], ["spam", "You carve a buffalo into the totem."],
+  ]);
+});
+
+test("ent trail indicators and XP charges do not leak into the saved totem snapshot", () => {
+  const player = createPlayer();
+  const sender = player.getPacketSender();
+  const transmit = CacheDefinitions.getVarpId("ent_totems_transmit_1");
+  const unrelatedBit = 1 << 11;
+  sender.sendConfig(transmit, unrelatedBit);
+  activateTrail(player, { destination: SITE });
+  State.erect(player, SITE, 1);
+  assert.equal(charges(player), 4, "saving keeps the live XP charges");
+  assert.equal(player.getAttribute("vale-totems:varps").ent_totems_transmit_1, unrelatedBit);
 });

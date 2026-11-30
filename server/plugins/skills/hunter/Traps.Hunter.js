@@ -2,7 +2,7 @@
 
 const C = require("./Context.Hunter");
 const { H, ANIM, level, requireLevel, hasTool, distance, nearby, active, available, roll, rewardItems,
-  exchange, catchExchange, catchRefusal, drop, xp, chance, begin, hide, removeObject, questComplete, questStage } = C;
+  exchange, catchExchange, catchRefusal, drop, xp, chance, begin, hide, removeObject, questComplete } = C;
 
 // The trap timer the client draws over a laid trap (cache script add_overlaytimer_loc): coord, loc,
 // shape, timer id, ticks, colour, 1. Yellow while it waits, green on a catch, red when it failed
@@ -15,9 +15,22 @@ const CLOSING_TICKS = 2;
 // Reset lays the trap again three ticks after the dismantle (captures 1108, 1871, 4002).
 const RESET_LAY_TICKS = 3;
 const DISMANTLE_SOUND = 2632;
-// rsprox captures play the net dismantle sound with the animation, 25 client cycles late.
+// A full net trap's Check and Reset play the dismantle sound with the animation, 25 client cycles late;
+// dismantling a set net trap plays it at once.
 const NET_DISMANTLE_SOUND_DELAY = 25;
-const TRAP_SOUND_RADIUS = 10;
+// Trap area sounds (setting up, trapping, full, dismantling a caught box) reach 5 tiles.
+const TRAP_SOUND_RADIUS = 5;
+// Ticks between an idle trap's looks for prey, unless its trap data sets lureTicks.
+const LURE_TICKS = 5;
+// Pitfalls are the map's 2x2 multiloc, driven by its own varbit (hunt_pitfall_state<n>): 0 Pit, 1 Spiked pit,
+// 2 collapsing, 3 and 4 the full pit for either jump direction. Each state change clears the coord timer
+// (script 6678) and a set or full pit draws add_overlaytimer_coord (5478): coord, timer id, ticks, colour, 1.
+// A set pit lasts 300 ticks (rsprox captures 1108, 1757, 1858, 4046, 4051), a full one 140: the main-game larupia
+// capture's timer is 141 and the pit collapses 140 ticks after filling (Leagues captures show 143 and 142).
+const PIT_VALUES = { idle: 1, closing: 2, caught: 3 };
+const PIT_TICKS = { idle: 300, caught: 140 };
+const COORD_TIMER_SCRIPT = 5478;
+const CLEAR_COORD_TIMER_SCRIPT = 6678;
 
 function find(object) {
   for (const trap of H.traps) {
@@ -51,15 +64,23 @@ function materials(def, player) {
   return [[def.item, 1]];
 }
 
-// The Wiki asks for partial completion of Eagles' Peak: Nickolaus teaches box traps at the camp.
-// EaglesPeak.Quest.js's stage table: 6 (STAGE_RESCUED) puts him at the camp for the ferret lesson,
-// 8 completes the quest. The quest runtime keeps the stage in this attribute, so the stage alone
-// decides (questComplete's ">= 2" fallback would let stages 2-5 through).
+// The Wiki asks for partial completion of Eagles' Peak: Nickolaus teaches box traps at the camp. The quest
+// answers "eagles-peak:box-traps" (unlocked once his lesson is over), so no stage number lives here.
 // ponytail: no captured refusal; the message is ours.
-const EAGLES_PEAK_BOX_TRAP_STAGE = 6;
-
 function boxTrapsUnlocked(player) {
-  return questStage(player, "eagles_peak") >= EAGLES_PEAK_BOX_TRAP_STAGE;
+  const request = { player, unlocked: false };
+  H.api.emitCustomEvent("eagles-peak:box-traps", request);
+  return request.unlocked === true;
+}
+
+function groundTileOccupied(player, kind, location) {
+  const area = player.getPrivateArea();
+  if (H.core.RegionManager.blocked(location, area)) return true;
+  if (kind === "box" || kind === "bird") {
+    return H.core.ObjectManager.objectsAt(location).some(object => object.getPrivateArea() === area
+      && !object.getOwner() && (object.getType() === 10 || object.getType() === 22));
+  }
+  return H.core.MapObjects.getType(location, 10, area) || H.core.MapObjects.getType(location, 22, area);
 }
 
 function canLay(player, kind, location, base, ground) {
@@ -72,9 +93,7 @@ function canLay(player, kind, location, base, ground) {
   const count = def.max ? traps.filter(t => t.kind === kind).length : traps.filter(t => !H.data.traps[t.kind].max).length;
   const max = limit(player, kind);
   if (count >= max) { player.sendMessage(`You may set up only ${max === 1 ? "one trap" : `${max} traps`} at a time at your Hunter level.`); return false; }
-  if (base ? !H.core.MapObjects.exists(base) || find(base) :
-    H.core.MapObjects.getType(location, 10, player.getPrivateArea()) || H.core.MapObjects.getType(location, 22, player.getPrivateArea())
-    || H.core.RegionManager.blocked(location, player.getPrivateArea())) {
+  if (base ? !H.core.MapObjects.exists(base) || find(base) : groundTileOccupied(player, kind, location)) {
     player.sendMessage("You can't set up a trap here."); return false;
   }
   if (kind === "monkey" && (!hasTool(player, H.core.ItemIdentifiers.KRUK_MONKEY_GREEGREE) || !questComplete(player, "monkey_madness_ii"))) {
@@ -96,7 +115,41 @@ function spawn(trap, id, location, type = 10, face = 0) {
   return object;
 }
 
+/** Whether the trap is a map pit whose state the player's varbit draws (every Hunter pitfall). */
+function varbitPit(trap) {
+  return trap.kind === "pit" && !!trap.base && (pitVarbit(trap.base) ?? -1) !== -1;
+}
+
+function pitVarbit(base) {
+  return H.core.CacheDefinitions.getObject(base.getId())?.transformVarbit;
+}
+
+function pitCoordinate(trap) {
+  const at = trap.base.getLocation();
+  return (at.getZ() << 28) | (at.getX() << 14) | at.getY();
+}
+
+/**
+ * Moves a pit to a state: the map loc stays and the owner's varbit picks what it shows. `value` overrides the
+ * state's varbit value (4, the full pit for the other jump direction). Only a set or full pit restarts its timer.
+ */
+function setPitState(trap, state, creature = null, value = PIT_VALUES[state]) {
+  trap.objects.length = 0;
+  trap.objects.push(trap.base);
+  trap.state = state;
+  trap.creature = creature;
+  if (PIT_TICKS[state]) trap.expires = H.tick + PIT_TICKS[state];
+  const sender = trap.player.getPacketSender();
+  sender.sendVarbit(pitVarbit(trap.base), value);
+  sender.sendClientScript(CLEAR_COORD_TIMER_SCRIPT, pitCoordinate(trap));
+  const colour = TIMER_COLOURS[state];
+  if (PIT_TICKS[state] && colour !== undefined) {
+    sender.sendClientScript(COORD_TIMER_SCRIPT, pitCoordinate(trap), TIMER_ID, trap.expires - H.tick + 1, colour, 1);
+  }
+}
+
 function setState(trap, state, creature = null, animatedId = null) {
+  if (varbitPit(trap)) { setPitState(trap, state, creature); return; }
   for (const object of trap.objects) removeObject(object);
   trap.objects.length = 0;
   trap.state = state;
@@ -105,10 +158,15 @@ function setState(trap, state, creature = null, animatedId = null) {
   const def = H.data.traps[trap.kind];
   const id = animatedId ?? (state === "caught" ? creature.caught : state === "failed" ? def.fail : def.idle);
   const base = trap.base;
-  if (def.tree) {
-    spawn(trap, def.idleTree, base.getLocation(), base.getType(), base.getFace());
-    const [dx, dy] = [[0, 1], [1, 0], [0, -1], [-1, 0]][base.getFace() & 3];
-    const loc = base.getLocation().clone().add(dx, dy);
+  if (def.tree && (state === "idle" || state === "failed")) {
+    // A set net trap stands as the set tree and its net. Since the 7 October 2026 update a missed one stands as the reset
+    // tree and net (Dismantle, Reset) for the same minute, then collapses: rsprox 241/911545, 242/911710, 242/912180.
+    spawn(trap, state === "idle" ? def.idleTree : def.failTree, base.getLocation(), base.getType(), base.getFace());
+    spawn(trap, id, netTile(trap), base.getType(), base.getFace());
+  } else if (def.tree) {
+    // The closing and caught nets are one 1x2 loc over the tree and net tiles, placed on the south-west one.
+    const tree = base.getLocation(), net = netTile(trap);
+    const loc = new H.core.Location(Math.min(tree.getX(), net.getX()), Math.min(tree.getY(), net.getY()), tree.getZ());
     spawn(trap, id, loc, base.getType(), base.getFace());
   } else {
     spawn(trap, id, trap.location, base?.getType() ?? 10, base?.getFace() ?? 0);
@@ -116,28 +174,40 @@ function setState(trap, state, creature = null, animatedId = null) {
   sendTimer(trap);
 }
 
+/** A net trap's net tile: beside its young tree, on the side the tree faces. */
+function netTile(trap) {
+  const [dx, dy] = [[0, 1], [1, 0], [0, -1], [-1, 0]][trap.base.getFace() & 3];
+  return trap.base.getLocation().clone().add(dx, dy);
+}
+
+/** Where the trap's own area sounds play and its items fall: a net trap's net tile, else the trap's loc. */
+function trapTile(trap) {
+  if (H.data.traps[trap.kind]?.tree && trap.base) return netTile(trap);
+  return trap.objects.at(-1)?.getLocation() ?? trap.location;
+}
+
 function sendTimer(trap) {
   const colour = TIMER_COLOURS[trap.state];
-  if (colour === undefined || trap.kind === "pit") return;
+  if (colour === undefined) return;
   const object = trap.objects.at(-1), at = object.getLocation();
   const coordinate = (at.getZ() << 28) | (at.getX() << 14) | at.getY();
   trap.player.getPacketSender().sendClientScript(TIMER_SCRIPT, coordinate, object.getId(), object.getType(), TIMER_ID,
     trap.expires - H.tick + 1, colour, 1);
 }
 
-function trapSound(trap, soundId) {
+function trapSound(trap, soundId, at = trapTile(trap)) {
   if (!soundId) return;
-  const at = trap.objects.at(-1)?.getLocation() ?? trap.location;
-  H.core.Sounds.playAreaSound({ soundId, x: at.getX(), y: at.getY(), level: at.getZ(), radius: TRAP_SOUND_RADIUS });
+  H.core.Sounds.playAreaSound({ soundId, x: at.getX(), y: at.getY(), level: at.getZ(), radius: TRAP_SOUND_RADIUS, source: trap.player });
 }
 
 /**
  * Laying, from rsprox captures (box 4002, 1104, 1108; bird snare 70, 1102, 1788; nets 1108, 1115, 1858;
  * deadfall 1105, 1108, 1757): the animation, the set-up sound and the spam line come at once. A trap
  * from the inventory goes on the floor until the loc replaces it (box 2 ticks, bird snare 3); a tree
- * or boulder turns into its setting loc and the trap stands a tick later.
+ * or boulder turns into its setting loc and the trap stands a tick later. With `lead`, the setting loc
+ * goes up that many ticks before the animation, sound and line (a net trap's Reset).
  */
-function lay(player, kind, location, base = null, ground = null) {
+function lay(player, kind, location, base = null, ground = null, layTicks = null, lead = 0) {
   if (!nearby(player, base ?? { getPrivateArea: () => player.getPrivateArea(), getLocation: () => location }, 2)
     || !canLay(player, kind, location, base, ground)) return;
   const def = H.data.traps[kind];
@@ -147,7 +217,21 @@ function lay(player, kind, location, base = null, ground = null) {
     removeObject(setting); setting = null;
     H.core.ObjectManager.register(base, true);
   };
-  if (!begin(player, def.layTicks ?? 3, def.animation, () => {
+  const announce = () => {
+    if (setting && def.settingAnimation) {
+      for (const viewer of new Set([player, ...(H.core.World.getNearbyPlayersForUpdate?.(player) ?? [])])) {
+        viewer.getPacketSender().sendObjectAnimation(setting, new H.core.Animation(def.settingAnimation));
+      }
+    }
+    if (def.laySound && kind !== "pit") {
+      if (def.layAreaSound) trapSound({ player, objects: [], location: base?.getLocation() ?? location }, def.laySound);
+      else player.getPacketSender().sendSound(def.laySound, 1, 0);
+    }
+    const message = def.layMessage ?? (def.item ? "You begin setting up the trap." : null);
+    if (message) player.getPacketSender().sendTypedMessage(H.core.ChatType.SPAM, message);
+  };
+  const step = lead ? { ticks: lead, run: () => { player.performAnimation(new H.core.Animation(def.animation)); announce(); } } : null;
+  if (!begin(player, (layTicks ?? def.layTicks ?? 3) + lead, lead ? null : def.animation, () => {
     restore();
     if (!canLay(player, kind, location, base, placed)) return;
     if (placed) {
@@ -155,11 +239,11 @@ function lay(player, kind, location, base = null, ground = null) {
       if (placed.getItem().getAmount() > 1) drop(player, [[placed.getItem().getId(), placed.getItem().getAmount() - 1]], location);
     } else if (!exchange(player, materials(def, player), [])) return;
     const trap = { player, kind, location: location.clone(), area: player.getPrivateArea(), base, objects: [],
-      state: "idle", expires: H.tick + 100, next: H.tick + 5, npc: null, bait: null, smoked: false, rewards: null };
+      state: "idle", expires: H.tick + 100, next: H.tick + (def.lureTicks ?? LURE_TICKS), npc: null, bait: null, smoked: false, rewards: null };
     if (!["rabbit","pit"].includes(kind) && !def.noSmoke && player.getInventory().contains(H.core.ItemIdentifiers.ANTI_ODOUR_SALT)
       && exchange(player, [[H.core.ItemIdentifiers.ANTI_ODOUR_SALT, 1]], [])) trap.smoked = true;
     H.traps.add(trap);
-    if (base) H.core.ObjectManager.deregister(base, true);
+    if (base && !varbitPit(trap)) H.core.ObjectManager.deregister(base, true);
     setState(trap, "idle");
     if (def.item) player.performAnimation(new H.core.Animation(def.animation));
     if (kind === "pit") player.getPacketSender().sendSound(def.laySound, 1, 0);
@@ -169,7 +253,7 @@ function lay(player, kind, location, base = null, ground = null) {
         if (queue.canWalk(dx, dy)) { queue.walkStep(dx, dy); break; }
       }
     }
-  }, restore, { reset: !def.keepsAnimation })) return;
+  }, restore, { reset: !def.keepsAnimation, step })) return;
   if (!placed && def.item && exchange(player, [[def.item, 1]], [])) {
     placed = H.core.ItemOnGroundManager.registerLocation(player, new H.core.Item(def.item, 1), location.clone());
   }
@@ -177,18 +261,8 @@ function lay(player, kind, location, base = null, ground = null) {
     H.core.ObjectManager.deregister(base, true);
     setting = new H.core.GameObject(def.setting, base.getLocation().clone(), base.getType(), base.getFace(), base.getPrivateArea());
     H.core.ObjectManager.register(setting, true);
-    if (def.settingAnimation) {
-      for (const viewer of new Set([player, ...(H.core.World.getNearbyPlayersForUpdate?.(player) ?? [])])) {
-        viewer.getPacketSender().sendObjectAnimation(setting, new H.core.Animation(def.settingAnimation));
-      }
-    }
   }
-  if (def.laySound && kind !== "pit") {
-    if (def.layAreaSound) trapSound({ objects: [], location: base?.getLocation() ?? location }, def.laySound);
-    else player.getPacketSender().sendSound(def.laySound, 1, 0);
-  }
-  const message = def.layMessage ?? (def.item ? "You begin setting up the trap." : null);
-  if (message) player.getPacketSender().sendTypedMessage(H.core.ChatType.SPAM, message);
+  if (!lead) announce();
 }
 
 function releasePrey(trap) {
@@ -202,6 +276,13 @@ function releasePrey(trap) {
 function remove(trap) {
   releasePrey(trap);
   H.traps.delete(trap);
+  if (varbitPit(trap)) {
+    trap.objects.length = 0;
+    const sender = trap.player.getPacketSender();
+    sender.sendVarbit(pitVarbit(trap.base), 0);
+    sender.sendClientScript(CLEAR_COORD_TIMER_SCRIPT, pitCoordinate(trap));
+    return;
+  }
   for (const object of trap.objects) removeObject(object);
   trap.objects.length = 0;
   if (trap.base) H.core.ObjectManager.register(trap.base, true);
@@ -236,14 +317,17 @@ function collect(event, reset = false, check = true) {
     if (!H.traps.has(trap) || !owned(player, object) || !catchExchange(player, [], items)) return;
     if (trap.state === "caught") xp(player, trap.xp ?? trap.creature.xp, trap.kind, trap.creature.npc);
     const { kind, location, base } = trap;
+    const caught = trap.state === "caught";
     remove(trap);
-    if (!def.dismantleSoundFirst) player.getPacketSender().sendSound(def.dismantleSound ?? DISMANTLE_SOUND, 1, 0);
+    if (caught && def.caughtDismantleAreaSound) trapSound(trap, def.dismantleSound ?? DISMANTLE_SOUND);
+    else if (!def.dismantleSoundFirst) player.getPacketSender().sendSound(def.dismantleSound ?? DISMANTLE_SOUND, 1, 0);
     for (const line of dismantleLines(trap).slice(def.dismantleTicks === 1 ? 1 : 0)) {
       player.getPacketSender().sendTypedMessage(H.core.ChatType.SPAM, line);
     }
-    if (reset) begin(player, RESET_LAY_TICKS, null, () => lay(player, kind, location, base));
+    if (reset) begin(player, def.resetDelay ?? RESET_LAY_TICKS, null,
+      () => lay(player, kind, location, base, null, def.resetLayTicks ?? null, def.resetSettingLead ?? 0), undefined, { reset: !def.keepsAnimation });
   }, undefined, { reset: !def.keepsAnimation })) return true;
-  if (def.dismantleSoundFirst) player.getPacketSender().sendSound(DISMANTLE_SOUND, 1, NET_DISMANTLE_SOUND_DELAY);
+  if (def.dismantleSoundFirst) player.getPacketSender().sendSound(DISMANTLE_SOUND, 1, trap.state === "caught" ? NET_DISMANTLE_SOUND_DELAY : 0);
   if (def.dismantleTicks === 1) player.getPacketSender().sendTypedMessage(H.core.ChatType.SPAM, "You dismantle the trap.");
   return true;
 }
@@ -342,8 +426,7 @@ function eligible(trap, npc, creature) {
   if (trap.base && trap.kind === "pit" && !H.core.CacheDefinitions.getObject(trap.base.getId()).transforms?.includes(creature.caught)) return false;
   if (trap.kind === "deadfall" && (creature.npc === H.core.NpcIdentifiers.PYRE_FOX) !== (trap.location.getX() < 2000)) return false;
   if (npc.getCombat().getTarget() || npc.getCombat().getAttacker()) return false;
-  const range = trap.kind === "bird" || trap.kind === "magic" ? 2 : 3;
-  return distance(npc.getLocation(), trap.location) <= range;
+  return distance(npc.getLocation(), trap.location) <= (H.data.traps[trap.kind].lureRange ?? 3);
 }
 
 /**
@@ -361,8 +444,13 @@ function attempt(trap) {
   const closing = closingLoc(trap, creature, success);
   if (closing) {
     trap.closing = { due: H.tick + CLOSING_TICKS, success, creature };
+    const def = H.data.traps[trap.kind];
+    // A miss on a net trap also plays the trapping sound on the failing loc's tile when that isn't the net's.
     setState(trap, "closing", null, closing);
-    trapSound(trap, H.data.traps[trap.kind].trappingSound);
+    const at = trap.objects.at(-1).getLocation();
+    if (!success && def.tree && !at.equals(trapTile(trap))) trapSound(trap, def.trappingSound, at);
+    if (success) trapSound(trap, def.catchSound);
+    trapSound(trap, def.trappingSound);
   } else setState(trap, success ? "caught" : "failed", success ? creature : null);
   if (success) {
     hide(npc);
@@ -398,14 +486,15 @@ function process() {
       continue;
     }
     if (H.tick >= trap.expires) {
-      drop(trap.player, returnedItems(trap), trap.location, trap.area);
+      drop(trap.player, returnedItems(trap), H.data.traps[trap.kind].tree ? netTile(trap) : trap.location, trap.area);
       remove(trap);
       const [message, type] = H.data.traps[trap.kind].collapse ?? ["Your trap has collapsed.", H.core.ChatType.GAME];
       trap.player.getPacketSender().sendTypedMessage(type, message);
       continue;
     }
     if (trap.state === "closing") {
-      if (H.tick >= trap.closing.due) {
+      // A pitfall's collapse is timed by Pitfalls, with the creature's fall.
+      if (trap.closing && H.tick >= trap.closing.due) {
         const { success, creature } = trap.closing;
         trap.closing = null;
         setState(trap, success ? "caught" : "failed", success ? creature : null);
@@ -415,7 +504,10 @@ function process() {
       const npc = trap.npc;
       if (!npc?.isRegistered() || !npc.isVisible() || npc.getHitpoints() <= 0 || H.tick - trap.luredAt >= 12) {
         releasePrey(trap); setState(trap, "idle");
-      } else if (distance(npc.getLocation(), trap.location) <= (H.data.traps[trap.kind].tree || trap.kind === "deadfall" ? 1 : 0)) attempt(trap);
+      // CUSTOM(autoskill): fix: a monkey trap's large boulder is 2x2 and solid, so the monkey takes the banana from beside
+      // it (none could stand on its corner tile, the 0 laid traps use, and no monkey was ever caught).
+      } else if (trap.kind === "monkey" ? C.footprintDistance(npc.getLocation(), trap.objects[0] ?? trap.base) <= 1
+        : distance(npc.getLocation(), trap.location) <= (H.data.traps[trap.kind].tree || trap.kind === "deadfall" ? 1 : 0)) attempt(trap);
     } else if (trap.state === "idle" && !["pit", "rabbit"].includes(trap.kind) && H.tick >= trap.next) {
       trap.next = H.tick + lureInterval(trap);
       for (const npc of H.core.World.getNearbyNpcsForUpdate(trap.objects[0])) {
@@ -443,15 +535,20 @@ function rewardsFor(player, trap) {
 
 /** Ticks between an idle trap's looks for prey, as content may shorten them ("hunter:lure-interval"). */
 function lureInterval(trap) {
-  const request = { player: trap.player, kind: trap.kind, ticks: 5 };
+  const request = { player: trap.player, kind: trap.kind, ticks: H.data.traps[trap.kind].lureTicks ?? LURE_TICKS };
   H.api.emitCustomEvent("hunter:lure-interval", request);
   return Math.max(1, request.ticks | 0);
 }
 
+/** The adult tecu salamander's row on a league's Boosted drops page, and its 1-in-n. */
+const TECU_SOURCE = "Hunting";
+const TECU_CHANCE = 1000;
+
 function catchRewards(trap) {
   const I = H.core.ItemIdentifiers, N = H.core.NpcIdentifiers;
   const items = rewardItems(trap.creature.loot);
-  if (trap.kind === "tecu" && roll(1, 1000) === 1) items[0][0] = I.TECU_SALAMANDER;
+  // A tecu salamander is 1 in 1,000 (a league's boosted drops: "drops:chance", source "Hunting").
+  if (trap.kind === "tecu" && roll(1, TECU_CHANCE) <= C.dropMultiplier(trap.player, TECU_SOURCE, I.TECU_SALAMANDER)) items[0][0] = I.TECU_SALAMANDER;
   if (trap.kind === "monkey" && roll(1, 5000) === 1) items[0][0] = I.MONKEY_TAIL;
   const furs = { [N.SPINED_LARUPIA]: [I.LARUPIA_FUR, I.TATTY_LARUPIA_FUR, I.RAW_LARUPIA],
     [N.HORNED_GRAAHK]: [I.GRAAHK_FUR, I.TATTY_GRAAHK_FUR, I.RAW_GRAAHK],
@@ -474,4 +571,4 @@ function cleanup({ player }) {
 }
 
 module.exports = { activate, groundActivate, build, check, dismantle, reset, investigate, bait, process, cleanup,
-  find, owned, limit, materials, remove, lay, setState, returnedItems };
+  find, owned, limit, materials, remove, lay, setState, setPitState, returnedItems, catchRewards };

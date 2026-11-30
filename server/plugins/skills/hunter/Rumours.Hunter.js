@@ -3,6 +3,10 @@ const C = require("./Context.Hunter"), { H } = C;
 const tasks = require("../data/rumour-data.json"), loot = require("../data/sack-loot.json");
 const ATTRIBUTE = "hunter.rumours";
 const pendingSacks = new WeakMap();
+// Every sack plays this as it opens, on the tick the loot arrives.
+const SACK_OPEN_SOUND = 59;
+// Wiki (Quetzin): the expert and master sacks both roll the pet at 1 in 1,000.
+const QUETZIN_SACK_CHANCE = 1000;
 function state(player) {
   let s = player.getAttribute(ATTRIBUTE);
   if (!s || typeof s !== "object" || Array.isArray(s)) player.setAttribute(ATTRIBUTE, s = { assignments: {}, active: null, completed: 0, outfit: 0 });
@@ -74,7 +78,10 @@ function assign(player, index, npcId = masters()[index][0]) {
       return;
     }
     const I = H.core.ItemIdentifiers, sack = I[`HUNTERS_LOOT_SACK_${master[2].toUpperCase()}_`];
-    if (!C.exchange(player, [[part,1]], [[sack,1]])) { player.getInventory().full(); return; }
+    // Content may raise the sacks handed over ("minigame:points" { player, minigame, points }).
+    const sacks = { player, minigame: "hunters-rumours", points: 1 };
+    H.api.emitCustomEvent("minigame:points", sacks);
+    if (!C.exchange(player, [[part,1]], [[sack,sacks.points]])) { player.getInventory().full(); return; }
     // Content may change the rumour's XP ("hunter:rumour-reward" { player, tier, xp }, a league relic's double).
     const reward = { player, tier: master[2], xp: (player.getSkillManager().getMaxLevel(H.core.Skill.HUNTER)+5)*master[3] };
     H.api?.emitCustomEvent?.("hunter:rumour-reward", reward);
@@ -164,6 +171,11 @@ function check({player}) {
   else player.sendMessage("You have no active Hunter rumour.");
   return true;
 }
+// The rare part line, in the game's green, with its jingle.
+const PART_FOUND = "<col=229628>You find a rare piece of the creature! You should take it back to the Hunter Guild.";
+const PART_DROPPED = "<col=229628>You find a rare piece of the creature! Though without space in your inventory, it drops to the ground.";
+const PITY_FULL = "Free an inventory slot to receive the rare creature part on your next catch.";
+const PART_SOUND = 2655, PART_DESPAWN_TICKS = 200;
 function success({player,npcId,method,creature}) {
   if(method === "herbiboar-tracking")return;
   const s=state(player),a=s.assignments[s.active];if(!a)return;
@@ -176,19 +188,32 @@ function success({player,npcId,method,creature}) {
   const rate=rates[category];if(!rate)return;
   const outfit=C.outfit(player),pity=a.count>=rate[outfit?2:1];
   if(!pity&&Math.random()>=(outfit?1.05:1)/rate[0])return;
-  if(!C.exchange(player,[],[[part,1]])) {
-    if(pity){player.sendMessage("Free an inventory slot to receive the rare creature part on your next catch.");return;}
-    C.drop(player,[[part,1]],player.getLocation());
-  }
+  const room=C.exchange(player,[],[[part,1]]);
+  // A pity part needs a free slot: with a full inventory it is lost and comes again on the next catch.
+  // Ours: the line that says so (live's wording is unknown).
+  if(!room&&pity){player.sendMessage(PITY_FULL);return;}
+  // Without room the part lands under the player, theirs alone, for 200 ticks.
+  if(!room)H.core.ItemOnGroundManager.registerLocation(player,new H.core.Item(part,1),player.getLocation().clone(),player.getPrivateArea(),{goesGlobal:false,despawnDelay:PART_DESPAWN_TICKS});
   a.found=true;
-  player.sendMessage("You find a rare piece of the creature! Take it back to the Hunter Guild.");
+  player.sendMessage(room?PART_FOUND:PART_DROPPED);
+  player.getPacketSender().sendSound(PART_SOUND,1,0);
 }
-function owns(player,id) {return player.getInventory().contains(id)||C.hasTool(player,id)||Array.from({length:H.core.Bank.TOTAL_BANK_TABS},(_,tab)=>player.getBank(tab)).some(bank=>bank?.contains(id));}
+function owns(player,id) {
+  // A zero-count bank placeholder/search mirror is not another owned kit.
+  if(player.getInventory().getAmount(id)>0||player.getEquipment().getAmount(id)>0||Array.from({length:H.core.Bank.TOTAL_BANK_TABS},(_,tab)=>tab===H.core.Bank.BANK_SEARCH_TAB_INDEX?null:player.getBank(tab)).some(bank=>bank?.getAmount(id)>0))return true;
+  // A reclaimable kit is still owned; receiving another must not duplicate it on retrieval.
+  const grave={player,grave:null,office:[]};H.api.emitCustomEvent("gravestones:state",grave);
+  if([...(grave.grave?.items??[]),...grave.office].some(item=>item?.id===id&&item.amount>0))return true;
+  const retrieval={player,items:[]};H.api.emitCustomEvent("item-retrieval:items",retrieval);
+  return retrieval.items.some(item=>item.itemId===id&&item.amount>0);
+}
 function cascade(player, skill, rows) {
   const l=C.level(player,skill);
   for(const[id,low,high,required=1]of rows)if(l>=required&&Math.random()<C.probability(low,high,l))return id;
   return rows.at(-1)[0];
 }
+/** The loot sacks' rare rolls: their row on a league's Boosted drops page, and their 1-in-n. */
+const RARES_SOURCE="Hunter rumours",RARE_CHANCE=50;
 function sackRewards(player,tier) {
   const I=H.core.ItemIdentifiers,s=state(player),rows=loot[tier],rewards=[];
   // Content may change the sack's loot rolls ("hunter:sack-rolls" { player, tier, rolls }, a league relic's double); not its rare rolls.
@@ -203,10 +228,13 @@ function sackRewards(player,tier) {
     rewards.push([id,amount]);
   }
   if(tier!=='basic') {
-    if(!s.enhanced&&C.roll(1,50)===1)rewards.push([I.ENHANCED_QUETZAL_WHISTLE_BLUEPRINT,1]);
-    if(s.enhanced&&['expert','master'].includes(tier)&&!s.perfected&&C.roll(1,50)===1)rewards.push([I.PERFECTED_QUETZAL_WHISTLE_BLUEPRINT,1]);
-    if(!owns(player,I.HUNTSMANS_KIT)&&C.roll(1,50)===1)rewards.push([I.HUNTSMANS_KIT,1]);
-    if(C.roll(1,50)===1)rewards.push([[I.GUILD_HUNTER_HEADWEAR,I.GUILD_HUNTER_TOP,I.GUILD_HUNTER_LEGS,I.GUILD_HUNTER_BOOTS][s.outfit%4],1]);
+    // The rares are each 1 in 50; a league's boosted drops ("drops:chance", source "Hunter rumours") make them likelier.
+    const boost=id=>C.dropMultiplier(player,RARES_SOURCE,id);
+    if(!s.enhanced&&C.roll(1,RARE_CHANCE)<=boost(I.ENHANCED_QUETZAL_WHISTLE_BLUEPRINT))rewards.push([I.ENHANCED_QUETZAL_WHISTLE_BLUEPRINT,1]);
+    if(s.enhanced&&['expert','master'].includes(tier)&&!s.perfected&&C.roll(1,RARE_CHANCE)<=boost(I.PERFECTED_QUETZAL_WHISTLE_BLUEPRINT))rewards.push([I.PERFECTED_QUETZAL_WHISTLE_BLUEPRINT,1]);
+    if(!owns(player,I.HUNTSMANS_KIT)&&C.roll(1,RARE_CHANCE)<=boost(I.HUNTSMANS_KIT))rewards.push([I.HUNTSMANS_KIT,1]);
+    const piece=[I.GUILD_HUNTER_HEADWEAR,I.GUILD_HUNTER_TOP,I.GUILD_HUNTER_LEGS,I.GUILD_HUNTER_BOOTS][s.outfit%4];
+    if(C.roll(1,RARE_CHANCE)<=boost(piece))rewards.push([piece,1]);
   }
   // Wiki (Hunters' Rumours): the torn enhanced blueprint at 100 rumours comes "from any hunters' loot sack", the torn
   // perfected one at 250 "from any expert or master hunters' loot sack".
@@ -220,17 +248,42 @@ function open({player,itemId}) {
   if(!player.getInventory().contains(itemId))return true;
   let pending=pendingSacks.get(player);if(!pending)pendingSacks.set(player,pending=new Map());
   if(!pending.has(itemId))pending.set(itemId,sackRewards(player,tier));
-  const rewards=pending.get(itemId);
+  // An unsuccessful opening retains its rolls. Recheck kit ownership at delivery too:
+  // another sack may have supplied one since this reward was rolled. Keep every other roll.
+  const rewards=pending.get(itemId).filter(([id])=>id!==I.HUNTSMANS_KIT||!owns(player,id));
   if(!C.exchange(player,[[itemId,1]],rewards)){player.getInventory().full();return true;}
+  player.getPacketSender().sendSound(SACK_OPEN_SOUND, 1, 0);
   for(const[id,amount]of rewards)H.api.emitCustomEvent("collection-log:obtain",{player,itemId:id,amount});
   const s=state(player);
   for(const[id]of rewards){if(id===I.ENHANCED_QUETZAL_WHISTLE_BLUEPRINT)s.enhanced=true;if(id===I.PERFECTED_QUETZAL_WHISTLE_BLUEPRINT)s.perfected=true;
     if(id===I.TORN_ENHANCED_QUETZAL_WHISTLE_BLUEPRINT)s.tornEnhanced=true;if(id===I.TORN_PERFECTED_QUETZAL_WHISTLE_BLUEPRINT)s.tornPerfected=true;
     if([I.GUILD_HUNTER_HEADWEAR,I.GUILD_HUNTER_TOP,I.GUILD_HUNTER_LEGS,I.GUILD_HUNTER_BOOTS].includes(id))s.outfit++;}
   pending.delete(itemId);
-  if(['expert','master'].includes(tier))H.api.emitCustomEvent("hunter:success",{player,skill:H.core.Skill.HUNTER,npcId:H.core.NpcIdentifiers.QUETZIN,method:"rumour-sack",petChance:tier==='master'?1000:2000});
+  if(['expert','master'].includes(tier))H.api.emitCustomEvent("hunter:success",{player,skill:H.core.Skill.HUNTER,npcId:H.core.NpcIdentifiers.QUETZIN,method:"rumour-sack",petChance:QUETZIN_SACK_CHANCE});
   return true;
 }
 /** `hunter:rumours-completed` { player, completed }: how many rumours the player has finished. */
 function completedCount(request){if(request?.player)request.completed=state(request.player).completed|0;}
-module.exports={ATTRIBUTE,state,VERITY_TUTORIAL,masters,interact,rumour,partPhrase,OFFERS,verity,check,success,open,assign,sackRewards,tasks,completedCount};
+/**
+ * Guildmaster Apatura's page asks "If the player has completed 50/100/150 Hunters' Rumours:" before her
+ * menu; unanswered, the first of them played for everyone. Her notes and key for those milestones aren't
+ * implemented (nor the once-each record), so until they are she skips them: her plain menu, as live gives a
+ * player below 50 (the user's rev 243 At First Light capture, tick 1329).
+ */
+const MILESTONE_CONDITION=/^If the player has completed (\d+) Hunters' Rumours:$/;
+function milestoneCondition({npcId,text}){
+  if(npcId!==H.core.NpcIdentifiers.GUILDMASTER_APATURA)return null;
+  return MILESTONE_CONDITION.test(String(text??"").trim())?false:null;
+}
+/**
+ * `hunter:verity-introduction` { player, done?, introduced }: whether Verity has explained the rumours to the player,
+ * and with `done: true` marks it so. At First Light's first Verity talk is that explanation (live: after the quest
+ * she greets "Nilsal, hunter.", not a newcomer; the user's rev 243 capture ticks 243-258 and 1352).
+ */
+function verityIntroduction(request){
+  if(!request?.player)return;
+  const s=state(request.player);
+  if(request.done===true)s.unlocked=true;
+  request.introduced=s.unlocked===true;
+}
+module.exports={ATTRIBUTE,state,VERITY_TUTORIAL,masters,interact,rumour,partPhrase,OFFERS,verity,check,success,open,assign,sackRewards,tasks,completedCount,milestoneCondition,verityIntroduction};

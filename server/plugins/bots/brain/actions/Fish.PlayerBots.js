@@ -2,6 +2,10 @@
 
 const { playerState, stationaryFor } = require("../ActionState.PlayerBots");
 const { nearestClusters, npcClustersFor } = require("../NpcClusterIndex.PlayerBots");
+const { filterAllowed } = require("../AreaLimit.PlayerBots");
+// Server custom (kofi, 2026-11-22): progressive bots bring their own bait/feathers (EarnedGear).
+const EarnedGear = require("../../lib/EarnedGear.PlayerBots");
+const EARNED_BAIT = { low: 150, buy: 1000 };
 const { canReachSpot } = require("../../behaviours/navigation/LongRoutes.PlayerBots");
 const { createEntityReachChecker } = require("../../behaviours/navigation/ObjectReach.PlayerBots");
 const {
@@ -98,7 +102,8 @@ function createFishAction(spec, world) {
   function selectSite(player, bot, nowMs, allowUnplanned = false) {
     const here = tile(player.getLocation());
     const index = npcClustersFor(world, "fishingSpots", spotKeys);
-    const clusters = nearestClusters(index, [toolName], here)
+    // Server custom (kofi, 2026-11-22): filterAllowed keeps progressive bots on F2P land.
+    const clusters = filterAllowed(player, nearestClusters(index, [toolName], here))
       .filter((cluster) => (bot.avoidedSites.get(cluster.key) ?? 0) <= nowMs);
     const score = (cluster) => occupants(cluster.key).size / cluster.count + cluster.distance / SPREAD_DISTANCE;
     for (const cluster of clusters.sort((a, b) => score(a) - score(b))) {
@@ -183,13 +188,34 @@ function createFishAction(spec, world) {
           waitSince: bot.siteWaitSince ? nowMs - bot.siteWaitSince : 0,
         });
       }
-      if (baitId !== null && inventory.getAmount(baitId) < baitAmount / 2) {
+      if (baitId !== null && EarnedGear.isEarned(player)) {
+        // Its own feathers/bait from the bank; none left: stop and go and buy some.
+        if (inventory.getAmount(baitId) < baitAmount / 2) {
+          EarnedGear.stock(player, `bait:${baitId}`, [baitId], EARNED_BAIT);
+          EarnedGear.withdraw(player, baitId, baitAmount);
+        }
+        if (inventory.getAmount(baitId) <= 0) {
+          EarnedGear.stock(player, `bait:${baitId}`, [baitId], EARNED_BAIT);
+          return "failed";
+        }
+      } else if (baitId !== null && inventory.getAmount(baitId) < baitAmount / 2) {
         inventory.adds(baitId, baitAmount - inventory.getAmount(baitId));
       }
       if (Fishing.isFishingActive(player)) {
         bot.idleSince = 0;
         if (bot.approach) bot.spotTries.delete(bot.approach);
         bot.approach = null;
+        // Server custom (kofi, 2026-11-22): a session that catches nothing for a minute (its spot moved
+        // or was taken at a crowded site) is stale: end it and try another site for a while.
+        const xp = Number(player.getSkillManager?.()?.getExperience?.(world.core.Skill.FISHING) ?? 0);
+        if (bot.sessionXp !== xp) {
+          bot.sessionXp = xp;
+          bot.sessionXpAt = nowMs;
+        } else if (nowMs - (bot.sessionXpAt ?? nowMs) > 60000) {
+          world.emitCustomEvent?.("player:interaction-cleared", { player });
+          bot.sessionXpAt = nowMs;
+          leaveSite(player, bot, nowMs, 2 * 60000);
+        }
         return "running";
       }
       if (player.getMovementQueue().size() > 0 || peekMovementRequest(player)) {
@@ -289,7 +315,8 @@ function createFishAction(spec, world) {
       const bot = stateFor(ctx.player);
       // Bait is provisioned for fishing only: take back what is left before a bank trip.
       const left = baitId !== null ? ctx.player.getInventory?.()?.getAmount(baitId) ?? 0 : 0;
-      if (left > 0) ctx.player.getInventory().deleteNumber(baitId, left);
+      if (left > 0 && EarnedGear.isEarned(ctx.player)) EarnedGear.bankAll(ctx.player, baitId);
+      else if (left > 0) ctx.player.getInventory().deleteNumber(baitId, left);
       leaveSite(ctx.player, bot, ctx.nowMs);
       bot.position = null;
       bot.siteWaitSince = 0;

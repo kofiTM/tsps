@@ -1,6 +1,7 @@
 import { Buffer } from './Buffer';
 import { CacheMaps } from '../cache/CacheMaps';
 import { CachePipeline } from '../cache/CachePipeline';
+import { MapRegionReplacementManager } from './MapRegionReplacementManager';
 
 /** A loc as the cache map file stores it: region-local tile, its own plane, before bridges. */
 export interface TemplateLoc {
@@ -20,7 +21,8 @@ export interface TemplateRegion {
     chunks: TemplateLoc[][];
 }
 
-const regions = new Map<number, TemplateRegion | null>();
+/** Decoded templates, with the replacement terrain they came from (null: the cache's own map). */
+const regions = new Map<number, { region: TemplateRegion | null; terrain: Uint8Array | null }>();
 
 export function templateChunkKey(plane: number, chunkX: number, chunkY: number): number {
     return (plane << 6) | ((chunkX & 7) << 3) | (chunkY & 7);
@@ -28,16 +30,23 @@ export function templateChunkKey(plane: number, chunkX: number, chunkY: number):
 
 /** Decodes (once) the cache map files of a region that instances use as templates. */
 export function getTemplateRegion(regionId: number): TemplateRegion | null {
-    if (regions.has(regionId)) return regions.get(regionId)!;
+    // A region replaced at runtime (a ported arena's .pack) is the template the client draws, so
+    // instances copy its settings and locs, as RegionManager does for the main world.
+    const terrain = MapRegionReplacementManager.getReplacementMapData(regionId)?.terrainData ?? null;
+    const cached = regions.get(regionId);
+    if (cached && cached.terrain === terrain) return cached.region;
     const region = readTemplateRegion(regionId);
-    regions.set(regionId, region);
+    regions.set(regionId, { region, terrain });
     return region;
 }
 
-/** Reads a cache region without retaining its decoded locs or loading live collision/objects. */
+/** Reads a region (its runtime replacement if it has one) without retaining decoded locs or loading live collision/objects. */
 export function readTemplateRegion(regionId: number): TemplateRegion | null {
+    const replacement = MapRegionReplacementManager.getReplacementMapData(regionId);
     const data = CacheMaps.getRegion(regionId);
-    return data?.terrainData ? decode(data.terrainData, data.objectData) : null;
+    const terrain = replacement?.terrainData ?? data?.terrainData;
+    const objects = replacement ? (replacement.objectData ?? data?.objectData) : data?.objectData;
+    return terrain ? decode(terrain, objects ?? undefined) : null;
 }
 
 function decode(terrain: Uint8Array, objects: Uint8Array | undefined): TemplateRegion {

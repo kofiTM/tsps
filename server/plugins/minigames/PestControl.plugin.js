@@ -26,6 +26,8 @@ const { applyGeneratedPvpLoadout } = require("../bots/behaviours/policies/PvpLoa
 const { ATTR_SKIP_PERSISTENCE } = require("../bots/runtime/PersistenceConstants.PlayerBots");
 const Bots = require("./pestcontrol/Bots.PestControl");
 const Rewards = require("./pestcontrol/Rewards.PestControl");
+const VoidSeal = require("./pestcontrol/VoidSeal.PestControl");
+const Scores = require("./pestcontrol/Scores.PestControl");
 
 const { getPoints, setPoints } = Rewards;
 
@@ -37,7 +39,18 @@ const GAME_OVERLAY = 408;
 const ACTIVITY_VARBIT = 5662;
 const OUTPOST = new Boundary(2626, 2682, 2632, 2681, 0);
 const GAME_BOUNDS = new Boundary(2616, 2691, 2556, 2624, 0);
+/**
+ * Where a player off the island stands when no boat is known (a login inside the game bounds).
+ * Everyone else goes back to their own boat's `returnLocation`: the jetty tile by its gangplank,
+ * where the lander ladder, the Squire's Leave and the end of a game all put them (rsprox
+ * captures: docs/pest-control.md).
+ */
 const OUTPOST_RETURN = new Location(2657, 2639, 0);
+/** The in-game Squire's conversation (generated npc-dialogues.json page and variant). */
+const MATCH_SQUIRE_DIALOGUE = { page: "Squire (Void Knights)", variant: "minigame-dialogue-standard-dialogue" };
+/** That conversation's "I want to leave." action step ("The player is taken back to the Void Knights' Outpost."). */
+const MATCH_SQUIRE_LEAVE_STEP = "nMpuCa";
+const LEAVE_LANDER_MESSAGE = "You leave the lander.";
 const GAME_START = new Location(2657, 2611, 0);
 const KNIGHT_LOCATION = new Location(2656, 2592, 0);
 const GAME_SQUIRE_LOCATION = new Location(2655, 2607, 0);
@@ -51,7 +64,18 @@ const PEST_SPAWN_INTERVAL_TICKS = 10;
 const MAX_PESTS = 100;
 const MIN_REWARD_ACTIVITY = 1;
 const MAX_ACTIVITY = 100;
+// Repair, from rsprox captures 4014/4020/4023/4025 (rev 237): each click takes one log, plays
+// pest_repair with synth 1728, lifts the barricade or gate one stage and adds 8 to
+// pest_activity_counter; the refusals and a destroyed gate's Open/Close answer with these lines.
+const REPAIR_ANIMATION = 3931;
+const REPAIR_SOUND = 1728;
+const REPAIR_ACTIVITY = 8;
+const NO_HAMMER_MESSAGE = "You'll need a hammer to make any repairs!";
+const NO_LOGS_MESSAGE = "You'll need some logs to make any repairs!";
+const DESTROYED_GATE_MESSAGE = "It's been totally destroyed!";
 const ATTR_WAITING_BOAT = "pest-control:waiting-boat";
+/** This minigame's name to the Grouping plugin ("grouping:activity", "grouping:members"). */
+const GROUPING_ACTIVITY = "Pest Control";
 
 const BOATS = [
   {
@@ -62,6 +86,7 @@ const BOATS = [
     gangplankId: ObjectIdentifiers.GANGPLANK_27,
     exitId: ObjectIdentifiers.LADDER_175,
     waitingLocation: new Location(2661, 2639, 0),
+    returnLocation: new Location(2657, 2639, 0),
     waitingBounds: new Boundary(2660, 2663, 2638, 2643, 0),
     squireId: NpcIdentifiers.SQUIRE_NOVICE_,
     portalHp: 200,
@@ -87,6 +112,7 @@ const BOATS = [
     gangplankId: ObjectIdentifiers.GANGPLANK_48,
     exitId: ObjectIdentifiers.LADDER_326,
     waitingLocation: new Location(2640, 2644, 0),
+    returnLocation: new Location(2644, 2644, 0),
     waitingBounds: new Boundary(2638, 2641, 2642, 2647, 0),
     squireId: NpcIdentifiers.SQUIRE_INTERMEDIATE_,
     portalHp: 250,
@@ -112,6 +138,7 @@ const BOATS = [
     gangplankId: ObjectIdentifiers.GANGPLANK_49,
     exitId: ObjectIdentifiers.LADDER_327,
     waitingLocation: new Location(2634, 2653, 0),
+    returnLocation: new Location(2638, 2653, 0),
     waitingBounds: new Boundary(2632, 2635, 2651, 2656, 0),
     squireId: NpcIdentifiers.SQUIRE_VETERAN_,
     portalHp: 250,
@@ -195,6 +222,12 @@ const PEST_COMBAT_LEVELS = {
   splatter: [22, 33, 44], shifter: [36, 57, 76], ravager: [36, 53, 71],
   spinner: [37, 55, 74], torcher: [33, 49, 67], defiler: [33, 50, 66], brawler: [51, 76, 101],
 };
+// The Wiki's hit points for each pest at those levels. Set outright: a floor of twice the level gave
+// Novice pests two to three times theirs, and it read the shared definition a Veteran game had raised.
+const PEST_HITPOINTS = {
+  splatter: [13, 23, 33], shifter: [23, 38, 53], ravager: [23, 38, 53],
+  spinner: [33, 53, 73], torcher: [18, 30, 45], defiler: [27, 45, 62], brawler: [53, 83, 113],
+};
 const SPINNER_IDS = new Set(PEST_IDS.spinner.flat());
 const TORCHER_IDS = PEST_IDS.torcher.flat();
 const DEFILER_IDS = PEST_IDS.defiler.flat();
@@ -236,7 +269,7 @@ function applyPestStats(npc, type, tier) {
   stats[0] = level;
   stats[1] = level;
   stats[2] = level;
-  definition.setMaxHitpoints(Math.max(definition.getHitpoints(), level * 2));
+  definition.setMaxHitpoints(PEST_HITPOINTS[type]?.[tier] ?? Math.max(definition.getHitpoints(), level * 2));
   npc.setHitpoints(definition.getHitpoints());
 }
 
@@ -290,11 +323,31 @@ let RegionManager;
 let World;
 let pluginApi;
 
-/** The commendations a game awards, after "minigame:points" (a league's tier passive multiplies them). */
+/**
+ * Wiki, Combat Achievements: 1, 2 or 3 extra commendation points a game with the Easy, Medium or
+ * Hard rewards claimed (Ghommal's transcript: "an extra commendation point from each Pest Control
+ * game", then "two extra", "three extra"). A claimed tier must still meet its point threshold.
+ */
+const COMBAT_ACHIEVEMENT_BONUS = [["Hard", 3], ["Medium", 2], ["Easy", 1]];
+
+function combatAchievementBonus(player) {
+  for (const [tier, bonus] of COMBAT_ACHIEVEMENT_BONUS) {
+    const request = { player, tier, claimed: false, currentThresholdMet: false };
+    pluginApi.emitCustomEvent("combat-achievements:tier", request);
+    if (request.claimed === true && request.currentThresholdMet === true) return bonus;
+  }
+  return 0;
+}
+
+/**
+ * The commendations a game awards, after "minigame:points" (a league's tier passive multiplies
+ * them), plus the Combat Achievement extra points, as the Warriors' Guild adds its token bonus
+ * after that event.
+ */
 function commendationsFor(player, points) {
   const award = { player, minigame: "pest-control", points };
   pluginApi.emitCustomEvent("minigame:points", award);
-  return award.points;
+  return award.points + combatAchievementBonus(player);
 }
 
 function moveBetweenAreas(player, area, location) {
@@ -325,6 +378,41 @@ function botsNeeded(queueLength) {
   return Math.max(0, MAX_PLAYERS - queueLength);
 }
 
+/** Tells the Grouping plugin how many players a lander takes. */
+function announceToGrouping() {
+  pluginApi.emitCustomEvent("grouping:activity", { name: GROUPING_ACTIVITY, maxSize: MAX_PLAYERS });
+}
+
+/** The player's group (from the Grouping plugin), or 0 for none or for a group too big for a lander. */
+function boardingGroupOf(player) {
+  const request = { player, activity: GROUPING_ACTIVITY, maxSize: MAX_PLAYERS };
+  pluginApi.emitCustomEvent("grouping:members", request);
+  return request.groupId && request.fits !== false ? request.groupId : 0;
+}
+
+/**
+ * Who leaves on a departing lander, in waiting order. With room for everyone, everyone. Otherwise
+ * the first MAX_PLAYERS, except that a group's waiting members board or wait together, at the place
+ * of the first of them to board: a group that doesn't fit in the seats left waits for the next
+ * lander, and later players who fit take those seats. Should that leave too few to play, the
+ * lander takes the first MAX_PLAYERS as it would without groups.
+ */
+function boardingParty(queue) {
+  if (queue.length <= MAX_PLAYERS) return queue.slice();
+  const groupIds = new Map(queue.map((player) => [player, boardingGroupOf(player)]));
+  const boarding = new Set();
+  const decided = new Set();
+  for (const player of queue) {
+    const groupId = groupIds.get(player);
+    if (decided.has(groupId)) continue;
+    if (groupId) decided.add(groupId);
+    const together = groupId ? queue.filter((other) => groupIds.get(other) === groupId) : [player];
+    if (boarding.size + together.length <= MAX_PLAYERS) together.forEach((member) => boarding.add(member));
+  }
+  if (boarding.size < MIN_PLAYERS) return queue.slice(0, MAX_PLAYERS);
+  return queue.filter((player) => boarding.has(player));
+}
+
 function adoptPendingBots(state, players) {
   for (const bot of players) {
     if (bot.isPlayerBot?.() !== true
@@ -347,10 +435,10 @@ function logoutBot(player) {
   player.requestLogout();
 }
 
-function releaseMatchPlayer(player, area) {
+function releaseMatchPlayer(player, area, boat) {
   if (player.isPlayerBot?.() === true) return logoutBot(player);
   area.leave(player, false);
-  player.moveTo(OUTPOST_RETURN.clone());
+  player.moveTo(boat.returnLocation.clone());
 }
 
 function cleanupMatchNpcs(npcs, world) {
@@ -397,6 +485,12 @@ class PestControlMatchArea extends PrivateArea {
   postLeave(mobile, logout) {
     if (mobile.isPlayer?.()) this.match.onPlayerLeave(mobile.getAsPlayer(), logout);
     super.postLeave(mobile, logout);
+  }
+
+  npcAggression(player, npc) {
+    // A splatter, or a ravager with a gate or barricade still to break, doesn't hunt players.
+    if (npc.__pcType === "splatter" || (npc.__pcType === "ravager" && npc.__pcStructure)) return false;
+    return undefined;
   }
 
   process(mobile) {
@@ -585,7 +679,7 @@ class PestControlMatch {
     if (!this.players.has(player)) return;
     this.players.delete(player);
     this.bots.delete(player);
-    if (logout) player.setLocation(OUTPOST_RETURN.clone());
+    if (logout) player.setLocation(this.boat.returnLocation.clone());
     if (!this.ended && this.players.size === 0) this.finish(false, "All players left the island.");
   }
 
@@ -691,12 +785,18 @@ class PestControlMatch {
   }
 
   processStructurePest(npc, type) {
-    npc.getCombat().reset();
     let structure = npc.__pcStructure;
     if (!structure || structure.damage >= structure.maxDamage) {
       structure = this.closestStandingStructure(npc);
       npc.__pcStructure = structure;
     }
+    // Wiki (Ravager): attacked, it keeps tearing at a nearby gate or barricade before it fights back.
+    // While one stands it neither retaliates nor hunts (npcAggression below), so only this route moves
+    // it: a hit re-arming its target walked it one step toward the attacker every other tick.
+    const fightsBack = type === "ravager" && !structure;
+    npc.setFlag("combat:no-retaliate", !fightsBack);
+    if (fightsBack) return;
+    npc.getCombat().reset();
     if (!structure) return;
     const distance = npc.getLocation().getDistance(structure.object.getLocation());
     if (distance > 1) {
@@ -827,7 +927,11 @@ class PestControlMatch {
       && entry.object.getLocation().equals(object.getLocation()));
     if (!state) return false;
 
-    if (state.kind === "gate" && clickType === 1 && state.damage < state.maxDamage) {
+    if (state.kind === "gate" && clickType === 1 && state.damage >= state.maxDamage) {
+      player.sendMessage(DESTROYED_GATE_MESSAGE);
+      return true;
+    }
+    if (state.kind === "gate" && clickType === 1) {
       const open = !state.open;
       for (const part of this.structures.values()) {
         if (part.kind !== "gate" || part.group !== state.group) continue;
@@ -839,19 +943,21 @@ class PestControlMatch {
     if (clickType === 3 && state.damage > 0) {
       const inventory = player.getInventory();
       if (!inventory.contains(ItemIdentifiers.HAMMER)) {
-        player.sendMessage("You need a hammer to repair this.");
+        player.sendMessage(NO_HAMMER_MESSAGE);
         return true;
       }
       if (!inventory.contains(ItemIdentifiers.LOGS)) {
-        player.sendMessage("You need some logs to repair this.");
+        player.sendMessage(NO_LOGS_MESSAGE);
         return true;
       }
       inventory.delete(ItemIdentifiers.LOGS, 1);
+      player.performAnimation(new Animation(REPAIR_ANIMATION));
+      player.getPacketSender().sendSoundEffect(REPAIR_SOUND, 1, 0);
       state.damage--;
       this.replaceStructure(state);
       player.getSkillManager().addExperiences(Skill.CRAFTING, 5);
       const activity = this.players.get(player);
-      if (activity) activity.activity = clampActivity(activity.activity + 10);
+      if (activity) activity.activity = clampActivity(activity.activity + REPAIR_ACTIVITY);
       return true;
     }
     return false;
@@ -904,7 +1010,7 @@ class PestControlMatch {
       closeOverlay(player);
       player.setAttribute("pest-control:match", null);
       this.players.delete(player);
-      releaseMatchPlayer(player, this.area);
+      releaseMatchPlayer(player, this.area, this.boat);
     }
     this.bots.clear();
     this.cleanupStructures();
@@ -974,6 +1080,31 @@ class PestControlOutpostArea extends Area {
   getName() { return "Void Knights' Outpost"; }
 }
 
+function deployLanderBots(world, state, count, create, track) {
+  const leaving = new Set(world.getRemovePlayerQueue());
+  const waiting = new Set(state.queue);
+  const includePending = bot => {
+    if (bot?.getAttribute?.(ATTR_WAITING_BOAT) === state.boat.key) waiting.add(bot);
+  };
+  world.getAddPlayerQueue().forEach(includePending);
+  world.getPlayers().forEach(includePending);
+  for (const player of leaving) waiting.delete(player);
+  if (waiting.size + count > MAX_PLAYERS) return { ok: false, status: 409, error: "Not enough space on the novice lander." };
+  const bots = [];
+  for (let i = 0; i < count; i++) {
+    // The same native gear sampler can roll a level below novice admission.
+    let bot;
+    for (let attempt = 0; !bot && attempt < 5; attempt++) bot = create(state, true);
+    if (!bot) {
+      for (const created of bots) created.requestLogout();
+      return { ok: false, status: 409, error: "Could not create an eligible novice lander roster." };
+    }
+    bots.push(bot);
+  }
+  for (const bot of bots) track(bot);
+  return { ok: true, spawned: bots.map(bot => bot.getUsername()) };
+}
+
 function createPestControl(api) {
   const matches = new Set();
   const stateByBoat = new Map();
@@ -999,7 +1130,9 @@ function createPestControl(api) {
       },
       launch() {
         if (this.queue.length < MIN_PLAYERS) return;
-        const players = this.queue.splice(0, MAX_PLAYERS);
+        const players = boardingParty(this.queue);
+        const boarding = new Set(players);
+        this.queue = this.queue.filter((player) => !boarding.has(player));
         for (const player of players) player.setAttribute(ATTR_WAITING_BOAT, null);
         this.countdown = LANDER_WAIT_TICKS;
         const match = new PestControlMatch(boat, players, (finished) => matches.delete(finished));
@@ -1013,10 +1146,11 @@ function createPestControl(api) {
   const outpostArea = new PestControlOutpostArea();
   AreaManager.areas.push(...[...stateByBoat.values()].map((state) => state.area), outpostArea);
 
-  function spawnLanderBot(state) {
+  function spawnLanderBot(state, checkAdmission = false) {
     const username = `PCBot${++botSerial}`;
     const bot = createBotPlayer(username, state.boat.waitingLocation, {
       api,
+      activity: "pest-control",
       loadPersistence: false,
       saveRandomizedAppearance: false,
     });
@@ -1030,8 +1164,19 @@ function createPestControl(api) {
       { pvp: buildRoamingPvpMetadata({ excludeF2p: true }) },
       { api }
     );
+    if (checkAdmission && (bot.getSkillManager().getCombatLevel() < state.boat.level || bot.getAttribute?.(CURRENT_PET_ATTRIBUTE))) {
+      const queue = World.getAddPlayerQueue();
+      const index = queue.indexOf(bot);
+      if (index >= 0) queue.splice(index, 1);
+      return null;
+    }
     api.emitPlayerLogin({ player: bot, username });
+    return bot;
   }
+
+  api.onCustomEvent("bots:deploy-pest-control-plan", request => {
+    request.result = deployLanderBots(World, stateByBoat.get("novice"), request.count, spawnLanderBot, request.track);
+  });
 
   function joinBoat(player, boat) {
     const combatLevel = player.getSkillManager().getCombatLevel();
@@ -1066,7 +1211,8 @@ function createPestControl(api) {
     }
     const exitBoat = boatByExit.get(event.objectId);
     if (exitBoat && event.player.getArea?.() === stateByBoat.get(exitBoat.key).area) {
-      event.player.moveTo(OUTPOST_RETURN.clone());
+      event.player.getPacketSender().sendTypedMessage(api.core.ChatType.SPAM, LEAVE_LANDER_MESSAGE);
+      event.player.moveTo(exitBoat.returnLocation.clone());
       event.handled = true;
       return;
     }
@@ -1078,6 +1224,7 @@ function createPestControl(api) {
   api.onInterfaceActionButton(Rewards.CONFIRM_UID, Rewards.confirmReward);
   api.onNpcInteraction("Squire", { "Talk-to": talkToMatchSquire, Leave: leaveMatch });
   api.onCustomEvent("escape-crystal:escape", escapeCrystal);
+  api.onCustomEvent("npc-dialogue:action", squireDialogueLeave);
 
   api.onCanAttack((event) => {
     const player = event.attacker?.getAsPlayer?.();
@@ -1086,14 +1233,14 @@ function createPestControl(api) {
     const target = event.target?.getAsNpc?.();
     if (!target || target.getPrivateArea?.() !== match.area) return;
     if (target === match.knight || target === match.squire) {
-      player.sendMessage("You cannot attack the Void Knights.");
       event.allow = false;
+      event.message = "You cannot attack the Void Knights.";
       return;
     }
     const portal = match.portalByNpc.get(target);
     if (portal?.shielded) {
-      player.sendMessage("The portal is protected by a magical shield.");
       event.allow = false;
+      event.message = "The portal is protected by a magical shield.";
     }
   });
 
@@ -1109,8 +1256,11 @@ function createPestControl(api) {
 
   // Players whose death began in a match. A game that ends during the death animation moves them to the outpost and
   // clears the match, and the death then dropped their items there: Pest Control is a safe minigame (as LMS guards).
+  // Every death starts here, so one begun outside a match drops a mark an earlier death left (a death another hook
+  // handled first, or one that never finished): only the death that began in the game is safe.
   api.onPlayerBeforeDeath((event) => {
     if (event.player.getAttribute?.("pest-control:match") instanceof PestControlMatch) dyingInMatch.add(event.player);
+    else dyingInMatch.delete(event.player);
   });
 
   api.onPlayerDeath((event) => {
@@ -1159,15 +1309,37 @@ function exchangeRewards({ player }) {
 function talkToMatchSquire({ player, npc }) {
   const match = player.getAttribute?.("pest-control:match");
   if (!(match instanceof PestControlMatch) || npc !== match.squire) return false;
-  player.sendMessage("Destroy the portals while keeping the Void Knight alive.");
+  pluginApi.emitCustomEvent("npc-dialogue:start", { player, npc, npcId: npc.getId(), variant: MATCH_SQUIRE_DIALOGUE });
+}
+
+/** The Squire's Leave option: two ticks after the op reaches him (rsprox_transcripts/237/04031.txt
+ * 611 to 613, 04040.txt 563 to 565, each from the tick the player steps next to him). */
+const LEAVE_OPTION_TICKS = 2;
+/** "I want to leave.": the tick after the last line closes (rsprox_transcripts/237/04030.txt 69 to 70). */
+const LEAVE_DIALOGUE_TICKS = 1;
+
+/** Off the island to the player's own boat's jetty, `ticks` after the order (neither way sends a message). */
+function leaveIslandAfter(player, match, ticks) {
+  pluginApi.core.TaskManager.submit(new pluginApi.core.CountdownTask(player, ticks, () => {
+    if (player.getAttribute?.("pest-control:match") !== match || !match.players.has(player)) return;
+    match.area.leave(player, false);
+    player.moveTo(match.boat.returnLocation.clone());
+  }));
 }
 
 function leaveMatch({ player, npc }) {
   const match = player.getAttribute?.("pest-control:match");
   if (!(match instanceof PestControlMatch) || npc !== match.squire) return false;
-  player.sendMessage("You leave the island before the battle is over.");
-  match.area.leave(player, false);
-  player.moveTo(OUTPOST_RETURN.clone());
+  leaveIslandAfter(player, match, LEAVE_OPTION_TICKS);
+}
+
+/** The in-game Squire's "I want to leave." ends with the island left, as his Leave option does. */
+function squireDialogueLeave(action) {
+  if (action.stepId !== MATCH_SQUIRE_LEAVE_STEP) return;
+  const match = action.player?.getAttribute?.("pest-control:match");
+  if (!(match instanceof PestControlMatch)) return;
+  action.handled = true;
+  leaveIslandAfter(action.player, match, LEAVE_DIALOGUE_TICKS);
 }
 
 /**
@@ -1180,34 +1352,48 @@ function escapeCrystal(request) {
   if (!(match instanceof PestControlMatch)) return;
   request.handled = true;
   match.area.leave(request.player, false);
-  request.player.moveTo(OUTPOST_RETURN.clone());
+  request.player.moveTo(match.boat.returnLocation.clone());
   request.escaped = true;
+}
+
+/** Playable encounter IDs, read without starting a run or rolling rewards. */
+function describeEncounters({ npcIds }) {
+  for (const id of Object.values(PEST_IDS).flat(2)) npcIds.add(id);
+  for (const boat of BOATS) for (const id of boat.unshieldedIds) npcIds.add(id);
 }
 
 module.exports = {
   name: "PestControl",
-  description: "Adds Pest Control: novice, intermediate and veteran boats, portals, void knight defence, commendation points and the Squire's shop.",
+  description: "Adds Pest Control: novice, intermediate and veteran boats, portals, void knight defence, commendation points, the Squire's shop, the outpost's score board of wins per lander and the Void seal's Rub.",
   members: true,
   register(api) {
+    api.onCustomEvent("bestiary:encounters", describeEncounters);
     AreaManager = api.getAreaManager();
     ObjectManager = api.getObjectManager();
     RegionManager = api.getRegionManager();
     World = api.getWorld();
     pluginApi = api;
     Rewards.initRewards(api);
+    Scores.attachScores(api);
     api.registerNpcCombatMethodProvider(DEFILER_IDS, DefilerCombatMethod);
     api.registerNpcCombatMethodProvider(TORCHER_IDS, TorcherCombatMethod);
+    api.onServerStartup(announceToGrouping);
     createPestControl(api);
+    VoidSeal(api);
   },
   _test: {
     BOATS,
+    commendationsFor,
     PEST_IDS,
+    applyPestStats,
     PORTAL_ORDERS,
     choosePortalOrder,
     clampActivity,
     botsNeeded,
+    boardingParty,
     moveBetweenAreas,
     adoptPendingBots,
+    deployLanderBots,
     chooseDefenceTarget: Bots.chooseDefenceTarget,
     DefilerCombatMethod,
     TorcherCombatMethod,
@@ -1216,6 +1402,9 @@ module.exports = {
     gateGroupKey,
     escapeCrystal,
     releaseMatchPlayer,
+    talkToMatchSquire,
+    leaveMatch,
+    squireDialogueLeave,
     cleanupMatchNpcs,
     resetStructures,
     constants: {

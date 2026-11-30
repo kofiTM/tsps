@@ -152,8 +152,22 @@ function notifyTaskProgress(player, diary, taskKey) {
   return true;
 }
 
-/** Returns false for unknown or completed tasks; emits `diary:task-completed` after normal updates. */
-function completeTask(player, diary, taskKey) {
+/**
+ * A counted task that moved but is not done: `notifyTaskProgress`, plus the chat line OSRS prints
+ * on each step (rsprox 73, 1102, 1710: every banana pick and seaweed pickup before the fifth).
+ */
+function notifyTaskUpdated(player, diary, taskKey) {
+  if (!notifyTaskProgress(player, diary, taskKey)) return false;
+  player.sendMessage(`Well done! A ${diary.name} task has been updated.`);
+  return true;
+}
+
+/**
+ * Returns false for unknown or completed tasks; emits `diary:task-completed` after normal updates.
+ * `silent` (bulk completion, kofi) skips the chat message and the tier-complete dialogue, setting the
+ * tier's complete varbit at once.
+ */
+function completeTask(player, diary, taskKey, { silent = false } = {}) {
   const tier = tierOfTask(diary, taskKey);
   if (!tier) return false;
   const done = doneTasks(player, diary);
@@ -162,10 +176,13 @@ function completeTask(player, diary, taskKey) {
   done.add(taskKey);
   store(player, TASKS_ATTRIBUTE, diary, [...done]);
   const sender = player.getPacketSender();
-  player.sendMessage(`<col=dc143c>Well done! You have completed ${tier === "easy" || tier === "elite" ? "an" : "a"} ${tier} task in the ${diary.name} area. Your Achievement Diary has been updated.</col>`);
+  if (!silent) player.sendMessage(`<col=dc143c>Well done! You have completed ${tier === "easy" || tier === "elite" ? "an" : "a"} ${tier} task in the ${diary.name} area. Your Achievement Diary has been updated.</col>`);
   sender.sendVarbit(diary.tiers[tier].countVarbit, tierCount(player, diary, tier));
   if (!wasStarted) sender.sendVarbit(diary.startedVarbit, 1);
-  if (isTierComplete(player, diary, tier)) {
+  if (silent && isTierComplete(player, diary, tier)) {
+    const data = diary.tiers[tier];
+    sender.sendVarbit(data.completeVarbit, data.completeValue ?? 1);
+  } else if (isTierComplete(player, diary, tier)) {
     api.emitCustomEvent("persistence:save", { player, reason: "diary-tier-completion" });
     const generation = advanceTierGeneration(player, diary, tier);
     api.getTaskManager().submit(new (class extends core.Task {
@@ -205,5 +222,5 @@ module.exports = function attachProgress(pluginApi) {
 
 Object.assign(module.exports, {
   TASKS_ATTRIBUTE, REWARDS_ATTRIBUTE, doneTasks, claimedTiers, tierCount, isTierComplete, isStarted,
-  notifyTaskProgress, completeTask, claimTier, resetTiers, restore, sendDiary, tierGeneration,
+  notifyTaskProgress, notifyTaskUpdated, completeTask, claimTier, resetTiers, restore, sendDiary, tierGeneration,
 });

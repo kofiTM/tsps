@@ -8,6 +8,7 @@
  * - Control: the obelisk and graveyards changing hands;
  * - Souls: Forgotten Souls, wolves, fragments and the obelisk;
  * - Supplies: the tables, potions, bandages, bones and the activity bar;
+ * - Barricades: the item's Set-up, the attackable barricade and the team cap;
  * - Bots: filling the queue on small worlds (world config `SoulWars:seedBots`), and playing;
  * - Rewards: the Nomad's Zeal shop (experience, imbues and the other rewards);
  * - Tutorial: the Nomad's demonstration, needed before a first game;
@@ -21,11 +22,18 @@ const Avatars = require("./soulwars/Avatars.SoulWars");
 const Control = require("./soulwars/Control.SoulWars");
 const Souls = require("./soulwars/Souls.SoulWars");
 const Supplies = require("./soulwars/Supplies.SoulWars");
+const Barricades = require("./soulwars/Barricades.SoulWars");
 const Stats = require("./soulwars/Stats.SoulWars");
 const Bots = require("./soulwars/Bots.SoulWars");
 const Rewards = require("./soulwars/Rewards.SoulWars");
 const Tutorial = require("./soulwars/Tutorial.SoulWars");
 const Scoreboard = require("./soulwars/Scoreboard.SoulWars");
+
+/** Playable opponents from the same tables that start each encounter. */
+function describeEncounters({ npcIds }) {
+  for (const avatar of Object.values(Common.data.avatars)) npcIds.add(avatar.npc);
+  for (const creature of Object.values(Common.data.creatures)) for (const id of creature.npcs) npcIds.add(id);
+}
 
 module.exports = {
   name: "Soul Wars",
@@ -36,12 +44,14 @@ module.exports = {
       help: "Development aid: fills the lobby with bots. Leave off so production lobbies are players only.",
     },
     "SoulWars:minPlayers": {
-      type: "number", label: "Players needed to start", defaultText: "20, as on the Wiki", integer: true, min: 2,
+      // The world has 2048 usable player slots; the lobby also reads its capacity at runtime.
+      type: "number", label: "Players needed to start", defaultText: "20, as on the Wiki", integer: true, min: 2, max: 2048,
       help: "Lowest number of players a game needs. Never under 2, since both teams need a player.",
     },
   },
   members: true,
   register(api) {
+    api.onCustomEvent("bestiary:encounters", describeEncounters);
     Common.init(api);
     Stats.attachStats(api);
     Lobby.attachLobby(api);
@@ -51,6 +61,7 @@ module.exports = {
     Control.attachControl(api);
     Souls.attachSouls(api);
     Supplies.attachSupplies(api);
+    Barricades.attachBarricades(api);
     Bots.attachBots(api);
     Rewards.attachRewards(api);
     Tutorial.attachTutorial(api);

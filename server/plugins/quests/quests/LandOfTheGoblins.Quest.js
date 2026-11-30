@@ -54,9 +54,9 @@
  * for every id, varbit and placement (`lookup-gameval`, `dump:loc`).
  *
  * Gaps / approximations:
- *  - The Goblin Cave map exists (loc 2 enters at 2622,3392; the chamber around
- *    2617,9797 and guards at 2580,9852 are walkable), so the cave is entered and walked
- *    normally. The temple staircase loc is absent from this cache (MapObjects is empty
+ *  - The Goblin Cave map exists (the chamber around 2617,9797 and guards at 2580,9852
+ *    are walkable), so the cave is entered (loc 2, mcannoncave, played by LocTeleports as
+ *    captured) and walked normally. The temple staircase loc is absent from this cache (MapObjects is empty
  *    at 2581,9853), so accepting the guards moves the player inside the temple.
  *  - Goblin form uses the supported player appearance transform
  *    (setNpcTransformationId with the six lotg unarmoured goblins), the type varbit and
@@ -133,8 +133,6 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
   const GOBLIN_TYPE_ATTRIBUTE = "land-of-the-goblins:goblin-type";
   const MIGRATION_ATTRIBUTE = "land-of-the-goblins:migration";
   const MIGRATION_VERSION = 2;
-  const CAVE_ENTRANCE_OBJECT_ID = 2; // mcannoncave, the Fishing Guild goblin cave entrance
-  const CAVE_ENTRANCE_TILE = { x: 2624, y: 3393 };
   const GOBLIN_CAVE_TILE = { x: 2617, y: 9797 };
 
   const STAGE_STARTED = 2;
@@ -591,8 +589,11 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
     });
   }
 
-  /** Grinds the dye into a held vial in place (setId keeps its meta: a preset vial gives a preset dye). */
-  function grindDye(player) {
+  /**
+   * Grinds the dye into a held vial in place (setId keeps its meta: a preset vial gives a preset dye).
+   * The clicked vial and mushroom are the ones used; one not clicked (the pestle on the mushroom) is the first held.
+   */
+  function grindDye(player, clicked = {}) {
     const inventory = player.getInventory();
     if (!inventory.getItems) {
       inventory.deleteNumber(BLACK_MUSHROOM_ITEM_ID, 1);
@@ -600,15 +601,41 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
       inventory.adds(BLACK_DYE_ITEM_ID, 1);
       return;
     }
-    const vial = inventory.getItems().find((item) => item?.getId() === VIAL_ITEM_ID);
-    if (!vial) return;
-    if (restricted(inventory.getItems().find((item) => item?.getId() === BLACK_MUSHROOM_ITEM_ID))) {
+    const items = inventory.getItems();
+    const slotOf = (itemId, slot) => (Number.isInteger(slot) && items[slot]?.getId() === itemId
+      ? slot : items.findIndex((item) => item?.getId() === itemId));
+    const vial = items[slotOf(VIAL_ITEM_ID, clicked.vialSlot)];
+    const mushroomSlot = slotOf(BLACK_MUSHROOM_ITEM_ID, clicked.mushroomSlot);
+    if (!vial || mushroomSlot < 0) return;
+    if (restricted(items[mushroomSlot])) {
       player.sendMessage(PRESET_TEXT);
       return;
     }
-    inventory.deleteNumber(BLACK_MUSHROOM_ITEM_ID, 1);
+    inventory.deleteAtSlot(mushroomSlot, 1);
     vial.setId(BLACK_DYE_ITEM_ID);
     inventory.refreshItems();
+    // The Golem's transcript (Wiki); its revision 242 capture (tick 1309) and local recording
+    // 1001607 read "You crush the mushroom and create some black dye.", in the same item box.
+    const { DialogueChainBuilder, ItemStatementDialogue } = api.core;
+    player.getDialogueManager().startDialogues(new DialogueChainBuilder()
+      .add(new ItemStatementDialogue(0, BLACK_DYE_ITEM_ID, "You crush the mushroom and pour the juice into a vial.")));
+  }
+
+  /** Wiki (The Golem transcript): the pestle on the mushroom with no vial spills it. */
+  function spillDye(player, mushroomSlot) {
+    const inventory = player.getInventory();
+    const items = inventory.getItems?.();
+    const slot = items && Number.isInteger(mushroomSlot) && items[mushroomSlot]?.getId() === BLACK_MUSHROOM_ITEM_ID
+      ? mushroomSlot : items?.findIndex((item) => item?.getId() === BLACK_MUSHROOM_ITEM_ID) ?? -1;
+    if (items && restricted(items[slot])) {
+      player.sendMessage(PRESET_TEXT);
+      return;
+    }
+    if (slot >= 0) inventory.deleteAtSlot(slot, 1);
+    else inventory.deleteNumber(BLACK_MUSHROOM_ITEM_ID, 1);
+    const { DialogueChainBuilder, StatementDialogue } = api.core;
+    player.getDialogueManager().startDialogues(new DialogueChainBuilder()
+      .add(new StatementDialogue(0, "You crush the mushroom, but you have no vial to put the dye in and it goes everywhere!")));
   }
 
   /** Keys can legitimately be banked; a banked key is owned and must not be duplicated. */
@@ -619,6 +646,15 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
 
   function hasOldakMaterials(player) {
     return plainHeld(player, LAW_RUNE_ITEM_ID) >= 2 && plainHeld(player, MOLTEN_GLASS_ITEM_ID) >= 1;
+  }
+
+  /**
+   * Any copies, preset ones too: Oldak's "has the materials" branch then reaches the paid teleport,
+   * whose payForTeleport says "Preset items cannot be used for this." rather than sending the player
+   * off to fetch runes and glass they already hold.
+   */
+  function holdsOldakMaterials(player) {
+    return held(player, LAW_RUNE_ITEM_ID, 2) && held(player, MOLTEN_GLASS_ITEM_ID, 1);
   }
 
   function wornBodyId(player) {
@@ -1026,8 +1062,8 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
   function answerCondition({ npcId, player, stepId }) {
     if (npcId === undefined || !stepId) return null;
     if (stepId === PET_WAITING_CONDITION_ID || PET_TEMPLE_CONDITION_IDS.has(stepId)) return false;
-    if (stepId === OLDAK_NO_MATERIALS_CONDITION_ID) return !hasOldakMaterials(player);
-    if (stepId === OLDAK_HAS_MATERIALS_CONDITION_ID) return hasOldakMaterials(player);
+    if (stepId === OLDAK_NO_MATERIALS_CONDITION_ID) return !holdsOldakMaterials(player);
+    if (stepId === OLDAK_HAS_MATERIALS_CONDITION_ID) return holdsOldakMaterials(player);
     if (ZANIK_HAS_SPHERE_CONDITION_IDS.has(stepId)) return held(player, DORGESH_KAAN_SPHERE_ITEM_ID);
     if (ZANIK_NO_SPHERE_CONDITION_IDS.has(stepId)) return !held(player, DORGESH_KAAN_SPHERE_ITEM_ID);
     if (ENCLAVE_CONDITION_IDS.has(stepId)) return answerEnclaveCondition(player, stepId);
@@ -1077,12 +1113,14 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
       player.setNpcTransformationId(-1);
       player.getUpdateFlag().flag(api.core.Flag.APPEARANCE);
       player.getPacketSender().sendVarbit(VARBIT_GOBLIN_FORM, 0).sendVarbit(VARBIT_GOBLIN_TYPE, 0);
+      // "goblin-form:ended" { player }: the goblin form is gone, so goblin mail (GoblinMail.plugin) no longer fits.
+      api.emitCustomEvent("goblin-form:ended", { player });
     }
   }
 
   function payForTeleport(player) {
     if (!hasOldakMaterials(player)) {
-      player.sendMessage(held(player, LAW_RUNE_ITEM_ID, 2) && held(player, MOLTEN_GLASS_ITEM_ID, 1) ? PRESET_TEXT : OLDAK_MATERIALS_HINT);
+      player.sendMessage(holdsOldakMaterials(player) ? PRESET_TEXT : OLDAK_MATERIALS_HINT);
       return false;
     }
     takePlain(player, LAW_RUNE_ITEM_ID, 2);
@@ -1493,7 +1531,8 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
     const { killer, npc } = event;
     if (!killer || !npc) return;
     const index = CRYPT_ATTACKER_NPC_IDS.indexOf(npc.getId?.());
-    if (index === -1) return;
+    // Only the quest's own fights turn into ghosts; Hopespear's Will priests die and drop bones.
+    if (index === -1 || tracked(killer).get(`crypt-attacker-${index}`) !== npc) return;
     const location = npc.getLocation();
     api.removeNpc(npc);
     tracked(killer).delete(`crypt-attacker-${index}`);
@@ -1649,23 +1688,29 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
     startTranscript(api, player, ZANIK_YUBIUSK_NPC_ID, PAGE, "through-the-fungus-ring-a-strange-box");
   }
 
+  /** Recorded pick (rsprox 226/01694, 235/03333, 241/911592): pick anim, sound 2581, then an item box. */
+  function pickMushroomBox(player) {
+    const { Animation, CacheDefinitions, DialogueChainBuilder, ItemStatementDialogue } = api.core;
+    player.performAnimation(new Animation(CacheDefinitions.getSeqId("human_pickuptable")));
+    player.getPacketSender().sendSound(2581, 1, 0);
+    player.getDialogueManager().startDialogues(
+      new DialogueChainBuilder().add(new ItemStatementDialogue(0, BLACK_MUSHROOM_ITEM_ID, "You pick a mushroom.")));
+  }
+
   function handleObjectInteraction(event) {
     const { player, objectId } = event;
-    if (objectId === CAVE_ENTRANCE_OBJECT_ID) {
-      event.handled = true;
-      teleport(player, player.getLocation().getY() >= 9000 ? CAVE_ENTRANCE_TILE : GOBLIN_CAVE_TILE);
-      return;
-    }
     if (objectId === BLACK_MUSHROOMS_OBJECT_ID) {
       // 6311 is shared with The Golem and world content: only claim it inside LOTG's
       // Goblin Cave while this quest is active, leaving every other placement alone.
       if (!questActive(player) || !tileInZone(event.location, BLACK_MUSHROOM_ZONE)) return;
       event.handled = true;
       player.getInventory().adds(BLACK_MUSHROOM_ITEM_ID, 1);
-      player.sendMessage("You pick a mushroom.");
+      pickMushroomBox(player);
       return;
     }
     if (!QUEST_OBJECT_IDS.has(objectId)) return;
+    // After the quest the graves belong to Hopespear's Will (HopespearsWill.Quest.js).
+    if (CRYPT_GRAVE_OBJECT_IDS.includes(objectId) && quest.isComplete(player)) return;
     event.handled = true;
     if (objectId === PHARMAKOS_BUSH_OBJECT_ID) {
       pickPharmakosBerries(player);
@@ -1734,17 +1779,22 @@ module.exports = function registerLandOfTheGoblinsQuest(api) {
         player.sendMessage("You need a pestle and mortar to grind the mushroom.");
         return;
       }
-      grindDye(player);
+      const vialFirst = first === VIAL_ITEM_ID;
+      grindDye(player, {
+        vialSlot: vialFirst ? event.usedItemSlot : event.usedWithItemSlot,
+        mushroomSlot: vialFirst ? event.usedWithItemSlot : event.usedItemSlot,
+      });
       return;
     }
     const pestle = first === PESTLE_AND_MORTAR_ITEM_ID ? second : second === PESTLE_AND_MORTAR_ITEM_ID ? first : null;
     if (pestle === BLACK_MUSHROOM_ITEM_ID) {
       event.handled = true;
+      const mushroomSlot = first === BLACK_MUSHROOM_ITEM_ID ? event.usedItemSlot : event.usedWithItemSlot;
       if (!held(player, VIAL_ITEM_ID)) {
-        player.sendMessage("You need an empty vial to make the dye.");
+        spillDye(player, mushroomSlot);
         return;
       }
-      grindDye(player);
+      grindDye(player, { mushroomSlot });
       return;
     }
     const mail = first === GOBLIN_MAIL_ITEM_ID ? second : second === GOBLIN_MAIL_ITEM_ID ? first : null;

@@ -51,13 +51,18 @@
       "stoneBall": "gargboss_stun_ranged_projectile",
       "explosion": "gargboss_exploding_projectile",
       "falling": "gg_falling_projectile",
-      "debris": "gargboss_debris_shadow_90",
+      "shadow180": "gargboss_debris_shadow_180",
+      "shadow210": "gargboss_debris_shadow_210",
+      "shadow240": "gargboss_debris_shadow_240",
+      "shadow270": "gargboss_debris_shadow_270",
+      "stunned": "stunned_thieving",
       "lightning": "gg_dawn_lightning_fast",
       "enragedLightning": "gg_dusk_lightning_enraged",
       "sphere": "gargboss_healing_sphere_small",
       "sphereImpact": "gargboss_healing_sphere_small_impact"
     }
   },
+  "music": { "fight": 518 },
   "roof": {
     "bounds": [1680, 1710, 4560, 4590],
     "_floor": "the walkable roof (the plinths are in its walls): where the Guardians land and the hazards fall",
@@ -65,7 +70,14 @@
     "arrive": [1697, 4567],
     "dusk": [1689, 4573],
     "dawn": [1701, 4573],
+    "_dawnPerch": "rsprox 2205 and 2207: where Dawn takes off from at half health and comes back down.",
+    "dawnPerch": [1699, 4573],
     "outside": [3426, 3541, 2]
+  },
+  "_dawnFlight": "rsprox 1754, 1863, 2189-2228 (12 captures): Dawn takes her flying form, plays gg_dawn_fly_up 3 ticks later and is gone 2 ticks after that.",
+  "dawnFlight": {
+    "upAfter": 3,
+    "goneAfter": 5
   },
   "_travel": "rsprox: the passageway up moves the player 5 ticks after the click, the escape down 3; a fade around each.",
   "travel": {
@@ -77,6 +89,11 @@
     "sound": 3879,
     "soundDelay": 20,
     "wakeTicks": 4
+  },
+  "_inactivity": "Wiki: players are kicked out of their instance after five minutes of inactivity, warned with one minute and thirty seconds left; ringing the bell resets it. rsprox_transcripts/227/910264.txt and 910266.txt: 400 and 450 ticks after the last kill the two warnings, and at 501 the mesbox and the move to the tower's top floor. Timed here from the statues going back, 2 ticks after the kill (402, 452 and 502 after it).",
+  "inactivity": {
+    "warnings": [[400, "closeOneMinute"], [450, "closeThirtySeconds"]],
+    "closeTicks": 500
   },
   "phases": {
     "dawnFliesBelow": 225,
@@ -103,12 +120,28 @@
       "warnTicks": 2
     }
   },
+  "_rockfall": "Wiki (Grotesque Guardians/Strategies): 9 or 10 rocks a fall, 3x3, up to 22, a direct hit knocks out for 10 ticks. The recordings disagree on the count (mostly 11); the Wiki's is used. The rest is rsprox 1754, 1863 and 2189-2228: the first fall 16 ticks after Dawn takes off, then every 15 to 30; 3 rocks within 3 tiles of the player (none aimed at their tile), the others anywhere on the roof; each falls from 200 to 2 as a projectile starting 90 to 106 cycles on and landing 6 to 9 ticks later, over a shadow and with sound 1021; the knockout shows stunned_thieving at 124 with the block animation and sound 2727.",
   "rockfall": {
-    "rocks": 9,
     "max": 22,
     "stunTicks": 10,
-    "warnTicks": 3,
-    "every": 6
+    "stunHeight": 124,
+    "stunSound": 2727,
+    "firstAfter": 16,
+    "every": [15, 30],
+    "rocks": [9, 10],
+    "aimed": 3,
+    "aimedRange": 3,
+    "startCycles": [90, 106],
+    "startHeight": 200,
+    "endHeight": 2,
+    "sound": 1021,
+    "soundRadius": 4,
+    "speeds": [
+      { "ticks": 6, "endCycles": 185, "shadow": "shadow180", "soundDelay": 170 },
+      { "ticks": 7, "endCycles": 215, "shadow": "shadow210", "soundDelay": 200 },
+      { "ticks": 8, "endCycles": 245, "shadow": "shadow240", "soundDelay": 230 },
+      { "ticks": 9, "endCycles": 275, "shadow": "shadow270", "soundDelay": 255 }
+    ]
   },
   "lightning": {
     "min": 5,
@@ -700,6 +733,9 @@
     "trampled": "You get trampled under Dusk's massive body.",
     "sphere": "You absorb the energy sphere.",
     "locked": "The roof entrance is locked. Perhaps a key would open it.",
+    "closeOneMinute": "<col=ff0000>The instance will close automatically in 1 minute.",
+    "closeThirtySeconds": "<col=ff0000>The instance will close automatically in 30 seconds.",
+    "closed": "The instance has closed.",
     "_unverified": "locked has no capture behind it (the recordings use the key on the entrance); stoned is put on Dawn's stone ball, the recordings giving the line but not its attack"
   }
 }

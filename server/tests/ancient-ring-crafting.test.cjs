@@ -11,19 +11,26 @@ const { PluginManager } = require("../dist/plugins/PluginManager");
 const { CachePipeline } = require("../dist/game/cache/CachePipeline");
 const Crafting = require("../plugins/items/AncientRingCrafting.plugin");
 const AncientRings = require("../plugins/items/AncientRings.plugin");
+const furnaceActions = new Map();
 
 before(async () => {
   await CachePipeline.initialize(require("node:path").resolve(__dirname, ".."));
   const api = PluginManager.createApi("AncientRingCraftingRegression");
+  const onObjectInteraction = api.onObjectInteraction.bind(api);
+  api.onObjectInteraction = (name, actions) => { furnaceActions.set(name, actions); return onObjectInteraction(name, actions); };
   Crafting.register(api);
   AncientRings.register(api);
+  api.onCustomEvent("quest:is-complete", (request) => {
+    if (request.key === "desert_treasure_ii") request.complete = request.player.dt2 === true;
+  });
 });
 
-function fakePlayer({ crafting = 99, magic = 99, learned = false, items = [] } = {}) {
+function fakePlayer({ crafting = 99, magic = 99, learned = false, items = [], dt2 = true } = {}) {
   const messages = [];
   const attributes = new Map([[Crafting._test.LEARNED_ATTRIBUTE, learned]]);
   const levels = { CRAFTING: crafting, MAGIC: magic };
   const player = {
+    dt2,
     messages,
     sendMessage: (m) => messages.push(m),
     getAttribute: (k) => attributes.get(k),
@@ -83,6 +90,16 @@ test("the furnace tells what is missing before crafting a ring", () => {
   assert.equal(Crafting._test.craft({ player: fakePlayer() }), false);
 });
 
+// Wiki: the Clay forge, Volcanic Furnace, Lava forge and Ancient Furnace are furnaces too.
+test("the ring is crafted at furnaces under other names", () => {
+  const recipe = Crafting._test.recipes()[0];
+  for (const name of ["Clay forge", "Volcanic Furnace", "Lava forge", "Ancient Furnace"]) {
+    const player = fakePlayer({ items: [[recipe.upgradedId, 1]] });
+    assert.equal(furnaceActions.get(name)?.Smelt?.({ player }), true, name);
+    assert.deepEqual(player.messages, ["You'll need 3 chromium ingots to craft an Ultor ring."], name);
+  }
+});
+
 test("Peer's ring-icon transcript plays while an icon is carried, and its last step teaches", () => {
   const recipe = Crafting._test.recipes()[1];
   const holding = fakePlayer({ items: [[recipe.iconId, 1]] });
@@ -112,4 +129,21 @@ test("Inspect on an icon, vestige or upgraded icon says what it is for", () => {
     assert.deepEqual(player.messages, [text]);
   }
   assert.equal(Crafting._test.inspectIcon({ player: fakePlayer(), itemId: ItemIdentifiers.CHISEL }), false);
+});
+
+// Wiki (Berserker icon): the ring can be chiselled into its icon "after completing Desert Treasure II".
+test("a chisel breaks a Fremennik ring into its icon only after Desert Treasure II", () => {
+  const recipe = Crafting._test.recipes()[0];
+  for (const [dt2, handled] of [[false, false], [true, true]]) {
+    let started = 0;
+    const player = fakePlayer({ dt2, crafting: 99, items: [[recipe.ringId, 1], [ItemIdentifiers.CHISEL, 1]] });
+    player.getDialogueManager = () => ({ startDialogues() { started++; } });
+    assert.equal(Crafting._test.useChisel({ player, usedItemId: ItemIdentifiers.CHISEL, usedWithItemId: recipe.ringId }), handled,
+      dt2 ? "the break-down prompt opens" : "unhandled: the chisel does nothing with the ring");
+    assert.equal(started, dt2 ? 1 : 0);
+    assert.deepEqual(player.messages, []);
+  }
+  const low = fakePlayer({ dt2: false, crafting: 70 });
+  assert.equal(Crafting._test.useChisel({ player: low, usedItemId: recipe.ringId, usedWithItemId: ItemIdentifiers.CHISEL }), false);
+  assert.deepEqual(low.messages, [], "no Crafting refusal before the quest is done");
 });

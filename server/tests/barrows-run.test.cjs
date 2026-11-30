@@ -21,6 +21,8 @@ let core;
 let Barrows;
 let diaryApi;
 let cleanupPlayer;
+let deathHook;
+let defeatedHook;
 const subjects = new Set();
 let originalError;
 let errors;
@@ -60,14 +62,27 @@ before(async () => {
   diaryApi.onCustomEvent("diary:is-complete", Diaries._test.onIsComplete);
   diaryApi.onCustomEvent("collection-log:obtain", (event) => event.player.collected?.push([event.itemId, event.amount]));
   diaryApi.onCustomEvent("barrows:chest-looted", (event) => { event.player.chestEvents = (event.player.chestEvents ?? 0) + 1; });
+  // Hook order as on the server: the Death's Office's first-grave arrival (deathsoffice loads before minigames).
+  diaryApi.onPlayerDeath((event) => {
+    if (!event.player.firstGrave || event.handled) return;
+    event.handled = true;
+    event.player.tookByDeathsOffice = true;
+  });
   Barrows.register(new Proxy({
     core,
     getWorld: () => core.World,
     getRegionManager: () => core.RegionManager,
     getTaskManager: () => core.TaskManager,
     onPlayerLogout: (fn) => { cleanupPlayer = fn; },
+    onPlayerDeath: (fn) => { deathHook = fn; },
+    onPlayerDefeated: (fn) => { defeatedHook = fn; },
     emitCustomEvent: (name, request) => diaryApi.emitCustomEvent(name, request),
+    // A menu is logged as [title, ...option texts] on its player.
+    sendMultiChatboxPrompt: (subject, title, ...rest) => (subject.prompts ??= []).push([title, ...rest.filter((entry) => typeof entry === "string")]),
   }, { get: (target, key) => (key in target ? target[key] : () => {}) }));
+  // Barrows' own death hooks, into the real PluginManager after the Death's Office stand-in.
+  diaryApi.onPlayerDeath(deathHook);
+  diaryApi.onPlayerDefeated(defeatedHook);
 });
 
 function player() {
@@ -75,17 +90,21 @@ function player() {
   subjects.add(subject);
   subject.setUsername("barrows-run");
   subject.setRegistered(true);
-  const sent = { messages: [], spam: [], varbits: new Map(), rewards: null, camera: [] };
+  const sent = { messages: [], spam: [], varbits: new Map(), rewards: null, camera: [], scripts: [], mounts: [], calls: [] };
   subject.collected = [];
+  const handlers = {
+    sendVarbit: (id, value) => sent.varbits.set(id, value),
+    sendMessage: (text) => sent.messages.push(text),
+    sendTypedMessage: (type, text) => sent.spam.push(text),
+    sendInterfaceScript: (id, args, _a, _b, inventories) => (sent.scripts.push([id, args]), sent.rewards = inventories ?? sent.rewards),
+    sendSubInterface: (...args) => sent.mounts.push(args),
+    sendCameraShake: (...shake) => sent.camera.push(shake),
+    sendCameraReset: () => sent.camera.push("reset"),
+  };
+  // Every call is also logged in order (sent.calls), the getVarbit read aside.
   const sender = new Proxy({}, {
-    get: (target, key) => (key === "sendVarbit" ? (id, value) => (sent.varbits.set(id, value), sender)
-      : key === "sendMessage" ? (text) => (sent.messages.push(text), sender)
-      : key === "sendTypedMessage" ? (type, text) => (sent.spam.push(text), sender)
-      : key === "sendInterfaceScript" ? (_id, _args, _a, _b, inventories) => (sent.rewards = inventories, sender)
-      : key === "sendCameraShake" ? (...shake) => (sent.camera.push(shake), sender)
-      : key === "sendCameraReset" ? () => (sent.camera.push("reset"), sender)
-      : key === "getVarbit" ? (id) => sent.varbits.get(id) ?? 0
-      : () => sender),
+    get: (target, key) => (key === "getVarbit" ? (id) => sent.varbits.get(id) ?? 0
+      : (...args) => (sent.calls.push([key, ...args]), handlers[key]?.(...args), sender)),
   });
   subject.getPacketSender = () => sender;
   subject.sendMessage = (text) => sent.messages.push(text);
@@ -109,7 +128,7 @@ test("Barrows: a looted run stays looted through a teleport out and back to the 
   arrive(subject, CHEST_ROOM);
   subject.sent.messages.length = 0;
   Barrows._test.searchChest(subject, 1);
-  assert.deepEqual(subject.sent.messages, ["The chest is empty. Leave the tunnels to begin another run."]);
+  assert.deepEqual(subject.sent.messages, ["The chest is empty."]);
   arrive(subject, AHRIM_MOUND);
   Barrows._test.dig({ player: subject });
   const fresh = subject.getAttribute("barrows");
@@ -118,6 +137,44 @@ test("Barrows: a looted run stays looted through a teleport out and back to the 
   assert.equal(subject.sent.varbits.get(1394), 0, "the chest shut");
 });
 
+
+// rsprox_transcripts/226/01694.txt and 234/03276.txt: opening the lid plays sound 54 with barrows_chest_open
+// 0->1, closing it sound 53 with 1->0. 237/04057.txt tick 9526: the loot tick sends the messages, then the
+// area's track (147) and jingle 77, toplevel_mainmodal_open, barrows_reward in the main modal with its items
+// Examine-able, the shake, and barrows_overlay closes; it stays shut until the next crypt is dug into.
+test("Barrows: the chest's lid sounds, and the loot's jingle, main-modal reward window and closed overlay", () => {
+  const subject = player();
+  arrive(subject, CHEST_ROOM);
+  Object.assign(subject.getAttribute("barrows"), { killed: [0, 1, 2, 3, 4, 5], kills: 6, points: 600 });
+  const sounds = () => subject.sent.calls.filter(([key]) => key === "sendSoundEffect").map(([, id]) => id);
+  Barrows._test.searchChest(subject, 1);
+  assert.deepEqual([sounds(), subject.sent.varbits.get(1394)], [[54], 1], "opened");
+  Barrows._test.searchChest(subject, 2);
+  assert.deepEqual([sounds(), subject.sent.varbits.get(1394)], [[54, 53], 0], "closed");
+  Barrows._test.searchChest(subject, 1);
+  subject.sent.calls.length = 0;
+  Barrows._test.searchChest(subject, 1);
+  assert.deepEqual(sounds(), [], "no lid sound on the loot itself");
+  const keys = subject.sent.calls.map(([key]) => key);
+  const at = (key) => keys.indexOf(key);
+  assert.deepEqual(subject.sent.calls.find(([key]) => key === "sendJingle"), ["sendJingle", 77]);
+  assert.deepEqual(subject.sent.mounts.filter(([, id]) => id === 155), [[(161 << 16) | 16, 155, 0]], "barrows_reward in the main modal");
+  assert.deepEqual(subject.sent.scripts[0], [2524, [-1, -1]], "toplevel_mainmodal_open first");
+  assert.deepEqual(subject.sent.calls.find(([key]) => key === "sendInterfaceFlagsRange"), ["sendInterfaceFlagsRange", (155 << 16) | 3, 0, 11, 1 << 10]);
+  assert.deepEqual(subject.sent.calls.find(([key]) => key === "closeInterface"), ["closeInterface", 24], "barrows_overlay closes");
+  assert.ok(at("sendMessage") < at("sendJingle") && at("sendJingle") < at("sendSubInterface") &&
+    at("sendSubInterface") < at("closeInterface"), keys.join(" "));
+
+  // Out to the surface and back into the tunnels: the overlay stays shut while the run is looted.
+  subject.sent.mounts.length = 0;
+  arrive(subject, SURFACE);
+  arrive(subject, CHEST_ROOM);
+  assert.deepEqual(subject.sent.mounts.filter(([, id]) => id === 24), [], "no overlay while looted");
+  arrive(subject, AHRIM_MOUND);
+  Barrows._test.dig({ player: subject });
+  for (let i = 0; i < 5 && subject.getLocation().getZ() === 0; i++) Barrows._test.processPlayer({ player: subject });
+  assert.deepEqual(subject.sent.mounts.filter(([, id]) => id === 24), [[(161 << 16) | 1, 24, 1]], "the next crypt reopens it");
+});
 
 // rsprox_transcripts/237/04055.txt: the looting tick sends cam_shake slot 0, random 5 with the reward
 // interface; the teleport out resets the camera. 227/01885.txt tick 10592: a looted run's chest room,
@@ -153,8 +210,12 @@ test("Barrows: the recorded crypt and search lines", () => {
   const subject = player();
   arrive(subject, AHRIM_MOUND);
   Barrows._test.dig({ player: subject });
+  // The line comes with the dig itself, before the plane change (226/01694 tick 8800, moved 8801).
+  assert.deepEqual(subject.sent.spam, ["You've broken into a crypt!"]);
+  assert.equal(subject.getLocation().getZ(), 0, "still on the mound when the line shows");
   for (let i = 0; i < 5 && subject.getLocation().getZ() === 0; i++) Barrows._test.processPlayer({ player: subject });
-  assert.ok(subject.sent.spam.includes("You've broken into a crypt!"), subject.sent.spam.join(" | "));
+  assert.equal(subject.getLocation().getZ(), 3, "then in the crypt");
+  assert.deepEqual(subject.sent.spam, ["You've broken into a crypt!"], "sent once, not again on the move");
   assert.ok(!subject.sent.messages.includes("You've found a crypt!"));
 
   const run = subject.getAttribute("barrows");
@@ -213,6 +274,80 @@ test("Barrows: the Prayer drain lands 30 ticks after each entry into a crypt, wi
   assert.equal(ticksToDrain(), 30, "back in: a fresh 30 ticks, not the 18 that were left");
   assert.equal(drainLines(), 2, "one line per drain");
   assert.ok(!subject.sent.messages.some((m) => /drains your Prayer/.test(m)), "the old text is gone");
+});
+
+test("Barrows: defeated brothers appear on the drain tick, on the atmosphere overlay; looting and leaving stop the faces", () => {
+  const subject = player();
+  const skills = subject.getSkillManager();
+  skills.setMaxLevel(core.Skill.PRAYER, 99).setCurrentLevel(core.Skill.PRAYER, 99);
+  arrive(subject, new Location(3557, 9703, 3));
+  assert.ok(subject.sent.mounts.some(([uid, group]) => uid === ((161 << 16) | 1) && group === 24));
+  const run = subject.getAttribute("barrows");
+  const faceScripts = () => subject.sent.scripts.filter(([id]) => id === 894);
+  for (let i = 0; i < 30; i++) Barrows._test.processPlayer({ player: subject });
+  assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 91);
+  assert.equal(faceScripts().length, 0, "there is no face before a brother is defeated");
+  run.killed = [1];
+  for (let i = 0; i < 29; i++) Barrows._test.processPlayer({ player: subject });
+  assert.equal(faceScripts().length, 0);
+  Barrows._test.processPlayer({ player: subject });
+  assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 82);
+  assert.equal(faceScripts().length, 1);
+  assert.equal(faceScripts()[0][1][0], (24 << 16) | 7);
+  assert.ok([6738, 29225].includes(faceScripts()[0][1][1]));
+  run.looted = true;
+  for (let i = 0; i < 30; i++) Barrows._test.processPlayer({ player: subject });
+  assert.equal(faceScripts().length, 1, "looted runs do not show a brother");
+  arrive(subject, SURFACE);
+  for (let i = 0; i < 40; i++) Barrows._test.processPlayer({ player: subject });
+  assert.equal(faceScripts().length, 1);
+});
+
+test("Barrows: tunnel entry starts a fresh countdown and protected hilts suppress drain and faces", () => {
+  const subject = player();
+  const skills = subject.getSkillManager();
+  skills.setMaxLevel(core.Skill.PRAYER, 99).setCurrentLevel(core.Skill.PRAYER, 99);
+  arrive(subject, CHEST_ROOM);
+  const run = subject.getAttribute("barrows");
+  run.killed = [2, 3, 4];
+  for (let i = 0; i < 29; i++) Barrows._test.processPlayer({ player: subject });
+  assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 99);
+  Barrows._test.processPlayer({ player: subject });
+  assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 88);
+  for (const id of [core.ItemIdentifiers.GHOMMALS_HILT_2, core.ItemIdentifiers.GHOMMALS_HILT_6,
+    core.ItemIdentifiers.GHOMMALS_AVERNIC_DEFENDER_5, core.ItemIdentifiers.GHOMMALS_AVERNIC_DEFENDER_6_L_]) {
+    subject.getEquipment().setItem(core.Equipment.SHIELD_SLOT, new core.Item(id));
+    const scripts = subject.sent.scripts.length;
+    const messages = subject.sent.messages.length;
+    for (let i = 0; i < 30; i++) Barrows._test.processPlayer({ player: subject });
+    assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 88, `protected by ${id}`);
+    assert.equal(subject.sent.scripts.length, scripts);
+    assert.equal(subject.sent.messages.length, messages);
+  }
+  subject.getEquipment().setItem(core.Equipment.SHIELD_SLOT, new core.Item(core.ItemIdentifiers.GHOMMALS_HILT_1));
+  for (let i = 0; i < 30; i++) Barrows._test.processPlayer({ player: subject });
+  assert.equal(skills.getCurrentLevel(core.Skill.PRAYER), 77, "hilt 1 does not protect");
+});
+
+test("Barrows: each slain brother selects his own captured face models", () => {
+  const models = [[6737, 29228], [6738, 29225], [6739, 29224], [6740, 29226], [6741, 29227], [6742, 29223]];
+  const subject = player();
+  const skills = subject.getSkillManager();
+  skills.setMaxLevel(core.Skill.PRAYER, 99).setCurrentLevel(core.Skill.PRAYER, 99);
+  arrive(subject, CHEST_ROOM);
+  const run = subject.getAttribute("barrows");
+  const random = Math.random;
+  try {
+    for (let brother = 0; brother < models.length; brother++) {
+      run.killed = [brother];
+      for (const [rng, expected] of [[0.5, models[brother][0]], [0, models[brother][1]]]) {
+        skills.setCurrentLevel(core.Skill.PRAYER, 99);
+        Math.random = () => rng;
+        for (let tick = 0; tick < 30; tick++) Barrows._test.processPlayer({ player: subject });
+        assert.deepEqual(subject.sent.scripts.filter(([id]) => id === 894).at(-1), [894, [(24 << 16) | (6 + brother), expected]]);
+      }
+    }
+  } finally { Math.random = random; }
 });
 
 // rsprox_transcripts/227/00086.txt:233214-233215 (546 times over the recordings): the tunnel's brother rising at the
@@ -376,4 +511,563 @@ test("Barrows: an open tunnel door is walked through, not slid across", () => {
   assert.ok(subject.getLocation().equals(to), `walked to the far side (${subject.getLocation()})`);
   for (let i = 0; i < 3; i++) processPlayer({ player: subject });
   assert.equal(subject.hasFlag(IGNORE_CLIPPING_FLAG), false, "clipping back once across");
+});
+
+// ------------------------------------------------------------------ The strange old lockpick
+// User rsprox captures (revision 242.1): StrangeOldLockpickBarrows.bin ticks 52-68 and
+// BarrowsMiniQuest.bin ticks 543-704; Jagex's Darkmeyer news; the Wiki's Trivia line.
+const doorObject = (door) => ({ getId: () => door.id, getLocation: () => new Location(door.x, door.y, door.z) });
+
+/** A locked hallway's two doorways (one varbit, two ends), the player on the first one's near side. */
+function lockedHallway(subject) {
+  const { getTunnelMap, getRun, doorSides, processPlayer } = Barrows._test;
+  arrive(subject, CHEST_ROOM);
+  const run = getRun(subject);
+  const doors = getTunnelMap().doors;
+  const varbit = doors.map((entry) => entry.varbit).find((id) => !run.openDoors.includes(id));
+  // A doorway is two leaves side by side; the hallway's ends are its leaves three or more tiles apart.
+  const [first] = doors.filter((entry) => entry.varbit === varbit);
+  const second = doors.find((entry) => entry.varbit === varbit && Math.abs(entry.x - first.x) + Math.abs(entry.y - first.y) > 2);
+  assert.ok(first && second, "a hallway has a door at each end");
+  subject.setLocation(doorSides(first)[0].clone());
+  processPlayer({ player: subject });
+  return { run, varbit, first, second };
+}
+
+/** Finishes the crossing, then stands at the other end's door. */
+function crossTo(subject, door) {
+  const { doorSides, processPlayer } = Barrows._test;
+  for (let i = 0; i < 4; i++) processPlayer({ player: subject });
+  subject.setLocation(doorSides(door)[1].clone());
+  processPlayer({ player: subject });
+}
+
+const lockpick = (charges) => {
+  const item = new core.Item(charges === 50 ? core.ItemIdentifiers.STRANGE_OLD_LOCKPICK_FULL_ : core.ItemIdentifiers.STRANGE_OLD_LOCKPICK, 1);
+  if (charges !== 50) item.setMetaValue("barrows:lockpick-charges", charges);
+  return item;
+};
+const useOn = (subject, door, item) => Barrows._test.useLockpickOnDoor({ player: subject, object: doorObject(door), item, itemId: item.getId() });
+const inspect = (subject, item) => (Barrows._test.inspectLockpick({ player: subject, item }), subject.sent.messages.at(-1));
+
+test("Barrows: the lockpick used on a locked hallway's door opens it for a charge; its other door is free", () => {
+  const subject = player();
+  const { run, varbit, first, second } = lockedHallway(subject);
+  const pick = lockpick(50);
+  subject.getInventory().add(pick, false);
+  assert.equal(useOn(subject, first, subject.getInventory().get(0)), true);
+  const held = subject.getInventory().get(0);
+  // The full pick becomes the used one in its slot (BarrowsMiniQuest.bin tick 543).
+  assert.equal(held.getId(), core.ItemIdentifiers.STRANGE_OLD_LOCKPICK);
+  assert.equal(inspect(subject, held), "Your Strange old lockpick has 49 charges remaining.");
+  assert.ok(run.pickedDoors.includes(varbit), "the hallway stays open this layout");
+  assert.equal(subject.sent.varbits.get(varbit), 1, "the door varbit is untouched (StrangeOldLockpickBarrows.bin)");
+  assert.equal(subject.hasFlag(Barrows._test.IGNORE_CLIPPING_FLAG), true, "walking through the doorway (as Open does)");
+  assert.ok(!subject.sent.messages.includes("This door is locked."));
+  crossTo(subject, second);
+  assert.equal(useOn(subject, second, held), true);
+  assert.equal(inspect(subject, held), "Your Strange old lockpick has 49 charges remaining.", "no charge for the hallway's other door");
+});
+
+test("Barrows: a carried lockpick still opens a locked door's Open, once per hallway; none leaves it locked", () => {
+  const subject = player();
+  const { first, second } = lockedHallway(subject);
+  Barrows._test.useDoor(subject, first);
+  assert.deepEqual(subject.sent.messages.slice(-1), ["This door is locked."]);
+  subject.getInventory().add(lockpick(10), false);
+  Barrows._test.useDoor(subject, first);
+  assert.equal(inspect(subject, subject.getInventory().get(0)), "Your Strange old lockpick has 9 charges remaining.");
+  crossTo(subject, second);
+  Barrows._test.useDoor(subject, second);
+  assert.equal(inspect(subject, subject.getInventory().get(0)), "Your Strange old lockpick has 9 charges remaining.");
+});
+
+test("Barrows: the lockpick's last charge warns, keeps the charge through its hallway and crumbles as the tunnels are left unused", () => {
+  const subject = player();
+  const { first, second } = lockedHallway(subject);
+  subject.getInventory().add(lockpick(1), false);
+  assert.equal(useOn(subject, first, subject.getInventory().get(0)), true);
+  assert.equal(subject.sent.messages.at(-1), "The Strange old lockpick almost breaks, but seems in good enough shape for one more use.");
+  assert.equal(subject.getInventory().getAmount(core.ItemIdentifiers.STRANGE_OLD_LOCKPICK), 1, "kept for the way out");
+  crossTo(subject, second);
+  useOn(subject, second, subject.getInventory().get(0));
+  assert.ok(!subject.sent.messages.includes("This door is locked."), "the hallway's other door is free");
+  arrive(subject, SURFACE);
+  assert.equal(subject.getInventory().getAmount(core.ItemIdentifiers.STRANGE_OLD_LOCKPICK), 0, "teleporting out with the last charge unused, it still crumbles");
+});
+
+test("Barrows: after the warning the last charge opens the next locked hallway, and the pick crumbles (Wiki Trivia)", () => {
+  const subject = player();
+  const { getTunnelMap, doorSides, processPlayer } = Barrows._test;
+  const { run, varbit, first } = lockedHallway(subject);
+  subject.getInventory().add(lockpick(1), false);
+  useOn(subject, first, subject.getInventory().get(0));
+  assert.equal(subject.sent.messages.at(-1), "The Strange old lockpick almost breaks, but seems in good enough shape for one more use.");
+  assert.equal(inspect(subject, subject.getInventory().get(0)), "Your Strange old lockpick has 1 charges remaining.", "the warning keeps the charge");
+  for (let i = 0; i < 4; i++) processPlayer({ player: subject });
+  // A second hallway nobody has opened.
+  const other = getTunnelMap().doors.find((entry) => entry.varbit !== varbit && !run.openDoors.includes(entry.varbit));
+  assert.ok(other, "another locked hallway");
+  subject.setLocation(doorSides(other)[0].clone());
+  processPlayer({ player: subject });
+  const messages = subject.sent.messages.length;
+  assert.equal(useOn(subject, other, subject.getInventory().get(0)), true);
+  assert.deepEqual(subject.sent.messages.slice(messages), [], "neither locked nor warned again");
+  assert.ok(run.pickedDoors.includes(other.varbit), "it opens");
+  assert.equal(subject.getInventory().getAmount(core.ItemIdentifiers.STRANGE_OLD_LOCKPICK), 0, "the last charge used: it crumbles");
+  // With no pick left, a third locked hallway stays shut.
+  const third = getTunnelMap().doors.find((entry) => ![varbit, other.varbit].includes(entry.varbit) && !run.openDoors.includes(entry.varbit));
+  for (let i = 0; i < 4; i++) processPlayer({ player: subject });
+  subject.setLocation(doorSides(third)[0].clone());
+  processPlayer({ player: subject });
+  Barrows._test.useDoor(subject, third);
+  assert.equal(subject.sent.messages.at(-1), "This door is locked.");
+});
+
+test("Barrows: a death in the tunnels leaves them too: a warned pick crumbles, kept or dropped; an unwarned one, or a death outside, keeps it", () => {
+  const { crumbleWarnedLockpickOnDeath } = Barrows._test;
+  // The death's own order (PlayerDeath.ts): kept items back, emitPlayerDefeated, then emitPlayerDeath,
+  // all on the death tile, through the real PluginManager with Barrows' registered hooks.
+  const die = (subject) => {
+    PluginManager.emitPlayerDefeated(null, subject);
+    PluginManager.emitPlayerDeath({ player: subject, killer: null, itemsLost: true, handled: false });
+  };
+  const PICK = core.ItemIdentifiers.STRANGE_OLD_LOCKPICK;
+  const warnedPick = (subject, first) => {
+    subject.getInventory().add(lockpick(1), false);
+    useOn(subject, first, subject.getInventory().get(0));
+    assert.equal(subject.sent.messages.at(-1), "The Strange old lockpick almost breaks, but seems in good enough shape for one more use.");
+    return subject.getInventory().get(0);
+  };
+  // Kept (Protect Item): back in the inventory on the death tile as the death hook runs.
+  const kept = player();
+  warnedPick(kept, lockedHallway(kept).first);
+  die(kept);
+  assert.equal(kept.getInventory().getAmount(PICK), 0, "a kept warned pick crumbles");
+  // Dropped: it goes to neither the grave nor the floor.
+  const dropped = player();
+  const item = warnedPick(dropped, lockedHallway(dropped).first);
+  const drop = (subject, entry, extra = {}) => {
+    const event = { player: subject, killer: null, item: entry, kept: false, shouldDropItems: true, dropEligible: false,
+      suppressDefaultDrop: false, handled: false, extraDrops: [], ...extra };
+    crumbleWarnedLockpickOnDeath(event);
+    return event.handled;
+  };
+  assert.equal(drop(dropped, item), true, "a dropped warned pick crumbles");
+  assert.equal(drop(dropped, item, { kept: true }), false, "a kept one is left to the death hook");
+  assert.equal(drop(dropped, item, { shouldDropItems: false }), false, "a death that keeps everything keeps it");
+  // Not warned, or the death is not in the tunnels: untouched.
+  const fresh = player();
+  lockedHallway(fresh);
+  fresh.getInventory().add(lockpick(5), false);
+  assert.equal(drop(fresh, fresh.getInventory().get(0)), false);
+  die(fresh);
+  assert.equal(fresh.getInventory().getAmount(PICK), 1, "an unwarned pick survives");
+  const outside = player();
+  const warned = warnedPick(outside, lockedHallway(outside).first);
+  outside.setLocation(SURFACE.clone());
+  assert.equal(drop(outside, warned), false);
+  die(outside);
+  assert.equal(outside.getInventory().getAmount(PICK), 1, "a death out of the tunnels is not ours");
+  // A first-ever grave death: the Death's Office tutorial (Tutorial.DeathsOffice.js arriveAtDeath, registered
+  // before Barrows) takes the onPlayerDeath, so Barrows' death hook never runs. Its stand-in here takes it the same way.
+  const firstGrave = player();
+  warnedPick(firstGrave, lockedHallway(firstGrave).first);
+  firstGrave.firstGrave = true;
+  die(firstGrave);
+  assert.equal(firstGrave.tookByDeathsOffice, true, "the tutorial took the death");
+  assert.equal(firstGrave.getInventory().getAmount(PICK), 0, "a kept warned pick still crumbles");
+});
+
+test("Barrows: the lockpick on a door outside the tunnels, or another item on a door, is not ours", () => {
+  const subject = player();
+  const { first } = lockedHallway(subject);
+  const coins = new core.Item(core.ItemIdentifiers.COINS, 1);
+  assert.equal(Barrows._test.useLockpickOnDoor({ player: subject, object: doorObject(first), item: coins, itemId: coins.getId() }), false);
+  arrive(subject, SURFACE);
+  assert.equal(useOn(subject, first, lockpick(50)), false);
+});
+
+test("Barrows: condensed warnings put the tunnel line in the menu's title, with no box (StrangeOldLockpickBarrows.bin tick 23)", () => {
+  const subject = player();
+  arrive(subject, new Location(3557, 9703, 3));
+  const run = Barrows._test.getRun(subject);
+  subject.setAttribute(Barrows._test.WARNINGS_ATTRIBUTE, 1);
+  Barrows._test.searchCrypt(subject, run.tunnel);
+  assert.deepEqual(subject.prompts, [["You've found a hidden tunnel, do you want to enter?", "Yeah I'm fearless!", "No way, that looks scary!"]]);
+  assert.equal(subject.getDialogueManager().getCurrent?.() ?? null, null, "no message box first");
+});
+
+test("Barrows: a plugin can refuse a mound's Spade dig before it starts; off the mounds, or another spade, it can't", () => {
+  const subject = player();
+  let asked = 0;
+  const refuse = (request) => { if (request.player === subject) { asked++; request.blocked = true; } };
+  diaryApi.onCustomEvent("barrows:dig", refuse);
+  const onMound = { player: subject, itemId: core.ItemIdentifiers.SPADE, location: AHRIM_MOUND.clone(), refused: false };
+  Barrows._test.refuseMoundDig(onMound);
+  assert.equal(onMound.refused, true);
+  const offMound = { player: subject, itemId: core.ItemIdentifiers.SPADE, location: new Location(3548, 3290, 0), refused: false };
+  Barrows._test.refuseMoundDig(offMound);
+  assert.equal(offMound.refused, false);
+  // The mounds dig only with "Spade": another spade there is not refused in his name.
+  const eastfloor = { player: subject, itemId: core.ItemIdentifiers.EASTFLOOR_SPADE, location: AHRIM_MOUND.clone(), refused: false };
+  Barrows._test.refuseMoundDig(eastfloor);
+  assert.equal(eastfloor.refused, false);
+  assert.equal(asked, 1, "asked only for a brother's mound");
+});
+
+// ------------------------------------------------------------------ Issue #4407: live alignment
+// rsprox captures 234/03276, 227/1000436 (ticks 10236-10245), 236/03929 (ticks 378-380 and 411-418),
+// 227/00086, 227/1000433, 227/00550, 227/1000565 and 227/1000265.
+
+/** An open hallway's door this run (not the chest room's) and the tiles either side of it. */
+function openDoor(subject) {
+  const { getTunnelMap, getRun, doorSides, doorLeaves } = Barrows._test;
+  arrive(subject, CHEST_ROOM);
+  const run = getRun(subject);
+  const door = getTunnelMap().doors.find((entry) => run.openDoors.includes(entry.varbit) && entry.varbit !== run.puzzleDoor);
+  const [near, far] = doorSides(door);
+  const other = doorLeaves(door).find((leaf) => leaf !== door);
+  return { run, door, near, far, other };
+}
+
+const objectCalls = (subject, key) => subject.sent.calls.filter(([name]) => name === key)
+  .map(([, object]) => [object.getId(), object.getLocation().getX(), object.getLocation().getY(), object.getType(), object.getFace()]);
+const queuedSince = (before) => core.World.getAddNPCQueue().slice(before);
+
+test("Barrows: a door crossing swaps the leaves, sounds and raises its monster on its own tick; the leaves are back two ticks later", () => {
+  const subject = player();
+  const { door, near, far } = openDoor(subject);
+  const { useDoor, processPlayer, doorLeaves, IGNORE_CLIPPING_FLAG } = Barrows._test;
+  subject.setLocation(near.clone());
+  processPlayer({ player: subject });
+  subject.sent.calls.length = 0;
+  const queue = core.World.getAddNPCQueue();
+  const before = queue.length;
+  try {
+    useDoor(subject, door);
+    useDoor(subject, door); // clicked again before the step: still one crossing
+    const leaves = doorLeaves(door);
+    const inviswall = core.CacheDefinitions.getLocId("inviswall");
+    const names = core.CacheDefinitions.getLocNames();
+    const added = objectCalls(subject, "sendObject");
+    assert.equal(added.length, 4, "an invisible wall and an open leaf for each of the two leaves");
+    for (const leaf of leaves) {
+      assert.ok(added.some(([id, x, y, , face]) => id === inviswall && x === leaf.x && y === leaf.y && face === leaf.orientation),
+        `inviswall on ${leaf.x},${leaf.y}`);
+    }
+    const inactive = added.filter(([id]) => id !== inviswall).map(([id]) => names.get(id)).sort();
+    assert.deepEqual(inactive, ["barrows_door_inactive_l", "barrows_door_inactive_r"]);
+    const sounds = subject.sent.calls.filter(([key]) => key === "sendSoundEffect").map(([, id]) => id);
+    assert.deepEqual(sounds, [62, 41]);
+    assert.equal(objectCalls(subject, "sendObjectRemoval").length, 0, "the leaves are swapped, not removed");
+    assert.equal(queue.length, before + 1, "the monster rises with the crossing");
+    const monster = queue.at(-1);
+    assert.ok(monster.getLocation().getDistance(far) <= 1, `beside the far tile (${monster.getLocation()})`);
+    assert.ok([1678, 1679, 1685, 1687].includes(monster.getId()) || Barrows._test.BROTHERS.some((b) => b.npcId === monster.getId()), String(monster.getId()));
+
+    // The step, then a click away on the next tick: the player is not held and nothing more spawns.
+    subject.getMovementQueue().process();
+    assert.ok(subject.getLocation().equals(far), `crossed (${subject.getLocation()})`);
+    processPlayer({ player: subject });
+    assert.equal(subject.hasFlag(IGNORE_CLIPPING_FLAG), false, "the doorway's clipping only for its step");
+    subject.sent.calls.length = 0;
+    processPlayer({ player: subject });
+    const restored = objectCalls(subject, "sendObject");
+    assert.deepEqual(restored.map(([id]) => id).sort(), leaves.map((leaf) => leaf.id).sort(), "the leaves are back on the second tick");
+    assert.equal(objectCalls(subject, "sendObjectRemoval").length, 2, "and the open leaves are gone");
+    assert.equal(queue.length, before + 1, "one monster per crossing");
+  } finally {
+    queue.length = before;
+  }
+});
+
+test("Barrows: a doorway is crossed in one click from beside the other leaf, diagonally (1000436 tick 10239)", () => {
+  const subject = player();
+  const { door, other } = openDoor(subject);
+  const { useDoor, processPlayer, doorSides } = Barrows._test;
+  const queue = core.World.getAddNPCQueue();
+  const before = queue.length;
+  try {
+    const [otherNear] = doorSides(other);
+    const [, far] = doorSides(door);
+    subject.setLocation(otherNear.clone());
+    processPlayer({ player: subject });
+    useDoor(subject, door);
+    subject.getMovementQueue().process();
+    assert.ok(subject.getLocation().equals(far), `beyond the clicked leaf (${subject.getLocation()} vs ${far})`);
+  } finally {
+    queue.length = before;
+  }
+});
+
+test("Barrows: the chest room's door says it is puzzle-locked; a solve unlocks it, and the next click crosses", () => {
+  const subject = player();
+  const { getTunnelMap, getRun, doorSides, useDoor, answerPuzzle, processPlayer, session } = Barrows._test;
+  arrive(subject, CHEST_ROOM);
+  const run = getRun(subject);
+  // A leaf of the chest room's hallway, from a side outside the chest room (room 4, the centre): there
+  // the door is puzzle-locked. Room bounds overlap the corridors, so it is the room, not a distance.
+  const { roomAt } = Barrows._test;
+  const [door, outside] = getTunnelMap().doors.filter((entry) => entry.varbit === run.puzzleDoor)
+    .flatMap((entry) => doorSides(entry).map((side) => [entry, side]))
+    .find(([, side]) => roomAt(side) !== 4);
+  assert.ok(door, "a puzzle door side outside the chest room");
+  subject.setLocation(outside.clone());
+  processPlayer({ player: subject });
+  useDoor(subject, door);
+  assert.ok(subject.sent.spam.includes("The door is locked with a strange puzzle."), subject.sent.spam.join(" | "));
+  const pending = session(subject).puzzle;
+  assert.ok(pending, "the puzzle is open");
+  const slot = pending.options.indexOf(0);
+  const queue = core.World.getAddNPCQueue();
+  const before = queue.length;
+  try {
+    subject.sent.calls.length = 0;
+    answerPuzzle({ player: subject, buttonId: (25 << 16) | [12, 14, 16][slot] });
+    assert.ok(subject.sent.messages.includes("You hear the doors' locking mechanism grind open."), subject.sent.messages.join(" | "));
+    assert.deepEqual(subject.sent.calls.filter(([key]) => key === "sendSoundEffect").map(([, id]) => id), [37], "with sound 37");
+    assert.equal(session(subject).crossing, null, "solving it does not cross");
+    assert.ok(subject.getLocation().equals(outside));
+    useDoor(subject, door);
+    assert.ok(session(subject).crossing, "the next click crosses");
+  } finally {
+    queue.length = before;
+  }
+});
+
+test("Barrows: a brother met at a tunnel door says nothing; one woken in his crypt or at the chest has his line", () => {
+  const subject = player();
+  const { door, near } = openDoor(subject);
+  const { useDoor, processPlayer } = Barrows._test;
+  subject.setLocation(near.clone());
+  processPlayer({ player: subject });
+  const queue = core.World.getAddNPCQueue();
+  const before = queue.length;
+  const random = Math.random;
+  Math.random = () => 0; // the encounter roll is a brother
+  try {
+    useDoor(subject, door);
+  } finally {
+    Math.random = random;
+  }
+  try {
+    const brother = queue.at(-1);
+    assert.ok(Barrows._test.BROTHERS.some((b) => b.npcId === brother.getId()), "a brother rose at the door");
+    const said = [];
+    brother.forceChat = (text) => { said.push(text); return brother; };
+    try { brother.onAdd(); } catch { /* the fixture world's combat wiring */ }
+    assert.deepEqual(said, []);
+  } finally {
+    queue.length = before;
+  }
+});
+
+/** A brother of the player's in the tunnels, registered, his rise tile `rose`. */
+function tunnelBrother(subject, rose) {
+  const state = Barrows._test.session(subject);
+  const npc = new core.NPC(Barrows._test.BROTHERS[1].npcId, rose.clone());
+  npc.setOwner(subject);
+  npc.__barrowsRose = rose.clone();
+  npc.isRegistered = () => true;
+  state.npcs.add(npc);
+  state.brother = npc;
+  return npc;
+}
+
+test("Barrows: a brother left more than 8 tiles from where he rose turns away, then goes the tick after", () => {
+  const subject = player();
+  arrive(subject, new Location(3552, 9687, 0));
+  const { processPlayer, session } = Barrows._test;
+  const npc = tunnelBrother(subject, new Location(3552, 9687, 0));
+  const removed = core.World.getRemoveNPCQueue();
+  const before = removed.length;
+  try {
+    npc.getCombat().attack = () => {};
+    subject.setLocation(new Location(3552 - 8, 9687 - 8, 0));
+    processPlayer({ player: subject });
+    assert.equal(session(subject).brother, npc, "still after the player at 8 tiles");
+    subject.setLocation(new Location(3552 - 9, 9687 - 6, 0));
+    processPlayer({ player: subject });
+    assert.equal(session(subject).brother, npc, "turns away first");
+    processPlayer({ player: subject });
+    assert.equal(session(subject).brother, null, "then goes");
+    assert.ok(removed.includes(npc));
+    processPlayer({ player: subject });
+    assert.ok(!subject.sent.messages.includes("We'll finish this later..."), "no line in the tunnels (227/00086)");
+  } finally {
+    removed.length = before;
+  }
+});
+
+test("Barrows: an unfinished crypt fight ends with 'We'll finish this later...' three ticks into the tunnels, and on a death", () => {
+  const subject = player();
+  arrive(subject, AHRIM_MOUND);
+  Barrows._test.dig({ player: subject });
+  for (let i = 0; i < 5 && subject.getLocation().getZ() === 0; i++) Barrows._test.processPlayer({ player: subject });
+  const run = subject.getAttribute("barrows");
+  const crypt = Barrows._test.BROTHERS[run.tunnel];
+  subject.setLocation(crypt.crypt.clone());
+  const npc = tunnelBrother(subject, crypt.spawn);
+  npc.setLocation(crypt.spawn.clone());
+  const removed = core.World.getRemoveNPCQueue();
+  const before = removed.length;
+  try {
+    Barrows._test.enterTunnel(subject, run, crypt);
+    assert.equal(subject.getLocation().getZ(), 0, "in the tunnels");
+    const lines = () => subject.sent.messages.filter((m) => m === "We'll finish this later...").length;
+    for (let i = 0; i < 2; i++) Barrows._test.processPlayer({ player: subject });
+    assert.equal(lines(), 0, "not yet");
+    Barrows._test.processPlayer({ player: subject });
+    assert.equal(lines(), 1, "on the third tick");
+    Barrows._test.processPlayer({ player: subject });
+    assert.equal(lines(), 1, "once");
+
+    const dying = player();
+    arrive(dying, CHEST_ROOM);
+    tunnelBrother(dying, CHEST_ROOM);
+    Barrows._test.playerDeath({ player: dying });
+    assert.ok(dying.sent.messages.includes("We'll finish this later..."));
+  } finally {
+    removed.length = before;
+  }
+});
+
+test("Barrows: a brother takes the player from the crypt monster attacking them", () => {
+  const subject = player();
+  arrive(subject, CHEST_ROOM);
+  const state = Barrows._test.session(subject);
+  const rat = new core.NPC(core.NpcIdentifiers.CRYPT_RAT, CHEST_ROOM.clone());
+  rat.setOwner(subject);
+  state.npcs.add(rat);
+  let reset = 0;
+  let target = subject;
+  const attacks = [];
+  rat.isRegistered = () => true;
+  rat.getCombat().getTarget = () => target;
+  rat.getCombat().reset = () => { reset++; target = null; };
+  rat.getCombat().attack = (whom) => { attacks.push(whom); target = whom; };
+  subject.getCombat().setUnderAttack(rat);
+  assert.equal(subject.getCombat().getAttacker(), rat);
+  const queue = core.World.getAddNPCQueue();
+  const before = queue.length;
+  try {
+    // The tunnel's brother rising at the chest.
+    Object.assign(subject.getAttribute("barrows"), { killed: [], kills: 0, chestOpen: false });
+    Barrows._test.searchChest(subject, 1);
+    const npc = queue.at(-1);
+    assert.equal(state.brother, npc);
+    npc.forceChat = () => npc;
+    try { npc.onAdd(); } catch { /* the fixture world's combat wiring; the takeover comes first */ }
+    assert.equal(reset, 1, "the rat stops");
+    assert.equal(subject.getCombat().getAttacker(), null, "and no longer holds the player in single-way combat");
+    npc.getCombat().attack = () => {};
+    npc.isRegistered = () => true;
+    Barrows._test.processPlayer({ player: subject });
+    assert.deepEqual(attacks, [], "not while the brother fights");
+    // He dies: the rat is back on the player (227/01885 ticks 12118-12119).
+    npc.isDyingFunction = () => true;
+    Barrows._test.processPlayer({ player: subject });
+    assert.deepEqual(attacks, [subject]);
+  } finally {
+    queue.length = before;
+  }
+});
+
+// The Wiki (Barrows/Strategies): "Once the chest is looted, the tunnels will shake and start to collapse, causing
+// occasional damage to the player, and the arrangement of the doors and rooms will shift." Recorded difference:
+// 37 loots show neither (docs/barrows-tunnels.md).
+test("Barrows: looting shifts the doors and rooms, and the collapsing tunnels hurt until left (Wiki)", () => {
+  const subject = player();
+  arrive(subject, CHEST_ROOM);
+  const run = subject.getAttribute("barrows");
+  Object.assign(run, { killed: [0, 1, 2, 3, 4, 5], kills: 6, points: 600, chestOpen: true });
+  // The shift re-rolls the layout and sends it: every door varbit goes out again after the loot.
+  subject.sent.varbits.clear();
+  Barrows._test.searchChest(subject, 1);
+  for (let id = 469; id <= 484; id++) assert.ok(subject.sent.varbits.has(id), `door varbit ${id} re-sent`);
+  assert.deepEqual([...run.openDoors].filter((id) => subject.sent.varbits.get(id) !== 0), [], "the new layout's open doors");
+  const cycle = core.World.getProcessCycle;
+  const damage = () => (subject.getCombat().getHitQueue().hasPendingWork() ? 1 : 0);
+  try {
+    for (let i = 1; i < 10; i++) {
+      core.World.getProcessCycle = () => i;
+      Barrows._test.processPlayer({ player: subject });
+    }
+    assert.equal(damage(), 0, "between the collapse's ticks");
+    core.World.getProcessCycle = () => 10;
+    Barrows._test.processPlayer({ player: subject });
+    assert.equal(damage(), 1, "a collapse hit every 10 ticks");
+    const left = player();
+    arrive(left, CHEST_ROOM);
+    Object.assign(left.getAttribute("barrows"), { killed: [0], kills: 1, points: 100, chestOpen: true });
+    Barrows._test.searchChest(left, 1);
+    arrive(left, SURFACE);
+    core.World.getProcessCycle = () => 20;
+    Barrows._test.processPlayer({ player: left });
+    assert.equal(left.getCombat().getHitQueue().hasPendingWork(), false, "none once out of the tunnels");
+  } finally {
+    core.World.getProcessCycle = cycle;
+  }
+});
+
+test("Barrows: the chest's elite clue is a scroll box once boxes are unlocked, and none when the player can hold no more", () => {
+  const clueEvents = (subject, { box, full }) => {
+    diaryApi.onCustomEvent("treasure-trails:can-receive", (request) => { if (request.player === subject) request.allowed = !full; });
+    diaryApi.onCustomEvent("treasure-trails:clue-item", (request) => {
+      if (request.player === subject && box) request.itemId = core.ItemIdentifiers.SCROLL_BOX_ELITE_;
+    });
+  };
+  const loot = (options) => {
+    const subject = player();
+    clueEvents(subject, options);
+    arrive(subject, CHEST_ROOM);
+    Object.assign(subject.getAttribute("barrows"), { killed: [0], kills: 1, points: 100, chestOpen: true });
+    const random = Math.random;
+    Math.random = () => 0; // every roll: the equipment piece, then the clue
+    try { Barrows._test.searchChest(subject, 1); } finally { Math.random = random; }
+    return subject.collected.map(([id]) => id);
+  };
+  const items = core.ItemIdentifiers;
+  assert.ok(loot({ box: true, full: false }).includes(items.SCROLL_BOX_ELITE_));
+  assert.ok(!loot({ box: true, full: false }).includes(items.CLUE_SCROLL_ELITE_));
+  assert.ok(loot({ box: false, full: false }).includes(items.CLUE_SCROLL_ELITE_));
+  const full = loot({ box: true, full: true });
+  assert.ok(!full.includes(items.SCROLL_BOX_ELITE_) && !full.includes(items.CLUE_SCROLL_ELITE_), String(full));
+});
+
+test("Barrows: Can't Touch Me fails on a melee brother's melee swing, hit or miss, and not on Ahrim's or Karil's attacks", () => {
+  const failed = [];
+  diaryApi.onCustomEvent("combat-achievements:failed", (request) => failed.push([request.player, request.task, request.reason]));
+  const completed = [];
+  diaryApi.onCustomEvent("combat-achievements:complete", (request) => completed.push([request.player, request.task]));
+  const { trackBrotherAttack, trackBrotherHit, BROTHERS } = Barrows._test;
+  const brother = (index) => new core.NPC(BROTHERS[index].npcId, CHEST_ROOM.clone());
+  const melee = core.CombatType.MELEE;
+
+  const clean = player();
+  arrive(clean, CHEST_ROOM);
+  trackBrotherAttack({ attacker: brother(0), target: clean, combatType: core.CombatType.MAGIC });
+  trackBrotherAttack({ attacker: brother(3), target: clean, combatType: core.CombatType.RANGED });
+  Object.assign(clean.getAttribute("barrows"), { killed: [0, 1, 2, 3, 4, 5], kills: 6, points: 600, chestOpen: true });
+  Barrows._test.searchChest(clean, 1);
+  assert.ok(completed.some(([p, task]) => p === clean && task === "Can't Touch Me"), "ranged and magic don't count");
+
+  const hit = player();
+  arrive(hit, CHEST_ROOM);
+  trackBrotherAttack({ attacker: brother(1), target: hit, combatType: melee });
+  trackBrotherAttack({ attacker: brother(1), target: hit, combatType: melee });
+  assert.deepEqual(failed.filter(([p]) => p === hit).map(([, task, reason]) => [task, reason]),
+    [["Can't Touch Me", "Dharok the Wretched performed a melee attack."]], "on the swing, once");
+  Object.assign(hit.getAttribute("barrows"), { killed: [0, 1, 2, 3, 4, 5], kills: 6, points: 600, chestOpen: true });
+  Barrows._test.searchChest(hit, 1);
+  assert.ok(!completed.some(([p, task]) => p === hit && task === "Can't Touch Me"), "not awarded after a melee swing");
+
+  const damaged = player();
+  arrive(damaged, CHEST_ROOM);
+  trackBrotherHit({ attacker: brother(0), target: damaged, hit: { getTotalDamage: () => 0 } });
+  trackBrotherHit({ attacker: brother(0), target: damaged, hit: { getTotalDamage: () => 15 } });
+  trackBrotherHit({ attacker: brother(0), target: damaged, hit: { getTotalDamage: () => 15 } });
+  assert.deepEqual(failed.filter(([p]) => p === damaged).map(([, task, reason]) => [task, reason]),
+    [["Pray for Success", "Ahrim the Blighted damaged you."]]);
 });

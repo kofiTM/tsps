@@ -43,6 +43,7 @@ function fakePlayer({ cape = I.DIZANAS_QUIVER, weapon = I.TWISTED_BOW, ammo = nu
       if (left > 0) carried.set(id, left); else carried.delete(id);
     },
     getItems: () => [...carried].map(([id, amount]) => new Item(id, amount)),
+    deleteAtSlot(slot, amount) { inventory.deleteNumber([...carried.keys()][slot], amount); },
     refreshItems() {},
   };
   const sentStrings = [];
@@ -68,6 +69,7 @@ function fakePlayer({ cape = I.DIZANAS_QUIVER, weapon = I.TWISTED_BOW, ammo = nu
         sendString: (text, uid) => { sentStrings.push([uid, text]); return sender; },
         sendItemOnInterfaces: (uid, itemId, amount) => { sentItems.push([uid, itemId, amount]); return sender; },
         sendItemOnInterface: (uid, itemId, slot, amount) => { sentItems.push([uid, itemId, amount]); return sender; },
+        sendTypedMessage: (type, message) => { messages.push(type === core.ChatType.SPAM ? `spam: ${message}` : message); return sender; },
       };
       return sender;
     },
@@ -130,7 +132,7 @@ test('Fill moves the worn arrows into the quiver; with none worn, the Wiki messa
 
   const empty = fakePlayer();
   click(empty, 2);
-  assert.equal(empty.messages.at(-1), 'You have nothing in your worn quiver to fill your Dizana\'s Quiver with.');
+  assert.equal(empty.messages.at(-1), '<col=ff3045>You have nothing in your worn quiver to fill your Dizana\'s Quiver with.', 'in red (rsprox 238/04144.txt:23998)');
 });
 
 test('Swap wears the stored ammo only at its Ranged level: no dragon arrows at 50 Ranged', () => {
@@ -161,6 +163,29 @@ test('only arrows and bolts go in, and only of the type already there', () => {
   assert.equal(mixed.worn[Equipment.AMMUNITION_SLOT].getId(), I.DRAGON_ARROW);
 });
 
+test('wielding the arrows the quiver holds adds them to it; the worn ammo stays on', () => {
+  const player = fakePlayer({ ammo: [I.RUNE_ARROW, 100] });
+  click(player, 2); // Fill: 100 rune arrows into the quiver
+  player.worn[Equipment.AMMUNITION_SLOT] = new Item(I.AMETHYST_ARROW, 50);
+  player.carried.set(I.RUNE_ARROW, 30);
+  assert.equal(PluginManager.emitCanEquip(player, Equipment.AMMUNITION_SLOT, new Item(I.RUNE_ARROW, 30)), false, 'the equip is taken');
+  assert.deepEqual(Quiver.stored(player), { id: I.RUNE_ARROW, amount: 130 });
+  assert.equal(player.carried.has(I.RUNE_ARROW), false);
+  assert.equal(player.worn[Equipment.AMMUNITION_SLOT].getId(), I.AMETHYST_ARROW, 'the amethyst arrows stay worn');
+
+  // Other arrows, or the worn ammo's own kind, equip as usual.
+  player.carried.set(I.DRAGON_ARROW, 5);
+  assert.equal(PluginManager.emitCanEquip(player, Equipment.AMMUNITION_SLOT, new Item(I.DRAGON_ARROW, 5)), null);
+  player.carried.set(I.AMETHYST_ARROW, 5);
+  assert.equal(PluginManager.emitCanEquip(player, Equipment.AMMUNITION_SLOT, new Item(I.AMETHYST_ARROW, 5)), null);
+  // A rule check of an item not carried as that stack (a preset's) is left alone.
+  assert.equal(PluginManager.emitCanEquip(player, Equipment.AMMUNITION_SLOT, new Item(I.RUNE_ARROW, 7)), null);
+  // Swap still wears the stored ammo: its own can-equip check is not taken for a wield.
+  click(player, 2);
+  assert.equal(player.worn[Equipment.AMMUNITION_SLOT].getId(), I.RUNE_ARROW);
+  assert.deepEqual(Quiver.stored(player), { id: I.AMETHYST_ARROW, amount: 50 });
+});
+
 test('Quiver-Remove puts the ammo in the inventory', () => {
   const player = fakePlayer({ ammo: [I.DRAGON_ARROW, 40] });
   click(player, 2);
@@ -168,6 +193,7 @@ test('Quiver-Remove puts the ammo in the inventory', () => {
   assert.equal(player.carried.get(I.DRAGON_ARROW), 40);
   assert.equal(Quiver.stored(player), null);
   assert.equal(player.varps.get(Quiver.VARP.ITEM), -1);
+  assert.equal(player.messages.at(-1), "spam: You remove the ammo from Dizana's Quiver.", 'rsprox 238/04144.txt:23330');
 });
 
 test('the bow fires the quiver when the ammo slot holds something it can\'t fire', () => {
@@ -220,6 +246,18 @@ test('without a quiver worn, its ammo is not fired', () => {
   assert.equal(PluginManager.checkRangedAmmo(player, 1, true), null);
 });
 
+// #4882 review: a dark bow fires two arrows, but from a quiver holding one it fires one, so it never pays or drops two.
+test('a dark bow firing from a quiver holding one arrow fires one, not two', () => {
+  const { RangedCombatMethod } = core;
+  const player = fakePlayer({ weapon: I.DARK_BOW });
+  player.getWeapon = () => core.WeaponInterfaces.DARK_BOW;
+  player.setAttribute('dizanas-quiver', { id: I.RUNE_ARROW, amount: 1 });
+  assert.equal(core.WeaponProfiles.ranged(player)?.ammoRequired, 2, 'the dark bow wants two');
+  assert.equal(RangedCombatMethod.arrowsPerShot(player), 1, 'one arrow stored, one fired');
+  player.setAttribute('dizanas-quiver', { id: I.RUNE_ARROW, amount: 5 });
+  assert.equal(RangedCombatMethod.arrowsPerShot(player), 2, 'enough stored: both arrows');
+});
+
 test('shots use up the quiver: 20% break, the rest drop, and it runs out', () => {
   const player = fakePlayer({ ammo: [I.DRAGON_ARROW, 3] });
   click(player, 2);
@@ -242,6 +280,26 @@ test('shots use up the quiver: 20% break, the rest drop, and it runs out', () =>
   } finally {
     Misc.getRandom = getRandom;
     core.ItemOnGroundManager.registerLocation = registerLocation;
+  }
+});
+
+test("quiver shots are fired ammunition: saving and extra shots apply", () => {
+  const player = fakePlayer({ ammo: [I.DRAGON_ARROW, 10] });
+  click(player, 2);
+  const api = PluginManager.createApi("QuiverAmmoSavingTest");
+  api.onCustomEvent("ranged:ammo-saving", (event) => {
+    if (event.player !== player) return;
+    event.saved = 1;
+    event.extra = 2;
+  });
+  const getRandom = Misc.getRandom;
+  try {
+    Misc.getRandom = () => 10; // the two rolled shots break
+    assert.equal(PluginManager.decrementRangedAmmo(player, null, 3), true);
+    // 10 - 2 broken + 2 extra; the one saved shot was never rolled.
+    assert.deepEqual(Quiver.stored(player), { id: I.DRAGON_ARROW, amount: 10 });
+  } finally {
+    Misc.getRandom = getRandom;
   }
 });
 
@@ -359,6 +417,16 @@ test('Open shows the stored ammo without moving or duplicating it', () => {
   assert.ok(player.sentStrings.some(([, text]) => /Dragon arrow x 100/.test(text)));
   assert.deepEqual(Quiver.stored(player), { id: I.DRAGON_ARROW, amount: 100 });
   assert.equal(player.carried.size, 0);
+});
+
+test("Open on a carried quiver with Dizana's max cape worn shows Sunfire as permanent, as the cape gives it", () => {
+  for (const cape of [I.DIZANAS_MAX_CAPE, I.DIZANAS_MAX_CAPE_L_]) {
+    const player = fakePlayer({ cape });
+    player.carried.set(I.DIZANAS_QUIVER_UNCHARGED_, 1);
+    assert.equal(Quiver._test.openQuiver({ player }), true);
+    assert.ok(player.sentStrings.some(([, text]) => text === "Dizana's Sunfire is permanent."), `item ${cape}`);
+    assert.ok(!player.sentStrings.some(([, text]) => /Dizana's Sunfire: \d/.test(text)));
+  }
 });
 
 test('blessing costs the remaining 150,000 splinters and makes Sunfire permanent', () => {
@@ -509,7 +577,7 @@ for (const outcome of ['break', 'drop']) {
         if (max === 99) { ammoRolls++; return outcome === 'break' ? 10 : 50; }
         return getRandom.call(this, max, ...args);
       };
-      try { method.start(player, target); } finally { Misc.getRandom = getRandom; }
+      try { method.start(player, target); method.finished(player, target); } finally { Misc.getRandom = getRandom; }
       assert.equal(ammoRolls, 1);
       const ammoTask = scheduled.find(x => x.key === Task.DEFAULT_KEY && x.getDelay() === flight);
       assert.ok(ammoTask?.isRunning(), 'real default-key deferred ammo task');

@@ -4,68 +4,84 @@
  * Wave 2: the Pestilent Bloat.
  *
  * Wiki ("Theatre of Blood/Strategies", Pestilent Bloat; Pestilent Bloat):
- * - It walks a fixed loop round the central tank, its first direction random. While it walks,
- *   flies hit everyone in its line of sight for 10-20 every tick (Protect from Missiles takes off
- *   25%) and spread to players those can see; damage dealt to it is halved.
+ * - It walks a fixed loop round the central tank. While it walks, flies hit everyone in its
+ *   line of sight for up to 20 every tick (Protect from Missiles takes off 25%), and damage
+ *   dealt to it is halved.
  * - It walks for 34-42 ticks (38-46 at first; four more if nobody hit it during the last
- *   rest; at least 5 after turning round or changing speed), then shuts down for 32 ticks. On
- *   the 30th it stomps for 40-80 and its Defence comes back.
- * - It can turn round, at most once every 32 ticks of walking (16 in Hard Mode).
+ *   rest; at least 5 after turning round), then shuts down for 32 ticks. On the 30th it
+ *   stomps for 40-80 and its Defence comes back.
+ * - It can turn round, at most once every 32 ticks of walking.
  * - Below 90%, hands fall from the ceiling while it walks, marked by shadows, for 30-50 and a
- *   stun; in Hard Mode they fall from the fight's start, even while it rests. Between 40% and
- *   60% it runs; below 40% it switches between walking and running each time it's hit.
- * - Entry Mode: flies up to 8, the stomp up to 40.
- * Cache: the Bloat by mode (BLOATS, size 5) and the room. RuneLite (gameval): its animations
- * (8082 asleep, 8085 dying) and graphics (1570-1573 falling flesh, 1575 the stun).
- * Captured (rsprox 1852, 1764, 101, 554): the loop's corners, its first walk counting from the
- * fight's start, the flies (1568 to those it sees, 1569 from them to the others, up to 6 tiles
- * apart), landing a tick after they leave with a sound of six at the victim, no animation of its
- * own; sixteen hands a volley, 3 ticks to landing (1576 and sound 3308 on each tile), a volley
- * every 6 ticks, the first on waking or at a Hard Mode fight's start; the stomp's sound 3752; the
- * stun graphic's height; its death (3 ticks, the wave ending as it vanishes).
- * Fits: volleys every 4 ticks below 30% (the change comes at a bar of 28-33% in 3 raids); the
- * odds of turning once able (1 in 10, 5 samples; 1 in 4 in Hard Mode, 6 samples). Estimates: the
- * stun's length, Entry Mode's lowest hits and hands (half of Normal's).
+ *   stun. Between 40% and 60% it runs; below 40% it switches between walking and running each
+ *   time it's hit.
+ * Cache: the Bloat (8359, size 5) and the room. RuneLite (gameval): its animations (8082
+ * asleep, 8083/8084 flies) and graphics (1568/1569 flies, 1570-1573 falling flesh, 1575 the
+ * stun).
+ * Captured: the flies (1568 at the player, 1569 the small ones) landing a tick after they
+ * leave. Estimates: the loop's corners, the flies spreading to players next to the one hit,
+ * sixteen hands a volley every five ticks landing three ticks after their shadows, the stun's
+ * length and the odds of turning round.
  */
 
 const Shared = require("./Shared.TheatreOfBlood");
 const Raid = require("./RaidState.TheatreOfBlood");
 
-/** Per mode, from the cache and captures (101, 554 Entry; 1852 Hard). */
-const BLOATS = { entry: 10812, normal: 8359, hard: 10813 };
-const BLOAT = BLOATS.normal;
-/** The loop's corners (south-west tiles), walked NW -> SW -> SE -> NE (captured). */
+const BLOAT = 8359;
+/** The loop's corners (south-west tiles), walked NW -> SW -> SE -> NE (estimate). */
 const CORNERS = [{ x: 3288, y: 4451 }, { x: 3288, y: 4440 }, { x: 3299, y: 4440 }, { x: 3299, y: 4451 }];
-/** Halfway up the east side; the captures first see it there, walking either way. */
 const START = { x: 3299, y: 4445, z: 0 };
-const START_CORNER = { forward: 3, reverse: 2 };
 /** The floor round the tank, where hands can fall. */
 const FLOOR = { minX: 3288, maxX: 3303, minY: 4440, maxY: 4455, tank: { minX: 3293, maxX: 3298, minY: 4445, maxY: 4450 } };
-/** Its size is 5: the stomp's sound comes from here (captured). */
-const CENTRE_OFFSET = 2;
 
-const ANIMATION = { ASLEEP: 8082, DYING: 8085 };
-const GRAPHIC = { FLIES: 1568, FLIES_SPREAD: 1569, FLESH: [1570, 1571, 1572, 1573], HAND_LANDED: 1576, STUNNED: 1575 };
-const SOUND = { FLIES: [3954, 3544, 3983, 3945, 4016, 3951], HAND_LANDED: 3308, STOMP: 3752 };
-/** A hand's sound carries this far (captured radius). */
-const HAND_SOUND_RADIUS = 6;
+/**
+ * Its own animations (gamevals tob_bloat_*): 8080 ready (stand), 8081 walk - the cache's NPC definition
+ * plays those - and 8082 asleep, 33 ticks, its stomp sounds at ticks 29.6-29.9 (frame 101-103). 8083/8084
+ * belong to the flies' graphics (1568/1569), not to it.
+ */
+const ANIMATION = { ASLEEP: 8082 };
+const GRAPHIC = { FLIES: 1568, FLY_IMPACT: 1569, FLESH: [1570, 1571, 1572, 1573], STUNNED: 1575 };
 /** As captured: the flies land a tick after they leave, whatever the distance. */
 const FLIES_PROJECTILE = { delay: 0, duration: 30, perTile: 0, startHeight: 0, endHeight: 0, angle: 0, progress: 12 };
 
 const WALK = { first: [38, 46], later: [34, 42], unhit: 4, afterTurn: 5 };
-const SLEEP = { entry: { ticks: 32, stomp: 30, min: 20, max: 40 }, normal: { ticks: 32, stomp: 30, min: 40, max: 80 } };
-const TURN = { entry: { cooldown: 32, chance: 0.1 }, normal: { cooldown: 32, chance: 0.1 }, hard: { cooldown: 16, chance: 0.25 } };
-const FLIES = { entry: { min: 4, max: 8, protected: 0.75 }, normal: { min: 10, max: 20, protected: 0.75 } };
-const HANDS = { below: 0.9, count: 16, every: 6, fasterBelow: 0.3, everyFaster: 4, landAfter: 3, stun: 5 };
-const HAND_DAMAGE = { entry: { min: 15, max: 25 }, normal: { min: 30, max: 50 } };
-const DEATH_TICKS = 3;
-const STUN_GRAPHIC_HEIGHT = 124;
-/** Personal Space's least team, Two-Down's third shutdown (Wiki). */
-const PERSONAL_SPACE_PLAYERS = 3;
-const TWO_DOWN_SHUTDOWNS = 3;
-const SALVE = /salve amulet/i;
-const CHALLY = /crystal halberd/i;
-const TASK = { CHALLY: "Chally Time", TOOLS: "Appropriate Tools", EXPECT: "They Won't Expect This", PERFECT: "Perfect Bloat", TWO_DOWN: "Two-Down", SPACE: "Personal Space" };
+const SLEEP = { ticks: 32, stomp: 30, min: 40, max: 80 };
+const TURN = { cooldown: 32, chance: 0.05 };
+/** Wiki (Pestilent Bloat): "rapid hits of 10-20 every tick"; Protect from Missiles takes 25% off. */
+const FLIES = { min: 10, max: 20, protected: 0.75 };
+/**
+ * Hands land as their falling-flesh graphic (seq 8088, 168 cycles - 5.6 ticks) reaches the floor: five
+ * ticks after the shadow (it was three, the flesh still in mid-air). Wiki: the fall was slowed a tick in
+ * June 2018. Ones already falling still land if it shuts down meanwhile.
+ */
+const HANDS = { below: 0.9, count: 16, every: 5, landAfter: 5, min: 30, max: 50, stun: 5 };
+
+/** A clear line from one tile to another (projectile rules, west to east as RegionManager wants). */
+function clearLine(from, to, area) {
+  const { RegionManager } = Shared.core();
+  const [a, b] = from.x <= to.x ? [from, to] : [to, from];
+  return RegionManager.canProjectileMove(a.x, a.y, b.x, b.y, a.z ?? 0, 1, 1, area);
+}
+
+/**
+ * Wiki (Mod Ash): its own line-of-sight check - every tile on the side of its 5x5 nearest the player
+ * (both sides when the player is off a corner), any one of them with a clear view is enough.
+ */
+function bloatSees(bloat, player, area) {
+  const at = bloat.getLocation();
+  const size = bloat.getSize?.() ?? 5;
+  const to = player.getLocation ? Shared.tileOf(player) : player;
+  const minX = at.getX();
+  const maxX = minX + size - 1;
+  const minY = at.getY();
+  const maxY = minY + size - 1;
+  const tiles = [];
+  const column = to.x < minX ? minX : to.x > maxX ? maxX : null;
+  const row = to.y < minY ? minY : to.y > maxY ? maxY : null;
+  if (column != null) for (let y = minY; y <= maxY; y++) tiles.push({ x: column, y, z: at.getZ() });
+  if (row != null) for (let x = minX; x <= maxX; x++) tiles.push({ x, y: row, z: at.getZ() });
+  if (!tiles.length) return true;
+  return tiles.some((tile) => clearLine(tile, to, area));
+}
 
 function inFloor(tile) {
   const { tank } = FLOOR;
@@ -74,16 +90,28 @@ function inFloor(tile) {
 }
 
 class BloatRoom extends Raid.Room {
+  /** ::tobphase: the Bloat has no phases - killed. */
+  /** ::tobkillboss: dead now, every phase skipped - a real hit of all it has, so it dies as a kill does. */
+  killBoss() {
+    const npc = this.bloat;
+    if (!npc || npc.getHitpoints() <= 0) return "The Bloat isn't here.";
+    Shared.damage(npc, npc.getHitpoints());
+    return "The Bloat: killed.";
+  }
+
+  skipPhase() {
+    if (!this.bloat) return "It isn't here yet.";
+    // A real hit of all it has left: dies as a kill does (set to 0 it stood there after the room ended).
+    Shared.damage(this.bloat, this.bloat.getHitpoints());
+    return "The Bloat: killed.";
+  }
+
   onBuild() {
-    this.killingBlow = null;
-    const reverse = Math.random() < 0.5;
-    const face = Shared.facing(reverse ? "SOUTH" : "NORTH");
-    this.bloat = this.spawn(Shared.byMode(this.raid, BLOATS), START, { scripted: true, face });
+    this.bloat = this.spawn(BLOAT, START, { scripted: true });
     if (!this.bloat) return;
-    const corner = reverse ? START_CORNER.reverse : START_CORNER.forward;
-    this.state = { asleep: false, walkLeft: Shared.random(...WALK.first), sleepTicks: 0, turnCooldown: Shared.byMode(this.raid, TURN).cooldown,
-      sinceTurn: 99, corner, reverse, hitWhileAsleep: true, running: false, runs: false, handTicks: 0, shutdowns: 0, dying: false };
-    this.headTo(CORNERS[corner]);
+    this.state = { asleep: false, walkLeft: Shared.random(...WALK.first), sleepTicks: 0, turnCooldown: TURN.cooldown,
+      sinceTurn: 99, corner: 3, reverse: false, hitWhileAsleep: true, running: false, handTicks: 0 };
+    this.headTo(CORNERS[3]);
   }
 
   healthBar() {
@@ -91,109 +119,50 @@ class BloatRoom extends Raid.Room {
     return bloat ? { current: Math.max(0, bloat.getHitpoints()), maximum: bloat.getMaxHitpoints() } : null;
   }
 
-  /** Its hitpoints running out starts its death; the wave ends as it vanishes (captured). */
-  holdsOn(npc) {
-    return npc === this.bloat && this.isStarted();
+  onComplete() {
+    this.state = null;
   }
 
-  /** Entering by the west barrier, the far side from the party's arrival. */
-  enterFight(player, side) {
-    super.enterFight(player, side);
-    if (side.x < FLOOR.minX) this.raid.completeTask(TASK.EXPECT, [player]);
-  }
-
-  /** Raid.* calls this from the hit hook: damage is halved while it walks. */
+  /** Damage dealt to it while it walks is halved (Raid.* calls this from the hit hook). */
   modifyHit(npc, hit) {
-    const state = this.state;
-    if (npc !== this.bloat || !state) return;
-    if (state.asleep) {
-      state.hitWhileAsleep = true;
-    } else {
+    if (npc !== this.bloat || !this.state) return;
+    // Wiki: below 40% it switches between walking and running with every attack, hit or miss.
+    const share = npc.getHitpoints() / Math.max(1, npc.getMaxHitpoints());
+    if (share < 0.4) this.state.running = !this.state.running;
+    // Attacked while down: its next walk isn't four ticks longer (this was never set, so every walk was).
+    if (this.state.asleep) {
+      this.state.hitWhileAsleep = true;
+      return;
+    }
+    if (!hit.rolledResistance) {
       for (const part of hit.getHits?.() ?? []) part.setDamage(Math.floor(part.getDamage() / 2));
       hit.updateTotalDamage?.();
-      if (npc.getHitpoints() / Math.max(1, npc.getMaxHitpoints()) < 0.4) state.running = !state.running;
     }
-    if (!this.killingBlow && npc.getHitpoints() > 0 && hit.getTotalDamage?.() >= npc.getHitpoints()) this.killingBlow = this.judgeBlow(hit);
   }
 
-  /** Who landed the kill, and whether as a crystal halberd's special attack (a special's own method). */
-  judgeBlow(hit) {
-    const { Equipment, CombatFactory } = Shared.core();
-    const attacker = hit.getAttacker?.();
-    const weapon = attacker?.isPlayer?.() ? attacker.getEquipment().getItems()[Equipment.WEAPON_SLOT] : null;
-    const halberd = CHALLY.test(weapon?.getDefinition?.()?.getName?.() ?? "");
-    return { attacker, chally: halberd && hit.getCombatMethod?.() !== CombatFactory.MELEE_COMBAT };
+  /** The walking half, taken off the rolled hitsplats (Raid.roomResistsRolledHit) so its last hitpoint can go. */
+  resistance(npc) {
+    return npc === this.bloat && this.state && !this.state.asleep ? 1 / 2 : 1;
   }
 
   tick() {
     const bloat = this.bloat;
     if (!bloat) return;
-    const state = this.state;
-    if (!state || state.dying) return;
     if (bloat.getHitpoints() <= 0) {
-      if (this.isStarted()) this.die();
+      if (this.isStarted()) this.complete();
       return;
     }
+    const state = this.state;
+    if (!state) return;
     if (state.asleep) {
       this.tickAsleep();
-    } else {
-      this.walk();
-      if (!this.isStarted()) return;
-      this.flies();
+      return;
     }
+    this.walk();
+    if (!this.isStarted()) return;
+    this.flies();
     this.tickHands();
-    this.checkPersonalSpace();
-    if (!state.asleep && --state.walkLeft <= 0 && state.sinceTurn >= WALK.afterTurn) this.fallAsleep();
-  }
-
-  die() {
-    const { Animation } = Shared.core();
-    const bloat = this.bloat;
-    this.state.dying = true;
-    bloat.getMovementQueue().reset();
-    bloat.getMovementQueue().setBlockMovement(true);
-    bloat.performAnimation(new Animation(ANIMATION.DYING));
-    this.later(DEATH_TICKS, () => {
-      this.despawn(bloat);
-      this.bloat = null;
-      this.complete();
-    });
-  }
-
-  /** The tasks judged at the kill; captured with the wave's completion. The jailed count as absent. */
-  judgeKill() {
-    const { Equipment } = Shared.core();
-    const raid = this.raid;
-    for (const player of this.fighters()) {
-      const amulet = player.getEquipment().getItems()[Equipment.AMULET_SLOT];
-      if (!SALVE.test(amulet?.getDefinition?.()?.getName?.() ?? "")) {
-        raid.failTask(TASK.TOOLS, `${Shared.displayName(player)} did not have a salve amulet equipped.`);
-      }
-    }
-    if (this.killingBlow?.chally) raid.completeTask(TASK.CHALLY, [this.killingBlow.attacker]);
-    else raid.failTask(TASK.CHALLY, "The killing blow was not your crystal halberd special attack.");
-    const team = raid.players.filter((player) => raid.member(player).roomStats(this.key).fought);
-    if (team.length < PERSONAL_SPACE_PLAYERS) raid.failTask(TASK.SPACE, `There were fewer than ${PERSONAL_SPACE_PLAYERS} people in the room.`);
-  }
-
-  onComplete() {
-    this.state = null;
-    this.judgeKill();
-    for (const task of [TASK.TOOLS, TASK.PERFECT, TASK.TWO_DOWN, TASK.SPACE]) {
-      if (this.raid.taskLive(task)) this.raid.completeTask(task);
-    }
-  }
-
-  /** Personal Space: nobody on another's tile at any point of the fight. */
-  checkPersonalSpace() {
-    const tiles = new Map();
-    for (const player of this.fighters()) {
-      const at = Shared.tileOf(player);
-      const tile = `${at.x},${at.y}`;
-      const other = tiles.get(tile);
-      if (other) this.raid.failTask(TASK.SPACE, `${Shared.displayName(player)} stood on top of ${Shared.displayName(other)}.`);
-      tiles.set(tile, player);
-    }
+    if (--state.walkLeft <= 0 && state.sinceTurn >= WALK.afterTurn) this.fallAsleep();
   }
 
   // -------------------------------------------------------------- walking
@@ -208,18 +177,17 @@ class BloatRoom extends Raid.Room {
     const bloat = this.bloat;
     const share = bloat.getHitpoints() / Math.max(1, bloat.getMaxHitpoints());
     const runs = share < 0.6 && (share >= 0.4 || state.running);
-    state.sinceTurn++;
-    if (runs !== state.runs) {
-      state.runs = runs;
-      state.sinceTurn = 0;
-    }
     bloat.setMovementSteps?.(runs ? 2 : 1);
-    const turn = Shared.byMode(this.raid, TURN);
-    if (--state.turnCooldown <= 0 && this.isStarted() && Math.random() < turn.chance) {
-      state.turnCooldown = turn.cooldown;
+    state.sinceTurn++;
+    // Wiki: a change of speed, like a turn, keeps it up five ticks more.
+    if (state.ran !== undefined && state.ran !== runs) state.sinceTurn = 0;
+    state.ran = runs;
+    if (this.isStarted() && --state.turnCooldown <= 0 && Math.random() < TURN.chance) {
+      state.turnCooldown = TURN.cooldown;
       state.sinceTurn = 0;
       state.reverse = !state.reverse;
-      // Back to the corner it last left: one the other way round the loop from where it's heading.
+      // Back the way it came, to the corner it last passed (it went on to the one after next, cutting across
+      // the ring and into the tank).
       state.corner = (state.corner + (state.reverse ? 3 : 1)) % 4;
       this.headTo(CORNERS[state.corner]);
       return;
@@ -236,30 +204,30 @@ class BloatRoom extends Raid.Room {
 
   // -------------------------------------------------------------- flies
 
-  /** Everyone it can see takes them; from those, they spread to anyone those can see. */
+  /**
+   * Everyone it can see takes 10-20 a tick. Wiki: the flies spread to the players they can see, "even if
+   * the Bloat cannot directly see those players" (it was only those standing beside them).
+   */
   flies() {
     const bloat = this.bloat;
     const players = this.fighters();
-    const seen = players.filter((player) => Shared.lineOfSight(bloat, player, this.area));
+    const seen = players.filter((player) => bloatSees(bloat, player, this.area));
     if (seen.length === 0) return;
-    for (const player of seen) this.biteFrom(bloat, player, GRAPHIC.FLIES);
-    for (const other of players) {
-      if (seen.includes(other)) continue;
-      const from = seen.find((player) => Shared.lineOfSight(player, other, this.area));
-      if (from) this.biteFrom(from, other, GRAPHIC.FLIES_SPREAD);
+    const bitten = new Set(seen);
+    for (const player of seen) {
+      for (const other of players) {
+        if (!bitten.has(other) && clearLine(Shared.tileOf(player), Shared.tileOf(other), this.area)) bitten.add(other);
+      }
     }
-  }
-
-  biteFrom(source, player, graphic) {
-    const flies = Shared.byMode(this.raid, FLIES);
-    const ticks = Shared.projectile(this.area, source, player, graphic, FLIES_PROJECTILE);
-    const damage = Shared.random(flies.min, flies.max);
-    Shared.areaSound(this.area, player, Shared.randomOf(SOUND.FLIES));
-    this.later(Math.max(0, ticks - 1), () => {
-      if (player.getHitpoints() <= 0) return;
-      Shared.damage(player, Shared.isProtected(player, "ranged") ? Math.floor(damage * flies.protected) : damage);
-      this.raid.failTask(TASK.PERFECT, `${Shared.displayName(player)} was attacked by some flies.`);
-    });
+    for (const player of bitten) {
+      const ticks = Shared.projectile(this.area, bloat, player, GRAPHIC.FLIES, FLIES_PROJECTILE);
+      const damage = Shared.random(FLIES.min, FLIES.max);
+      this.later(Math.max(0, ticks - 1), () => {
+        if (player.getHitpoints() <= 0) return;
+        player.performGraphic(Shared.gfx(GRAPHIC.FLY_IMPACT));
+        Shared.damage(player, Shared.isProtected(player, "ranged") ? Math.floor(damage * FLIES.protected) : damage);
+      });
+    }
   }
 
   // -------------------------------------------------------------- sleeping
@@ -269,78 +237,81 @@ class BloatRoom extends Raid.Room {
     const state = this.state;
     state.asleep = true;
     state.sleepTicks = 0;
+    // Counted, so each bot specs once a down (Bots.fightBloat).
+    state.downs = (state.downs ?? 0) + 1;
     state.hitWhileAsleep = false;
     const bloat = this.bloat;
     bloat.getMovementQueue().reset();
     bloat.performAnimation(new Animation(ANIMATION.ASLEEP));
-    if (++state.shutdowns === TWO_DOWN_SHUTDOWNS) this.raid.failTask(TASK.TWO_DOWN, "The Pestilent Bloat shut down for the third time.");
   }
 
   /** It lies still for 32 ticks; on the 30th it stomps everyone it can see. */
   tickAsleep() {
     const state = this.state;
-    const sleep = Shared.byMode(this.raid, SLEEP);
     state.sleepTicks++;
-    if (state.sleepTicks === sleep.stomp) {
-      const at = Shared.tileOf(this.bloat);
-      Shared.areaSound(this.area, { x: at.x + CENTRE_OFFSET, y: at.y + CENTRE_OFFSET, z: at.z }, SOUND.STOMP);
+    if (state.sleepTicks === SLEEP.stomp) {
       for (const player of this.fighters()) {
-        if (!Shared.lineOfSight(this.bloat, player, this.area)) continue;
-        Shared.damage(player, Shared.random(sleep.min, sleep.max));
-        this.raid.failTask(TASK.PERFECT, `${Shared.displayName(player)} was hit by The Pestilent Bloat's stomp attack.`);
+        // Out of its sight - round a corner of the tank, as the guides say to run - it misses.
+        if (bloatSees(this.bloat, player, this.area)) Shared.damage(player, Shared.random(SLEEP.min, SLEEP.max));
       }
       Shared.restoreDefence(this.bloat);
     }
-    if (state.sleepTicks < sleep.ticks) return;
+    if (state.sleepTicks < SLEEP.ticks) return;
     state.asleep = false;
     state.walkLeft = Shared.random(...WALK.later) + (state.hitWhileAsleep ? 0 : WALK.unhit);
-    // Outside Hard Mode, the first volley comes with the first step after waking (captured).
-    if (!this.raid.isHard) state.handTicks = 2;
     this.headTo(CORNERS[state.corner]);
   }
 
   // -------------------------------------------------------------- falling hands
 
-  /** Below 90% while it walks (Hard Mode: always): shadows, then three ticks later the hands. */
+  /** Below 90%, while it walks: a volley every five ticks, landing as their fall ends (HANDS.landAfter). */
   tickHands() {
     const state = this.state;
-    if (!this.isStarted()) return;
     const bloat = this.bloat;
-    const share = bloat.getHitpoints() / Math.max(1, bloat.getMaxHitpoints());
-    if (!this.raid.isHard && (state.asleep || share >= HANDS.below)) return;
-    if (--state.handTicks > 0) return;
-    state.handTicks = share < HANDS.fasterBelow ? HANDS.everyFaster : HANDS.every;
+    if (bloat.getHitpoints() / Math.max(1, bloat.getMaxHitpoints()) >= HANDS.below) return;
+    state.handTicks++;
+    if (state.handTicks < HANDS.every) return;
+    state.handTicks = 0;
     const tiles = new Map();
     for (let tries = 0; tiles.size < HANDS.count && tries < HANDS.count * 20; tries++) {
       const tile = { x: Shared.random(FLOOR.minX, FLOOR.maxX), y: Shared.random(FLOOR.minY, FLOOR.maxY), z: 0 };
-      if (inFloor(tile)) tiles.set(`${tile.x},${tile.y}`, tile);
+      if (inFloor(tile) && !(state.lastHands ?? []).some((last) => last.x === tile.x && last.y === tile.y)) tiles.set(`${tile.x},${tile.y}`, tile);
     }
-    const volley = [...tiles.values()];
-    for (const tile of volley) Shared.graphicAt(this.area, Shared.randomOf(GRAPHIC.FLESH), tile);
-    this.later(HANDS.landAfter, () => this.landHands(volley));
+    const hands = [...tiles.values()];
+    state.lastHands = hands;
+    for (const tile of hands) Shared.graphicAt(this.area, Shared.randomOf(GRAPHIC.FLESH), tile);
+    // Their shadows, as players see them (the bots keep off: Bots.dodgeHands).
+    this.fallingHands = this.fallingHands ?? new Map();
+    for (const tile of hands) this.fallingHands.set(`${tile.x},${tile.y}`, hands);
+    // Landing whatever it does meanwhile (it used to drop a volley still falling when it shut down).
+    this.later(HANDS.landAfter, () => {
+      for (const [spot, volley] of [...(this.fallingHands ?? new Map())]) if (volley === hands) this.fallingHands.delete(spot);
+      if (this.state) this.landHands(hands);
+    });
   }
 
   landHands(tiles) {
-    if (!this.isStarted()) return;
     const { TimerKey } = Shared.core();
-    for (const tile of tiles) Shared.graphicAt(this.area, GRAPHIC.HAND_LANDED, tile);
-    const damage = Shared.byMode(this.raid, HAND_DAMAGE);
     for (const player of this.fighters()) {
       const at = Shared.tileOf(player);
-      if (tiles.some((tile) => Math.max(Math.abs(tile.x - at.x), Math.abs(tile.y - at.y)) <= HAND_SOUND_RADIUS)) Shared.sound(player, SOUND.HAND_LANDED);
       if (!tiles.some((tile) => tile.x === at.x && tile.y === at.y)) continue;
-      Shared.damage(player, Shared.random(damage.min, damage.max));
-      player.performGraphic(Shared.gfx(GRAPHIC.STUNNED, { height: STUN_GRAPHIC_HEIGHT }));
+      Shared.damage(player, Shared.random(HANDS.min, HANDS.max));
+      player.performGraphic(Shared.gfx(GRAPHIC.STUNNED, { height: 92 }));
       player.getTimers?.().registers?.(TimerKey.STUN, HANDS.stun);
       player.getMovementQueue().reset();
-      this.raid.failTask(TASK.PERFECT, `${Shared.displayName(player)} was hit by a falling body part.`);
     }
   }
 }
 
+/** Combat forms only; presentation forms and room scenery do not qualify. */
+function describeEncounters({ npcIds }) {
+  for (const id of Object.values(BLOATS)) npcIds.add(id);
+}
+
 module.exports = function registerBloat(api) {
   Shared.bind(api);
+  api.onCustomEvent("bestiary:encounters", describeEncounters);
   Raid.registerRoom("BLOAT", BloatRoom);
 };
 
-Object.assign(module.exports, { BloatRoom, BLOAT, BLOATS, CORNERS, inFloor });
+Object.assign(module.exports, { BloatRoom, CORNERS, FLOOR, inFloor, bloatSees });

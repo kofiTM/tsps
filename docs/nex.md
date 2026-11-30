@@ -37,22 +37,22 @@ Changes outside the plugin:
 | What | Behaviour | Source |
 | --- | --- | --- |
 | Area | Part of the God Wars Dungeon: the essence overlay stays up. Multi-combat. The chamber is cut out of its boundary (an actor keeps an area while inside it). | Wiki, ours |
-| Followers | Spiritual warriors, rangers, mages and blood reavers attack anyone not wearing a Zarosian item (by name: "ancient ", "zaryte ", "torva ", "virtus ", "... of darkness", not the ancient hilt). Each one killed in the prison is a point of ancient essence. | Wiki |
+| Followers | Spiritual warriors, rangers, mages and blood reavers attack anyone not wearing a Zarosian item: the God Wars Dungeon's Zaros protection table (`godwars.json`, from the Wiki's God items), so not the ancient hilt or the Ancient mace (Bandos). Each one killed in the prison is a point of ancient essence. | Wiki |
 | Logging out | In the prison proper or a chamber: back in the entry room. | Wiki |
-| Frozen key | The four generals' pieces "Assemble" into the frozen key (26356). Using it on the Frozen Door (42840/42841) from the God Wars side unseals the door for good (`nex:frozen-door-unlocked`); without it, one of six laments. The two messages are ours. | Wiki, ours |
+| Frozen key | The four generals' pieces "Assemble" into the frozen key (26356). Using it on the Frozen Door (42840/42841) from the God Wars side unseals the door for good (`nex:frozen-door-unlocked`); without it, one of six laments. The assemble box, the stuck-door box, the unlock message and Ashuelot's gate on the outer prison door come from the Wiki and capture 801 (see `docs/quests/the-frozen-door/README.md`); the key and door tell `FrozenDoor.Quest.js` (`nex:frozen-key-assembled`, `nex:frozen-door-unsealed`, `nex:prison-door`). | Wiki, ours |
 | Frozen Door | Fade, the move two ticks later, fade back (the God Wars doors' fade). The prison side (42931/42932) leads back up. | ours |
 | Outer prison door (42933) | First time: "Go through the door? It could be dangerous." Yes. / Yes, and don't ask again. / No. Then the turn east, the door swinging open (26506 and 26507) with sounds 71 and 70, the step through. | capture |
 | Inner prison door (42934) | Into the safe room: 40 ancient essence (spent) or an ecumenical key ("Your ecumenical key melts into the door."). Short: "This door is locked by an ancient power!<br>You need to collect at least 40 Ancient essence before it will open." Then the same swing. Out is free. | capture, Wiki |
 | Ashuelot Reis | 11289: Talk-to, Bank, Collect. | cache |
 | Plaque | Its verse (a message box). | ours |
 | Scoreboard | Your kills and deaths; the world's kills, deaths and best time over public and private fights, saved in `data/saves/nex-scoreboard.json` (plugins have no world store; as the Doom's). | ours |
-| Altar (42965) | Pray: not in combat ("You need to be out of combat to use this altar.", RSPS-only); Prayer restored, and with a Zarosian item worn also hitpoints, run and special attack energy ("Your affinity to the Empty Lord energizes you further."); once every ten minutes. Teleport: out to the safe room's door (from a private fight, out of the instance), "You are teleported to a place of relative safety." (RSPS-only). | Wiki, RSPS-only, ours |
+| Altar (42965) | As the generals' altars ([god-wars-dungeon.md](god-wars-dungeon.md#altars), one shared cooldown): in combat "You cannot pray at the altar while in combat." (spam); Prayer restored and "You recharge your Prayer." (spam), and with a Zarosian item worn also hitpoints, run and special attack energy ("Your affinity to the Empty Lord energizes you further.", spam). Teleport: the recorded cast and landing ticks, out to the safe room's door (from a private fight, out of the instance), then "You are teleported to a place of relative safety." | rsprox captures locals 1000343, 1000349, 1000367 (rev 227); Wiki |
 
 ### Ring of endurance protection
 
 The [ring of endurance](https://oldschool.runescape.wiki/w/Ring_of_endurance) counts as
 Saradomin equipment. It does not grant [Zarosian protection](https://oldschool.runescape.wiki/w/Zaros#Affiliated_items)
-in the Ancient Prison. The prison's hand-maintained `itemKeywords` list therefore excludes it;
+in the Ancient Prison. The prison uses the God Wars Dungeon's Zaros protection table, which does not list it;
 a worn ancient item still protects the player when worn alongside the ring.
 The rsprox index has no recorded actions for the ring, so this correction relies on the Wiki.
 The cache identifies the charged, wearable ring as 24736; 24844 is the tradeable uncharged ring.
@@ -110,6 +110,7 @@ The barrier at (2909, 5202) is a multiloc on varbit 13184 (`nex_barrier`), as ca
 - The mage dies (seq 836), the next phase's line comes a tick later and its mage sends her its power again; the dead mage is gone two ticks after its death (captured).
 - An attack every 4 ticks; every 6th is a special, the phase's first 4 ticks after its line (captured). Each phase alternates its two specials and the next phase carries on in the lane of the last one used: virus leads to darkness, siphon and the ice prison; the dash to the smash, the sacrifice and containment (captured).
 - Umbra's death ends the darkness; Cruor's kills the reavers, who heal her their hitpoints (Wiki).
+- A thrall's hit queues straight to her, past her hit hook, so the same rules apply as it lands (`combat:damage-apply`): nothing while she is immune, a heal during a siphon ("all damage she receives will instead heal her", Wiki), nothing below a phase's floor, and the damage counts as its owner's share (Wiki: Thrall). It gets no "immune" line or hit sound (ours: the Wiki gives none). Recoil and vengeance are labelled the same but never reach her: she is on the Wiki's recoil-immune list, which the rings and vengeance both respect.
 - Zaros: seq 9179, spotanim 2016, 500 hitpoints back as a heal hitsplat (captured). Soul Split (11280) from her first attack, Deflect Melee (11281) four attacks later, none (11278) four after that, and round (captured as far as the fights went; the Wiki for the cycle).
 - Her Defence can be lowered by 10 at most (Wiki). The engine's regeneration is off for her and the mages (their attacks are the fight's).
 - Every hit on her: sound_area 5304 (captured).
@@ -210,8 +211,44 @@ Her kill count goes through `combat-achievements:kill` (Nex Veteran and Nex Mast
 | `::nexhp <n>` | Her hitpoints. |
 | `::nexend` | Ends the fight without a kill. |
 
+## Bot teammates (`Bots.Nex.js`, server custom)
+
+Not OSRS. Starting a private fight brings the bots picked at the barrier (four, two, one or none) in
+behind the owner (`nex:instance-entered` from `Instance.enter`); the public chamber never has bots. They are
+`createBotPlayer` bots (never saved), all combat skills 99 (combat 126):
+
+| Role | Gear | Inventory |
+| --- | --- | --- |
+| Melee x2 | Torva, Osmumten's fang, Avernic defender, rancour, ferocious, Avernic treads, Ultor, infernal | the ranged switch below, super combat, ranging, 6 restores, 8 brews, 2 anglerfish |
+| Ranged x2 | Masori (f), Twisted bow + dragon arrows, blessed quiver, rupture, Zaryte vambraces, Avernic treads, Venator | Zaryte crossbow, ruby dragon bolts (e), Twisted buckler, ranging, 8 restores, 10 brews, 5 anglerfish |
+
+Behaviour (Wiki Nex/Strategies): Piety/Rigour and the phase's protection (Protect from Melee
+while she melees them); rangers 4-8 tiles out (7-9 in shadow), away from Glacies in ice; melee on
+her sides, never sharing a tile, spread in blood; the melee switch to their bows from Fumus's death
+to Umbra's; the called mage first; reavers through Blood Siphon; out of the dash's aisle, off the
+shadows, out of the darkness, out of the 5x5 before Containment, 9 tiles away when marked, out of
+Wrath; melee break a trapped player's stalagmite; melee hold during Deflect Melee; a Zaryte crossbow
+special while she is over 600; brew/restore/boost upkeep, kept high in the ice phase and topped up
+when her ice prison is cast at them. Each reacts 1-3 ticks late and misses a dodge 5% of the time, so
+deaths happen. A dead bot logs out and a new one runs in before the next kill; when the last real
+player leaves, the bots log out and the instance ends.
+
+`Fight.cue(name, details)` records each special as it starts (`fight.cues`): the dash's aisle, the
+smash's shadow tiles, the sacrifice's mark, the prison's target, Wrath.
+
 ## Not done
 
-- Ashuelot Reis's dialogue (rec 801 has his story) and varbit 13182.
+- Ashuelot Reis's barrier check: capture 806 shows the player saying "I should probably talk to Ashuelot first." at the barrier until she has been spoken to in the safe room (varbit 13182 below 2); not done, because the barrier is in `Chamber.Nex.js`. Her conversations and varbit 13182 are in the Frozen Door quest plugin.
 - The scoreboard's interface (ours is a message box).
 - Nex's examine and her pet's metamorphosis.
+
+## Finding a bot team: /lft (server custom, kofi, 2026-11-26)
+
+The Ancient Barrier no longer asks which bots to bring, and bots cost nothing over the instance fee. The team is found as the Theatre of Blood's is (`server/plugins/bosses/nex/GroupFinder.Nex.js`):
+
+- Join Nex's channel on the Grouping tab (Osrs Nex Cc) and say how many: `/lft 4` or `lft +4` (two melee, two rangers; a bare `/lft` too), `/lft 2` (the duo) or `/lft 1` (the lone ranger). `/lft 0` sends a waiting team home.
+- The bots answer in the channel one by one, each logging in at the safe room by the bank, and walk to the barrier to wait.
+- Starting a private fight takes them in with their player (`handOver`, `Team.adopt` in `Bots.Nex.js`). Any that hadn't answered yet are made inside.
+- They log out when their player logs out or keeps them waiting 15 minutes. With no team waiting, the player goes in alone and is told how to ask for one.
+
+Not played in game yet. Originals: `server/backups/nex-lft-2026-11-26/`.

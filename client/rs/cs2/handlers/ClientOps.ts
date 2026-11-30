@@ -1,6 +1,7 @@
 /**
  * Client operations: stats, inventory, world info, viewport, camera, settings
  */
+import { clearTextMacros, setTextMacro } from "../../font/textTemplates";
 import { PostProcessedObjTypeLoader } from "../../config/objtype/ObjTypeLoader";
 import {
     ClientState,
@@ -14,40 +15,92 @@ import { isMobileClient, reportedClientType } from "../ClientType";
 import { VARBIT_ROOF_REMOVAL } from "../../../common/vars";
 import { MenuTargetType } from "../../MenuEntry";
 import { chatHistory } from "../ChatHistory";
+import {
+    DRAW_NAMES_CLANMATES,
+    DRAW_NAMES_FRIENDS,
+    DRAW_NAMES_OTHERS,
+    DRAW_NAMES_SELF,
+    clientDisplayState,
+} from "../ClientDisplayState";
+import { LOCAL_WORLD } from "../SocialSort";
 import { getHoverTarget, getInteractionCanvases, minMenuSnapshot, type MinMenuSnapshot } from "../minimenu";
+import { getRootRenderTransform } from "../../../widgets/menu/utils";
 import { Opcodes } from "../Opcodes";
 import type { HandlerContext, HandlerMap } from "./HandlerTypes";
 import { locHighlightKey, type ModelHighlightManager } from "../../../game/highlights/ModelHighlightManager";
 import { menuOptionDisplayText } from "../../../ui/menu/menuOptionDisplayText";
+import {
+    OSRS_INTERFACE_SCALING_DEFAULT_MOBILE_PERCENT,
+    OSRS_INTERFACE_SCALING_DEFAULT_PERCENT,
+    OSRS_INTERFACE_SCALING_MAX_PERCENT,
+    OSRS_INTERFACE_SCALING_MIN_DESKTOP_PERCENT,
+    OSRS_INTERFACE_SCALING_MIN_MOBILE_PERCENT,
+} from "../../../ui/UiScale";
 
 const DEVICE_OPTION_INTERFACE_SCALING = 27;
+/** The World Switcher (worldswitcher). */
+const WORLDSWITCHER_GROUP = 69;
 // Fixed layout toplevel (OSRS fixed mode).
 const FIXED_GAMEFRAME_ROOT = 548;
-const UIZOOM_DEFAULT_DESKTOP_PERCENT = 100;
-const UIZOOM_DEFAULT_MOBILE_PERCENT = 175;
-const UIZOOM_MAX_PERCENT = 400;
 const BACKPACK_INVENTORY = 93;
 const EQUIPMENT_INVENTORY = 94;
 const BOOK_OF_THE_DEAD = 25818;
 const SPELL_REQUIREMENT_SCRIPT = 19;
 
-function getUiZoomDefaultPercent(ctx: any): number {
+function isMobileUiZoom(ctx: any): boolean {
     const wm = ctx.widgetManager as any;
-    return isMobileClient(wm?.rootInterface) || ctx.varManager?.getVarbit(6352) === 1
-        ? UIZOOM_DEFAULT_MOBILE_PERCENT
-        : UIZOOM_DEFAULT_DESKTOP_PERCENT;
+    return isMobileClient(wm?.rootInterface) || ctx.varManager?.getVarbit(6352) === 1;
+}
+
+/**
+ * The lowest value the Interface scaling dropdown offers: 100% on desktop and
+ * 175% on mobile (cache script 3333).
+ */
+function getUiZoomMinPercent(ctx: any): number {
+    return isMobileUiZoom(ctx)
+        ? OSRS_INTERFACE_SCALING_MIN_MOBILE_PERCENT
+        : OSRS_INTERFACE_SCALING_MIN_DESKTOP_PERCENT;
+}
+
+/**
+ * The value the reset control restores: 100% on desktop, but 400% on mobile, as
+ * live's mobile client defaults to the high scale (Easter 2026 update). Script 4618
+ * likewise replaces a saved mobile scale below 175% with 400%.
+ */
+function getUiZoomDefaultPercent(ctx: any): number {
+    return isMobileUiZoom(ctx)
+        ? OSRS_INTERFACE_SCALING_DEFAULT_MOBILE_PERCENT
+        : OSRS_INTERFACE_SCALING_DEFAULT_PERCENT;
 }
 
 function normalizeUiZoomPercent(percent: number, minPercent: number): number {
     if (!Number.isFinite(percent)) return minPercent;
-    return Math.round(Math.max(minPercent, Math.min(UIZOOM_MAX_PERCENT, percent)));
+    return Math.round(Math.max(minPercent, Math.min(OSRS_INTERFACE_SCALING_MAX_PERCENT, percent)));
 }
 
 /** Rev 241 translations_set/clear: key -> text. */
-const TRANSLATIONS = new Map<string, string>();
 
 /** ^gameoption_chat_timestamps: the mode of setting 119 "Chat timestamps" (0 off, 1 server time, 2 local time). */
 const GAMEOPTION_CHAT_TIMESTAMPS = 10;
+
+/**
+ * A count dialog's text as OSRS reads it: digits, optionally with k (thousand), m (million) or
+ * b (billion), decimals allowed ("1.5m"). Anything else is 0; the result is clamped to an int.
+ */
+function parseCountInput(input: string): number {
+    const match = /^(-?\d+(?:\.\d+)?)\s*([kmb]?)$/i.exec(String(input ?? "").trim());
+    if (!match) return 0;
+    const scale = { "": 1, k: 1e3, m: 1e6, b: 1e9 }[match[2].toLowerCase() as "" | "k" | "m" | "b"];
+    const value = Math.floor(Number(match[1]) * scale);
+    if (!Number.isFinite(value)) return 0;
+    return Math.max(-2147483648, Math.min(2147483647, value));
+}
+
+/** The camera's pitch (0-512) as scripts read it: 128 (level) to 383 (top down). */
+function scriptPitchAngle(cameraPitch: number): number {
+    const pitch = Math.max(0, Math.min(512, cameraPitch | 0));
+    return 128 + Math.floor((pitch * 255) / 512);
+}
 
 export function registerClientOps(handlers: HandlerMap): void {
     // === Clock ===
@@ -148,9 +201,15 @@ export function registerClientOps(handlers: HandlerMap): void {
         const inv = ctx.getInventory(invId);
         let size: number;
         if (inv) {
+            // Explicit runtime capacities include custom containers (the legacy shop wire
+            // uses 516 with 300 slots, while the native cache's 516 is a 28-slot bag).
             size = inv.capacity;
+        } else if (ctx.invTypeLoader) {
+            // Interface initialization can precede the first inventory packet. Its slot
+            // count must come from the definition even when no live container exists yet.
+            size = ctx.invTypeLoader.load(invId).size;
         } else {
-            // Default sizes for common inventories
+            // Legacy caches without inventory definitions retain the common defaults.
             const defaultSizes: Record<number, number> = {
                 93: 28, // Backpack
                 94: 14, // Equipment (11 slots but indexed 0-13)
@@ -204,8 +263,17 @@ export function registerClientOps(handlers: HandlerMap): void {
     // COORD returns the local player's current packed coordinate
     // Does NOT pop from stack - returns player position directly
     handlers.set(Opcodes.COORD, (ctx) => {
-        // return the local player's packed world coordinate.
-        // In this client, ctx.getPlayerLocalX/Y already return world tile coords.
+        // The local player's packed world coordinate, or -1 while there is no local player
+        // (before login, between worlds). ctx.getPlayerLocalX/Y already return world tile coords.
+        const osrsClient = (ctx.widgetManager as any)?.osrsClient;
+        const playerEcs = osrsClient?.playerEcs;
+        if (playerEcs?.getIndexForServerId) {
+            const index = playerEcs.getIndexForServerId(osrsClient.controlledPlayerServerId);
+            if (index === undefined || index < 0) {
+                ctx.pushInt(-1);
+                return;
+            }
+        }
         const plane = ctx.getPlayerPlane?.() ?? 0;
         const localX = ctx.getPlayerLocalX?.() ?? 0;
         const localY = ctx.getPlayerLocalY?.() ?? 0;
@@ -239,8 +307,13 @@ export function registerClientOps(handlers: HandlerMap): void {
     });
 
     // === World info ===
+    // 301, which every world takes itself to be: the world's own plugins count on it (the dwarf
+    // cannon sets mcannon_world to 301 % 128, which the buff bar's script compares with this).
+    // The World Switcher's scripts (interface 69) get the number the world list gives the
+    // world we are on, which they mark as the current world; 301 while there is no list to say.
     handlers.set(Opcodes.MAP_WORLD, (ctx) => {
-        ctx.pushInt(301);
+        const inWorldSwitcher = (ctx.activeWidget?.groupId ?? -1) === WORLDSWITCHER_GROUP;
+        ctx.pushInt((inWorldSwitcher ? ctx.worldList?.currentWorld() : undefined) ?? LOCAL_WORLD);
     });
 
     handlers.set(Opcodes.MAP_MEMBERS, (ctx) => {
@@ -401,13 +474,13 @@ export function registerClientOps(handlers: HandlerMap): void {
     });
 
     handlers.set(Opcodes.UIZOOM_SET, (ctx) => {
-        const minPercent = getUiZoomDefaultPercent(ctx);
+        const minPercent = getUiZoomMinPercent(ctx);
         const percent = normalizeUiZoomPercent(ctx.intStack[--ctx.intStackSize], minPercent);
         ctx.setDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING, percent);
     });
 
     handlers.set(Opcodes.UIZOOM_GET, (ctx) => {
-        const minPercent = getUiZoomDefaultPercent(ctx);
+        const minPercent = getUiZoomMinPercent(ctx);
         const percent = ctx.getDeviceOption?.(DEVICE_OPTION_INTERFACE_SCALING) ?? minPercent;
         ctx.pushInt(normalizeUiZoomPercent(percent, minPercent));
     });
@@ -454,6 +527,11 @@ export function registerClientOps(handlers: HandlerMap): void {
     });
 
     // === Camera ===
+    // cam_forceangle / cam_getangle_xa: scripts see the pitch as 128 (level) to 383 (top down);
+    // the camera keeps it as 0-512. A script that reads the pitch and writes it straight back
+    // (the compass's "Look North") must leave it where it was, so writing the angle the camera
+    // already reports does not move it, and any other angle becomes a pitch that reads back as
+    // that same angle.
     handlers.set(Opcodes.CAM_FORCEANGLE, (ctx) => {
         ctx.intStackSize -= 2;
         const camAngleX = ctx.intStack[ctx.intStackSize] | 0;
@@ -462,24 +540,17 @@ export function registerClientOps(handlers: HandlerMap): void {
         const camera = osrsClient?.camera;
         if (!camera) return;
         const clampedCamAngleX = Math.max(128, Math.min(383, camAngleX));
-        const pitch = Math.max(
-            0,
-            Math.min(512, Math.floor(((clampedCamAngleX - 128) * 512) / 255)),
-        );
-        camera.snapToPitch(pitch);
+        if (clampedCamAngleX !== scriptPitchAngle(camera.pitch)) {
+            const pitch = Math.max(0, Math.min(512, Math.ceil(((clampedCamAngleX - 128) * 512) / 255)));
+            camera.snapToPitch(pitch);
+        }
         camera.snapToYaw(camAngleY & 2047);
     });
 
     handlers.set(Opcodes.CAM_GETANGLE_XA, (ctx) => {
         const osrsClient = (ctx.widgetManager as any).osrsClient;
         const camera = osrsClient?.camera;
-        if (!camera) {
-            ctx.pushInt(128);
-            return;
-        }
-        const pitch = Math.max(0, Math.min(512, camera.pitch | 0));
-        const camAngleX = 128 + Math.floor((pitch * 255) / 512);
-        ctx.pushInt(camAngleX | 0);
+        ctx.pushInt(camera ? scriptPitchAngle(camera.pitch) : 128);
     });
 
     handlers.set(Opcodes.CAM_GETANGLE_YA, (ctx) => {
@@ -613,11 +684,6 @@ export function registerClientOps(handlers: HandlerMap): void {
         ctx.pushInt(pressed ? 1 : 0);
     });
 
-    handlers.set(Opcodes.CLIENT_SET_SIDE_PANEL, (ctx) => {
-        const interfaceId = ctx.intStack[--ctx.intStackSize];
-        ctx.openMobileTab?.(interfaceId);
-    });
-
     // === Settings ===
     handlers.set(Opcodes.MOUSECAM, (ctx) => {
         const enabled = ctx.intStack[--ctx.intStackSize] === 1;
@@ -705,39 +771,65 @@ export function registerClientOps(handlers: HandlerMap): void {
         }
     });
 
+    // setshowmousecross: a top-level layout can turn the click cross off (scripts 901 / 907).
     handlers.set(Opcodes.SETSHOWMOUSECROSS, (ctx) => {
-        ctx.intStackSize--; // pop enabled
+        ClientState.showMouseCross = ctx.intStack[--ctx.intStackSize] === 1;
+    });
+
+    // setdrawplayernames_friends / _clanmates / _others / _self (3120-3123): each turns one group
+    // of players' overhead names on or off; resetdrawplayernames (3124) turns them all off.
+    const drawNameBits: [opcode: number, bit: number][] = [
+        [3120, DRAW_NAMES_FRIENDS],
+        [3121, DRAW_NAMES_CLANMATES],
+        [3122, DRAW_NAMES_OTHERS],
+        [3123, DRAW_NAMES_SELF],
+    ];
+    for (const [opcode, bit] of drawNameBits) {
+        handlers.set(opcode, (ctx) => {
+            if (ctx.intStack[--ctx.intStackSize] === 1) clientDisplayState.drawPlayerNames |= bit;
+            else clientDisplayState.drawPlayerNames &= ~bit;
+        });
+    }
+    handlers.set(3124, () => {
+        clientDisplayState.drawPlayerNames = 0;
+    });
+
+    // setfreecamspeed(speed, slowed speed) (3129).
+    handlers.set(3129, (ctx) => {
+        ctx.intStackSize -= 2;
+        clientDisplayState.freeCamSpeed = ctx.intStack[ctx.intStackSize] | 0;
+        clientDisplayState.freeCamSlowSpeed = ctx.intStack[ctx.intStackSize + 1] | 0;
+    });
+
+    // platformtype (6527): 0 on desktop.
+    handlers.set(6527, (ctx) => {
+        ctx.pushInt(clientDisplayState.platformType);
     });
 
     handlers.set(Opcodes.SETSHOWLOADINGMESSAGES, (ctx) => {
         ctx.intStackSize--; // pop enabled
     });
 
-    // Key input mode control opcodes ()
-    // These opcodes control the key input state for chatbox dialogs
-    // Type 0 = no dialog active (all widgets can receive input)
-    // Type 1 = default/reset state
-    // Type 2 = interface-scoped (only widgets in specified interface)
-    // Type 3 = widget-scoped (only specified widget can receive input)
-
-    // Opcode 3138: SETKEYINPUTMODE_ALL - Clear input dialog (type 0)
-    // No widgets are restricted, input mode is cleared
+    // Widget shortcut scope is independent of chatbox count/name input dialogs.
+    handlers.set(Opcodes.SETKEYINPUTMODE_COMPONENT, (ctx) => {
+        ctx.cs2Vm.widgetKeyInputMode = 3;
+        ctx.cs2Vm.widgetKeyInputTarget = ctx.intStack[--ctx.intStackSize];
+    });
+    handlers.set(Opcodes.SETKEYINPUTMODE_INTERFACE, (ctx) => {
+        ctx.cs2Vm.widgetKeyInputMode = 2;
+        ctx.cs2Vm.widgetKeyInputTarget = ctx.intStack[--ctx.intStackSize];
+    });
     handlers.set(Opcodes.SETKEYINPUTMODE_ALL, (ctx) => {
-        ctx.cs2Vm.inputDialogType = 0;
-        ctx.cs2Vm.inputDialogWidgetId = -1;
-        ctx.cs2Vm.inputDialogString = "";
+        ctx.cs2Vm.widgetKeyInputMode = 0;
     });
-
-    // Opcode 3139: SETKEYINPUTMODE_KEYBOARD - Enable keyboard input mode (type 1)
-    // Used to enable chatbox input for typing
-    handlers.set(Opcodes.SETKEYINPUTMODE_KEYBOARD, (ctx) => {
-        ctx.cs2Vm.inputDialogType = 1;
+    handlers.set(Opcodes.SETKEYINPUTMODE_NONE, (ctx) => {
+        ctx.cs2Vm.widgetKeyInputMode = 1;
     });
-
-    // Opcode 3140: GETKEYINPUTMODE - Get current key input mode
-    // Returns the current input dialog type
-    handlers.set(Opcodes.GETKEYINPUTMODE, (ctx) => {
-        ctx.pushInt(ctx.cs2Vm.inputDialogType);
+    handlers.set(Opcodes.SETKEYINPUTMODE_ACTIVECOMPONENT, (ctx, intOp) => {
+        const widget = intOp === 1 ? ctx.dotWidget : ctx.activeWidget;
+        ctx.cs2Vm.widgetKeyInputMode = 3;
+        ctx.cs2Vm.widgetKeyInputTarget = widget
+            ? (widget.fileId === -1 ? widget.parentUid ?? widget.uid : widget.uid) : -1;
     });
 
     handlers.set(Opcodes.SETHIDEUSERNAME, (ctx) => {
@@ -762,33 +854,32 @@ export function registerClientOps(handlers: HandlerMap): void {
 
     // === Mouse position ===
     // returns mouse position in widget-logical coordinates.
-    // InputManager coordinates are in canvas-buffer space; divide by the UI
-    // render scale so CS2 scripts see positions matching the widget layout.
-    handlers.set(Opcodes.MOUSE_GETX, (ctx) => {
-        const osrsClient = (ctx.widgetManager as any)?.osrsClient;
-        const mouseX = osrsClient?.inputManager?.mouseX;
-        if (typeof mouseX !== "number") {
-            ctx.pushInt(-1);
-            return;
+    // InputManager coordinates are in canvas-buffer space. CS2 scripts (the mouseover
+    // tooltip, drag previews) want widget-layout space. Fixed mode letterboxes the gameframe
+    // (a scale plus an offset, recorded on the root by fitWidgetToBounds), so the pointer goes
+    // back through that transform, as widget clicks and menus already do. Without one, the
+    // buffer-to-layout ratio.
+    const mouseLayoutPosition = (ctx: any, axis: "x" | "y"): number => {
+        const widgetManager = ctx.widgetManager as any;
+        const osrsClient = widgetManager?.osrsClient;
+        const mouse = axis === "x" ? osrsClient?.inputManager?.mouseX : osrsClient?.inputManager?.mouseY;
+        if (typeof mouse !== "number") return -1;
+        const root = widgetManager?.getAllGroupRoots?.(widgetManager.rootInterface)?.[0];
+        const recorded = Number(axis === "x" ? root?.__widgetRenderScaleX : root?.__widgetRenderScaleY);
+        if (Number.isFinite(recorded) && recorded > 0) {
+            const transform = getRootRenderTransform(root);
+            return axis === "x"
+                ? Math.floor((mouse - transform.offsetX) / transform.scaleX)
+                : Math.floor((mouse - transform.offsetY) / transform.scaleY);
         }
-        const layoutW = ctx.widgetManager?.canvasWidth ?? 0;
-        const bufW: number = osrsClient?.renderer?.canvas?.width ?? layoutW;
-        const scale = layoutW > 0 && bufW > 0 ? bufW / layoutW : 1;
-        ctx.pushInt(scale > 1 ? Math.round(mouseX / scale) : mouseX | 0);
-    });
-
-    handlers.set(Opcodes.MOUSE_GETY, (ctx) => {
-        const osrsClient = (ctx.widgetManager as any)?.osrsClient;
-        const mouseY = osrsClient?.inputManager?.mouseY;
-        if (typeof mouseY !== "number") {
-            ctx.pushInt(-1);
-            return;
-        }
-        const layoutH = ctx.widgetManager?.canvasHeight ?? 0;
-        const bufH: number = osrsClient?.renderer?.canvas?.height ?? layoutH;
-        const scale = layoutH > 0 && bufH > 0 ? bufH / layoutH : 1;
-        ctx.pushInt(scale > 1 ? Math.round(mouseY / scale) : mouseY | 0);
-    });
+        const layout = (axis === "x" ? widgetManager?.canvasWidth : widgetManager?.canvasHeight) ?? 0;
+        const canvas = osrsClient?.renderer?.canvas;
+        const buffer: number = (axis === "x" ? canvas?.width : canvas?.height) ?? layout;
+        const scale = layout > 0 && buffer > 0 ? buffer / layout : 1;
+        return scale > 1 ? Math.round(mouse / scale) : mouse | 0;
+    };
+    handlers.set(Opcodes.MOUSE_GETX, (ctx) => ctx.pushInt(mouseLayoutPosition(ctx, "x")));
+    handlers.set(Opcodes.MOUSE_GETY, (ctx) => ctx.pushInt(mouseLayoutPosition(ctx, "y")));
 
     const consumeHighlightSetup = (ctx: any) => {
         ctx.intStackSize -= 5;
@@ -1265,8 +1356,8 @@ export function registerClientOps(handlers: HandlerMap): void {
     handlers.set(Opcodes.DEVICEOPTION_GETRANGE, (ctx) => {
         const optionId = ctx.intStack[--ctx.intStackSize];
         if (optionId === DEVICE_OPTION_INTERFACE_SCALING) {
-            ctx.pushInt(getUiZoomDefaultPercent(ctx));
-            ctx.pushInt(UIZOOM_MAX_PERCENT);
+            ctx.pushInt(getUiZoomMinPercent(ctx));
+            ctx.pushInt(OSRS_INTERFACE_SCALING_MAX_PERCENT);
             return;
         }
         ctx.pushInt(0);
@@ -1540,47 +1631,41 @@ export function registerClientOps(handlers: HandlerMap): void {
     // resume_longdialog(string) (rev 241): a count dialog for values past the int range. This
     // server takes counts as ints, so the value is clamped like resume_countdialog's.
     handlers.set(Opcodes.RESUME_LONGDIALOG, (ctx) => {
-        const text = String(ctx.stringStack[--ctx.stringStackSize] ?? "").trim();
-        let value = 0;
-        if (/^-?\d+$/.test(text)) {
-            const parsed = BigInt(text);
-            value = Number(parsed > 2147483647n ? 2147483647n : parsed < -2147483648n ? -2147483648n : parsed);
-        }
+        const value = parseCountInput(String(ctx.stringStack[--ctx.stringStackSize] ?? ""));
         ctx.cs2Vm.onInputDialogComplete?.("count", value);
         ctx.cs2Vm.inputDialogType = 0;
         ctx.cs2Vm.inputDialogWidgetId = -1;
         ctx.cs2Vm.inputDialogString = "";
     });
 
-    // translations_set(key, string) / translations_clear (rev 241): the client's translation
-    // table. This client shows the English text, so they are kept but unused.
+    // 3228 / 3229 (named translations_set / translations_clear in the rev 242 command list): a
+    // text macro. Text drawn afterwards places the value wherever it says `@key@`.
     handlers.set(Opcodes.TRANSLATIONS_SET, (ctx) => {
         const text = ctx.stringStack[--ctx.stringStackSize];
         const key = ctx.stringStack[--ctx.stringStackSize];
-        TRANSLATIONS.set(String(key), String(text));
+        setTextMacro(String(key), String(text));
+        ctx.widgetManager?.invalidateAll?.();
     });
-    handlers.set(Opcodes.TRANSLATIONS_CLEAR, () => {
-        TRANSLATIONS.clear();
+    handlers.set(Opcodes.TRANSLATIONS_CLEAR, (ctx) => {
+        clearTextMacros();
+        ctx.widgetManager?.invalidateAll?.();
     });
 
-    // client_version()(int, int): the revision and its minor build (rev 241).
+    // client_version()(int, int): the revision this client runs, which is the revision of the
+    // cache it loaded, and its minor build.
     handlers.set(Opcodes.CLIENT_VERSION, (ctx) => {
-        ctx.pushInt(ctx.clientRevision | 0);
-        ctx.pushInt(0);
+        const osrsClient = (ctx.widgetManager as any)?.osrsClient;
+        const cacheRevision = osrsClient?.loadedCache?.info?.revision;
+        ctx.pushInt((typeof cacheRevision === "number" && cacheRevision > 0 ? cacheRevision : ctx.clientRevision) | 0);
+        ctx.pushInt(1);
     });
 
+    // resume_countdialog: the text is a count only when it is all digits with at most one
+    // leading + or -, nothing else (no spaces), and fits an int; anything else answers 0.
     handlers.set(Opcodes.RESUME_COUNTDIALOG, (ctx) => {
-        const inputString = ctx.stringStack[--ctx.stringStackSize] ?? "";
-        const trimmed = inputString.trim();
-        let value = 0;
-
-        // Only parse if string is a valid number
-        if (/^-?\d+$/.test(trimmed)) {
-            value = parseInt(trimmed, 10);
-            if (!Number.isFinite(value)) value = 0;
-            // Clamp to signed 32-bit int range
-            value = Math.max(-2147483648, Math.min(2147483647, value));
-        }
+        const inputString = String(ctx.stringStack[--ctx.stringStackSize] ?? "");
+        // 10k, 1.5m, 1b as OSRS takes them; plain numbers as before. Clamped to the int range.
+        const value = parseCountInput(inputString);
 
         // Send to server via callback
         if (ctx.cs2Vm.onInputDialogComplete) {

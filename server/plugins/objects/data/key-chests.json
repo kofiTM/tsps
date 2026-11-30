@@ -228,6 +228,88 @@
           { "weight": 3, "oneOf": [["dragon_platelegs", 1, 1], ["dragon_plateskirt", 1, 1], ["dragonshield_a", 1, 1]] }
         ]
       }
+    },
+    "zombiePirateLocker": {
+      "name": "Zombie Pirate's Locker",
+      "loc": "wildy_pirate_boat_locker",
+      "openLoc": "wildy_pirate_boat_locker_open",
+      "key": "zombie_pirate_wildy_key",
+      "locker": true,
+      "locked": "You don't have the key for this locker.",
+      "freeSlots": { "needs": 2, "message": "You'll need two free inventory slots to loot the locker." },
+      "lootMessage": "You loot the locker and receive <col=ef1020>{loot}</col>.",
+      "count": { "message": "You've opened the Zombie Pirate's locker {count}.", "colour": "ef1020" },
+      "avariceNotes": true,
+      "loot": {
+        "preRolls": [
+          { "chance": [1, 275], "oneOf": [["wilderness_blip_blocking_scroll", 1, 1]] }
+        ],
+        "outOf": 173,
+        "main": [
+          { "weight": 4, "items": [["bloodrune", [60, 120]]] },
+          { "weight": 4, "items": [["deathrune", [60, 180]]] },
+          { "weight": 4, "items": [["chaosrune", [60, 180]]] },
+          { "weight": 4, "items": [["mindrune", [60, 180]]] },
+          { "weight": 8, "items": [["battlestaff", [2, 6]]] },
+          { "weight": 6, "items": [["adamant_platebody", 2]] },
+          { "weight": 6, "items": [["rune_med_helm", 2]] },
+          { "weight": 6, "items": [["rune_warhammer", 2]] },
+          { "weight": 6, "items": [["rune_battleaxe", 2]] },
+          { "weight": 6, "items": [["rune_longsword", 2]] },
+          { "weight": 6, "items": [["rune_sword", 2]] },
+          { "weight": 6, "items": [["rune_mace", 2]] },
+          { "weight": 1, "items": [["dragon_dagger", 2]] },
+          { "weight": 1, "items": [["dragon_longsword", 2]] },
+          { "weight": 1, "items": [["dragon_scimitar", 2]] },
+          { "weight": 12, "items": [["blighted_sack_icebarrage", [20, 60]]] },
+          { "weight": 12, "items": [["blighted_anglerfish", [10, 30], "noted"]] },
+          { "weight": 12, "items": [["blighted_mantaray", [10, 30], "noted"]] },
+          { "weight": 12, "items": [["blighted_karambwan", [10, 30], "noted"]] },
+          { "weight": 12, "items": [["blighted_4dose2restore", [2, 6], "noted"]] },
+          { "weight": 12, "items": [["coins", [2000, 16000]]] },
+          { "weight": 12, "items": [["mcannonball", [40, 200]]] },
+          { "weight": 12, "items": [["gold_ore", [10, 30], "noted"]] },
+          { "weight": 8, "items": [["adamant_seed", [10, 20]]] }
+        ]
+      }
+    },
+    "moon": {
+      "name": "Chest",
+      "loc": "varlamore_moon_chestclosed",
+      "openLoc": "varlamore_moon_chestopen",
+      "key": "varlamore_key",
+      "locked": "The chest is securely locked.",
+      "sounds": { "open": [77, 10], "loot": [76, 45] },
+      "animDelay": 10,
+      "openTicks": 2,
+      "alwaysWithPreRolls": true,
+      "noLog": ["sunfiresplinter", "huasca_seed"],
+      "loot": {
+        "always": [["sunfiresplinter", 250]],
+        "preRolls": [
+          { "chance": [1, 5000], "oneOf": [["uncut_onyx", 1, 1]] },
+          { "chance": [1, 500], "oneOf": [["moon_helmet", 1, 1]] }
+        ],
+        "outOf": 107,
+        "main": [
+          { "weight": 20, "items": [["dragonstone", 1]] },
+          { "weight": 10, "items": [["dragon_platelegs", 2, "noted"]] },
+          { "weight": 10, "items": [["naturerune", 500]] },
+          { "weight": 10, "items": [["huasca_seed", 6]] },
+          { "weight": 10, "items": [["rune_platebody", 6, "noted"]] },
+          { "weight": 10, "items": [["watermelon_seed", 100]] },
+          { "weight": 10, "items": [["sun_kissed_bone", 100, "noted"]] },
+          { "weight": 10, "items": [["raw_monkfish", 300, "noted"]] },
+          { "weight": 10, "items": [["uncut_diamond", 50, "noted"]] },
+          { "weight": 1, "items": [["gold_ore", 500, "noted"]] },
+          { "weight": 1, "items": [["coal", 1]] },
+          { "weight": 1, "items": [["cabbage", 28]] },
+          { "weight": 1, "items": [["crystal_key", 1]] },
+          { "weight": 1, "items": [["varlamore_key", 1]] },
+          { "weight": 1, "items": [["xbows_crossbow_bolts_runite_tipped_onyx", 150]] },
+          { "weight": 1, "items": [["spinach_roll", 1]] }
+        ]
+      }
     }
   },
   "fishTable": {
