@@ -135,3 +135,14 @@ server/src/main/typescript/elvarg/ClientVersion.generated.ts
 # Creator Studio ships its own agent notes
 !/Creator Studio/AGENTS.md
 !/Creator Studio/CLAUDE.md
+
+# Bot progress saves shipped with the public copy
+!/server/data/saves/progressive-bots.json
+!/server/data/saves/living-wealth.json
+!/server/data/saves/gim-team-banks.json
+!/server/data/saves/bot-journal.json
+!/server/data/saves/boss-bot-drops.json
+!/server/data/saves/boss-bot-chats.json
+!/server/data/saves/boss-bot-deaths.json
+!/server/data/saves/nex-bot-chats.json
+!/server/data/saves/nex-bot-drops.json

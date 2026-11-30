@@ -1,0 +1,58 @@
+{
+ "Nihil Dusty": [
+  {
+   "boss": "nex",
+   "cause": "darkness",
+   "at": 1793519338797
+  }
+ ],
+ "Nexling Pls": [
+  {
+   "boss": "nex",
+   "cause": "melee",
+   "at": 1793526529936
+  }
+ ],
+ "Iron Ivan": [
+  {
+   "boss": "nex",
+   "cause": "ice barrage",
+   "at": 1793531051815
+  }
+ ],
+ "Fang Ur Mum": [
+  {
+   "boss": "nex",
+   "cause": "melee",
+   "at": 1793847340788
+  }
+ ],
+ "Ashuelot Fan": [
+  {
+   "boss": "nex",
+   "cause": "zaros magic",
+   "at": 1793847626982
+  }
+ ],
+ "Zaros Pilled": [
+  {
+   "boss": "nex",
+   "cause": "melee",
+   "at": 1794132343994
+  }
+ ],
+ "Gp Grinder": [
+  {
+   "boss": "nex",
+   "cause": "ice barrage",
+   "at": 1794198474465
+  }
+ ],
+ "Umbra Ella": [
+  {
+   "boss": "nex",
+   "cause": "ice prison",
+   "at": 1794356267902
+  }
+ ]
+}

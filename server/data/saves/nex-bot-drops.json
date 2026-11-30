@@ -1,0 +1,221 @@
+{
+ "Shadow Step": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 55,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "7 x Wine of Zamorak",
+     "114 x Death rune"
+    ]
+   }
+  ]
+ },
+ "Zaros Pilled": {
+  "kills": 2,
+  "lastRare": 0,
+  "dryAt": 48,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "8 x Wine of Zamorak",
+     "130 x Death rune"
+    ]
+   },
+   {
+    "kill": 2,
+    "items": [
+     "Wine of Zamorak",
+     "13 x Blood rune"
+    ]
+   }
+  ]
+ },
+ "Blood Brother": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 50,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "Big bones",
+     "13 x Wine of Zamorak",
+     "211 x Death rune"
+    ]
+   }
+  ]
+ },
+ "Glacies Gg": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 55,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "8 x Wine of Zamorak",
+     "142 x Death rune"
+    ]
+   }
+  ]
+ },
+ "Smoke Signal": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 41,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "Shark",
+     "8 x Uncut ruby"
+    ]
+   }
+  ]
+ },
+ "Umbra Ella": {
+  "kills": 2,
+  "lastRare": 0,
+  "dryAt": 52,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "Shark",
+     "9 x Uncut ruby"
+    ]
+   },
+   {
+    "kill": 2,
+    "items": [
+     "Big bones",
+     "274 x Blood rune",
+     "3 x Shark",
+     "Prayer potion(4)"
+    ]
+   }
+  ]
+ },
+ "Pray Mage Pls": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 69,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "Big bones",
+     "2 x Shark",
+     "12 x Uncut ruby"
+    ]
+   }
+  ]
+ },
+ "Rubybolt": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 24,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "2 x Shark",
+     "11 x Uncut ruby"
+    ]
+   }
+  ]
+ },
+ "Brew Bandit": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 61,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "Wine of Zamorak",
+     "13 x Blood rune"
+    ]
+   }
+  ]
+ },
+ "Ancient Abs": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 78,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "Big bones",
+     "3 x Wine of Zamorak",
+     "25 x Blood rune"
+    ]
+   }
+  ]
+ },
+ "Masori Mo": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 71,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "2 x Wine of Zamorak",
+     "22 x Blood rune",
+     "9036 x Fire rune",
+     "86 x Nihil shard"
+    ]
+   }
+  ]
+ },
+ "Spade Steve": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 32,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "142 x Blood rune",
+     "Shark"
+    ]
+   }
+  ]
+ },
+ "Dharok Dan": {
+  "kills": 1,
+  "lastRare": 1,
+  "dryAt": 24,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "158 x Blood rune",
+     "2 x Shark",
+     "Torva platebody (damaged)"
+    ],
+    "rare": "Torva platebody (damaged)"
+   }
+  ]
+ },
+ "Stab Lad": {
+  "kills": 1,
+  "lastRare": 0,
+  "dryAt": 30,
+  "drops": [
+   {
+    "kill": 1,
+    "items": [
+     "209 x Blood rune",
+     "2 x Shark"
+    ]
+   }
+  ]
+ }
+}

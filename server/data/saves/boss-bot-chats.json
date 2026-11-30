@@ -1,0 +1,1502 @@
+{
+ "nex": {
+  "kills": 33,
+  "used": {
+   "convos": {},
+   "lines": {},
+   "chains": {},
+   "afterKill": {},
+   "duoChains": {},
+   "persona:sweetheart": {},
+   "persona:sweat": {},
+   "grump:open:question": {},
+   "grump:open:statement": {},
+   "joker:open:joke": {
+    "nex's playlist? smoke on the water": 30
+   },
+   "grump:lucky": {},
+   "joker:solo": {},
+   "sweetheart:open:lore": {},
+   "scholar:open:lore": {},
+   "chill:open:joke": {},
+   "scholar:open:joke": {
+    "zaros: the original empty lord of the dance": 14,
+    "why did the mahjarrat study? for the ritual exam": 15,
+    "why did zaros cross the desert? to visit his ruins": 21
+   },
+   "joker:lines": {
+    "i speak fluent nihil: *buzz*": 32
+   },
+   "chill:lines": {
+    "just enjoying the kill": 16
+   },
+   "chill:open:lore": {},
+   "joker:open:statement": {
+    "i've decided to become a nihil": 31
+   },
+   "ironman:lines": {
+    "iron means every drop matters": 30,
+    "a nihil horn would change my account": 30
+   },
+   "roleplayer:lines": {
+    "today we write our ballad": 30
+   },
+   "ironman:open:question": {
+    "how many supplies does everyone bring?": 26,
+    "anyone else iron here?": 26,
+    "what would you do without the ge?": 31,
+    "what took you longest to get on your account?": 31
+   },
+   "hype:open:question": {},
+   "hype:lines": {
+    "SPEC BAR FULL HEART FULL": 30
+   },
+   "pker:lines": {
+    "nex couldn't pk me": 14
+   },
+   "pker:open:lore": {},
+   "pker:open:joke": {},
+   "sweat:lines": {
+    "zero wasted ticks this kill": 33
+   },
+   "skiller:open:joke": {
+    "my combat level is a typo": 29
+   },
+   "skiller:lines": {},
+   "joker:open:lore": {},
+   "scholar:lines": {
+    "senntisten was the zarosian capital": 29
+   },
+   "skiller:open:lore": {},
+   "skiller:open:question": {},
+   "skiller:after:loot": {},
+   "dad:open:joke": {
+    "nex must be tired, she runs through our minds all kill": 22
+   },
+   "grump:open:joke": {},
+   "hype:open:lore": {},
+   "scholar:open:statement": {
+    "the generals were once zarosian champions": 28
+   },
+   "sweat:open:question": {},
+   "rookie:lines": {},
+   "sweat:after:loot": {},
+   "rookie:solo": {},
+   "rookie:open:joke": {
+    "i thought nex was a pet at first": 30
+   },
+   "sweat:open:joke": {
+    "my dps chart is my love language": 33
+   },
+   "rookie:open:lore": {},
+   "joker:after:loot": {
+    "{last}. tell my mum": 31,
+    "{last}, peak comedy": 32
+   },
+   "veteran:lines": {},
+   "sweetheart:lines": {
+    "sending good rng vibes to everyone": 27,
+    "no one's dying on my watch": 28,
+    "you can do it, i believe in you": 30
+   },
+   "sweat:open:lore": {},
+   "skiller:open:statement": {},
+   "roleplayer:open:lore": {},
+   "sweetheart:open:statement": {
+    "i just want to say you're all great": 26
+   },
+   "ironman:open:lore": {},
+   "veteran:open:joke": {},
+   "veteran:open:question": {},
+   "chill:after:loot": {
+    "{last}, cool": 14,
+    "{last}, good vibes": 17
+   },
+   "sweetheart:open:question": {},
+   "joker:open:question": {},
+   "chill:open:question": {
+    "what are you doing after this?": 15
+   },
+   "chill:open:statement": {},
+   "roleplayer:open:joke": {},
+   "dad:open:lore": {},
+   "dad:open:statement": {
+    "i mowed the lawn before this": 28
+   },
+   "scholar:after:loot": {
+    "{last}, a modest but fair drop": 15,
+    "{last}, catalogued": 18,
+    "{last}, a fascinating artefact": 23,
+    "a fine {last}": 24,
+    "{last}: noted in my records": 25
+   },
+   "chill:lucky": {},
+   "scholar:open:question": {
+    "do you think zaros will return?": 14,
+    "what's the oldest thing in this prison?": 22
+   },
+   "scholar:after:lucky": {
+    "fortune favours the well-read": 16
+   },
+   "flipper:lines": {
+    "price check on nex please": 19,
+    "zaryte vambraces, nice margin": 19,
+    "the market loves a nex drop": 21,
+    "torva's margin is wild today": 24,
+    "ancient hilt is the real money maker": 25
+   },
+   "flipper:after:loot": {
+    "{last}, gp is gp": 19,
+    "{last}, adding to the ledger": 20,
+    "{last}, price check: decent": 22
+   },
+   "dad:after:loot": {
+    "{last}, a decent day's work": 21
+   },
+   "flipper:solo": {
+    "{owner}, let's make some gp": 21,
+    "{owner}, this trip's in profit so far": 22,
+    "{owner}, time is money, let's go": 23
+   },
+   "dad:open:question": {
+    "anyone want a dad joke?": 23
+   },
+   "dad:lines": {
+    "nex, you're grounded": 23
+   },
+   "sweetheart:lucky": {
+    "my {rare}, still makes me smile": 26
+   },
+   "sweetheart:after:loot": {
+    "aw, {last}": 27,
+    "{last}, yay!": 28
+   },
+   "hype:open:statement": {
+    "WE'RE GONNA PB, CALLING IT": 28
+   },
+   "hype:after:loot": {
+    "{last}, I'LL TAKE IT": 29
+   },
+   "rookie:after:loot": {
+    "omg {last}": 30
+   },
+   "sweetheart:solo": {
+    "{owner}, take your time, no pressure": 30,
+    "i've got your back {owner}": 30
+   },
+   "joker:death-past": {
+    "i still have nightmares about {cause} at {boss}": 30
+   },
+   "sweat:open:statement": {
+    "new pb attempt this kill": 32
+   },
+   "joker:lucky": {
+    "remember my {rare}? i do. constantly": 32
+   }
+  }
+ },
+ "all": {
+  "kills": 3519,
+  "used": {
+   "pre:roleplayer:icebreaker": {},
+   "pre:scholar:hobbies": {
+    "anyone into history or museums?": 3509
+   },
+   "pre:scholar:icebreaker": {},
+   "pre:veteran:deep": {},
+   "pre:ironman:icebreaker": {},
+   "pre:joker:bucket": {
+    "one thing you'll do before you're old?": 3516,
+    "what's on your bucket list?": 3518
+   },
+   "pre:joker:food": {
+    "pineapple on pizza, yes or no?": 3515
+   },
+   "pre:pker:food": {
+    "what's the hottest sauce you can handle?": 3511
+   },
+   "pre:hype:dreams": {},
+   "pre:sweat:hobbies": {},
+   "pre:scholar:travel": {},
+   "pre:joker:dreams": {
+    "what's your big dream?": 3516
+   },
+   "pre:grump:icebreaker": {},
+   "pre:grump:movies": {},
+   "pre:grump:food": {},
+   "post:joker:unwind": {
+    "my thrall wants a raise after that": 3512
+   },
+   "pre:dad:bucket": {},
+   "pre:grump:travel": {},
+   "pre:grump:curiosity": {},
+   "pre:hype:icebreaker": {
+    "WHO'S YOUR HYPE SONG?": 3516
+   },
+   "pre:skiller:movies": {},
+   "pre:sweat:travel": {
+    "do you plan trips down to the minute?": 3514
+   },
+   "pre:sweat:icebreaker": {},
+   "pre:rookie:deep": {},
+   "pre:rookie:curiosity": {},
+   "pre:pker:deep": {},
+   "pre:pker:life": {
+    "do you ever lose your temper?": 3512
+   },
+   "pre:joker:icebreaker": {
+    "quick, describe yourself in three emotes": 3514,
+    "if you were a potion, which would you be?": 3514
+   },
+   "pre:veteran:bucket": {},
+   "pre:veteran:dreams": {},
+   "pre:sweat:dreams": {},
+   "pre:rookie:would": {},
+   "pre:roleplayer:hobbies": {},
+   "pre:skiller:dreams": {},
+   "pre:scholar:experience": {
+    "who taught you the most?": 3506
+   },
+   "pre:ironman:games": {
+    "would you ever do a group iron?": 3513
+   },
+   "pre:rookie:travel": {},
+   "pre:grump:life": {},
+   "pre:rookie:random": {},
+   "pre:joker:deep": {
+    "deep question: are we the npcs?": 3514
+   },
+   "pre:chill:icebreaker": {},
+   "pre:sweetheart:icebreaker": {},
+   "pre:sweetheart:travel": {},
+   "pre:joker:games": {
+    "best board game for ruining friendships?": 3512
+   },
+   "pre:joker:would": {},
+   "pre:pker:experience": {},
+   "post:chill:next": {},
+   "pre:chill:food": {},
+   "pre:joker:random": {
+    "what's your karaoke song?": 3515
+   },
+   "post:chill:fight": {},
+   "pre:sweetheart:hobbies": {},
+   "pre:sweetheart:deep": {},
+   "post:joker:next": {},
+   "pre:rookie:dreams": {
+    "what did you want to be as a kid?": 3504
+   },
+   "pre:chill:games": {},
+   "pre:chill:random": {},
+   "pre:chill:life": {},
+   "pre:chill:dreams": {},
+   "pre:chill:travel": {},
+   "pre:scholar:bucket": {},
+   "pre:rookie:bucket": {},
+   "pre:scholar:random": {
+    "what museum exhibit would you steal?": 3506,
+    "what's a word you love the sound of?": 3510
+   },
+   "pre:hype:random": {},
+   "pre:rookie:movies": {},
+   "pre:grump:bucket": {},
+   "pre:pker:random": {},
+   "pre:veteran:icebreaker": {},
+   "pre:veteran:life": {},
+   "pre:roleplayer:games": {},
+   "pre:flipper:travel": {},
+   "pre:pker:would": {},
+   "pre:ironman:curiosity": {},
+   "pre:chill:deep": {},
+   "pre:sweat:deep": {
+    "what would you optimise in your life?": 3519
+   },
+   "pre:scholar:games": {
+    "which game has the best lore, in your view?": 3500
+   },
+   "pre:scholar:dreams": {},
+   "post:scholar:kill": {},
+   "post:roleplayer:next": {},
+   "post:dad:unwind": {},
+   "post:dad:next": {},
+   "pre:roleplayer:bucket": {},
+   "post:roleplayer:loot": {},
+   "pre:ironman:deep": {
+    "is doing it the hard way worth it?": 3513
+   },
+   "pre:sweat:life": {},
+   "post:grump:plans": {},
+   "post:chill:unwind": {},
+   "pre:grump:random": {},
+   "post:pker:unwind": {},
+   "post:ironman:loot": {},
+   "post:ironman:next": {},
+   "pre:ironman:dreams": {
+    "what's your long-term goal?": 3513,
+    "would you live off-grid?": 3514
+   },
+   "pre:chill:curiosity": {},
+   "pre:joker:travel": {
+    "if you could teleport anywhere irl, where?": 3512
+   },
+   "pre:joker:movies": {
+    "what show are you binging?": 3512
+   },
+   "pre:scholar:deep": {},
+   "pre:chill:would": {},
+   "pre:hype:hobbies": {},
+   "post:chill:kill": {},
+   "pre:king:nylocas": {},
+   "pre:grump:dreams": {},
+   "pre:king:bucket": {},
+   "pre:king:icebreaker": {
+    "describe yourselves in three words, my court": 3512
+   },
+   "post:sweetheart:kill": {},
+   "pre:sweetheart:dreams": {
+    "what would make you really happy?": 3503
+   },
+   "pre:dad:life": {},
+   "pre:king:food": {},
+   "post:flipper:kill": {},
+   "pre:chill:hobbies": {},
+   "pre:veteran:experience": {},
+   "pre:king:dreams": {},
+   "post:flipper:next": {},
+   "pre:flipper:food": {
+    "best value meal out there?": 3500
+   },
+   "pre:flipper:bucket": {},
+   "pre:flipper:would": {},
+   "pre:veteran:would": {},
+   "pre:king:deep": {
+    "what would you tell your younger self?": 3505
+   },
+   "pre:king:raid": {},
+   "pre:chill:bucket": {},
+   "pre:flipper:movies": {},
+   "post:scholar:next": {},
+   "pre:king:hobbies": {},
+   "pre:king:sotetseg": {},
+   "pre:scholar:food": {},
+   "pre:hype:would": {},
+   "post:skiller:fight": {},
+   "pre:king:bloat": {},
+   "pre:ironman:random": {
+    "what's your most proud drop?": 3513,
+    "how long was your longest dry streak?": 3513
+   },
+   "pre:roleplayer:food": {},
+   "post:roleplayer:fight": {},
+   "post:ironman:unwind": {},
+   "pre:veteran:travel": {},
+   "post:veteran:kill": {},
+   "pre:king:verzikMore": {},
+   "pre:rookie:food": {},
+   "post:joker:kill": {},
+   "pre:king:loot": {},
+   "pre:chill:experience": {},
+   "pre:sweat:movies": {
+    "what show is worth the time?": 3514,
+    "do you watch films at 1.5x speed?": 3519
+   },
+   "pre:king:court": {},
+   "pre:ironman:movies": {},
+   "post:ironman:fight": {
+    "good kill, saved my brews": 3513
+   },
+   "pre:king:travel": {
+    "if you could rule anywhere irl, where?": 3513
+   },
+   "post:king:fight": {
+    "what did we learn from that one?": 3509
+   },
+   "post:sweat:next": {},
+   "post:joker:fight": {
+    "did anyone else close their eyes for that whole kill?": 3514
+   },
+   "pre:veteran:food": {},
+   "pre:king:experience": {},
+   "pre:king:xarpus": {
+    "what are those green pools at xarpus?": 3514
+   },
+   "pre:king:curiosity": {
+    "do crowns get heavy after a while?": 3514
+   },
+   "pre:flipper:icebreaker": {},
+   "post:flipper:unwind": {},
+   "post:king:loot": {},
+   "pre:flipper:games": {},
+   "pre:joker:curiosity": {},
+   "pre:king:bloatMore": {},
+   "pre:hype:movies": {},
+   "post:pker:fight": {},
+   "pre:pker:travel": {
+    "most dangerous place you've been?": 3502,
+    "ever been somewhere sketchy?": 3516
+   },
+   "post:joker:plans": {},
+   "post:joker:loot": {},
+   "pre:joker:experience": {},
+   "pre:hype:food": {
+    "BEST PRE-BOSS SNACK?": 3504
+   },
+   "pre:hype:deep": {},
+   "pre:skiller:experience": {},
+   "pre:veteran:curiosity": {},
+   "post:skiller:kill": {},
+   "pre:skiller:would": {},
+   "post:dad:fight": {
+    "great teamwork, champs": 3501
+   },
+   "pre:skiller:curiosity": {},
+   "post:king:plans": {},
+   "pre:dad:would": {},
+   "pre:skiller:hobbies": {},
+   "post:king:kill": {
+    "another guest dealt with. well fought, my court": 3507,
+    "rate that kill, honestly": 3508
+   },
+   "pre:grump:games": {
+    "what's the worst gaming trend?": 3507
+   },
+   "pre:joker:life": {
+    "what's your hidden talent?": 3514,
+    "how do you deal with mondays?": 3518
+   },
+   "pre:dad:random": {
+    "how do you like your tea?": 3512
+   },
+   "pre:king:modes": {
+    "how many raids before you felt at home in here?": 3514
+   },
+   "post:hype:loot": {},
+   "pre:hype:games": {},
+   "post:king:unwind": {},
+   "pre:scholar:curiosity": {
+    "how far could we walk in a lifetime?": 3511
+   },
+   "post:scholar:unwind": {},
+   "pre:dad:curiosity": {},
+   "pre:grump:deep": {},
+   "post:sweetheart:unwind": {},
+   "pre:sweetheart:games": {},
+   "pre:sweat:random": {},
+   "post:grump:fight": {
+    "who kept missing?": 3505,
+    "that took too long": 3506
+   },
+   "post:rookie:next": {},
+   "post:veteran:unwind": {},
+   "post:hype:kill": {},
+   "post:flipper:fight": {},
+   "post:pker:plans": {},
+   "post:dad:plans": {},
+   "post:grump:unwind": {},
+   "post:sweat:kill": {},
+   "post:veteran:plans": {},
+   "post:chill:plans": {},
+   "post:hype:unwind": {},
+   "post:skiller:next": {},
+   "post:roleplayer:unwind": {},
+   "post:scholar:fight": {},
+   "post:sweetheart:fight": {},
+   "post:sweat:plans": {},
+   "post:rookie:kill": {},
+   "post:ironman:kill": {
+    "that cost me a lot of supplies": 3515
+   },
+   "post:dad:kill": {},
+   "post:grump:next": {},
+   "post:sweetheart:plans": {
+    "remember to rest after this!": 3503
+   },
+   "post:sweat:unwind": {},
+   "post:veteran:fight": {},
+   "post:hype:fight": {
+    "WE ARE SO GOOD": 3511
+   },
+   "post:skiller:unwind": {},
+   "post:scholar:plans": {},
+   "post:sweat:fight": {},
+   "post:rookie:fight": {},
+   "post:veteran:next": {},
+   "post:roleplayer:plans": {},
+   "post:grump:kill": {},
+   "post:sweetheart:next": {},
+   "post:rookie:unwind": {},
+   "post:ironman:plans": {},
+   "post:pker:kill": {},
+   "post:pker:next": {},
+   "post:hype:plans": {},
+   "post:skiller:plans": {},
+   "post:roleplayer:kill": {},
+   "post:rookie:plans": {},
+   "post:flipper:plans": {},
+   "post:hype:next": {},
+   "post:pker:loot": {},
+   "post:grump:loot": {},
+   "post:sweetheart:loot": {},
+   "post:sweat:loot": {},
+   "post:chill:loot": {},
+   "post:veteran:loot": {},
+   "post:skiller:loot": {},
+   "post:flipper:loot": {},
+   "post:rookie:loot": {},
+   "post:scholar:loot": {},
+   "post:dad:loot": {},
+   "pre:dad:icebreaker": {},
+   "pre:king:movies": {
+    "best royal film ever made?": 3512
+   },
+   "pre:scholar:life": {
+    "what are you reading at the moment?": 3512
+   },
+   "pre:king:dawnbringer": {},
+   "pre:king:lore": {},
+   "pre:king:verzik": {},
+   "pre:king:maiden": {
+    "what's worse at the maiden, blood spawns or her splats?": 3514
+   },
+   "pre:ironman:travel": {
+    "hardest trip you've done?": 3514
+   },
+   "pre:ironman:food": {},
+   "pre:sweat:would": {},
+   "pre:flipper:curiosity": {},
+   "pre:sweetheart:curiosity": {},
+   "pre:sweetheart:bucket": {},
+   "pre:sweetheart:life": {
+    "what's your favourite comfort food?": 3503
+   },
+   "pre:veteran:random": {},
+   "pre:veteran:games": {},
+   "pre:flipper:random": {},
+   "pre:flipper:dreams": {
+    "what's the dream business?": 3502
+   },
+   "pre:flipper:life": {},
+   "pre:sweat:experience": {},
+   "pre:skiller:travel": {},
+   "pre:skiller:deep": {},
+   "pre:skiller:random": {},
+   "pre:ironman:life": {},
+   "post:king:next": {},
+   "pre:ironman:would": {},
+   "pre:ironman:hobbies": {
+    "anyone garden or grow their own food?": 3513,
+    "what do you make by hand?": 3514
+   },
+   "pre:joker:hobbies": {
+    "anyone got a weird hobby?": 3516
+   },
+   "pre:ironman:bucket": {},
+   "pre:grump:would": {
+    "would you rather be too hot or too cold?": 3512
+   },
+   "pre:pker:icebreaker": {
+    "what's the edgiest thing you've done?": 3504,
+    "what's your most competitive moment?": 3516
+   },
+   "pre:dad:movies": {},
+   "pre:dad:games": {},
+   "pre:ironman:experience": {
+    "toughest thing you've pushed through?": 3518
+   },
+   "pre:flipper:hobbies": {
+    "anyone collect things that go up in value?": 3501
+   },
+   "pre:veteran:movies": {},
+   "pre:flipper:deep": {},
+   "pre:roleplayer:curiosity": {},
+   "pre:pker:hobbies": {
+    "what's your adrenaline hobby?": 3512
+   },
+   "pre:roleplayer:travel": {
+    "where wouldst thou journey, if free?": 3516
+   },
+   "pre:flipper:experience": {},
+   "pre:chill:movies": {},
+   "pre:dad:experience": {
+    "proudest dad moment?": 3501
+   },
+   "pre:dad:dreams": {},
+   "pre:pker:movies": {},
+   "pre:roleplayer:experience": {},
+   "pre:rookie:games": {
+    "what game did you start with?": 3515
+   },
+   "pre:sweetheart:experience": {},
+   "pre:sweat:bucket": {},
+   "pre:sweat:curiosity": {},
+   "pre:sweetheart:movies": {},
+   "pre:roleplayer:dreams": {},
+   "pre:roleplayer:deep": {},
+   "pre:sweetheart:food": {},
+   "pre:grump:hobbies": {
+    "what do you do to relax?": 3502
+   },
+   "pre:roleplayer:movies": {},
+   "pre:grump:experience": {},
+   "pre:skiller:food": {},
+   "pre:hype:bucket": {},
+   "pre:skiller:icebreaker": {},
+   "pre:hype:travel": {},
+   "pre:skiller:life": {},
+   "pre:hype:curiosity": {},
+   "pre:hype:life": {},
+   "pre:scholar:would": {},
+   "pre:sweetheart:would": {
+    "would you rather have a picnic or a movie night?": 3504
+   },
+   "pre:pker:bucket": {},
+   "pre:dad:hobbies": {},
+   "pre:dad:deep": {},
+   "pre:dad:travel": {},
+   "pre:pker:curiosity": {},
+   "pre:skiller:bucket": {},
+   "pre:rookie:icebreaker": {},
+   "pre:pker:games": {},
+   "pre:scholar:movies": {
+    "any good documentaries lately?": 3509
+   },
+   "pre:dad:food": {
+    "what's your signature bbq dish?": 3504
+   },
+   "pre:roleplayer:would": {},
+   "pre:hype:experience": {},
+   "pre:rookie:hobbies": {},
+   "pre:rookie:experience": {
+    "what's the coolest thing you've done?": 3508
+   },
+   "pre:sweat:food": {
+    "most efficient breakfast?": 3512,
+    "what's your meal prep strategy?": 3514
+   },
+   "pre:roleplayer:random": {
+    "what colour is thy banner?": 3516
+   }
+  }
+ },
+ "tob": {
+  "kills": 128,
+  "used": {
+   "king:MAIDEN:start": {
+    "maiden, the vyres say you're the toughest room. the vyres lie": 112,
+    "maiden, i'd tell you to heal up, but my freezers won't let you": 118,
+    "here we go. bgs and hammer, then scythe": 124,
+    "maiden, darling. you've sent me a thousand crabs. try a thousand and one": 125,
+    "i'd bow, maiden, but my crown might fall off. hammers instead": 125,
+    "evening, maiden. your king has arrived. please hold your applause": 125,
+    "she's wearing her best red tonight, my court. so are we, after the specs": 125,
+    "the theatre's opening act. maiden, don't forget your lines - you have none": 125
+   },
+   "king:MAIDEN:specs": {
+    "her defence is gone. now we feast": 112,
+    "defence drained. scythe time": 118,
+    "beautiful specs. the king approves": 124,
+    "specs landed. she's paper now": 125
+   },
+   "king:MAIDEN:ambient": {
+    "i could do this room blindfolded": 112,
+    "one day she'll stop sending crabs. not today": 112,
+    "scythe swings like a sceptre": 112,
+    "the vyres are watching. look sharp": 112,
+    "keep the pressure on": 112,
+    "freezers, eyes on the spawns": 112,
+    "this is my favourite room": 112,
+    "prayers on, everyone": 118,
+    "watch her splats": 118,
+    "she heals if we let her. we won't": 118,
+    "lovely. keep it tidy": 118,
+    "the maiden always welcomes me back": 118,
+    "brew if you need it": 118,
+    "step off the blood, everyone": 118,
+    "steady hands, my court": 118
+   },
+   "king:MAIDEN:wave": {
+    "{pct}s are out. nobody touches the maiden": 112,
+    "crabs at {pct}. stack them in front of her": 112,
+    "{pct} percent wave. freeze them onto the pile": 112,
+    "here they come, {pct}s. wands up": 118,
+    "{pct} percent! crabs! freezers, n1 and s1 now": 118
+   },
+   "king:MAIDEN:blood": {
+    "spawns! watch the trails": 112,
+    "blood spawn, deal with it": 118,
+    "spawns out, kill them before they trail": 118,
+    "blood spawns! crossbows on them": 124
+   },
+   "king:MAIDEN:late": {
+    "late freeze, {name}. eyes on the {side}": 112,
+    "{name}, that freeze was late! next one on the stack": 118,
+    "{name}, freeze earlier, it walked past the pile": 124,
+    "careful {name}, time it to the stack tile": 125,
+    "{name}! that one nearly reached her": 125
+   },
+   "king:MAIDEN:stacked": {
+    "every crab on ice. kill the pile": 112,
+    "that's a royal stack. clean it up": 112,
+    "all frozen. a stack fit for a king": 112,
+    "frozen solid. chins and scythe on the stack": 118
+   },
+   "king:MAIDEN:cleared": {
+    "clean wave. the king is pleased": 118,
+    "crabs dead. scythes on the maiden": 118,
+    "wave cleared. back on her": 124,
+    "that's the stack gone. dps her now": 125
+   },
+   "king:MAIDEN:absorbed": {
+    "a heal on her. {name}, that's your side": 124,
+    "{name}, a {side} crab reached her. tighten it up": 125
+   },
+   "king:MAIDEN:low": {
+    "under twenty. finish her": 112,
+    "she's fading. everything on her": 118,
+    "last bit. no crabs, no mercy": 124,
+    "she's almost done! push!": 125
+   },
+   "king:MAIDEN:kill": {
+    "a royal kill. well fought all": 113,
+    "down she goes. onward, my court": 119,
+    "the maiden falls! my theatre, my rules": 125,
+    "gg! she never stood a chance": 126
+   },
+   "king:ender": {
+    "and with that, the curtain rises": 109,
+    "speaking of which, verzik owes me a scythe": 109,
+    "lil' zik would have left by now": 115,
+    "the vyrewatch are judging this conversation": 119,
+    "noted. filing it next to my wipe at sotetseg": 120,
+    "anyway, back to the theatre, my court": 123,
+    "that's more words than the xarpus room has exhumeds": 124,
+    "this chat lasted longer than a bloat lap": 125,
+    "and that's why we freeze n1 on tick one": 125,
+    "enough talk. my crabs won't freeze themselves": 126,
+    "i've had shorter maze runs than this chat": 126,
+    "if only the orator listened this well": 126,
+    "remind me to poison the athanatos": 127,
+    "anyway. the maiden sends her regards": 127,
+    "ok. who's picking up the dawnbringer this time": 127
+   },
+   "king:MAIDEN:lateSelf": {
+    "late. even kings blunder": 118,
+    "my own freeze, late. the crown is embarrassed": 124,
+    "that one got past me. never again": 125
+   },
+   "king:MAIDEN:absorbedMany": {
+    "{count}! she's feasting. {name}, watch the {side}": 112,
+    "{count} crabs got through on the {side}! {name}, tighten it up": 112,
+    "that's {count} heals on her! {name}, freeze them sooner": 118,
+    "{count} crabs ate their way in on the {side}. {name}!": 124,
+    "{count} of them reached her. {name}, the {side} leaked": 125
+   },
+   "king:BLOAT:start": {
+    "bloat, i'd say you look well, but i've seen the flies": 113,
+    "bloat, your flies have never once touched my crown": 119,
+    "four downs, bloat. that's all i'm giving you": 126
+   },
+   "king:BLOAT:flies": {
+    "{name}, flies! out of his sight": 113,
+    "{name}, hide, the flies have you": 113,
+    "{name}, you're in his line of sight": 119,
+    "{name}, round the corner, quick": 126
+   },
+   "king:BLOAT:ambient": {
+    "protect from missiles on?": 113,
+    "patience. he'll lie down": 113,
+    "salve on, scythe ready": 113,
+    "corners, everyone": 113,
+    "i've walked this lap a thousand times": 119,
+    "he walks, we wait": 119,
+    "stay round the tank": 119,
+    "nobody step out early": 119,
+    "he's on the far side, good": 126,
+    "count his steps": 126,
+    "this room smells worse every visit": 126,
+    "don't hit him walking, it's halved": 126,
+    "hands falling, watch your feet": 126
+   },
+   "king:BLOAT:turn": {
+    "he's turned, move your spot": 113,
+    "he turned round! watch your corner": 113,
+    "reverse! he's coming the other way": 113
+   },
+   "king:BLOAT:down": {
+    "he's napping. hit him now": 113,
+    "he's down! in on him, my court": 119,
+    "down! scythes out, everything on him": 126
+   },
+   "king:BLOAT:hands": {
+    "shadows on the floor! that's flesh falling": 113,
+    "the hands start now. step off the shadows": 119,
+    "under ninety. hands from the ceiling, watch the shadows": 126
+   },
+   "king:BLOAT:leave": {
+    "everyone out, he's about to stomp": 113,
+    "out! stomp's coming": 113,
+    "last swing, then out of his sight": 119,
+    "time's up, run round the corner": 119,
+    "leave him! stomp in a few": 119
+   },
+   "king:BLOAT:stompClean": {
+    "he stomped at nothing. perfect": 113,
+    "stomp missed us all. royal timing": 119,
+    "clean stomp. nobody in sight": 126
+   },
+   "king:BLOAT:wake": {
+    "he's up. back to the corners": 113,
+    "he's awake. out of sight, everyone": 113,
+    "walking again, hide": 119,
+    "up he gets. find your spot": 119
+   },
+   "king:BLOAT:downAgain": {
+    "down number {count}. same again, in and out": 113,
+    "down {count}! one more good one ends it": 113,
+    "{count} downs. keep it clean": 119,
+    "and down {count}. you know the drill": 119
+   },
+   "king:BLOAT:run": {
+    "he runs! give him room": 113,
+    "he's running now. sixty to forty, careful": 119,
+    "he's faster now. stay hidden": 126
+   },
+   "king:BLOAT:defence": {
+    "his defence is back after the stomp": 119,
+    "stomp reset his defence, hit hard anyway": 119
+   },
+   "king:BLOAT:stunned": {
+    "{name}, stunned. watch the floor": 113,
+    "hand on {name}! stay off the shadows": 119,
+    "{name} got a hand on the head. move off the shadows": 119
+   },
+   "king:BLOAT:stunnedSelf": {
+    "stunned. the ceiling hates me": 119
+   },
+   "king:BLOAT:alternate": {
+    "under forty. walks, runs, walks. stay sharp": 113,
+    "he switches speed every hit now": 119,
+    "forty percent. he flips run and walk each hit": 126
+   },
+   "king:BLOAT:low": {
+    "under twenty, my court. finish him": 113,
+    "he's almost done! one more down": 119,
+    "the bloat's wobbling. last down": 126
+   },
+   "king:BLOAT:kill": {
+    "down for good. grab a stamina, my court": 114,
+    "an infinite mass of decay... finite after all": 120,
+    "gg, the bloat is no more": 127
+   },
+   "king:BLOAT:fliesSelf": {},
+   "king:BLOAT:stayIn": {},
+   "king:NYLOCAS:start": {
+    "every colour of crab, my court. every colour of death for them": 114,
+    "grey melee, green ranged, blue magic. go": 120,
+    "vasilias, enjoy the waves. you're next": 120,
+    "thirty-one waves, little crabs. my court has thirty-one sets of patience": 127,
+    "vasilias, i can hear you down there. wait your turn": 127
+   },
+   "king:NYLOCAS:wave": {
+    "new wave! sort the colours": 114,
+    "here they come, pillars first": 120,
+    "wave incoming, clear the lanes": 120
+   },
+   "king:NYLOCAS:ambient": {
+    "sort the bigs first": 120,
+    "watch the pillars": 120,
+    "keep the lanes clean": 120,
+    "colour check, everyone": 120,
+    "nylos everywhere. glorious": 120
+   },
+   "king:NYLOCAS:pillar": {
+    "save the pillar!": 120,
+    "pillar's low, kill those crabs": 120,
+    "a pillar's under attack!": 120
+   },
+   "king:NYLOCAS:boss": {
+    "match him, my court": 120,
+    "the vasilias! watch his colour": 120,
+    "he changed style, switch!": 120
+   },
+   "king:NYLOCAS:kill": {
+    "that was easy. my fingers aren't even sweating. totally normal fingers": 115,
+    "who needs an ahk clicker when you're the king of switching. not me. definitely not": 121,
+    "an ahk clicker? me? never. these are pure royal clicks": 128
+   },
+   "king:SOTETSEG:start": {
+    "sotetseg, the third row is my favourite place to wait": 115,
+    "stack for the big ball, my court": 121,
+    "here comes sotetseg. switch prayers like your crown depends on it": 128
+   },
+   "king:SOTETSEG:ambient": {
+    "eyes on the orbs": 115,
+    "nobody stray": 121,
+    "pray magic or range, read the orb": 121,
+    "steady on the orbs": 121,
+    "count the ticks": 121
+   },
+   "king:SOTETSEG:ball": {
+    "ball incoming, group up": 121,
+    "big ball! stack together": 121,
+    "split the ball, everyone in": 121
+   },
+   "king:SOTETSEG:maze": {
+    "the shadow realm takes one of us": 115,
+    "maze time. step only on the path": 121,
+    "into the maze! follow the runner": 121
+   },
+   "king:SOTETSEG:kill": {
+    "the maze is beaten. gg": 109,
+    "sotetseg is done. onward": 116,
+    "down he goes. well run": 122
+   },
+   "king:XARPUS:start": {
+    "xarpus, i bring hammers, bows and the patience of a king": 109,
+    "hello xarpus. your poison and my brews have history": 116,
+    "xarpus, stare at whatever quadrant you like. we'll be in the other one": 122
+   },
+   "king:XARPUS:exhumed": {
+    "he's healing, stand on them": 109,
+    "exhumeds! someone stand on them": 116,
+    "exhumeds! cover them": 122
+   },
+   "king:XARPUS:ambient": {
+    "watch where he faces": 116,
+    "mind the spit": 116,
+    "spread out for the spit": 116,
+    "off the acid, everyone": 122,
+    "almost his turn to stare": 122
+   },
+   "king:XARPUS:screech": {
+    "screech! wait for him to look away": 109,
+    "he's turning! stop attacking him": 122
+   },
+   "king:XARPUS:kill": {
+    "xarpus falls. one more room": 110,
+    "gg, nobody reflected. well done": 117,
+    "down. verzik is next": 123
+   },
+   "king:NYLOCAS:switching": {
+    "watch my gear, my court. the king of switching never misses a swap": 114,
+    "mage, range, melee. i switch faster than they spawn": 120,
+    "full ancestral, full masori, full torva. the king of switching is ready": 120,
+    "these waves will crown me again. king of switching": 127,
+    "switch, kill, switch, kill. it's what kings do": 127
+   },
+   "king:VERZIK:start": {
+    "verzik, the vyres pay to watch you. today they get a better show": 110,
+    "verzik, the chest behind you is already calling my name": 111,
+    "the final room. dawnbringer, my court": 117,
+    "verzik, i've dodged your green ball so many times it waves at me": 123
+   },
+   "king:VERZIK:ambient": {},
+   "king:VERZIK:p2": {
+    "phase two! melee off her, she bounces": 123
+   },
+   "king:VERZIK:ambient1": {
+    "surge pot after your second spec, then pass it on": 110,
+    "three dawnbringer specs each, my court": 110,
+    "pillars are our friends": 123,
+    "one pillar at a time": 123,
+    "stay hidden, she blasts on the beat": 123,
+    "she won't take my crown": 123,
+    "her shield won't last": 123,
+    "dawnbringer to the next, quick hands": 123
+   },
+   "king:VERZIK:ambient2": {
+    "watch the purple crab": 123,
+    "off the urns": 123,
+    "melee off her or she bounces you": 123,
+    "kill the matomenos first": 123,
+    "keep your side, keep your crab": 123,
+    "she won't take my crown": 123,
+    "bows up, my court": 123
+   },
+   "king:VERZIK:p3": {
+    "final form! spread for the yellows": 123
+   },
+   "king:VERZIK:ambient3": {
+    "stay on your prayers, she switches": 117,
+    "almost there, my court": 117,
+    "out of the webs": 117,
+    "one yellow each": 117,
+    "watch the green ball": 117,
+    "keep moving": 123,
+    "the throne is close": 123
+   },
+   "king:VERZIK:kill": {
+    "her treasure room is ours. run, my court": 111,
+    "down she goes. who's ready to see purple?": 112,
+    "verzik, thanks for the hospitality. we'll take the chest": 118,
+    "a raid well done. the reward is behind her throne": 124
+   },
+   "vault:open": {
+    "i've been waiting six rooms for this": 111,
+    "the best room in the theatre: the one with the chests": 112,
+    "if this isn't purple i'm going to cry": 118,
+    "vault time, everyone": 124
+   },
+   "vault:reply": {
+    "deserved after that": 111,
+    "i'm not even tired, i'm excited": 112,
+    "i'm running": 118,
+    "finally": 124,
+    "time to get paid": 124
+   },
+   "vault:wait": {
+    "{owner}, open it, i've got a good feeling": 111,
+    "come on {owner}, open it!": 111,
+    "waiting on you {owner}": 111,
+    "{owner} first, it's tradition": 112,
+    "you first {owner}, i need a second": 112,
+    "{owner} hurry up i wanna see mine": 118,
+    "{owner} the floor is yours": 118,
+    "{owner}, the suspense is killing me": 118,
+    "{owner}, we're all waiting": 118
+   },
+   "vault:react:false:false": {},
+   "vault:own:false:false": {},
+   "vault:react:true:false": {},
+   "vault:own:true:false": {},
+   "vault:king-pre": {
+    "{kc} raids for this moment. a scythe for the crown, please": 111,
+    "kc {kc}, glowing chest. history is made today": 118
+   },
+   "vault:own:true:true": {},
+   "vault:react:false:true": {},
+   "vault:king-wait": {
+    "{owner}, the throne waits on you today": 111,
+    "after you, {owner}. royal manners": 124,
+    "even a king lets {owner} go first": 125
+   },
+   "vault:pre": {
+    "PURPLE ON MINE. scythe scythe scythe": 111,
+    "purple chest. please not a hilt, please not a hilt": 111,
+    "my chest is glowing... please be a scythe, i need the cash": 111,
+    "it's purple!! i can't look": 111,
+    "no way, mine's purple. rapier or scythe, come on": 112,
+    "omg it's purple, i'm scared to open it": 112,
+    "glowing chest at kc {kc}, here we go": 118,
+    "scythe for the bank please. opening...": 118,
+    "this could pay off my whole bank. opening it": 124,
+    "it's glowing! if it's a scythe i'm selling it and buying a bond for life": 125
+   },
+   "vault:own:false:true": {},
+   "vault:react:true:true": {},
+   "king:lucky": {
+    "the throne provides: {rare}": 111,
+    "{rare}, and they still doubt the king": 121
+   },
+   "vault:mine": {},
+   "vault:seen": {},
+   "vault:react:false:plain": {},
+   "vault:react:true:plain": {},
+   "vault:react:false:mid": {
+    "no way, gz {name}": 111,
+    "{name} you lucky thing, gz": 111,
+    "gz {name}, you deserve it": 118,
+    "gz gz gz {name}": 118,
+    "{name} carried the rng, gz": 118,
+    "{name} with the purple! gz": 118,
+    "huge gz {name}": 124,
+    "spooned. gz {name}": 124
+   },
+   "vault:react:true:mid": {
+    "a {item}! gz {name}, by royal decree": 111,
+    "gz {name}! the crown is proud": 118,
+    "gz {name}! i'll allow it, just this once": 118,
+    "{name}, a purple worthy of the king. gz": 124
+   },
+   "vault:fact:hilt": {
+    "half a defender, all of the glory": 111,
+    "the most common purple, but a purple is a purple": 118,
+    "~glue it to a dragon defender and parade it around": 118,
+    "every great defender starts with a hilt": 124
+   },
+   "pker:lucky": {
+    "{rare} {since} kills ago, ez": 116
+   },
+   "vault:mine:false": {
+    "it's mine!! i can see it from here": 111,
+    "that's my chest glowing!! it's mine!!": 111,
+    "mine!! mine's purple!!": 111,
+    "wait that's mine. IT'S MINE!!": 111,
+    "it's mine!!": 112,
+    "IT'S MINE!!! the glowing one's mine": 112,
+    "MINE!!! the purple's mine": 112
+   },
+   "vault:seen:false": {
+    "{name} has the purple!!": 111,
+    "{name}'s chest is purple!!": 111,
+    "no way, it's yours {name}": 111,
+    "the glowing one's {name}'s": 118
+   },
+   "vault:react:true:Vial of blood": {
+    "{name} has scythe fuel now": 112,
+    "{name} with the vials, solid": 112,
+    "vials of blood are decent money {name}": 118,
+    "nice vials {name}": 124
+   },
+   "vault:own:true:Runite ore": {
+    "runite. a worthy tribute": 111,
+    "{amount} rune ore for the king's smiths": 124
+   },
+   "vault:react:false:Runite ore": {
+    "{name} with the good ore": 111,
+    "{name} got rune ore, nice": 111,
+    "nice rune ore {name}": 111,
+    "runite for {name}, solid": 112
+   },
+   "vault:own:false:Clue scroll (elite)": {
+    "ooh, an elite clue": 111,
+    "elite clue, nice": 111,
+    "clue scroll (elite)! another adventure": 124
+   },
+   "vault:react:true:Clue scroll (elite)": {
+    "elite clue for {name}, decent": 111,
+    "{name} with the elite clue, nice": 111,
+    "clue gz {name}": 124
+   },
+   "vault:react:false:Clue scroll (elite)": {
+    "{name} with the elite clue, nice": 124
+   },
+   "vault:own:false:Vial of blood": {
+    "vials of blood. enough to charge a scythe for a bit": 111,
+    "{amount} vials of blood, the scythe's fuel": 112,
+    "blood vials, they sell well": 112,
+    "{amount} vials, nice little earner": 118
+   },
+   "vault:react:false:Vial of blood": {
+    "{name} with the vials, solid": 111,
+    "nice vials {name}": 112,
+    "vials of blood are decent money {name}": 118,
+    "{name} has scythe fuel now": 118
+   },
+   "vault:own:false:purple": {
+    "{item}! finally!!": 111,
+    "NO WAY. {item}!": 111,
+    "i'm shaking. {item}": 111,
+    "purple!! {item}!!": 111,
+    "omg {item} lets gooo": 112,
+    "PURPLE!!! {item}!": 112
+   },
+   "vault:react:true:high": {
+    "WOW {name}, {item}, insane gz": 111,
+    "omg {name} a {item}!!! gz!!!": 111,
+    "{name} THAT'S MASSIVE, GZ": 112
+   },
+   "vault:fact:rapier": {
+    "~pair it with an avernic defender and you're basically nobility": 111
+   },
+   "vault:react:false:high": {
+    "HUGE GZ {name}!!!": 111,
+    "WOW {name}, {item}, insane gz": 111,
+    "NO WAY {name}! a {item}!! gz!!": 111,
+    "{name} you're rich!! huge gz": 111,
+    "omg {name} a {item}!!! gz!!!": 111,
+    "gz gz gz {name}!!! {item}!!": 111,
+    "{name} THAT'S MASSIVE, GZ": 111,
+    "massive gz {name}, what a drop": 112
+   },
+   "vault:seen:true": {
+    "{name}'s chest glows. the king permits it": 111,
+    "{name} has the glowing chest. the king is watching": 112,
+    "{name}, the theatre favours you today": 112,
+    "a purple for {name}. the crown is... gracious": 118
+   },
+   "vault:react:false:Blood rune": {
+    "bloods for {name}, on theme": 112,
+    "{name} got blood runes from a blood raid": 112,
+    "{name} the rune collector": 112
+   },
+   "vault:own:false:Grimy kwuarm": {
+    "herbs again": 111,
+    "{amount} {herb}, herblore it is": 118
+   },
+   "vault:react:false:Grimy kwuarm": {
+    "{herb} for {name}": 111,
+    "herb gang {name}": 111,
+    "{name} got herbs again": 118
+   },
+   "vault:react:true:Grimy kwuarm": {},
+   "vault:own:true:Grimy cadantine": {},
+   "vault:react:false:Grimy cadantine": {
+    "{name} got herbs again": 111,
+    "herb gang {name}": 111
+   },
+   "vault:own:false:Grimy ranarr weed": {
+    "{amount} {herb}, nice": 112,
+    "grimy {herb}! the good herbs": 118
+   },
+   "vault:react:true:Grimy ranarr weed": {
+    "{name} the herb farmer": 112
+   },
+   "vault:react:false:Grimy ranarr weed": {
+    "{name} with the {herb}, nice herbs": 112,
+    "{herb} for {name}, solid": 112,
+    "good herbs {name}": 118,
+    "{name} the herb farmer": 118
+   },
+   "vault:own:false:Grimy snapdragon": {
+    "good herbs, i'll take {herb}": 125
+   },
+   "vault:react:true:Grimy snapdragon": {},
+   "vault:own:true:Vial of blood": {
+    "{amount} vials of blood for the royal scythe": 118,
+    "vials of blood. tribute fit for a king": 124
+   },
+   "vault:king-follow:[object Object]": {
+    "forget the lesson. sell it. the court needs gold": 111,
+    "on second thought, the ge will appreciate it more than you": 112,
+    "but we're splitting it, so it's basically a fifth mine. you're welcome": 118
+   },
+   "vault:own:false:Battlestaff": {
+    "staves. not the sanguinesti, but staves": 111,
+    "{amount} battlestaves, orb time": 118,
+    "battlestaffs, a little profit": 124,
+    "battlestaves. crafting money": 125
+   },
+   "vault:react:false:Battlestaff": {
+    "{name} with the staves, almost a sang": 111,
+    "{name} got battlestaves": 111,
+    "nice staves {name}": 118,
+    "staffs for {name}": 118
+   },
+   "vault:own:false:Blood rune": {
+    "blood runes from the blood theatre": 112
+   },
+   "vault:react:false:low": {
+    "ayy gz {name}": 111,
+    "decent gz {name}": 112,
+    "purple is purple, gz {name}": 125,
+    "nice gz {name}": 125,
+    "gz {name}, still a purple": 125,
+    "gz on the {item}": 125,
+    "{name} with the {item}, gz": 125
+   },
+   "vault:mine:true": {
+    "it's mine!! the throne provides once more": 111,
+    "that purple glow? that's the king's": 118
+   },
+   "vault:own:false:Grimy torstol": {
+    "{herb}, herblore money": 111
+   },
+   "vault:react:false:Grimy torstol": {},
+   "vault:react:false:Grimy snapdragon": {
+    "{herb} for {name}, solid": 111,
+    "{name} with the {herb}, nice herbs": 111,
+    "good herbs {name}": 125,
+    "{name} the herb farmer": 125
+   },
+   "vault:own:true:purple": {
+    "a {item} for the royal treasury!": 111,
+    "{item}!! long live the king!": 118
+   },
+   "vault:own:false:Coal": {},
+   "vault:react:false:Coal": {
+    "{name} got coal lol": 118
+   },
+   "vault:own:false:Rune battleaxe": {
+    "{amount} x {item}, alch time": 112
+   },
+   "vault:react:false:Rune battleaxe": {
+    "{name} got rune gear lol": 112,
+    "{name} with the rune, nice alch": 112,
+    "{item} for {name}, very retro": 112,
+    "{name} is going to alch those": 112
+   },
+   "vault:own:false:Wine of Zamorak": {},
+   "vault:react:false:Wine of Zamorak": {
+    "pour one out {name}": 124
+   },
+   "vault:owner-purple": {
+    "omg {owner} it's your chest glowing": 125
+   },
+   "vault:react:true:low": {
+    "decent gz {name}": 111,
+    "nice gz {name}": 112,
+    "gz {name}": 125,
+    "ayy gz {name}": 125
+   },
+   "vault:fact:justiciar": {
+    "justiciar: for when you'd rather not take damage. i relate": 111,
+    "~collect all three for the full set effect": 112,
+    "the tank's armour. take it from the tank": 125,
+    "the court's guards wear this. you're promoted": 125
+   },
+   "vault:king-follow:false": {
+    "5000 kc and the chest still teases me. well done": 111,
+    "the king is gracious. the king is fine. the king is not crying": 111,
+    "why does verzik favour peasants over royalty": 125,
+    "noted. the king will remember this, rng": 125
+   },
+   "vault:own:false:Runite ore": {
+    "rune ore. i'll take that all day": 111,
+    "{amount} rune ore, nice": 118,
+    "runite, the good ore": 125
+   },
+   "vault:react:true:Runite ore": {
+    "nice rune ore {name}": 112,
+    "{name} with the good ore": 125
+   },
+   "vault:king-follow:null": {},
+   "vault:own:false:Death rune": {},
+   "vault:react:false:Death rune": {
+    "{name} with the death runes, barrage time": 125,
+    "deaths for {name}, could be worse": 125
+   },
+   "vault:react:true:Death rune": {},
+   "vault:own:true:Clue scroll (elite)": {
+    "an elite clue. a quest worthy of a king": 111
+   },
+   "vault:react:true:Blood rune": {},
+   "vault:own:true:Grimy kwuarm": {},
+   "vault:react:true:Coal": {
+    "{name} the coal miner": 118
+   },
+   "vault:own:false:Magic seed": {
+    "seeds. verzik's a gardener": 111,
+    "seeds! {item}s": 111
+   },
+   "vault:react:false:Magic seed": {
+    "{name} got seeds, farming time": 111,
+    "{name} with the seeds, nice": 125,
+    "{name} the farmer": 125
+   },
+   "vault:own:false:Grimy cadantine": {},
+   "vault:own:false:Rune chainbody": {
+    "{amount} x {item}, alch time": 111,
+    "rune gear, high alch it is": 111,
+    "{item}. very 2007": 118,
+    "rune armour from verzik, she's out of style": 124
+   },
+   "vault:react:false:Rune chainbody": {
+    "{item} for {name}, very retro": 111,
+    "{name} got rune gear lol": 111,
+    "{name} is going to alch those": 118,
+    "{name} with the rune, nice alch": 118
+   },
+   "vault:own:true:Grimy torstol": {},
+   "vault:own:true:Grimy snapdragon": {
+    "{amount} {herb}. the finest herbs for the crown": 111
+   },
+   "vault:own:true:Wine of Zamorak": {},
+   "vault:fact:sanguinesti": {
+    "fun fact: it can heal you as it hits. a staff with healthcare": 111,
+    "the vyres call it a staff. i call it a blood bank": 112
+   },
+   "vault:own:false:Rune platebody": {
+    "rune gear, high alch it is": 112,
+    "{item}. very 2007": 124
+   },
+   "vault:react:false:Rune platebody": {
+    "{item} for {name}, very retro": 111,
+    "{name} is going to alch those": 111
+   },
+   "vault:own:true:Rune platebody": {
+    "rune gear. verzik's taste in armour is ancient": 111
+   },
+   "vault:react:false:Grimy avantoe": {},
+   "vault:react:true:Magic seed": {
+    "{name} the farmer": 111
+   },
+   "vault:react:false:scythe": {},
+   "vault:react:true:scythe": {},
+   "vault:fact:scythe": {},
+   "vault:react:true:Grimy torstol": {
+    "good herbs {name}": 111
+   },
+   "vault:own:true:Rune battleaxe": {
+    "rune gear. verzik's taste in armour is ancient": 112
+   },
+   "vault:own:false:Grimy toadflax": {
+    "{amount} {herb}, herblore it is": 112
+   },
+   "vault:react:false:Grimy toadflax": {
+    "{herb} for {name}": 112
+   },
+   "king:VERZIK:webs": {
+    "stay out of the webs": 117,
+    "webs! walk out of them": 123
+   },
+   "vault:own:false:cabbage": {},
+   "vault:react:true:cabbage": {},
+   "vault:own:true:cabbage": {},
+   "vault:react:false:cabbage": {},
+   "king:VERZIK:yellows": {
+    "yellow pools, spread out": 110
+   },
+   "vault:react:true:Grimy toadflax": {
+    "{name} got herbs again": 112
+   },
+   "joker:lucky": {
+    "my {rare}? best punchline ever": 126
+   },
+   "vault:own:true:Adamantite ore": {
+    "adamantite ore for the royal guard": 118
+   },
+   "vault:react:false:Adamantite ore": {
+    "decent ore {name}": 118
+   },
+   "king:VERZIK:surgeSelf": {},
+   "king:VERZIK:surge": {
+    "surge pot, {name}. one more dawnbringer special": 110,
+    "good, {name}. surge and spec again": 110,
+    "{name} surges. that shield is crumbling": 110,
+    "{name}, sip that surge. third spec on her shield": 111,
+    "third spec from {name}. that's my court": 111
+   },
+   "chill:lucky": {},
+   "rookie:lucky": {
+    "is my {rare} rare?": 119
+   },
+   "king:VERZIK:tornado": {
+    "tornado's on you! keep moving": 110,
+    "purple tornado, run": 117
+   },
+   "ironman:lucky": {},
+   "vault:react:true:Rune chainbody": {
+    "{item} for {name}, very retro": 111
+   },
+   "vault:own:true:Blood rune": {
+    "blood runes from my own theatre. how fitting": 112
+   },
+   "vault:own:true:Gold ore": {
+    "{amount} gold ore for the royal crown": 112
+   },
+   "vault:react:false:Gold ore": {
+    "{name} with the gold, fancy": 112,
+    "gold ore for {name}": 112
+   },
+   "grump:lucky": {
+    "{rare}. that was nice. once": 118,
+    "got {rare} {since} kills ago. don't make a fuss": 125
+   },
+   "vault:own:true:Grimy ranarr weed": {
+    "{herb}. potions fit for a king": 118
+   },
+   "vault:react:true:Wine of Zamorak": {
+    "{name} got the wine, cheers": 124
+   },
+   "vault:react:true:Rune platebody": {
+    "{name} is going to alch those": 124
+   },
+   "vault:own:true:Battlestaff": {
+    "battlestaves for the royal mages": 125
+   },
+   "dad:lucky": {
+    "my {rare}? it's on the fridge": 125
+   },
+   "vault:own:true:Magic seed": {
+    "{item}s for the royal gardens": 125
+   },
+   "sweetheart:lucky": {
+    "i've been so lucky lately": 125
+   },
+   "sweat:lucky": {
+    "{rare} {since} kills ago, ahead of the curve": 126
+   }
+  }
+ }
+}
